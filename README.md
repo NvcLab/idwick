@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/logo.svg" alt="idwick logo" width="96" height="96" />
+  <img src="assets/logo.png" alt="idwick logo" width="96" height="96" />
 </p>
 
 <h1 align="center">idwick</h1>
