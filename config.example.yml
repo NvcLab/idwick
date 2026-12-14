@@ -1,0 +1,25 @@
+# Example declarative configuration file for idwick.
+# Point `IDWICK_CONFIG=/path/to/config.yml` to load it.
+# Environment variables (`IDWICK_*`, `DATABASE_URL`, `VALKEY_URL`, `SERVE_UI`, `PORT`, `LOG_LEVEL`)
+# take precedence over values defined here.
+
+server:
+  host: "0.0.0.0"
+  port: 8080
+  serve_ui: false
+
+database:
+  # Prefer passing credentials via DATABASE_URL environment variable rather than plaintext files.
+  url: ""
+  max_connections: 20
+  connect_timeout_secs: 5
+
+valkey:
+  # Prefer passing credentials via VALKEY_URL environment variable rather than plaintext files.
+  url: ""
+  command_timeout_secs: 3
+
+observability:
+  log_level: "info"
+  # Supported values: "json" (recommended for production) or "pretty" (local dev)
+  log_format: "json"

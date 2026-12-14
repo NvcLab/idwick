@@ -1,0 +1,10 @@
+.git
+.github
+.env
+.env.*
+config.example.yml
+backend/target
+frontend/node_modules
+docs
+*.md
+docker-compose*.yml

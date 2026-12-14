@@ -1,0 +1,32 @@
+# Alternative Compose configuration for connecting idwick to external
+# PostgreSQL 16+ and RESP-compatible Valkey/Redis infrastructure.
+#
+# Usage:
+#   cp .env.example .env
+#   # Set DATABASE_URL and VALKEY_URL in .env
+#   docker compose -f docker-compose.external.yml up -d
+
+services:
+  idwick:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    stop_grace_period: 15s
+    user: "10001:10001"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    ports:
+      - "${IDWICK_BIND_ADDR:-127.0.0.1}:${IDWICK_BIND_PORT:-8080}:8080"
+    environment:
+      DATABASE_URL: "${DATABASE_URL:?DATABASE_URL must be set}"
+      VALKEY_URL: "${VALKEY_URL:?VALKEY_URL must be set}"
+      SERVE_UI: "${SERVE_UI:-false}"
+      LOG_LEVEL: "${LOG_LEVEL:-info}"
+      IDWICK_OBSERVABILITY__LOG_FORMAT: "${IDWICK_OBSERVABILITY__LOG_FORMAT:-json}"
+      IDWICK_CONFIG: "${IDWICK_CONFIG:-}"
