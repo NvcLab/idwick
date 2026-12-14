@@ -15,7 +15,7 @@ idwick/
 │       │   └── src/
 │       │       ├── domain/           # User, Identity, Credential, Session, RefreshToken, OAuthClient, SigningKey, AuditEvent
 │       │       ├── events/           # Typed DomainEvent definitions & EventBus trait
-│       │       ├── ports/            # Storage/UnitOfWork, CacheStore, KeyCipher, IdentityProvider, CredentialFactor, Clock, AuditSink
+│       │       ├── ports/            # Storage/UnitOfWork, CacheStore, KeyCipher, IdentityProvider, CredentialFactor, ClaimsEnricher, AuthPolicy, Clock, AuditSink
 │       │       └── errors.rs         # Unified domain errors (thiserror)
 │       │
 │       ├── idwick-crypto/            # Cryptographic adapters (JWT/JWKS EdDSA & RS256, AES-256-GCM KEK, PKCE S256, constant-time HMAC)
@@ -41,7 +41,7 @@ idwick/
 │       └── idwick-server/            # Thin HTTP transport (Axum), DI wiring (AppState), OpenAPI, observability, optional SPA
 │           └── src/
 │               ├── config.rs         # Declarative YAML + env configuration
-│               ├── state.rs          # Dependency injection container
+│               ├── state.rs          # Dependency injection container (ArcSwap<RuntimeConfig> for hot-reloadable settings)
 │               ├── observability/    # Structured JSON tracing, Prometheus /metrics, Sentry scrubbing
 │               └── routes/           # Independent routers: health, oidc, v1/auth, v1/profile, v1/sessions, v1/admin, internal, ui
 │
@@ -52,7 +52,8 @@ idwick/
 │       └── ...
 │
 ├── docs/                             # Progressive-disclosure documentation (read on demand)
-│   └── architecture.md               # This blueprint
+│   ├── architecture.md               # This blueprint
+│   └── roadmap.md                    # Incremental release roadmap (v0.1 -> v1.0 -> v2.0+)
 │
 ├── docker-compose.yml                # Default isolated stack (idwick + dedicated postgres:18-alpine + valkey:9-alpine)
 ├── docker-compose.external.yml       # Optional override for external PostgreSQL 16+ / Valkey/Redis
@@ -75,8 +76,9 @@ idwick/
    - Never expose `sqlx::FromRow` structs directly in HTTP responses. Map database rows to domain models inside `idwick-storage`, and serialize explicit versioned DTOs (`routes::v1::dto`) in `idwick-server`.
 5. **Contract Test Suites for All Ports:**
    - Every core port (`CacheStore`, `Storage`, `KeyCipher`, `IdentityProvider`) has a shared contract test suite run against both `memory` adapters and real `PostgreSQL`/`Valkey` containers in CI.
-6. **Cargo Feature Flags for Optional Modules:**
+6. **Cargo Feature Flags & Extension Hooks (`ClaimsEnricher`, `AuthPolicy`):**
    - Providers (`provider-google`, `provider-telegram`, `provider-webauthn`, `provider-password`) and integrations (`obs-sentry`, `obs-otlp`, `bundled-ui`) are gated behind Cargo features (enabled by default in standard releases) to prevent accidental cross-module coupling.
+   - `idwick-core` exposes `ClaimsEnricher` and `AuthPolicy` extension traits (wired to `Noop` defaults in `v0.1`) so per-client RBAC claims, Adaptive MFA, Organizations, or future CEL/Lua/Wasm policies plug in without refactoring `idwick-oidc`.
 7. **Injectable `Clock` Trait:**
    - Never call `Utc::now()` directly inside domain logic. Inject `Clock` (`SystemClock` in production, `FakeClock` in tests) so all token expiration, JWKS rotation, and rate-limit tests are deterministic and instantaneous.
 8. **OpenAPI-First Contract & Standardized Error Format:**
