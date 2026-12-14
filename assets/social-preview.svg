@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="640" viewBox="0 0 1280 640" fill="none">
+  <defs>
+    <radialGradient id="bg-glow" cx="290" cy="320" r="340" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F59E0B" stop-opacity="0.16" />
+      <stop offset="55%" stop-color="#EA580C" stop-opacity="0.05" />
+      <stop offset="100%" stop-color="#0F172A" stop-opacity="0" />
+    </radialGradient>
+    <pattern id="dev-grid" width="40" height="40" patternUnits="userSpaceOnUse">
+      <path d="M 40 0 L 0 0 0 40" fill="none" stroke="#1E293B" stroke-width="1" stroke-opacity="0.65" />
+    </pattern>
+    <linearGradient id="grid-fade" x1="0" y1="0" x2="1280" y2="640" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.7" />
+      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0.15" />
+    </linearGradient>
+    <mask id="grid-mask">
+      <rect width="1280" height="640" fill="url(#grid-fade)" />
+    </mask>
+    <mask id="idwick-keyhole">
+
+      <rect width="512" height="512" fill="#FFFFFF" />
+      <circle cx="256.0" cy="335.0" r="56.0" fill="#000000" />
+      <rect x="239.0" y="335.0" width="34.0" height="180" fill="#000000" />
+
+    </mask>
+  </defs>
+
+  <!-- Background -->
+  <rect width="1280" height="640" fill="#0F172A" />
+  <rect width="1280" height="640" fill="url(#dev-grid)" mask="url(#grid-mask)" />
+  <rect width="1280" height="640" fill="url(#bg-glow)" />
+
+  <!-- Subtle outer frame -->
+  <rect x="24" y="24" width="1232" height="592" rx="24" stroke="#1E293B" stroke-width="1.5" />
+
+  <!-- Exact vector emblem from assets/logo.svg (scaled 0.56 -> 286x286, centered vertically at y=177) -->
+  <g transform="translate(130, 177) scale(0.56)" mask="url(#idwick-keyhole)">
+    <path fill="#EB550C" d="M272.9 234.0 C296.9 216.0 336.0 188.0 350.0 162.0 C404.6 206.6 423.0 256.4 423.0 316.0 A167.0 167.0 0 0 1 273.0 482.1 L273.0 335.0 L256.0 335.0 L208.0 292.0 L225.0 250.0 L272.9 234.0 Z" />
+    <path fill="#F9B31C" d="M251.0 29.0 C286.5 55.3 317.0 90.6 317.0 131.0 C317.0 204.0 261.2 242.1 218.0 296.0 L256.0 335.0 L256.0 482.1 L239.0 482.1 A167.0 167.0 0 0 1 89.0 316.0 C89.0 253.7 126.5 207.4 174.0 165.0 C216.2 126.5 252.7 85.7 251.0 29.0 Z" />
+  </g>
+
+  <!-- Wordmark & Tagline -->
+  <text x="456" y="308" fill="#F8FAFC" font-family="Noto Sans, Cantarell, DejaVu Sans, sans-serif" font-size="112" font-weight="700" letter-spacing="-3">idwick</text>
+  <text x="460" y="366" fill="#94A3B8" font-family="Noto Sans, Cantarell, DejaVu Sans, sans-serif" font-size="30" font-weight="400">Lightweight Rust OIDC Identity Provider</text>
+
+  <!-- Minimalist tech badges -->
+  <g font-family="JetBrains Mono, DejaVu Sans Mono, monospace" font-size="18" font-weight="500">
+    <rect x="460" y="408" width="154" height="38" rx="19" fill="#1E293B" stroke="#334155" stroke-width="1" />
+    <text x="537" y="433" fill="#FBBF24" text-anchor="middle">Rust · Axum</text>
+
+    <rect x="628" y="408" width="156" height="38" rx="19" fill="#1E293B" stroke="#334155" stroke-width="1" />
+    <text x="706" y="433" fill="#E2E8F0" text-anchor="middle">OIDC + PKCE</text>
+
+    <rect x="798" y="408" width="186" height="38" rx="19" fill="#1E293B" stroke="#334155" stroke-width="1" />
+    <text x="891" y="433" fill="#E2E8F0" text-anchor="middle">Headless-First</text>
+
+    <rect x="998" y="408" width="114" height="38" rx="19" fill="#1E293B" stroke="#334155" stroke-width="1" />
+    <text x="1055" y="433" fill="#94A3B8" text-anchor="middle">MPL-2.0</text>
+  </g>
+</svg>
