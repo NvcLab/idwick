@@ -1,0 +1,61 @@
+[package]
+name = "idwick-server"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+publish = false
+description = "HTTP server (Axum), configuration, observability, and DI wiring for idwick"
+
+[lints]
+workspace = true
+
+[lib]
+name = "idwick_server"
+path = "src/lib.rs"
+
+[[bin]]
+name = "idwick"
+path = "src/main.rs"
+
+[features]
+default = [
+    "provider-google",
+    "provider-telegram",
+    "provider-webauthn",
+    "provider-password",
+    "obs-sentry",
+    "obs-otlp",
+    "bundled-ui",
+]
+provider-google = ["idwick-providers/provider-google"]
+provider-telegram = ["idwick-providers/provider-telegram"]
+provider-webauthn = ["idwick-providers/provider-webauthn"]
+provider-password = ["idwick-providers/provider-password"]
+obs-sentry = []
+obs-otlp = []
+bundled-ui = []
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+figment.workspace = true
+idwick-core.workspace = true
+idwick-oidc.workspace = true
+idwick-providers.workspace = true
+idwick-storage.workspace = true
+serde.workspace = true
+serde-saphyr.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tower.workspace = true
+tower-http.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+http-body-util = "0.1"
+time.workspace = true

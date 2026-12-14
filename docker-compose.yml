@@ -1,0 +1,87 @@
+# Recommended security-first self-hosted stack for idwick.
+# PostgreSQL 18 and Valkey 9 are isolated inside an `internal: true` network
+# with zero host port exposure.
+
+services:
+  idwick:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    stop_grace_period: 15s
+    user: "10001:10001"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    ports:
+      - "${IDWICK_BIND_ADDR:-127.0.0.1}:${IDWICK_BIND_PORT:-8080}:8080"
+    environment:
+      DATABASE_URL: "postgres://${POSTGRES_USER:-idwick}:${POSTGRES_PASSWORD:-change_me_before_production}@postgres:5432/${POSTGRES_DB:-idwick}"
+      VALKEY_URL: "redis://valkey:6379"
+      SERVE_UI: "${SERVE_UI:-false}"
+      LOG_LEVEL: "${LOG_LEVEL:-info}"
+      IDWICK_OBSERVABILITY__LOG_FORMAT: "${IDWICK_OBSERVABILITY__LOG_FORMAT:-json}"
+      IDWICK_CONFIG: "${IDWICK_CONFIG:-}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    networks:
+      - internal
+      - ingress
+
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      POSTGRES_USER: "${POSTGRES_USER:-idwick}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-change_me_before_production}"
+      POSTGRES_DB: "${POSTGRES_DB:-idwick}"
+    volumes:
+      - idwick_pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-idwick} -d ${POSTGRES_DB:-idwick}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+    networks:
+      - internal
+
+  valkey:
+    image: valkey/valkey:9-alpine
+    restart: unless-stopped
+    user: "999:1000"
+    command: ["valkey-server", "--save", "", "--appendonly", "no"]
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /data:rw,noexec,nosuid,size=64m,uid=999,gid=1000
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 3s
+    networks:
+      - internal
+
+networks:
+  internal:
+    driver: bridge
+    internal: true
+  ingress:
+    driver: bridge
+
+volumes:
+  idwick_pgdata:
