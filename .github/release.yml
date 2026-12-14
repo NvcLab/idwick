@@ -1,0 +1,24 @@
+changelog:
+  exclude:
+    labels:
+      - ignore-for-release
+    authors:
+      - dependabot
+  categories:
+    - title: Security
+      labels:
+        - security
+    - title: Features
+      labels:
+        - enhancement
+        - oidc
+    - title: Bug Fixes
+      labels:
+        - bug
+    - title: Dependencies & CI
+      labels:
+        - dependencies
+        - ci
+    - title: Other Changes
+      labels:
+        - "*"

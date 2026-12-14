@@ -1,0 +1,96 @@
+# Architecture Blueprint
+
+**idwick** uses a **modular Hexagonal (Ports & Adapters)** architecture structured as a lean **Rust Cargo Workspace** with an optional **React + Vite SPA** frontend.
+
+---
+
+## 1. Repository & Workspace Structure
+
+```text
+idwick/
+├── backend/
+│   ├── Cargo.toml                    # Cargo workspace root
+│   └── crates/
+│       ├── idwick-core/              # Domain models, Newtype IDs, DomainEvents, error types, and Port traits (zero DB/HTTP deps)
+│       │   └── src/
+│       │       ├── domain/           # User, Identity, Credential, Session, RefreshToken, OAuthClient, SigningKey, AuditEvent
+│       │       ├── events/           # Typed DomainEvent definitions & EventBus trait
+│       │       ├── ports/            # Storage/UnitOfWork, CacheStore, KeyCipher, IdentityProvider, CredentialFactor, Clock, AuditSink
+│       │       └── errors.rs         # Unified domain errors (thiserror)
+│       │
+│       ├── idwick-crypto/            # Cryptographic adapters (JWT/JWKS EdDSA & RS256, AES-256-GCM KEK, PKCE S256, constant-time HMAC)
+│       │
+│       ├── idwick-storage/           # Interchangeable storage & cache adapters
+│       │   ├── migrations/           # SQLx migrations (PostgreSQL 16+ compatible)
+│       │   └── src/
+│       │       ├── postgres/         # SQLx PostgreSQL repositories + UnitOfWork transactions
+│       │       ├── valkey/           # Fred Valkey/Redis CacheStore + sliding-window rate limiter
+│       │       └── memory/           # In-memory adapters for fast, Docker-free unit tests
+│       │
+│       ├── idwick-oidc/              # Pure OIDC Provider domain service (depends only on idwick-core + idwick-crypto)
+│       │   └── src/                  # Discovery, JWKS, Authorize, Token, Refresh Reuse Detection, UserInfo, Revoke
+│       │
+│       ├── idwick-providers/         # Pluggable authentication providers (Cargo features + runtime registry)
+│       │   └── src/
+│       │       ├── registry.rs       # ProviderRegistry (config-driven enable/disable)
+│       │       ├── google.rs         # v0.2: Google OAuth2/OIDC
+│       │       ├── telegram.rs       # v0.3: Multi-bot Telegram Mini App + Login Widget
+│       │       ├── webauthn.rs       # v0.4: Passkeys (webauthn-rs)
+│       │       └── password.rs       # v0.5: Optional Email + Password (Argon2id) + TOTP
+│       │
+│       └── idwick-server/            # Thin HTTP transport (Axum), DI wiring (AppState), OpenAPI, observability, optional SPA
+│           └── src/
+│               ├── config.rs         # Declarative YAML + env configuration
+│               ├── state.rs          # Dependency injection container
+│               ├── observability/    # Structured JSON tracing, Prometheus /metrics, Sentry scrubbing
+│               └── routes/           # Independent routers: health, oidc, v1/auth, v1/profile, v1/sessions, v1/admin, internal, ui
+│
+├── frontend/                         # Optional React + Vite TypeScript SPA (bundled when SERVE_UI=true)
+│   └── src/
+│       ├── api/                      # Auto-generated TypeScript types from OpenAPI 3.1 (openapi-typescript)
+│       ├── pages/                    # /login, /consent, /profile, /admin
+│       └── ...
+│
+├── docs/                             # Progressive-disclosure documentation (read on demand)
+│   └── architecture.md               # This blueprint
+│
+├── docker-compose.yml                # Default isolated stack (idwick + dedicated postgres:18-alpine + valkey:9-alpine)
+├── docker-compose.external.yml       # Optional override for external PostgreSQL 16+ / Valkey/Redis
+└── Dockerfile                        # Multi-stage hardened distroless image (non-root, read-only, zero Node.js runtime)
+```
+
+---
+
+## 2. Nine Core Architectural Rules (Anti-Legacy Invariants)
+
+1. **Explicit Transaction Boundary (`Unit of Work` / `Tx`):**
+   - Storage exposes a transactional context (`Storage::begin()`) so multi-table mutations (e.g., creating `users` + `user_identities` + `audit_logs`, or rotating `refresh_tokens` + revoking `family_id`) execute atomically in a single SQL transaction.
+2. **Strict Newtype IDs & `secrecy` Everywhere:**
+   - Use zero-cost Newtypes (`UserId(Uuid)`, `SessionId(Uuid)`, `ClientId(String)`, `KeyId(String)`) instead of raw `Uuid`/`String`.
+   - Wrap all secrets, tokens, KEKs, client secrets, and bot tokens in `secrecy::SecretString` / `SecretBox` so `Debug`/`Display` always prints `[REDACTED]` and memory is zeroized on drop.
+3. **In-Process Domain Event Bus (`DomainEvent`):**
+   - Core services publish typed events (`UserCreated`, `LoginSucceeded`, `RefreshTokenReused`, `SessionRevoked`, `ClientUpdated`).
+   - Side effects (`AuditSubscriber`, `MetricsSubscriber`, future `BackChannelLogoutSubscriber`) subscribe independently without coupling into OIDC/provider logic.
+4. **Strict Layer Separation (`DB Row` ≠ `Domain Model` ≠ `HTTP DTO v1`):**
+   - Never expose `sqlx::FromRow` structs directly in HTTP responses. Map database rows to domain models inside `idwick-storage`, and serialize explicit versioned DTOs (`routes::v1::dto`) in `idwick-server`.
+5. **Contract Test Suites for All Ports:**
+   - Every core port (`CacheStore`, `Storage`, `KeyCipher`, `IdentityProvider`) has a shared contract test suite run against both `memory` adapters and real `PostgreSQL`/`Valkey` containers in CI.
+6. **Cargo Feature Flags for Optional Modules:**
+   - Providers (`provider-google`, `provider-telegram`, `provider-webauthn`, `provider-password`) and integrations (`obs-sentry`, `obs-otlp`, `bundled-ui`) are gated behind Cargo features (enabled by default in standard releases) to prevent accidental cross-module coupling.
+7. **Injectable `Clock` Trait:**
+   - Never call `Utc::now()` directly inside domain logic. Inject `Clock` (`SystemClock` in production, `FakeClock` in tests) so all token expiration, JWKS rotation, and rate-limit tests are deterministic and instantaneous.
+8. **OpenAPI-First Contract & Standardized Error Format:**
+   - `utoipa` generates OpenAPI 3.1 (`/openapi.json`, `/docs`), and the frontend generates its TypeScript client types automatically (`openapi-typescript`).
+   - `/oauth/*` returns standard OAuth2 errors (`{"error", "error_description"}`).
+   - `/api/v1/*` returns **RFC 9457 Problem Details** (`application/problem+json`) with stable machine-readable error `code` values for UI localization.
+9. **Versioned Key Encryption (`kek_version`) & Graceful Shutdown:**
+   - Encrypted private keys in `signing_keys` store `kek_version` (`SMALLINT`) to enable zero-downtime rotation of `MASTER_ENCRYPTION_KEY`.
+   - `idwick-server` handles `SIGTERM`/`SIGINT` with graceful HTTP draining and clean pool shutdown for zero-downtime rolling deploys.
+
+---
+
+## 3. Storage, Cache & Deployment Defaults
+
+- **Recommended Default (Security-First):** `docker-compose.yml` runs **dedicated, isolated** `postgres:18-alpine` and `valkey/valkey:9-alpine` (`--save "" --appendonly no`) inside an `internal: true` Docker network with no host port exposure.
+- **External Infrastructure Support:** Setting `DATABASE_URL` and `VALKEY_URL` allows connecting to existing **PostgreSQL 16+** (UUIDv7 generated in Rust via `uuid::Uuid::now_v7()`) and any **RESP-compatible** cache (Valkey 8/9, Redis 7/8, Dragonfly, Garnet).
+- **Zero Phone-Home Telemetry:** `idwick` makes no outbound telemetry calls. Operational visibility is provided via internal `Prometheus /metrics` (no PII labels), `audit_logs`, structured JSON logs, and optional Sentry/GlitchTip integration with secret scrubbing.
