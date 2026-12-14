@@ -8,6 +8,7 @@ version = 2
 yanked = "warn"
 ignore = [
     { id = "RUSTSEC-2023-0071", reason = "Pulled into cargo metadata solely via unused optional sqlx-mysql dep; CI enforces via cargo tree that rsa/sqlx-mysql are never compiled." },
+    { id = "RUSTSEC-2026-0459", reason = "Pulled into cargo metadata solely via unused optional sqlx-sqlite dep; CI enforces via cargo tree that libsqlite3-sys/sqlx-sqlite are never compiled." },
 ]
 
 [licenses]

@@ -59,7 +59,7 @@ jobs:
             echo "ERROR: idwick-oidc must not depend on sqlx, axum, or fred"
             exit 1
           fi
-          if cargo tree -p idwick-storage --edges normal | grep -E '\b(sqlx-mysql|sqlx-sqlite|rsa)\b'; then
+          if cargo tree -p idwick-storage --edges normal | grep -E '\b(sqlx-mysql|sqlx-sqlite|libsqlite3-sys|rsa)\b'; then
             echo "ERROR: idwick-storage must not compile unused mysql/sqlite/rsa dependencies"
             exit 1
           fi
