@@ -1,0 +1,10 @@
+# cargo-audit configuration for idwick
+
+[advisories]
+ignore = [
+    # RUSTSEC-2023-0071 (rsa Marvin Attack): pulled into Cargo.lock solely as an
+    # unused optional dependency of sqlx-mysql (idwick enables only sqlx/postgres).
+    # CI enforces via `cargo tree` that neither `sqlx-mysql`, `sqlx-sqlite`, nor
+    # `rsa` is ever present in the compiled dependency graph.
+    "RUSTSEC-2023-0071",
+]

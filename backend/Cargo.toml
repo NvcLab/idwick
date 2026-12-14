@@ -1,0 +1,64 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/idwick-core",
+    "crates/idwick-crypto",
+    "crates/idwick-storage",
+    "crates/idwick-oidc",
+    "crates/idwick-providers",
+    "crates/idwick-server",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MPL-2.0"
+repository = "https://github.com/NvcLab/idwick"
+authors = ["NvcLab"]
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+
+[workspace.lints.clippy]
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+todo = "warn"
+unimplemented = "warn"
+
+[workspace.dependencies]
+# Internal crates
+idwick-core = { path = "crates/idwick-core" }
+idwick-crypto = { path = "crates/idwick-crypto" }
+idwick-storage = { path = "crates/idwick-storage" }
+idwick-oidc = { path = "crates/idwick-oidc" }
+idwick-providers = { path = "crates/idwick-providers" }
+
+# Async & Traits
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "net", "sync", "time"] }
+async-trait = "0.1"
+
+# Serialization & Config
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+figment = { version = "0.10", features = ["env"] }
+serde-saphyr = { version = "3", default-features = false, features = ["deserialize"] }
+
+# Domain & Security primitives
+uuid = { version = "1", features = ["v7", "serde"] }
+chrono = { version = "0.4", features = ["serde", "clock"] }
+secrecy = { version = "0.10", features = ["serde"] }
+thiserror = "2"
+anyhow = "1"
+
+# HTTP & Observability
+axum = "0.8"
+tower = "0.5"
+tower-http = { version = "0.6", features = ["trace", "request-id", "timeout", "util"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json", "fmt"] }
+
+# Storage & Cache
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "uuid", "chrono", "migrate"] }
+fred = { version = "10.1", default-features = false, features = ["enable-rustls-ring", "i-keys"] }
