@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
+publish = false
 description = "Pure OIDC Provider domain service (zero DB/HTTP deps) for idwick"
 
 [lints]

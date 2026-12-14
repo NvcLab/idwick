@@ -6,6 +6,7 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
+publish = false
 description = "Cryptographic adapters (JWT/JWKS, AES-256-GCM KEK, PKCE S256, HMAC) for idwick"
 
 [lints]
