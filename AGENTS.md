@@ -23,8 +23,11 @@ For detailed architecture, specs, and deployment guides, read the relevant files
 - **Security tests required:** Any change touching auth, OIDC, tokens, sessions, redirects, or rate limiting must include automated security regression tests.
 - **Privacy & repo hygiene:** Zero phone-home telemetry. Never commit secrets, keys, or personal server/domain references.
 
-## 4. Code & Git Hygiene
+## 4. Code, Git & Release Workflow
 
 - **Rust:** No `.unwrap()` or `.expect()` in production request paths; use `thiserror` / `anyhow`. Pass `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test`.
-- **Commits:** Follow Conventional Commits (`feat:`, `fix:`, `security:`, `docs:`, `ci:`, `chore:`). Commits must be cryptographically signed.
+- **GitHub Flow:** Never push directly to `main`. Create one short-lived branch per issue from `main` named `<type>/<short-kebab-name>` (`feat/`, `fix/`, `security/`, `ci/`, `docs/`, `chore/`).
+- **Commits & Lockfiles:** Commit `Cargo.lock` and `package-lock.json` for reproducible builds. Use Conventional Commits (`feat(scope): ...`, `fix:`, `security:`, `test:`, `docs:`, `ci:`, `chore:`); all commits must be cryptographically signed.
+- **Pull Requests:** Keep PRs focused (one goal per PR). Use a Conventional Commit PR title, include `Closes #<issue>` in the body, apply appropriate labels (`enhancement`, `bug`, `security`, `oidc`, `ci`, `dependencies`) for `.github/release.yml`, complete the security checklist, wait for green CI, and **Squash and merge**.
+- **Releases & Tags:** Follow SemVer (`v0.x.y` pre-releases until `v1.0.0`). Tag releases on `main` with signed annotated tags (`git tag -a v0.x.0 -m "..."`); never overwrite `v*` tags.
 - **Progressive disclosure:** As `backend/` and `frontend/` grow, place subsystem-specific commands and rules in `backend/AGENTS.md` and `frontend/AGENTS.md`.
