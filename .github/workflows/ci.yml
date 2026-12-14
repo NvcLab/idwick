@@ -1,0 +1,102 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  rust:
+    name: Rust (fmt, clippy, test, boundaries)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "backend -> target"
+
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Run Clippy (no default features)
+        run: cargo clippy -p idwick-providers -p idwick-server --no-default-features --all-targets --locked -- -D warnings
+
+      - name: Run tests
+        run: cargo test --workspace --locked
+
+      - name: Verify strict crate dependency boundaries
+        run: |
+          set -euo pipefail
+          if cargo tree -p idwick-core --edges normal | grep -E '\b(sqlx|axum|fred)\b'; then
+            echo "ERROR: idwick-core must not depend on DB or HTTP crates"
+            exit 1
+          fi
+          if cargo tree -p idwick-oidc --edges normal | grep -E '\b(sqlx|axum|fred)\b'; then
+            echo "ERROR: idwick-oidc must not depend on sqlx, axum, or fred"
+            exit 1
+          fi
+          if cargo tree -p idwick-storage --edges normal | grep -E '\b(sqlx-mysql|sqlx-sqlite|rsa)\b'; then
+            echo "ERROR: idwick-storage must not compile unused mysql/sqlite/rsa dependencies"
+            exit 1
+          fi
+
+  audit:
+    name: Security & License Audit (cargo-audit, cargo-deny)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install cargo-audit and cargo-deny
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-audit,cargo-deny
+
+      - name: Run cargo-audit
+        run: cargo audit --file Cargo.lock
+
+      - name: Run cargo-deny
+        run: cargo deny check
+
+  compose:
+    name: Validate Docker Compose manifests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Validate docker-compose.yml
+        run: docker compose -f docker-compose.yml config --quiet
+
+      - name: Validate docker-compose.external.yml
+        env:
+          DATABASE_URL: "postgres://idwick:placeholder@postgres:5432/idwick"
+          VALKEY_URL: "redis://valkey:6379"
+        run: docker compose -f docker-compose.external.yml config --quiet
