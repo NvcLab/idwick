@@ -1,0 +1,28 @@
+[package]
+name = "idwick-providers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Pluggable authentication providers and runtime registry for idwick"
+
+[lints]
+workspace = true
+
+[features]
+default = [
+    "provider-google",
+    "provider-telegram",
+    "provider-webauthn",
+    "provider-password",
+]
+provider-google = []
+provider-telegram = []
+provider-webauthn = []
+provider-password = []
+
+[dependencies]
+async-trait.workspace = true
+idwick-core.workspace = true
