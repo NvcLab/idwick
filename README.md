@@ -1,8 +1,14 @@
-# idwick
+<p align="center">
+  <img src="assets/logo.svg" alt="idwick logo" width="96" height="96" />
+</p>
 
-[![Status: v0.x WIP](https://img.shields.io/badge/status-v0.x%20WIP-orange.svg)](#status)
-[![License: MPL 2.0](https://img.shields.io/badge/License-MPL_2.0-brightgreen.svg)](LICENSE)
-[![Rust](https://img.shields.io/badge/backend-Rust%20%28Axum%29-000000.svg?logo=rust)](https://www.rust-lang.org/)
+<h1 align="center">idwick</h1>
+
+<p align="center">
+  <a href="#status"><img src="https://img.shields.io/badge/status-v0.x%20WIP-orange.svg" alt="Status: v0.x WIP" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MPL_2.0-brightgreen.svg" alt="License: MPL 2.0" /></a>
+  <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/backend-Rust%20%28Axum%29-000000.svg?logo=rust" alt="Rust (Axum)" /></a>
+</p>
 
 **idwick** is a lightweight, headless-first **OpenID Connect (OIDC) Identity Provider** and user account portal written in **Rust**, designed for self-hosting with a minimal memory footprint (~25–35 MB RAM) and zero Node.js runtime in production.
 
