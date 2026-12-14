@@ -94,3 +94,18 @@ idwick/
 - **Recommended Default (Security-First):** `docker-compose.yml` runs **dedicated, isolated** `postgres:18-alpine` and `valkey/valkey:9-alpine` (`--save "" --appendonly no`) inside an `internal: true` Docker network with no host port exposure.
 - **External Infrastructure Support:** Setting `DATABASE_URL` and `VALKEY_URL` allows connecting to existing **PostgreSQL 16+** (UUIDv7 generated in Rust via `uuid::Uuid::now_v7()`) and any **RESP-compatible** cache (Valkey 8/9, Redis 7/8, Dragonfly, Garnet).
 - **Zero Phone-Home Telemetry:** `idwick` makes no outbound telemetry calls. Operational visibility is provided via internal `Prometheus /metrics` (no PII labels), `audit_logs`, structured JSON logs, and optional Sentry/GlitchTip integration with secret scrubbing.
+
+---
+
+## 4. System Design & Operational Invariants
+
+- **Trusted Reverse Proxy & Client IP Extraction:** Configure explicit `TRUSTED_PROXIES` (CIDR list) and `CLIENT_IP_HEADER` (e.g. `X-Forwarded-For` / `CF-Connecting-IP`). Never trust forwarded IP headers from untrusted peers (prevents rate-limit bypass and proxy-IP lockout).
+- **Concurrency & Atomic State Transitions:**
+  - Consume OAuth `auth_code` in Valkey via a single atomic **`GETDEL`** (never `GET` + `DEL`).
+  - Rotate `refresh_tokens` via atomic `UPDATE ... WHERE id = $1 AND used_at IS NULL RETURNING *` inside a transaction.
+  - Guard startup migrations, initial `signing_key` bootstrap, and `oauth_clients` sync with **`pg_advisory_lock`**, backed by a partial unique index `UNIQUE (algorithm) WHERE status = 'active'` (safe for concurrent rolling deploys).
+- **Storage Growth & Retention:** Index `expires_at` / `created_at` on `sessions`, `refresh_tokens`, and `audit_logs`; run a periodic background cleanup task for expired sessions/tokens and configurable `AUDIT_RETENTION_DAYS`. Enforce `CHECK (octet_length(preferences::text) <= 4096)` on `users.preferences`.
+- **Caching & Degraded Resilience:** Cache public JWKS in-process (`Arc<RwLock<...>>`, invalidated on rotation) to prevent database stampedes on `/.well-known/jwks.json`. Fall back to local in-memory rate limiting (`tower_governor`) if Valkey is temporarily unavailable.
+- **External HTTP Timeouts:** Share a single configured `reqwest::Client` with strict timeouts (`connect: 3s`, `request: 10s`) and cache upstream OIDC Discovery/JWKS (e.g. Google) instead of fetching per login.
+- **Event Durability Split:** Persist `audit_logs` synchronously inside the same `UnitOfWork` SQL transaction as the auth action. Keep `DomainEvent` in-process for metrics/observability, and use a PostgreSQL **Outbox** table (`v0.6`) with retry/backoff for outbound Webhooks and Back-Channel Logout.
+- **Backpressure & Limits:** Enforce explicit Axum request body size limits (`DefaultBodyLimit::max(64 KiB)`) and bounded `sqlx` pool settings (`max_connections`, `acquire_timeout: 3s`).
