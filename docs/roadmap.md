@@ -1,0 +1,60 @@
+# idwick Roadmap
+
+> **Status:** `v0.x (WIP)` — planned incremental milestones toward a stable `v1.0.0` release.
+> Scope may evolve during early dogfooding while keeping the core minimal (~25–35 MB RAM) and auditable.
+
+---
+
+## `v0.1` — Foundation & OIDC Core
+
+- **Modular Workspace:** 6-crate Rust Cargo Workspace (`docs/architecture.md`) with 9 anti-legacy invariants, `ClaimsEnricher` & `AuthPolicy` extension hooks (`Noop` defaults), `ArcSwap<RuntimeConfig>`, and `clap` CLI (`serve`, `doctor`, `keys generate-kek`, `keys rotate`).
+- **Self-Host Defaults:** Isolated `docker-compose.yml` (`postgres:18-alpine` + `valkey/valkey:9-alpine` in an `internal: true` network) + external PostgreSQL 16+ / RESP cache override, hardened multi-stage distroless `Dockerfile`, CI (`fmt`, `clippy`, `test`, `cargo-audit`/`cargo-deny`, `Gitleaks`).
+- **Storage & Migrations:** Extensible PostgreSQL 16+ schema (`users` with `locale`/`zoneinfo`/`preferences JSONB <= 4 KiB`, `user_identities`, `user_credentials`, `oauth_clients`, `sessions`, `refresh_tokens`, `signing_keys` with `kek_version`, `audit_logs`), transactional `UnitOfWork`, `pg_advisory_lock`, periodic retention cleanup, and port contract tests.
+- **Cryptography & JWKS:** `EdDSA` (`Ed25519`), `AES-256-GCM` KEK encryption (`kek_version`), zero-downtime key rotation (`active` → `verify_only` → `retired`), in-process JWKS cache, `Cache-Control` + `ETag`.
+- **OIDC Core:** Discovery, `/oauth/authorize` (exact `redirect_uri`, mandatory PKCE `S256`, `state`/`nonce`, atomic `GETDEL` `auth_code`), `/oauth/token` (15m JWT + 30d rotating refresh tokens with family reuse detection), `/oauth/userinfo`, `/oauth/revoke`, `/oauth/logout` (RP-Initiated Logout), `TRUSTED_PROXIES`, Valkey/local-fallback rate limiting, and mandatory Day-1 security test suite.
+
+## `v0.2` — Google Auth, Headless API, Admin & SPA UI *(First Usable Dogfooding Release)*
+
+- **Authentication & Sessions:** Modular `IdentityProvider` trait + Google OAuth2/OIDC (strict `provider_user_id` matching, JIT provisioning, cached upstream Discovery/JWKS, strict `reqwest` timeouts), `HttpOnly; Secure; SameSite=Lax` SSO sessions.
+- **Headless API:** OpenAPI 3.1 (`utoipa` + `/docs`), RFC 9457 Problem Details errors, auto-generated TypeScript types (`openapi-typescript`), private `/api/v1/profile` & `/api/v1/sessions`.
+- **Admin API & Admin UI (`/admin`):** RBAC `admin` role, CLI `idwick admin promote`, OIDC client management (Quick Copy integration snippets + built-in OIDC client tester & JWT decoder), user/session management, and `audit_logs` viewer.
+- **Optional React + Vite SPA (`SERVE_UI=true/false`):** `/login`, `/consent`, `/profile`, `/admin` with branding customization (logo, colors, dark mode) and `i18n`.
+- **Developer Experience:** ForwardAuth (`GET /api/v1/auth/forward` for Caddy/Nginx/Traefik), internal batch profile lookup (`POST /internal/users/batch`), `idwick serve --dev` sandbox mode, and copy-paste `examples/`.
+- **Observability & Distribution:** Internal `Prometheus /metrics` (zero PII labels), transactional `audit_logs`, JSON logs, optional Sentry/GlitchTip with secret scrubbing, and GHCR release workflow.
+
+## `v0.3` — Telegram Auth, Multi-Provider Linking & Thin SDKs
+
+- Multi-bot Telegram registry (`bot_id` → encrypted `bot_token`), internal `POST /internal/auth/telegram-miniapp` (constant-time HMAC-SHA256 `initData` + `auth_date`), Telegram Login Widget, and Telegram OTP.
+- Explicit authenticated account linking & unlinking (Google ↔ Telegram) in `/profile` with conflict protection (no silent email auto-merge).
+- Additional external OAuth2/OIDC providers (GitHub, Discord, Apple, generic custom OIDC IdP).
+- First official thin SDKs (OpenAPI-generated core + ergonomic helpers): **Python (`idwick[fastapi]`)** and **TypeScript (`@idwick/sdk`)**.
+
+## `v0.4` — Passkeys (WebAuthn / FIDO2)
+
+- Passkey / YubiKey registration and management in `/profile` (`webauthn-rs`).
+- Passwordless sign-in (Conditional UI / discoverable credentials) and WebAuthn security test suite.
+
+## `v0.5` — Email, Password, Magic Links & 2FA
+
+- Optional Email + Password (`Argon2id`, disabled by default) with **Have I Been Pwned** k-Anonymity breach check.
+- Pluggable `EmailSender` (SMTP / HTTP API), **Magic Links**, **Email OTP**, email verification, and password reset.
+- Anti-abuse protection (Cloudflare Turnstile / hCaptcha / PoW, optional disposable-email blocking).
+- **2FA:** TOTP, WebAuthn second factor, and single-use Backup Codes.
+
+## `v0.6` — Advanced OIDC, RBAC, Webhooks & Observability
+
+- `Client Credentials Flow` (M2M), `/oauth/introspect` (RFC 7662), `Device Authorization Grant` (RFC 8628), `ES256` & `RS256` signing alongside `EdDSA`.
+- **Custom Claims** (via `ClaimsEnricher`), per-client RBAC roles (`user_client_roles`), and audited **Impersonation** (short TTL + mandatory `audit_logs` entry).
+- PostgreSQL **Outbox** → **OIDC Back-Channel Logout**, HMAC-SHA256 **Webhooks** with retries, and `audit_logs` export (Webhook / Syslog).
+- Optional **OpenTelemetry (`OTLP`)** export and Rust SDK crate (`idwick-sdk`).
+
+## `v1.0` — Stable Public Release
+
+- Production dogfooding complete, green `CodeQL` + `cargo-audit` + `cargo-deny` + full security regression suite.
+- Complete self-hosting, headless API, and upgrade documentation, published RAM/RPS benchmarks, and removal of the `v0.x (WIP)` notice.
+
+## `v2.0+` — Post-1.0 Exploration (Community-Driven)
+
+- **Organizations** (Clerk-style `organizations` + `org_memberships` + context switching layered over unified `users`).
+- `DPoP` (RFC 9449), `Token Exchange` (RFC 8693), `Adaptive MFA` (via `AuthPolicy`), and `ABAC / Actions` (CEL / Lua / Wasm via `ClaimsEnricher` + `AuthPolicy`).
+- Live config Hot Reload (`ArcSwap`), legacy password hash auto-migration (`bcrypt`/`pbkdf2`/`scrypt` → `Argon2id`), CLI migrator (Keycloak / Auth0 / Authentik), and optional `idwick-storage::sqlite` (WAL) adapter.
