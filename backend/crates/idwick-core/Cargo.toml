@@ -1,0 +1,20 @@
+[package]
+name = "idwick-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Core domain models, Newtype IDs, ports, events, and errors for idwick (zero DB/HTTP deps)"
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait.workspace = true
+chrono.workspace = true
+secrecy.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
