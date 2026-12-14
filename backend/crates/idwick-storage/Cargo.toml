@@ -1,0 +1,21 @@
+[package]
+name = "idwick-storage"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "PostgreSQL (sqlx), Valkey/Redis (fred), and in-memory storage/cache adapters for idwick"
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait.workspace = true
+chrono.workspace = true
+fred.workspace = true
+idwick-core.workspace = true
+sqlx.workspace = true
+tokio.workspace = true
+tracing.workspace = true
