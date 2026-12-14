@@ -47,7 +47,7 @@ serde-saphyr = { version = "3", default-features = false, features = ["deseriali
 
 # Domain & Security primitives
 uuid = { version = "1", features = ["v7", "serde"] }
-chrono = { version = "0.4", features = ["serde", "clock"] }
+time = { version = "0.3", features = ["serde-well-known", "formatting", "parsing"] }
 secrecy = { version = "0.10", features = ["serde"] }
 thiserror = "2"
 anyhow = "1"
@@ -60,5 +60,5 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json", "fmt"] }
 
 # Storage & Cache
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "uuid", "chrono", "migrate"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "uuid", "time", "migrate"] }
 fred = { version = "10.1", default-features = false, features = ["enable-rustls-ring", "i-keys"] }

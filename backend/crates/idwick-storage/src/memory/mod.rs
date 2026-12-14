@@ -4,10 +4,10 @@ use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use idwick_core::CoreError;
 use idwick_core::clock::{Clock, SystemClock};
 use idwick_core::ports::{CacheStore, Storage, UnitOfWork};
+use time::OffsetDateTime;
 
 /// In-memory `Storage` adapter for fast, Docker-free unit and contract tests.
 #[derive(Debug, Clone)]
@@ -72,7 +72,7 @@ impl Storage for MemoryStorage {
 
 struct CacheEntry {
     value: String,
-    expires_at: DateTime<Utc>,
+    expires_at: OffsetDateTime,
 }
 
 /// In-memory `CacheStore` adapter with `Clock`-driven TTL expiration for deterministic unit tests.
@@ -139,7 +139,7 @@ impl CacheStore for MemoryCache {
                 "cache ttl must be greater than zero".into(),
             ));
         }
-        let chrono_ttl = chrono::Duration::from_std(ttl)
+        let time_ttl = time::Duration::try_from(ttl)
             .map_err(|_| CoreError::InvalidInput("cache ttl out of range".into()))?;
         let now = self.clock.now();
         let mut guard = self
@@ -151,7 +151,7 @@ impl CacheStore for MemoryCache {
             key.to_owned(),
             CacheEntry {
                 value: value.to_owned(),
-                expires_at: now + chrono_ttl,
+                expires_at: now + time_ttl,
             },
         );
         Ok(())
@@ -187,7 +187,7 @@ mod tests {
 
     #[tokio::test]
     async fn memory_cache_roundtrip_ttl_and_health() {
-        let clock = Arc::new(FakeClock::new(DateTime::UNIX_EPOCH));
+        let clock = Arc::new(FakeClock::new(OffsetDateTime::UNIX_EPOCH));
         let cache = MemoryCache::with_clock(clock.clone());
         assert!(cache.health_check().await.is_ok());
 
@@ -201,7 +201,7 @@ mod tests {
         assert_eq!(cache.get("k1").await.unwrap().as_deref(), Some("v1"));
 
         // Deterministic expiration via FakeClock.
-        clock.advance(chrono::Duration::seconds(61));
+        clock.advance(time::Duration::seconds(61));
         assert_eq!(cache.get("k1").await.unwrap(), None);
 
         cache

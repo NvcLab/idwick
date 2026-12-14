@@ -56,5 +56,5 @@ tracing-subscriber.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-chrono.workspace = true
 http-body-util = "0.1"
+time.workspace = true

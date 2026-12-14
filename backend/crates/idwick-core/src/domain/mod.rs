@@ -1,5 +1,5 @@
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 
 use crate::ids::{ClientId, KeyId, SessionId, UserId};
 
@@ -10,8 +10,10 @@ pub struct User {
     pub display_name: Option<String>,
     pub email: Option<String>,
     pub email_verified: bool,
-    pub created_at: DateTime<Utc>,
-    pub updated_at: DateTime<Utc>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    pub updated_at: OffsetDateTime,
 }
 
 /// External or local identity linked strictly by `(provider, provider_user_id)`.
@@ -20,7 +22,8 @@ pub struct Identity {
     pub user_id: UserId,
     pub provider: String,
     pub provider_user_id: String,
-    pub created_at: DateTime<Utc>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
 }
 
 /// Active user session metadata.
@@ -28,9 +31,12 @@ pub struct Identity {
 pub struct Session {
     pub id: SessionId,
     pub user_id: UserId,
-    pub created_at: DateTime<Utc>,
-    pub expires_at: DateTime<Utc>,
-    pub revoked_at: Option<DateTime<Utc>>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    pub expires_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub revoked_at: Option<OffsetDateTime>,
 }
 
 /// Registered OAuth2/OIDC client metadata.
@@ -39,7 +45,8 @@ pub struct OAuthClient {
     pub id: ClientId,
     pub name: String,
     pub redirect_uris: Vec<String>,
-    pub created_at: DateTime<Utc>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
 }
 
 /// Public metadata for a signing key (private key material is stored encrypted with `kek_version`).
@@ -49,7 +56,8 @@ pub struct SigningKeyMeta {
     pub algorithm: String,
     pub kek_version: i16,
     pub active: bool,
-    pub created_at: DateTime<Utc>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
 }
 
 /// Structured audit event record.
@@ -58,5 +66,6 @@ pub struct AuditEvent {
     pub action: String,
     pub actor_user_id: Option<UserId>,
     pub client_id: Option<ClientId>,
-    pub occurred_at: DateTime<Utc>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub occurred_at: OffsetDateTime,
 }

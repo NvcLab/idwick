@@ -1,8 +1,8 @@
 use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 
 use crate::CoreError;
 use crate::ids::{ClientId, SessionId, UserId};
@@ -12,27 +12,32 @@ use crate::ids::{ClientId, SessionId, UserId};
 pub enum DomainEvent {
     UserCreated {
         user_id: UserId,
-        occurred_at: DateTime<Utc>,
+        #[serde(with = "time::serde::rfc3339")]
+        occurred_at: OffsetDateTime,
     },
     LoginSucceeded {
         user_id: UserId,
         session_id: SessionId,
         provider: String,
-        occurred_at: DateTime<Utc>,
+        #[serde(with = "time::serde::rfc3339")]
+        occurred_at: OffsetDateTime,
     },
     RefreshTokenReused {
         user_id: UserId,
         family_id: String,
-        occurred_at: DateTime<Utc>,
+        #[serde(with = "time::serde::rfc3339")]
+        occurred_at: OffsetDateTime,
     },
     SessionRevoked {
         session_id: SessionId,
         user_id: UserId,
-        occurred_at: DateTime<Utc>,
+        #[serde(with = "time::serde::rfc3339")]
+        occurred_at: OffsetDateTime,
     },
     ClientUpdated {
         client_id: ClientId,
-        occurred_at: DateTime<Utc>,
+        #[serde(with = "time::serde::rfc3339")]
+        occurred_at: OffsetDateTime,
     },
 }
 

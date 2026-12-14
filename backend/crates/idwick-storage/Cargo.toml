@@ -13,9 +13,9 @@ workspace = true
 
 [dependencies]
 async-trait.workspace = true
-chrono.workspace = true
 fred.workspace = true
 idwick-core.workspace = true
 sqlx.workspace = true
+time.workspace = true
 tokio.workspace = true
 tracing.workspace = true

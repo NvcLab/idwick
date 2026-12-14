@@ -1,10 +1,10 @@
 use std::sync::{Arc, RwLock};
 
-use chrono::{DateTime, Duration, Utc};
+use time::{Duration, OffsetDateTime};
 
-/// Injectable time source so domain logic never calls `Utc::now()` directly.
+/// Injectable time source so domain logic never calls `OffsetDateTime::now_utc()` directly.
 pub trait Clock: Send + Sync {
-    fn now(&self) -> DateTime<Utc>;
+    fn now(&self) -> OffsetDateTime;
 }
 
 /// Production clock backed by the system UTC clock.
@@ -12,27 +12,27 @@ pub trait Clock: Send + Sync {
 pub struct SystemClock;
 
 impl Clock for SystemClock {
-    fn now(&self) -> DateTime<Utc> {
-        Utc::now()
+    fn now(&self) -> OffsetDateTime {
+        OffsetDateTime::now_utc()
     }
 }
 
 /// Deterministic clock for fast, repeatable unit and security tests.
 #[derive(Debug, Clone)]
 pub struct FakeClock {
-    current: Arc<RwLock<DateTime<Utc>>>,
+    current: Arc<RwLock<OffsetDateTime>>,
 }
 
 impl FakeClock {
     #[must_use]
-    pub fn new(initial: DateTime<Utc>) -> Self {
+    pub fn new(initial: OffsetDateTime) -> Self {
         Self {
             current: Arc::new(RwLock::new(initial)),
         }
     }
 
     /// Sets the clock to an exact UTC timestamp.
-    pub fn set(&self, instant: DateTime<Utc>) {
+    pub fn set(&self, instant: OffsetDateTime) {
         let mut guard = self
             .current
             .write()
@@ -51,7 +51,7 @@ impl FakeClock {
 }
 
 impl Clock for FakeClock {
-    fn now(&self) -> DateTime<Utc> {
+    fn now(&self) -> OffsetDateTime {
         self.current
             .read()
             .map(|guard| *guard)
@@ -62,13 +62,13 @@ impl Clock for FakeClock {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    use time::format_description::well_known::Rfc3339;
+
     use super::*;
 
     #[test]
     fn fake_clock_advances_deterministically() {
-        let start = DateTime::parse_from_rfc3339("2026-01-01T00:00:00Z")
-            .unwrap()
-            .with_timezone(&Utc);
+        let start = OffsetDateTime::parse("2026-01-01T00:00:00Z", &Rfc3339).unwrap();
         let clock = FakeClock::new(start);
         assert_eq!(clock.now(), start);
 

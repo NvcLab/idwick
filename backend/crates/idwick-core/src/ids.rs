@@ -1,7 +1,7 @@
 use std::fmt;
 
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 use uuid::{Timestamp, Uuid};
 
 use crate::CoreError;
@@ -19,9 +19,9 @@ impl UserId {
 
     /// Generates a deterministic-timestamp UUIDv7 using an injected `Clock` instant.
     #[must_use]
-    pub fn new_at(timestamp: DateTime<Utc>) -> Self {
-        let secs = u64::try_from(timestamp.timestamp()).unwrap_or(0);
-        let nanos = timestamp.timestamp_subsec_nanos();
+    pub fn new_at(timestamp: OffsetDateTime) -> Self {
+        let secs = u64::try_from(timestamp.unix_timestamp()).unwrap_or(0);
+        let nanos = timestamp.nanosecond();
         let ts = Timestamp::from_unix(uuid::NoContext, secs, nanos);
         Self(Uuid::new_v7(ts))
     }
@@ -62,9 +62,9 @@ impl SessionId {
 
     /// Generates a deterministic-timestamp UUIDv7 using an injected `Clock` instant.
     #[must_use]
-    pub fn new_at(timestamp: DateTime<Utc>) -> Self {
-        let secs = u64::try_from(timestamp.timestamp()).unwrap_or(0);
-        let nanos = timestamp.timestamp_subsec_nanos();
+    pub fn new_at(timestamp: OffsetDateTime) -> Self {
+        let secs = u64::try_from(timestamp.unix_timestamp()).unwrap_or(0);
+        let nanos = timestamp.nanosecond();
         let ts = Timestamp::from_unix(uuid::NoContext, secs, nanos);
         Self(Uuid::new_v7(ts))
     }

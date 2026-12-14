@@ -17,7 +17,7 @@ use tower::ServiceExt;
 fn make_test_state() -> (AppState, Arc<MemoryStorage>, Arc<MemoryCache>) {
     let storage = Arc::new(MemoryStorage::new());
     let cache = Arc::new(MemoryCache::new());
-    let clock: Arc<dyn Clock> = Arc::new(FakeClock::new(chrono::DateTime::UNIX_EPOCH));
+    let clock: Arc<dyn Clock> = Arc::new(FakeClock::new(time::OffsetDateTime::UNIX_EPOCH));
     let events: Arc<dyn EventBus> = Arc::new(RecordingEventBus::new());
     let oidc = Arc::new(OidcService::new(Arc::clone(&clock), Arc::clone(&events)));
     let providers = Arc::new(ProviderRegistry::new());
