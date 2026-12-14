@@ -1,0 +1,15 @@
+[package]
+name = "idwick-crypto"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Cryptographic adapters (JWT/JWKS, AES-256-GCM KEK, PKCE S256, HMAC) for idwick"
+
+[lints]
+workspace = true
+
+[dependencies]
+idwick-core.workspace = true
