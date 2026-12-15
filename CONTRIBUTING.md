@@ -16,7 +16,7 @@ Thank you for your interest in contributing to **idwick**!
    - **Security-sensitive changes** (OAuth2/OIDC flows, JWT/JWKS, sessions, cookies, rate limiting, identity providers) **must** include regression/security tests.
 4. Keep PRs focused, small, and well-described using the Pull Request template.
 
-## Code Quality Standards (once code is scaffolded)
+## Code Quality Standards
 
 - **Rust:** no `.unwrap()` / `.expect()` in production request paths; pass `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test`.
 - **Frontend (TypeScript/React):** pass typecheck, lint, and build cleanly.
