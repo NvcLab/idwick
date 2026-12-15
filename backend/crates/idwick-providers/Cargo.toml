@@ -23,11 +23,9 @@ provider-google = [
     "dep:idwick-crypto",
     "dep:reqwest",
     "dep:serde",
-    "dep:serde_json",
     "dep:time",
     "dep:tokio",
     "dep:tracing",
-    "dep:url",
 ]
 provider-telegram = []
 provider-webauthn = []
@@ -39,8 +37,8 @@ idwick-core.workspace = true
 idwick-crypto = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
-serde_json = { workspace = true, optional = true }
+serde_json.workspace = true
 time = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }
-url = { workspace = true, optional = true }
+url.workspace = true

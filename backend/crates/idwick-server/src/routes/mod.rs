@@ -1,4 +1,5 @@
 pub mod health;
+pub mod internal;
 pub mod jwks;
 pub mod oidc;
 pub mod openapi;
@@ -29,7 +30,8 @@ pub fn router(state: AppState) -> Router {
             get(oidc::logout_get).post(oidc::logout_post),
         )
         .route("/openapi.json", get(openapi::openapi_json))
-        .merge(v1::router(state.clone()));
+        .merge(v1::router(state.clone()))
+        .merge(internal::router(state.clone()));
 
     if enable_docs {
         router = router.merge(Scalar::with_url("/docs", openapi::ApiDoc::openapi()));

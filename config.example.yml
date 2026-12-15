@@ -49,6 +49,14 @@ proxy:
   trusted_proxies: []
   # Header inspected only when peer IP matches trusted_proxies. Overridden by CLIENT_IP_HEADER.
   client_ip_header: "X-Forwarded-For"
+  # Explicit origin allowlist for ForwardAuth login redirects (e.g. ["https://app.example.com"]).
+  # Overridden by comma-separated FORWARD_AUTH_ALLOWED_ORIGINS env var.
+  forward_auth_allowed_origins: []
+
+# Internal service-to-service API configuration (`POST /internal/users/batch`).
+internal:
+  # Prefer passing via INTERNAL_API_KEY env var. Leave empty to keep endpoint fail-closed.
+  api_key: ""
 
 rate_limit:
   token_max_requests: 30

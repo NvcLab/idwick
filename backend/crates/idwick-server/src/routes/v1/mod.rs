@@ -1,5 +1,7 @@
+pub mod admin;
 pub mod auth;
 pub mod dto;
+pub mod forward;
 pub mod profile;
 pub mod sessions;
 
@@ -11,7 +13,7 @@ use axum::http::HeaderValue;
 use axum::http::header::{CACHE_CONTROL, PRAGMA};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, patch, post};
 
 use crate::http::client_ip::extract_client_ip;
 use crate::http::problem::ApiProblem;
@@ -66,6 +68,7 @@ pub fn router(state: AppState) -> Router<AppState> {
             get(auth::login_callback),
         )
         .route("/api/v1/auth/logout", post(auth::logout))
+        .route("/api/v1/auth/forward", get(forward::forward_auth))
         .route(
             "/api/v1/profile",
             get(profile::get_profile).patch(profile::patch_profile),
@@ -75,5 +78,31 @@ pub fn router(state: AppState) -> Router<AppState> {
             get(sessions::list_sessions).delete(sessions::revoke_other_sessions),
         )
         .route("/api/v1/sessions/{id}", delete(sessions::revoke_session))
+        // Admin Management API (enforces AdminSession + CSRF on mutations)
+        .route(
+            "/api/v1/admin/clients",
+            get(admin::list_clients).post(admin::create_client),
+        )
+        .route(
+            "/api/v1/admin/clients/{client_id}",
+            get(admin::get_client)
+                .patch(admin::update_client)
+                .delete(admin::delete_client),
+        )
+        .route(
+            "/api/v1/admin/clients/{client_id}/rotate-secret",
+            post(admin::rotate_client_secret),
+        )
+        .route("/api/v1/admin/users", get(admin::list_users))
+        .route("/api/v1/admin/users/{id}", get(admin::get_user_detail))
+        .route(
+            "/api/v1/admin/users/{id}/role",
+            patch(admin::update_user_role),
+        )
+        .route(
+            "/api/v1/admin/users/{id}/revoke-sessions",
+            post(admin::revoke_user_sessions),
+        )
+        .route("/api/v1/admin/audit-logs", get(admin::list_audit_logs))
         .layer(middleware::from_fn_with_state(state, v1_guard_middleware))
 }

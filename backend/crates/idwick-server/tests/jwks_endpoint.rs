@@ -246,6 +246,7 @@ fn config_fails_fast_when_master_encryption_key_missing_or_invalid() {
         proxy: ProxyConfig {
             trusted_proxies: Vec::new(),
             client_ip_header: "X-Forwarded-For".into(),
+            forward_auth_allowed_origins: Vec::new(),
         },
         rate_limit: RateLimitConfig {
             token_max_requests: 30,
@@ -262,6 +263,7 @@ fn config_fails_fast_when_master_encryption_key_missing_or_invalid() {
             log_format: "json".into(),
         },
         providers: Default::default(),
+        internal: Default::default(),
         oauth_clients: Vec::new(),
     };
 

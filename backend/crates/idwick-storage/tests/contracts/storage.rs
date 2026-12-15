@@ -605,6 +605,51 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
         let remaining_logs = tx.list_audit_logs_for_user(user.id, 10).await.unwrap();
         assert_eq!(remaining_logs.len(), 1);
         assert_eq!(remaining_logs[0].id, audit.id);
+
+        // 7. Admin listing, email lookup, batch lookup, admin counting & audit log pagination.
+        tx.lock_admin_role_changes().await.unwrap();
+        let batch = tx.find_users_by_ids(&[user.id, user.id]).await.unwrap();
+        assert_eq!(batch.len(), 1);
+        assert_eq!(batch[0].id, user.id);
+
+        let by_email = tx
+            .find_users_by_email(&user.email.as_deref().unwrap().to_uppercase())
+            .await
+            .unwrap();
+        assert!(by_email.iter().any(|u| u.id == user.id));
+
+        let listed = tx
+            .list_users(&idwick_core::ports::UserListFilter {
+                query: user.username.clone(),
+                role: Some(UserRole::User),
+                limit: 10,
+                offset: 0,
+            })
+            .await
+            .unwrap();
+        assert!(listed.total >= 1);
+        assert!(listed.items.iter().any(|u| u.id == user.id));
+
+        let admin_count_before = tx.count_admins().await.unwrap();
+        let mut promoted = user.clone();
+        promoted.role = UserRole::Admin;
+        tx.update_user(&promoted).await.unwrap();
+        assert_eq!(tx.count_admins().await.unwrap(), admin_count_before + 1);
+
+        let audit_page = tx
+            .list_audit_logs(&idwick_core::ports::AuditLogFilter {
+                user_id: Some(user.id),
+                event_type: Some(audit.event_type.clone()),
+                from: Some(now - Duration::minutes(1)),
+                to: Some(now + Duration::minutes(1)),
+                limit: 10,
+                offset: 0,
+            })
+            .await
+            .unwrap();
+        assert_eq!(audit_page.total, 1);
+        assert_eq!(audit_page.items[0].id, audit.id);
+
         tx.commit().await.unwrap();
     }
 }
