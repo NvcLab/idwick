@@ -16,7 +16,7 @@ pub fn router(state: AppState) -> Router {
         .route("/.well-known/openid-configuration", get(oidc::discovery))
         .route("/oauth/authorize", get(oidc::authorize))
         .route("/oauth/token", post(oidc::token))
-        .route("/oauth/userinfo", get(oidc::userinfo))
+        .route("/oauth/userinfo", get(oidc::userinfo).post(oidc::userinfo))
         .route("/oauth/revoke", post(oidc::revoke))
         .route("/oauth/logout", get(oidc::logout))
         .with_state(state)

@@ -1118,12 +1118,31 @@ async fn zero_tokens_secrets_or_codes_leak_into_logs() {
             .insert(AUTHORIZATION, format!("Basic {basic}").parse().unwrap());
         let _ = app.clone().oneshot(replay_req).await.unwrap();
 
-        // Logout
+        // Revoke via client_secret_post
+        let _ = app
+            .clone()
+            .oneshot(form_request(
+                "/oauth/revoke",
+                &[
+                    ("client_id", CONF_CLIENT_ID),
+                    ("client_secret", CONF_CLIENT_SECRET),
+                    ("token", &rt2),
+                ],
+            ))
+            .await
+            .unwrap();
+
+        // Logout WITH id_token_hint in query string (must never leak into TraceLayer spans!)
+        let logout_q = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("id_token_hint", &id_token)
+            .append_pair("post_logout_redirect_uri", LOGOUT_URI)
+            .append_pair("state", "log-out-st")
+            .finish();
         let _ = app
             .clone()
             .oneshot(
                 Request::builder()
-                    .uri("/oauth/logout")
+                    .uri(format!("/oauth/logout?{logout_q}"))
                     .header(COOKIE, format!("idwick_session={SESSION_TOKEN}"))
                     .body(Body::empty())
                     .unwrap(),
@@ -1154,5 +1173,382 @@ async fn zero_tokens_secrets_or_codes_leak_into_logs() {
             !captured.contains(secret),
             "SECURITY REGRESSION: {label} leaked into tracing logs!"
         );
+    }
+}
+
+#[tokio::test]
+async fn client_auth_basic_preserves_equals_and_ampersand_and_rejects_ambiguous_auth() {
+    let h = make_harness().await;
+    let special_secret = "b64secret+part/123==&extra=val";
+    let special_client_id = "conf-special";
+    let now = h.clock.now();
+    {
+        let mut tx = h.storage.begin().await.unwrap();
+        tx.upsert_oauth_client(&OAuthClient {
+            client_id: ClientId::new(special_client_id).unwrap(),
+            name: "Special Secret Client".into(),
+            client_secret_hash: Some(hash_client_secret(&SecretString::from(special_secret))),
+            redirect_uris: vec![REDIRECT_URI.into()],
+            post_logout_redirect_uris: vec![LOGOUT_URI.into()],
+            allowed_scopes: vec![
+                "openid".into(),
+                "profile".into(),
+                "email".into(),
+                "offline_access".into(),
+            ],
+            is_public: false,
+            backchannel_logout_uri: None,
+            created_at: now,
+            updated_at: now,
+        })
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    let app = build_router(h.state.clone());
+
+    // 1. Wrong secret sharing the same prefix before '=' must be rejected (no truncation!).
+    let code1 = obtain_auth_code(&app, special_client_id, "s1", "n1").await;
+    let wrong_basic = BASE64_STANDARD.encode(format!(
+        "{special_client_id}:b64secret%2Bpart%2F123==&WRONG=val"
+    ));
+    let mut bad_req = form_request(
+        "/oauth/token",
+        &[
+            ("grant_type", "authorization_code"),
+            ("code", &code1),
+            ("redirect_uri", REDIRECT_URI),
+            ("code_verifier", PKCE_VERIFIER),
+        ],
+    );
+    bad_req.headers_mut().insert(
+        AUTHORIZATION,
+        format!("Basic {wrong_basic}").parse().unwrap(),
+    );
+    let bad_resp = app.clone().oneshot(bad_req).await.unwrap();
+    assert_eq!(bad_resp.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(read_json(bad_resp).await["error"], "invalid_client");
+
+    // 2. Exact secret with '=' and '&' succeeds (percent-encoded '+' as %2B).
+    let code2 = obtain_auth_code(&app, special_client_id, "s2", "n2").await;
+    let good_basic = BASE64_STANDARD.encode(format!(
+        "{special_client_id}:b64secret%2Bpart%2F123==&extra=val"
+    ));
+    let mut ok_req = form_request(
+        "/oauth/token",
+        &[
+            ("grant_type", "authorization_code"),
+            ("code", &code2),
+            ("redirect_uri", REDIRECT_URI),
+            ("code_verifier", PKCE_VERIFIER),
+        ],
+    );
+    ok_req.headers_mut().insert(
+        AUTHORIZATION,
+        format!("Basic {good_basic}").parse().unwrap(),
+    );
+    let ok_resp = app.clone().oneshot(ok_req).await.unwrap();
+    assert_eq!(ok_resp.status(), StatusCode::OK);
+
+    // 3. Public client sending client_secret is rejected.
+    let pub_secret_resp = app
+        .clone()
+        .oneshot(form_request(
+            "/oauth/token",
+            &[
+                ("grant_type", "refresh_token"),
+                ("client_id", PUBLIC_CLIENT_ID),
+                ("client_secret", "unexpected"),
+                ("refresh_token", "dummy"),
+            ],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(pub_secret_resp.status(), StatusCode::UNAUTHORIZED);
+
+    // 4. Dual auth methods (Basic + body client_secret) rejected with 400 invalid_request.
+    let mut dual_req = form_request(
+        "/oauth/token",
+        &[
+            ("grant_type", "refresh_token"),
+            ("client_id", special_client_id),
+            ("client_secret", special_secret),
+            ("refresh_token", "dummy"),
+        ],
+    );
+    dual_req.headers_mut().insert(
+        AUTHORIZATION,
+        format!("Basic {good_basic}").parse().unwrap(),
+    );
+    let dual_resp = app.clone().oneshot(dual_req).await.unwrap();
+    assert_eq!(dual_resp.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(read_json(dual_resp).await["error"], "invalid_request");
+}
+
+#[tokio::test]
+async fn concurrent_refresh_token_race_allows_only_one_and_revokes_family() {
+    let h = make_harness().await;
+    let app = build_router(h.state.clone());
+
+    let code = obtain_auth_code(&app, PUBLIC_CLIENT_ID, "r-race", "r-n").await;
+    let tok_resp = app
+        .clone()
+        .oneshot(form_request(
+            "/oauth/token",
+            &[
+                ("grant_type", "authorization_code"),
+                ("client_id", PUBLIC_CLIENT_ID),
+                ("code", &code),
+                ("redirect_uri", REDIRECT_URI),
+                ("code_verifier", PKCE_VERIFIER),
+            ],
+        ))
+        .await
+        .unwrap();
+    let rt1 = read_json(tok_resp).await["refresh_token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let mut set = JoinSet::new();
+    for _ in 0..8 {
+        let router = app.clone();
+        let rt = rt1.clone();
+        set.spawn(async move {
+            let resp = router
+                .oneshot(form_request(
+                    "/oauth/token",
+                    &[
+                        ("grant_type", "refresh_token"),
+                        ("client_id", PUBLIC_CLIENT_ID),
+                        ("refresh_token", &rt),
+                    ],
+                ))
+                .await
+                .unwrap();
+            let status = resp.status();
+            let body = read_json(resp).await;
+            (status, body)
+        });
+    }
+
+    let mut winners = Vec::new();
+    let mut losers = 0usize;
+    while let Some(res) = set.join_next().await {
+        let (status, body) = res.unwrap();
+        if status == StatusCode::OK {
+            winners.push(body["refresh_token"].as_str().unwrap().to_owned());
+        } else {
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert_eq!(body["error"], "invalid_grant");
+            losers += 1;
+        }
+    }
+    assert_eq!(winners.len(), 1, "strictly one concurrent refresh may win");
+    assert_eq!(losers, 7);
+
+    // Because concurrent losers detected reuse, even the winner's new refresh_token is now revoked.
+    let followup = app
+        .clone()
+        .oneshot(form_request(
+            "/oauth/token",
+            &[
+                ("grant_type", "refresh_token"),
+                ("client_id", PUBLIC_CLIENT_ID),
+                ("refresh_token", &winners[0]),
+            ],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(followup.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(read_json(followup).await["error"], "invalid_grant");
+}
+
+#[tokio::test]
+async fn refresh_token_scope_downgrade_escalation_and_auth_time_omitted() {
+    let h = make_harness().await;
+    let app = build_router(h.state.clone());
+
+    let code = obtain_auth_code(&app, PUBLIC_CLIENT_ID, "sc-st", "sc-n").await;
+    let tok_resp = app
+        .clone()
+        .oneshot(form_request(
+            "/oauth/token",
+            &[
+                ("grant_type", "authorization_code"),
+                ("client_id", PUBLIC_CLIENT_ID),
+                ("code", &code),
+                ("redirect_uri", REDIRECT_URI),
+                ("code_verifier", PKCE_VERIFIER),
+            ],
+        ))
+        .await
+        .unwrap();
+    let initial = read_json(tok_resp).await;
+    let rt1 = initial["refresh_token"].as_str().unwrap().to_owned();
+
+    // 1. Escalating to an ungranted scope fails with invalid_scope.
+    let esc_resp = app
+        .clone()
+        .oneshot(form_request(
+            "/oauth/token",
+            &[
+                ("grant_type", "refresh_token"),
+                ("client_id", PUBLIC_CLIENT_ID),
+                ("refresh_token", &rt1),
+                ("scope", "openid admin"),
+            ],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(esc_resp.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(read_json(esc_resp).await["error"], "invalid_scope");
+
+    // 2. Dropping 'openid' fails with invalid_scope.
+    let drop_openid = app
+        .clone()
+        .oneshot(form_request(
+            "/oauth/token",
+            &[
+                ("grant_type", "refresh_token"),
+                ("client_id", PUBLIC_CLIENT_ID),
+                ("refresh_token", &rt1),
+                ("scope", "profile"),
+            ],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(drop_openid.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(read_json(drop_openid).await["error"], "invalid_scope");
+
+    // 3. Valid scope downgrade keeping 'openid' succeeds and omits auth_time on refreshed id_token.
+    let down_resp = app
+        .clone()
+        .oneshot(form_request(
+            "/oauth/token",
+            &[
+                ("grant_type", "refresh_token"),
+                ("client_id", PUBLIC_CLIENT_ID),
+                ("refresh_token", &rt1),
+                ("scope", "openid profile"),
+            ],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(down_resp.status(), StatusCode::OK);
+    let refreshed = read_json(down_resp).await;
+    assert_eq!(refreshed["scope"], "openid profile");
+
+    let val = JwtValidation {
+        validate_exp: false,
+        validate_aud: false,
+        ..Default::default()
+    };
+    let id_claims = h
+        .key_manager
+        .verify_jwt::<IdTokenClaims>(refreshed["id_token"].as_str().unwrap(), &val)
+        .await
+        .unwrap()
+        .claims;
+    assert!(
+        id_claims.auth_time.is_none(),
+        "refresh must not falsely reset auth_time to now"
+    );
+}
+
+#[tokio::test]
+async fn prompt_login_forces_reauth_and_conflicting_prompt_rejected() {
+    let h = make_harness().await;
+    let app = build_router(h.state.clone());
+    let challenge = compute_pkce_s256_challenge(PKCE_VERIFIER);
+
+    // 1. prompt=login with an active session cookie still returns 401 login_required (headless).
+    let login_uri = format!(
+        "{}&prompt=login",
+        authorize_uri(
+            PUBLIC_CLIENT_ID,
+            REDIRECT_URI,
+            "openid",
+            Some("p1"),
+            None,
+            Some(&challenge),
+            Some("S256"),
+        )
+    );
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(&login_uri)
+                .header(COOKIE, format!("idwick_session={SESSION_TOKEN}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(read_json(resp).await["error"], "login_required");
+
+    // 2. Conflicting prompt="none login" redirects with error=invalid_request.
+    let conflict_uri = format!(
+        "{}&prompt=none+login",
+        authorize_uri(
+            PUBLIC_CLIENT_ID,
+            REDIRECT_URI,
+            "openid",
+            Some("p2"),
+            None,
+            Some(&challenge),
+            Some("S256"),
+        )
+    );
+    let resp2 = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(&conflict_uri)
+                .header(COOKIE, format!("idwick_session={SESSION_TOKEN}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp2.status(), StatusCode::FOUND);
+    let loc = resp2.headers().get(LOCATION).unwrap().to_str().unwrap();
+    assert_eq!(
+        extract_query_param(loc, "error").as_deref(),
+        Some("invalid_request")
+    );
+}
+
+#[tokio::test]
+async fn userinfo_enforces_rate_limit() {
+    let mut runtime = RuntimeConfig::for_issuer(TEST_ISSUER).unwrap();
+    runtime.rate_limit.auth_max_requests = 2;
+    runtime.rate_limit.auth_window_secs = 60;
+
+    let h = make_harness_with_hooks(
+        runtime,
+        Arc::new(NoopClaimsEnricher),
+        Arc::new(NoopAuthPolicy),
+    )
+    .await;
+    let app = build_router(h.state.clone());
+
+    let peer: SocketAddr = "203.0.113.88:44444".parse().unwrap();
+    for i in 1..=3 {
+        let mut req = Request::builder()
+            .uri("/oauth/userinfo")
+            .header(AUTHORIZATION, "Bearer invalid.jwt.token")
+            .body(Body::empty())
+            .unwrap();
+        req.extensions_mut().insert(ConnectInfo(peer));
+        let resp = app.clone().oneshot(req).await.unwrap();
+        if i <= 2 {
+            assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        } else {
+            assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
+        }
     }
 }

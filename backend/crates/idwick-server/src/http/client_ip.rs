@@ -42,10 +42,13 @@ pub fn extract_client_ip(
 
     if client_ip_header.eq_ignore_ascii_case("x-forwarded-for") {
         // Walk right-to-left to prevent client-injected leftmost spoofing.
+        // Fail closed on any malformed entry so we never skip past a broken proxy entry
+        // into attacker-controlled leftmost values.
         for candidate in raw_header.rsplit(',').map(str::trim) {
-            if let Ok(ip) = candidate.parse::<IpAddr>()
-                && !is_trusted_proxy(ip, trusted_proxies)
-            {
+            let Ok(ip) = candidate.parse::<IpAddr>() else {
+                return peer;
+            };
+            if !is_trusted_proxy(ip, trusted_proxies) {
                 return ip;
             }
         }
@@ -109,5 +112,24 @@ mod tests {
             extract_client_ip(Some(peer), &headers, &trusted, "CF-Connecting-IP"),
             "198.51.100.42".parse::<IpAddr>().unwrap()
         );
+    }
+
+    #[test]
+    fn malformed_rightmost_xff_entry_fails_closed_to_peer() {
+        let trusted: Vec<IpNet> = vec!["10.0.0.0/8".parse().unwrap()];
+        let peer: IpAddr = "10.0.0.2".parse().unwrap();
+
+        for bad_xff in [
+            "1.2.3.4, not-an-ip, 10.0.0.5",
+            "1.2.3.4, 203.0.113.5:54321, 10.0.0.5",
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert("x-forwarded-for", HeaderValue::from_str(bad_xff).unwrap());
+            assert_eq!(
+                extract_client_ip(Some(peer), &headers, &trusted, "X-Forwarded-For"),
+                peer,
+                "malformed XFF '{bad_xff}' must fail closed to peer IP"
+            );
+        }
     }
 }

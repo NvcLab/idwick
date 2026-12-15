@@ -851,16 +851,18 @@ impl CacheStore for MemoryCache {
             .rate_limits
             .write()
             .map_err(|_| CoreError::Cache("rate limit lock poisoned".into()))?;
+        guard.retain(|_, entries| {
+            entries.retain(|&ts| ts > cutoff);
+            !entries.is_empty()
+        });
         let bucket = guard.entry(key.to_owned()).or_default();
-        while bucket.front().is_some_and(|&ts| ts <= cutoff) {
-            bucket.pop_front();
-        }
 
         let current = bucket.len() as u64;
         if current >= limit {
-            let reset_ms = bucket.front().map_or_else(
+            let oldest_ts = bucket.iter().copied().min();
+            let reset_ms = oldest_ts.map_or_else(
                 || window.as_millis().max(1),
-                |&oldest| {
+                |oldest| {
                     let remaining = (oldest + time_window) - now;
                     u128::try_from(remaining.whole_milliseconds().max(1)).unwrap_or(1)
                 },

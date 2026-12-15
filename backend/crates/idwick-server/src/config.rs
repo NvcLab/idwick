@@ -546,11 +546,58 @@ impl AppConfig {
         )
         .map_err(|err| anyhow::anyhow!("{err}"))?;
 
-        if self.oidc.session_cookie_name.trim().is_empty() {
-            anyhow::bail!("oidc.session_cookie_name must not be empty");
+        let cookie_name = self.oidc.session_cookie_name.trim();
+        if cookie_name.is_empty()
+            || !cookie_name.bytes().all(|b| {
+                b.is_ascii_graphic()
+                    && !matches!(
+                        b,
+                        b'(' | b')'
+                            | b'<'
+                            | b'>'
+                            | b'@'
+                            | b','
+                            | b';'
+                            | b':'
+                            | b'\\'
+                            | b'"'
+                            | b'/'
+                            | b'['
+                            | b']'
+                            | b'?'
+                            | b'='
+                            | b'{'
+                            | b'}'
+                    )
+            })
+        {
+            anyhow::bail!("oidc.session_cookie_name must be a valid RFC 6265 cookie token name");
         }
-        if self.proxy.client_ip_header.trim().is_empty() {
-            anyhow::bail!("proxy.client_ip_header must not be empty");
+
+        let validated_login_url = match self.oidc.login_url.as_deref() {
+            Some(raw) => {
+                let trimmed = raw.trim();
+                if trimmed.is_empty() || trimmed.bytes().any(|b| b.is_ascii_control()) {
+                    anyhow::bail!("oidc.login_url must not be empty or contain control characters");
+                }
+                if trimmed.starts_with('/') {
+                    if trimmed.starts_with("//") {
+                        anyhow::bail!("oidc.login_url must not be a protocol-relative URL");
+                    }
+                } else {
+                    validate_redirect_uri_syntax(trimmed)
+                        .map_err(|err| anyhow::anyhow!("invalid oidc.login_url: {err}"))?;
+                }
+                Some(trimmed.to_owned())
+            }
+            None => None,
+        };
+
+        let client_ip_header = self.proxy.client_ip_header.trim();
+        if client_ip_header.is_empty()
+            || axum::http::header::HeaderName::from_bytes(client_ip_header.as_bytes()).is_err()
+        {
+            anyhow::bail!("proxy.client_ip_header must be a valid HTTP header name");
         }
 
         let mut trusted_proxies = Vec::with_capacity(self.proxy.trusted_proxies.len());
@@ -572,10 +619,10 @@ impl AppConfig {
         Ok(RuntimeConfig {
             oidc,
             serve_ui: self.server.serve_ui,
-            session_cookie_name: self.oidc.session_cookie_name.clone(),
-            login_url: self.oidc.login_url.clone(),
+            session_cookie_name: cookie_name.to_owned(),
+            login_url: validated_login_url,
             trusted_proxies,
-            client_ip_header: self.proxy.client_ip_header.clone(),
+            client_ip_header: client_ip_header.to_owned(),
             rate_limit: self.rate_limit.clone(),
         })
     }

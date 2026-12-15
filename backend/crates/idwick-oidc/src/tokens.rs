@@ -51,7 +51,8 @@ pub struct IdTokenClaims {
     pub aud: String,
     pub exp: i64,
     pub iat: i64,
-    pub auth_time: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub auth_time: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub nonce: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -115,7 +116,7 @@ pub fn build_id_token_claims(
     scopes: &[String],
     now: OffsetDateTime,
     ttl: Duration,
-    auth_time: OffsetDateTime,
+    auth_time: Option<OffsetDateTime>,
     nonce: Option<String>,
     access_token: &str,
 ) -> IdTokenClaims {
@@ -128,7 +129,7 @@ pub fn build_id_token_claims(
         aud: client_id.as_str().to_owned(),
         exp: (now + ttl).unix_timestamp(),
         iat: now.unix_timestamp(),
-        auth_time: auth_time.unix_timestamp(),
+        auth_time: auth_time.map(OffsetDateTime::unix_timestamp),
         nonce,
         at_hash: Some(compute_at_hash_sha512(access_token)),
         preferred_username: if has_profile {

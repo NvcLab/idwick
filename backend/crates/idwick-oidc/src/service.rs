@@ -397,8 +397,24 @@ impl OidcService {
             Err(err) => return Ok(error_redirect(&err)),
         };
 
+        let prompt_tokens: Vec<&str> = req
+            .prompt
+            .as_deref()
+            .map(|p| p.split_whitespace().collect())
+            .unwrap_or_default();
+        let prompt_none = prompt_tokens.contains(&"none");
+        let prompt_login = prompt_tokens.contains(&"login");
+        if prompt_none && prompt_tokens.len() > 1 {
+            return Ok(error_redirect(&OidcError::InvalidRequest(
+                "prompt=none cannot be combined with other prompt values".into(),
+            )));
+        }
+        if prompt_login {
+            return Ok(AuthorizeOutcome::LoginRequired);
+        }
+
         let Some((user, auth_time)) = authenticated_user else {
-            if req.prompt.as_deref() == Some("none") {
+            if prompt_none {
                 return Ok(error_redirect(&OidcError::LoginRequired(
                     "authentication required".into(),
                 )));
@@ -541,7 +557,7 @@ impl OidcService {
                 &client.client_id,
                 &record.scopes,
                 now,
-                record.auth_time,
+                Some(record.auth_time),
                 record.nonce,
                 family_id,
             )
@@ -619,12 +635,16 @@ impl OidcService {
             ));
         }
 
+        if stored.scopes.is_empty() {
+            return Err(OidcError::InvalidGrant(
+                "refresh token has no granted scopes".into(),
+            ));
+        }
+
         let effective_scopes = if let Some(ref requested_scope) = req.scope {
-            parse_and_validate_scopes(requested_scope, &stored.scopes, false)?
-        } else if !stored.scopes.is_empty() {
-            stored.scopes.clone()
+            parse_and_validate_scopes(requested_scope, &stored.scopes, true)?
         } else {
-            client.allowed_scopes.clone()
+            stored.scopes.clone()
         };
 
         let policy_decision = self
@@ -654,7 +674,7 @@ impl OidcService {
                 &client.client_id,
                 &effective_scopes,
                 now,
-                now,
+                None,
                 None,
                 stored.family_id,
             )
@@ -775,6 +795,11 @@ impl OidcService {
         tx.commit().await?;
 
         let scopes: Vec<&str> = claims.scope.split_whitespace().collect();
+        if !scopes.contains(&"openid") {
+            return Err(OidcError::InvalidToken(
+                "access token is missing required 'openid' scope".into(),
+            ));
+        }
         let has_profile = scopes.contains(&"profile");
         let has_email = scopes.contains(&"email");
 
@@ -916,6 +941,9 @@ impl OidcService {
         if let Some(raw_session) = session_token {
             let hash = sha256_hex(raw_session.expose_secret());
             if let Some(session) = tx.find_session_by_hash(&hash).await?
+                && hint_claims
+                    .as_ref()
+                    .is_none_or(|c| c.sub == session.user_id.to_string())
                 && tx.revoke_session(session.id, now).await?
             {
                 tx.insert_audit_log(&AuditLogEntry {
@@ -1003,7 +1031,7 @@ impl OidcService {
         client_id: &ClientId,
         scopes: &[String],
         now: OffsetDateTime,
-        auth_time: OffsetDateTime,
+        auth_time: Option<OffsetDateTime>,
         nonce: Option<String>,
         family_id: TokenFamilyId,
     ) -> Result<(TokenResponse, RefreshToken), OidcError> {

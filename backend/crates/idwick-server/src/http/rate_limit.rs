@@ -3,15 +3,20 @@
 use std::net::IpAddr;
 use std::num::NonZeroU32;
 use std::sync::RwLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use governor::clock::DefaultClock;
 use governor::state::keyed::DefaultKeyedStateStore;
 use governor::{Quota, RateLimiter};
+use idwick_core::CoreError;
 use idwick_core::clock::Clock;
 use idwick_core::ports::{CacheStore, RateLimitOutcome};
 
 use crate::config::RateLimitConfig;
+
+/// Evict stale IP entries from the local `governor` table every N fallback checks.
+const LOCAL_RETENTION_STRIDE: u64 = 256;
 
 /// Rate-limit policy bucket applied to OIDC endpoints.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,6 +77,7 @@ impl LocalBucketState {
 pub struct HybridRateLimiter {
     token_fallback: RwLock<LocalBucketState>,
     auth_fallback: RwLock<LocalBucketState>,
+    fallback_checks: AtomicU64,
 }
 
 impl HybridRateLimiter {
@@ -86,6 +92,7 @@ impl HybridRateLimiter {
                 cfg.auth_max_requests,
                 cfg.auth_window_secs,
             )),
+            fallback_checks: AtomicU64::new(0),
         }
     }
 
@@ -109,11 +116,19 @@ impl HybridRateLimiter {
             .await
         {
             Ok(outcome) => outcome,
-            Err(err) => {
+            Err(CoreError::Cache(msg)) => {
                 tracing::warn!(
-                    error = %err,
+                    error = %msg,
                     bucket = ?bucket,
                     "valkey rate limiter unavailable; falling back to local in-memory governor"
+                );
+                self.check_local_fallback(bucket, limit, window_secs, client_ip)
+            }
+            Err(err) => {
+                tracing::error!(
+                    error = %err,
+                    bucket = ?bucket,
+                    "unexpected rate limiter error; falling back to local in-memory governor"
                 );
                 self.check_local_fallback(bucket, limit, window_secs, client_ip)
             }
@@ -132,20 +147,25 @@ impl HybridRateLimiter {
             RateLimitBucket::Auth => &self.auth_fallback,
         };
 
-        // Rebuild local limiter if RuntimeConfig hot-reloaded rate-limit bounds.
+        // Rebuild local limiter if RuntimeConfig hot-reloaded rate-limit bounds (double-checked).
+        let needs_rebuild = lock
+            .read()
+            .map(|guard| guard.max_requests != limit || guard.window_secs != window_secs)
+            .unwrap_or(false);
+        if needs_rebuild
+            && let Ok(mut guard) = lock.write()
+            && (guard.max_requests != limit || guard.window_secs != window_secs)
         {
-            let needs_rebuild = lock
-                .read()
-                .map(|guard| guard.max_requests != limit || guard.window_secs != window_secs)
-                .unwrap_or(false);
-            if needs_rebuild && let Ok(mut guard) = lock.write() {
-                *guard = LocalBucketState::new(limit, window_secs);
-            }
+            *guard = LocalBucketState::new(limit, window_secs);
         }
 
         let guard = lock
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let count = self.fallback_checks.fetch_add(1, Ordering::Relaxed) + 1;
+        if count.is_multiple_of(LOCAL_RETENTION_STRIDE) {
+            guard.limiter.retain_recent();
+        }
         match guard.limiter.check_key(&client_ip) {
             Ok(()) => RateLimitOutcome {
                 allowed: true,

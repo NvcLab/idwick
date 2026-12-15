@@ -11,9 +11,9 @@ use crate::error::OidcError;
 /// - URI fragments (`#...`, forbidden by RFC 6749 §3.1.2)
 /// - path traversal segments (`..`, `.`, `%2e`, backslash `\`)
 pub fn validate_redirect_uri_syntax(raw: &str) -> Result<Url, OidcError> {
-    if raw.is_empty() || raw.trim() != raw {
+    if raw.is_empty() || raw.trim() != raw || raw.bytes().any(|b| b.is_ascii_control()) {
         return Err(OidcError::InvalidRequest(
-            "redirect_uri must not be empty or contain surrounding whitespace".into(),
+            "redirect_uri must not be empty or contain whitespace/control characters".into(),
         ));
     }
     if raw.starts_with("//") || raw.starts_with('/') || raw.contains('\\') {

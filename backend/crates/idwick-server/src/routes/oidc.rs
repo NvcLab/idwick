@@ -88,9 +88,10 @@ fn map_oidc_error(err: &OidcError) -> Response {
             HeaderValue::from_static("Bearer error=\"invalid_token\""),
         );
     } else if matches!(err, OidcError::InvalidClient(_)) {
-        response
-            .headers_mut()
-            .insert(WWW_AUTHENTICATE, HeaderValue::from_static("Basic"));
+        response.headers_mut().insert(
+            WWW_AUTHENTICATE,
+            HeaderValue::from_static("Basic realm=\"idwick\""),
+        );
     }
     response
 }
@@ -170,11 +171,54 @@ fn extract_cookie(headers: &HeaderMap, cookie_name: &str) -> Option<SecretString
     None
 }
 
-fn decode_form_component(raw: &str) -> String {
-    form_urlencoded::parse(raw.as_bytes())
-        .next()
-        .map(|(k, _)| k.into_owned())
-        .unwrap_or_else(|| raw.to_owned())
+/// Decodes a single `application/x-www-form-urlencoded` component (RFC 6749 §2.3.1)
+/// WITHOUT splitting on `=` or `&` (preserving Base64-padded secrets like `abc123==`).
+fn decode_form_component(raw: &str) -> Result<String, OidcError> {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' if i + 2 < bytes.len() => {
+                let Some(hi) = hex_val(bytes[i + 1]) else {
+                    return Err(OidcError::InvalidClient(
+                        "malformed percent-encoding in Basic credentials".into(),
+                    ));
+                };
+                let Some(lo) = hex_val(bytes[i + 2]) else {
+                    return Err(OidcError::InvalidClient(
+                        "malformed percent-encoding in Basic credentials".into(),
+                    ));
+                };
+                out.push((hi << 4) | lo);
+                i += 3;
+            }
+            b'%' => {
+                return Err(OidcError::InvalidClient(
+                    "truncated percent-encoding in Basic credentials".into(),
+                ));
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out)
+        .map_err(|_| OidcError::InvalidClient("Basic credentials contain invalid UTF-8".into()))
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
 }
 
 fn extract_client_auth(
@@ -195,8 +239,8 @@ fn extract_client_auth(
                 .split_once(':')
                 .ok_or_else(|| OidcError::InvalidClient("malformed Basic credentials".into()))?;
             Some((
-                decode_form_component(raw_id),
-                SecretString::from(decode_form_component(raw_secret)),
+                decode_form_component(raw_id)?,
+                SecretString::from(decode_form_component(raw_secret)?),
             ))
         }
         _ => None,
@@ -466,8 +510,17 @@ pub async fn token(
     }
 }
 
-/// `GET /oauth/userinfo`
-pub async fn userinfo(State(state): State<AppState>, headers: HeaderMap) -> Response {
+/// `GET` / `POST /oauth/userinfo`
+pub async fn userinfo(
+    State(state): State<AppState>,
+    OptionalPeerIp(peer_ip): OptionalPeerIp,
+    headers: HeaderMap,
+) -> Response {
+    let (client_ip, _) = extract_request_context(&state, peer_ip, &headers);
+    if let Err(resp) = enforce_rate_limit(&state, RateLimitBucket::Auth, client_ip).await {
+        return resp;
+    }
+
     let bearer = match extract_bearer_token(&headers) {
         Ok(tok) => tok,
         Err(err) => return map_oidc_error(&err),
@@ -480,6 +533,9 @@ pub async fn userinfo(State(state): State<AppState>, headers: HeaderMap) -> Resp
             response
                 .headers_mut()
                 .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            response
+                .headers_mut()
+                .insert(PRAGMA, HeaderValue::from_static("no-cache"));
             response
         }
         Err(err) => map_oidc_error(&err),
@@ -546,7 +602,16 @@ pub async fn revoke(
         )
         .await
     {
-        Ok(()) => StatusCode::OK.into_response(),
+        Ok(()) => {
+            let mut response = StatusCode::OK.into_response();
+            response
+                .headers_mut()
+                .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            response
+                .headers_mut()
+                .insert(PRAGMA, HeaderValue::from_static("no-cache"));
+            response
+        }
         Err(err) => map_oidc_error(&err),
     }
 }
@@ -604,11 +669,16 @@ pub async fn logout(
             let mut response = if let Some(ref target) = outcome.redirect_url {
                 redirect_response(target)
             } else {
-                (
+                let mut resp = (
                     StatusCode::OK,
                     Json(serde_json::json!({ "logged_out": true })),
                 )
-                    .into_response()
+                    .into_response();
+                resp.headers_mut()
+                    .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+                resp.headers_mut()
+                    .insert(PRAGMA, HeaderValue::from_static("no-cache"));
+                resp
             };
 
             if outcome.clear_session_cookie {
