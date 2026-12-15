@@ -115,95 +115,89 @@ pub async fn patch_profile(
     let Json(req) = payload
         .map_err(|_| ApiProblem::bad_request("invalid_json", "malformed JSON request body"))?;
 
-    let mut updated_user = auth.user.clone();
-    let mut changed_fields: Vec<&'static str> = Vec::new();
-
-    if let Some(username_patch) = req.username {
-        match username_patch {
-            Some(raw) => {
-                let trimmed = raw.trim();
-                validate_profile_username(trimmed)
-                    .map_err(|err| ApiProblem::from_core_error(&err))?;
-                updated_user.username = Some(trimmed.to_owned());
-            }
-            None => {
-                updated_user.username = None;
-            }
+    // Validate all requested patch fields up front before opening the write transaction.
+    let validated_username = match req.username {
+        Some(Some(raw)) => {
+            let trimmed = raw.trim();
+            validate_profile_username(trimmed).map_err(|err| ApiProblem::from_core_error(&err))?;
+            Some(Some(trimmed.to_owned()))
         }
-        changed_fields.push("username");
-    }
+        Some(None) => Some(None),
+        None => None,
+    };
 
-    if let Some(display_name_patch) = req.display_name {
-        match display_name_patch {
-            Some(raw) => {
-                updated_user.display_name = Some(validate_optional_bounded_text(
-                    "display_name",
-                    &raw,
-                    MAX_DISPLAY_NAME_LEN,
-                )?);
-            }
-            None => {
-                updated_user.display_name = None;
-            }
+    let validated_display_name = match req.display_name {
+        Some(Some(raw)) => Some(Some(validate_optional_bounded_text(
+            "display_name",
+            &raw,
+            MAX_DISPLAY_NAME_LEN,
+        )?)),
+        Some(None) => Some(None),
+        None => None,
+    };
+
+    let validated_avatar_url = match req.avatar_url {
+        Some(Some(raw)) => {
+            let trimmed = raw.trim();
+            validate_avatar_url(trimmed).map_err(|err| ApiProblem::from_core_error(&err))?;
+            Some(Some(trimmed.to_owned()))
         }
-        changed_fields.push("display_name");
-    }
+        Some(None) => Some(None),
+        None => None,
+    };
 
-    if let Some(avatar_patch) = req.avatar_url {
-        match avatar_patch {
-            Some(raw) => {
-                let trimmed = raw.trim();
-                validate_avatar_url(trimmed).map_err(|err| ApiProblem::from_core_error(&err))?;
-                updated_user.avatar_url = Some(trimmed.to_owned());
-            }
-            None => {
-                updated_user.avatar_url = None;
-            }
+    let validated_locale = match req.locale {
+        Some(Some(raw)) => Some(Some(validate_optional_bounded_text(
+            "locale",
+            &raw,
+            MAX_LOCALE_LEN,
+        )?)),
+        Some(None) => Some(None),
+        None => None,
+    };
+
+    let validated_zoneinfo = match req.zoneinfo {
+        Some(Some(raw)) => Some(Some(validate_optional_bounded_text(
+            "zoneinfo",
+            &raw,
+            MAX_ZONEINFO_LEN,
+        )?)),
+        Some(None) => Some(None),
+        None => None,
+    };
+
+    let validated_preferences = match req.preferences {
+        Some(Some(preferences)) => {
+            validate_user_preferences(&preferences)
+                .map_err(|err| ApiProblem::from_core_error(&err))?;
+            Some(preferences)
         }
-        changed_fields.push("avatar_url");
-    }
-
-    if let Some(locale_patch) = req.locale {
-        match locale_patch {
-            Some(raw) => {
-                updated_user.locale = Some(validate_optional_bounded_text(
-                    "locale",
-                    &raw,
-                    MAX_LOCALE_LEN,
-                )?);
-            }
-            None => {
-                updated_user.locale = None;
-            }
-        }
-        changed_fields.push("locale");
-    }
-
-    if let Some(zoneinfo_patch) = req.zoneinfo {
-        match zoneinfo_patch {
-            Some(raw) => {
-                updated_user.zoneinfo = Some(validate_optional_bounded_text(
-                    "zoneinfo",
-                    &raw,
-                    MAX_ZONEINFO_LEN,
-                )?);
-            }
-            None => {
-                updated_user.zoneinfo = None;
-            }
-        }
-        changed_fields.push("zoneinfo");
-    }
-
-    if let Some(preferences_patch) = req.preferences {
-        let Some(preferences) = preferences_patch else {
+        Some(None) => {
             return Err(ApiProblem::bad_request(
                 "validation_error",
                 "user preferences must be a JSON object",
             ));
-        };
-        validate_user_preferences(&preferences).map_err(|err| ApiProblem::from_core_error(&err))?;
-        updated_user.preferences = preferences;
+        }
+        None => None,
+    };
+
+    let mut changed_fields: Vec<&'static str> = Vec::new();
+    if validated_username.is_some() {
+        changed_fields.push("username");
+    }
+    if validated_display_name.is_some() {
+        changed_fields.push("display_name");
+    }
+    if validated_avatar_url.is_some() {
+        changed_fields.push("avatar_url");
+    }
+    if validated_locale.is_some() {
+        changed_fields.push("locale");
+    }
+    if validated_zoneinfo.is_some() {
+        changed_fields.push("zoneinfo");
+    }
+    if validated_preferences.is_some() {
         changed_fields.push("preferences");
     }
 
@@ -213,15 +207,51 @@ pub async fn patch_profile(
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
 
+    // Re-fetch the user inside the write transaction to avoid overwriting concurrent updates
+    // (e.g., admin role changes or parallel profile patches).
+    let Some(mut updated_user) = tx
+        .find_user_by_id(auth.user.id)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?
+    else {
+        let _ = tx.rollback().await;
+        return Err(ApiProblem::unauthorized(
+            "session_invalid",
+            "session user no longer exists",
+        ));
+    };
+
     if changed_fields.is_empty() {
         let identities = tx
-            .list_identities_for_user(auth.user.id)
+            .list_identities_for_user(updated_user.id)
             .await
             .map_err(|err| ApiProblem::from_core_error(&err))?;
         tx.commit()
             .await
             .map_err(|err| ApiProblem::from_core_error(&err))?;
-        return Ok(Json(ProfileResponse::from_domain(&auth.user, &identities)));
+        return Ok(Json(ProfileResponse::from_domain(
+            &updated_user,
+            &identities,
+        )));
+    }
+
+    if let Some(username) = validated_username {
+        updated_user.username = username;
+    }
+    if let Some(display_name) = validated_display_name {
+        updated_user.display_name = display_name;
+    }
+    if let Some(avatar_url) = validated_avatar_url {
+        updated_user.avatar_url = avatar_url;
+    }
+    if let Some(locale) = validated_locale {
+        updated_user.locale = locale;
+    }
+    if let Some(zoneinfo) = validated_zoneinfo {
+        updated_user.zoneinfo = zoneinfo;
+    }
+    if let Some(preferences) = validated_preferences {
+        updated_user.preferences = preferences;
     }
 
     let now = state.clock.now();

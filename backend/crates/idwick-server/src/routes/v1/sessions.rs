@@ -131,8 +131,8 @@ pub async fn revoke_session(
         ));
     };
 
-    // Never reveal whether a session ID exists for a different user.
-    if target.user_id != auth.user.id || target.revoked_at.is_some() {
+    // Never reveal whether a session ID exists for a different user, or revoke already-expired sessions.
+    if target.user_id != auth.user.id || target.revoked_at.is_some() || target.expires_at <= now {
         let _ = tx.rollback().await;
         return Err(ApiProblem::not_found(
             "session_not_found",
@@ -140,9 +140,17 @@ pub async fn revoke_session(
         ));
     }
 
-    tx.revoke_session(target_id, now)
+    let revoked = tx
+        .revoke_session(target_id, now)
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
+    if !revoked {
+        let _ = tx.rollback().await;
+        return Err(ApiProblem::not_found(
+            "session_not_found",
+            "session not found",
+        ));
+    }
 
     tx.insert_audit_log(&AuditLogEntry {
         id: AuditLogId::new_at(now),

@@ -602,25 +602,44 @@ impl AppConfig {
             anyhow::bail!("retention.cleanup_interval_secs must be greater than zero");
         }
         if self.providers.google.enabled {
-            if self.providers.google.client_id.trim().is_empty() {
-                anyhow::bail!(
-                    "providers.google.client_id (or GOOGLE_CLIENT_ID) must be configured when Google provider is enabled"
-                );
-            }
-            if self
-                .providers
-                .google
-                .client_secret
-                .expose_secret()
-                .trim()
-                .is_empty()
+            #[cfg(not(feature = "provider-google"))]
             {
                 anyhow::bail!(
-                    "providers.google.client_secret (or GOOGLE_CLIENT_SECRET) must be configured when Google provider is enabled"
+                    "providers.google.enabled is true, but idwick was compiled without the 'provider-google' feature"
                 );
             }
-            url::Url::parse(&self.providers.google.discovery_url)
-                .context("invalid providers.google.discovery_url")?;
+            #[cfg(feature = "provider-google")]
+            {
+                if self.providers.google.client_id.trim().is_empty() {
+                    anyhow::bail!(
+                        "providers.google.client_id (or GOOGLE_CLIENT_ID) must be configured when Google provider is enabled"
+                    );
+                }
+                if self
+                    .providers
+                    .google
+                    .client_secret
+                    .expose_secret()
+                    .trim()
+                    .is_empty()
+                {
+                    anyhow::bail!(
+                        "providers.google.client_secret (or GOOGLE_CLIENT_SECRET) must be configured when Google provider is enabled"
+                    );
+                }
+                let parsed_discovery = url::Url::parse(&self.providers.google.discovery_url)
+                    .context("invalid providers.google.discovery_url")?;
+                let is_loopback_http = parsed_discovery.scheme() == "http"
+                    && matches!(
+                        parsed_discovery.host_str(),
+                        Some("localhost" | "127.0.0.1" | "[::1]" | "::1")
+                    );
+                if parsed_discovery.scheme() != "https" && !is_loopback_http {
+                    anyhow::bail!(
+                        "providers.google.discovery_url must use https:// (http:// is only permitted for loopback)"
+                    );
+                }
+            }
         }
         let mut seen_clients = HashSet::with_capacity(self.oauth_clients.len());
         for client in &self.oauth_clients {

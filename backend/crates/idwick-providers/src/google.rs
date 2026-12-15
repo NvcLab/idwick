@@ -345,7 +345,10 @@ impl GoogleOidcProvider {
                         .jwks
                         .keys
                         .iter()
-                        .find(|k| k.kid.as_deref() == Some(kid))
+                        .find(|k| {
+                            k.kid.as_deref() == Some(kid)
+                                && k.key_use.as_deref().is_none_or(|u| u == "sig")
+                        })
                         .cloned();
                     let cooldown_passed =
                         (now - cached.fetched_at).whole_seconds() >= MIN_JWKS_REFRESH_COOLDOWN_SECS;
@@ -369,7 +372,9 @@ impl GoogleOidcProvider {
         refreshed
             .keys
             .into_iter()
-            .find(|k| k.kid.as_deref() == Some(kid))
+            .find(|k| {
+                k.kid.as_deref() == Some(kid) && k.key_use.as_deref().is_none_or(|u| u == "sig")
+            })
             .ok_or_else(|| {
                 CoreError::Unauthorized("upstream ID token signing key not found".into())
             })

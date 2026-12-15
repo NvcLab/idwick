@@ -4,7 +4,7 @@ use axum::Json;
 use axum::extract::rejection::{FormRejection, QueryRejection};
 use axum::extract::{ConnectInfo, Form, FromRequestParts, OriginalUri, Query, State};
 use axum::http::header::{
-    AUTHORIZATION, CACHE_CONTROL, COOKIE, LOCATION, PRAGMA, RETRY_AFTER, SET_COOKIE, USER_AGENT,
+    AUTHORIZATION, CACHE_CONTROL, LOCATION, PRAGMA, RETRY_AFTER, SET_COOKIE, USER_AGENT,
     WWW_AUTHENTICATE,
 };
 use axum::http::request::Parts;
@@ -22,6 +22,7 @@ use url::form_urlencoded;
 
 use crate::http::client_ip::extract_client_ip;
 use crate::http::rate_limit::RateLimitBucket;
+use crate::http::session::{clear_csrf_cookie, clear_session_cookie, extract_cookie};
 use crate::state::AppState;
 
 const DISCOVERY_CACHE_CONTROL: &str = "public, max-age=3600";
@@ -150,25 +151,6 @@ async fn enforce_rate_limit(
         return Err(resp);
     }
     Ok(())
-}
-
-fn extract_cookie(headers: &HeaderMap, cookie_name: &str) -> Option<SecretString> {
-    for raw in headers
-        .get_all(COOKIE)
-        .iter()
-        .filter_map(|v| v.to_str().ok())
-    {
-        for pair in raw.split(';') {
-            let trimmed = pair.trim();
-            if let Some((name, val)) = trimmed.split_once('=')
-                && name.trim() == cookie_name
-                && !val.trim().is_empty()
-            {
-                return Some(SecretString::from(val.trim().to_owned()));
-            }
-        }
-    }
-    None
 }
 
 /// Decodes a single `application/x-www-form-urlencoded` component (RFC 6749 §2.3.1)
@@ -731,23 +713,13 @@ async fn handle_logout(
             };
 
             if outcome.clear_session_cookie {
-                let secure_attr = if runtime.oidc.issuer.starts_with("https://") {
-                    "; Secure"
-                } else {
-                    ""
-                };
-                let clear_cookie = format!(
-                    "{}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{secure_attr}",
-                    runtime.session_cookie_name
-                );
-                if let Ok(val) = HeaderValue::from_str(&clear_cookie) {
+                if let Ok(val) =
+                    clear_session_cookie(&runtime.session_cookie_name, &runtime.oidc.issuer)
+                {
                     response.headers_mut().append(SET_COOKIE, val);
                 }
-                let clear_csrf = format!(
-                    "{}=; Path=/; SameSite=Lax; Max-Age=0{secure_attr}",
-                    runtime.csrf_cookie_name
-                );
-                if let Ok(val) = HeaderValue::from_str(&clear_csrf) {
+                if let Ok(val) = clear_csrf_cookie(&runtime.csrf_cookie_name, &runtime.oidc.issuer)
+                {
                     response.headers_mut().append(SET_COOKIE, val);
                 }
             }

@@ -37,11 +37,20 @@ use crate::state::AppState;
 const AUTH_TX_CACHE_PREFIX: &str = "auth:tx:";
 const AUTH_TX_TTL_SECS: u64 = 600;
 
+fn serialize_secret<S: serde::Serializer>(
+    secret: &SecretString,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.serialize_str(secret.expose_secret())
+}
+
 #[derive(Serialize, Deserialize)]
 struct AuthTransactionState {
     provider: String,
-    nonce: String,
-    code_verifier: String,
+    #[serde(serialize_with = "serialize_secret")]
+    nonce: SecretString,
+    #[serde(serialize_with = "serialize_secret")]
+    code_verifier: SecretString,
     tx_binding_hash: String,
     return_to: Option<String>,
 }
@@ -121,6 +130,7 @@ fn redirect_with_no_store(location: &str) -> Result<Response, ApiProblem> {
     tag = "Auth",
     responses(
         (status = 200, description = "Enabled identity providers", body = ProvidersListResponse),
+        (status = 429, description = "Rate limit exceeded", body = ApiProblem, content_type = "application/problem+json"),
     )
 )]
 pub async fn list_providers(State(state): State<AppState>) -> Json<ProvidersListResponse> {
@@ -196,8 +206,8 @@ pub async fn login_start(
 
     let tx_state = AuthTransactionState {
         provider: provider.id().to_owned(),
-        nonce: nonce_token.expose_secret().to_owned(),
-        code_verifier: code_verifier.expose_secret().to_owned(),
+        nonce: nonce_token,
+        code_verifier,
         tx_binding_hash,
         return_to,
     };
@@ -243,6 +253,7 @@ pub async fn login_start(
         (status = 401, description = "Invalid state, nonce, Login-CSRF cookie, or upstream ID token", body = ApiProblem, content_type = "application/problem+json"),
         (status = 403, description = "Provider policy denied login (e.g. hosted_domain mismatch)", body = ApiProblem, content_type = "application/problem+json"),
         (status = 404, description = "Provider not enabled or not found", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 409, description = "Concurrent identity provisioning conflict", body = ApiProblem, content_type = "application/problem+json"),
         (status = 429, description = "Rate limit exceeded", body = ApiProblem, content_type = "application/problem+json"),
     )
 )]
@@ -341,8 +352,8 @@ pub async fn login_callback(
         .complete_auth(&ProviderAuthCompleteRequest {
             code: SecretString::from(raw_code.to_owned()),
             redirect_uri: callback_uri,
-            code_verifier: SecretString::from(tx_state.code_verifier),
-            expected_nonce: tx_state.nonce,
+            code_verifier: tx_state.code_verifier,
+            expected_nonce: tx_state.nonce.expose_secret().to_owned(),
         })
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
@@ -591,37 +602,42 @@ pub async fn logout(
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
 
-    tx.revoke_session(auth.session.id, now)
+    let revoked = tx
+        .revoke_session(auth.session.id, now)
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
 
-    tx.insert_audit_log(&AuditLogEntry {
-        id: AuditLogId::new_at(now),
-        user_id: Some(auth.user.id),
-        event_type: "session.revoked".to_owned(),
-        ip_address: Some(client_ip.to_string()),
-        user_agent,
-        metadata: json!({
-            "session_id": auth.session.id.as_uuid(),
-            "reason": "logout",
-        }),
-        created_at: now,
-    })
-    .await
-    .map_err(|err| ApiProblem::from_core_error(&err))?;
+    if revoked {
+        tx.insert_audit_log(&AuditLogEntry {
+            id: AuditLogId::new_at(now),
+            user_id: Some(auth.user.id),
+            event_type: "session.revoked".to_owned(),
+            ip_address: Some(client_ip.to_string()),
+            user_agent,
+            metadata: json!({
+                "session_id": auth.session.id.as_uuid(),
+                "reason": "logout",
+            }),
+            created_at: now,
+        })
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+    }
 
     tx.commit()
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
 
-    let _ = state
-        .events
-        .publish(DomainEvent::SessionRevoked {
-            session_id: auth.session.id,
-            user_id: auth.user.id,
-            occurred_at: now,
-        })
-        .await;
+    if revoked {
+        let _ = state
+            .events
+            .publish(DomainEvent::SessionRevoked {
+                session_id: auth.session.id,
+                user_id: auth.user.id,
+                occurred_at: now,
+            })
+            .await;
+    }
 
     let runtime = state.runtime_config.load();
     let clear_sess = clear_session_cookie(&runtime.session_cookie_name, &runtime.oidc.issuer)?;
