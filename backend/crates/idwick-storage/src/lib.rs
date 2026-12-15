@@ -10,7 +10,7 @@ pub mod postgres;
 pub mod retention;
 pub mod valkey;
 
-pub use memory::{InMemoryCacheStore, MemoryCache, MemoryStorage};
+pub use memory::{MemoryCache, MemoryStorage};
 pub use postgres::PostgresStorage;
 pub use retention::{RetentionCleanupConfig, spawn_retention_cleanup_task};
 pub use valkey::ValkeyCache;

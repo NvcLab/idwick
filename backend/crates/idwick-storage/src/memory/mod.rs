@@ -37,6 +37,8 @@ struct MemoryDb {
 /// Transactional in-memory `Storage` adapter for fast, Docker-free unit and contract tests.
 ///
 /// Mirrors PostgreSQL uniqueness, foreign-key, check, and partial-unique constraints.
+/// Note: `MemoryUnitOfWork` serializes transactions via a single async mutex guard; do not
+/// hold two open `MemoryUnitOfWork` transactions simultaneously on the same task.
 #[derive(Clone)]
 pub struct MemoryStorage {
     db: Arc<Mutex<MemoryDb>>,
@@ -87,10 +89,11 @@ fn upsert_client_in_db(db: &mut MemoryDb, client: &OAuthClient) -> Result<OAuthC
         ));
     }
     let mut stored = client.clone();
-    if let Some(existing) = db.oauth_clients.get(&client.id) {
+    if let Some(existing) = db.oauth_clients.get(&client.client_id) {
         stored.created_at = existing.created_at;
     }
-    db.oauth_clients.insert(stored.id.clone(), stored.clone());
+    db.oauth_clients
+        .insert(stored.client_id.clone(), stored.clone());
     Ok(stored)
 }
 
@@ -230,7 +233,7 @@ impl IdentityRepo for MemoryUnitOfWork {
             .filter(|i| i.user_id == user_id)
             .cloned()
             .collect();
-        items.sort_by_key(|i| i.linked_at);
+        items.sort_by_key(|i| (i.linked_at, i.id));
         Ok(items)
     }
 
@@ -270,7 +273,7 @@ impl CredentialRepo for MemoryUnitOfWork {
             .filter(|c| c.user_id == user_id)
             .cloned()
             .collect();
-        items.sort_by_key(|c| c.created_at);
+        items.sort_by_key(|c| (c.created_at, c.id));
         Ok(items)
     }
 
@@ -310,7 +313,7 @@ impl OAuthClientRepo for MemoryUnitOfWork {
 
     async fn list_oauth_clients(&mut self) -> Result<Vec<OAuthClient>, CoreError> {
         let mut items: Vec<OAuthClient> = self.staging.oauth_clients.values().cloned().collect();
-        items.sort_by(|a, b| a.id.cmp(&b.id));
+        items.sort_by(|a, b| a.client_id.cmp(&b.client_id));
         Ok(items)
     }
 
@@ -370,7 +373,7 @@ impl SessionRepo for MemoryUnitOfWork {
             .filter(|s| s.user_id == user_id)
             .cloned()
             .collect();
-        items.sort_by_key(|a| std::cmp::Reverse(a.created_at));
+        items.sort_by_key(|a| std::cmp::Reverse((a.created_at, a.id)));
         Ok(items)
     }
 
@@ -456,6 +459,8 @@ impl RefreshTokenRepo for MemoryUnitOfWork {
     ) -> Result<Option<RefreshToken>, CoreError> {
         if let Some(token) = self.staging.refresh_tokens.get_mut(&id)
             && token.used_at.is_none()
+            && token.revoked_at.is_none()
+            && token.expires_at > used_at
         {
             token.used_at = Some(used_at);
             return Ok(Some(token.clone()));
@@ -482,6 +487,11 @@ impl RefreshTokenRepo for MemoryUnitOfWork {
 #[async_trait]
 impl SigningKeyRepo for MemoryUnitOfWork {
     async fn create_signing_key(&mut self, key: &SigningKey) -> Result<SigningKey, CoreError> {
+        if key.kek_version <= 0 {
+            return Err(CoreError::InvalidInput(
+                "signing_keys_kek_version_check violated".into(),
+            ));
+        }
         if self.staging.signing_keys.contains_key(&key.kid) {
             return Err(CoreError::Conflict("signing_keys_pkey violated".into()));
         }
@@ -520,7 +530,7 @@ impl SigningKeyRepo for MemoryUnitOfWork {
 
     async fn list_signing_keys(&mut self) -> Result<Vec<SigningKey>, CoreError> {
         let mut items: Vec<SigningKey> = self.staging.signing_keys.values().cloned().collect();
-        items.sort_by_key(|a| std::cmp::Reverse(a.created_at));
+        items.sort_by(|a, b| (b.created_at, &b.kid).cmp(&(a.created_at, &a.kid)));
         Ok(items)
     }
 
@@ -551,7 +561,9 @@ impl SigningKeyRepo for MemoryUnitOfWork {
 
         if let Some(key) = self.staging.signing_keys.get_mut(kid) {
             key.status = status;
-            key.rotated_at = rotated_at;
+            if let Some(ts) = rotated_at {
+                key.rotated_at = Some(ts);
+            }
             return Ok(Some(key.clone()));
         }
         Ok(None)
@@ -590,7 +602,7 @@ impl AuditLogRepo for MemoryUnitOfWork {
             .filter(|e| e.user_id == Some(user_id))
             .cloned()
             .collect();
-        items.sort_by_key(|a| std::cmp::Reverse(a.created_at));
+        items.sort_by_key(|a| std::cmp::Reverse((a.created_at, a.id)));
         items.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
         Ok(items)
     }
@@ -649,13 +661,15 @@ impl Storage for MemoryStorage {
                 "in-memory storage marked unhealthy".into(),
             ));
         }
-        if audit_retention.is_negative() {
+        if audit_retention <= time::Duration::ZERO {
             return Err(CoreError::InvalidInput(
-                "audit_retention must not be negative".into(),
+                "audit_retention must be greater than zero".into(),
             ));
         }
 
-        let audit_cutoff = now - audit_retention;
+        let audit_cutoff = now
+            .checked_sub(audit_retention)
+            .ok_or_else(|| CoreError::InvalidInput("audit_retention out of range".into()))?;
         let mut db = self.db.lock().await;
 
         let sessions_before = db.sessions.len();
@@ -701,9 +715,6 @@ pub struct MemoryCache {
     clock: Arc<dyn Clock>,
     healthy: Arc<AtomicBool>,
 }
-
-/// Ergonomic alias matching the port naming convention.
-pub type InMemoryCacheStore = MemoryCache;
 
 impl Default for MemoryCache {
     fn default() -> Self {
@@ -764,6 +775,9 @@ impl CacheStore for MemoryCache {
         let time_ttl = time::Duration::try_from(ttl)
             .map_err(|_| CoreError::InvalidInput("cache ttl out of range".into()))?;
         let now = self.clock.now();
+        let expires_at = now
+            .checked_add(time_ttl)
+            .ok_or_else(|| CoreError::InvalidInput("cache ttl out of range".into()))?;
         let mut guard = self
             .entries
             .write()
@@ -773,7 +787,7 @@ impl CacheStore for MemoryCache {
             key.to_owned(),
             CacheEntry {
                 value: value.to_owned(),
-                expires_at: now + time_ttl,
+                expires_at,
             },
         );
         Ok(())

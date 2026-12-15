@@ -127,7 +127,7 @@ impl KeyId {
     pub fn new(value: impl Into<String>) -> Result<Self, CoreError> {
         let value = value.into();
         if value.trim().is_empty() {
-            return Err(CoreError::InvalidInput("key_id must not be empty".into()));
+            return Err(CoreError::InvalidInput("kid must not be empty".into()));
         }
         Ok(Self(value))
     }

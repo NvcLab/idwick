@@ -211,7 +211,7 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
     let conf_client_id = ClientId::new(format!("srv-{suffix}")).unwrap();
     let initial_clients = vec![
         OAuthClient {
-            id: public_client_id.clone(),
+            client_id: public_client_id.clone(),
             name: "SPA v1".into(),
             client_secret_hash: None,
             redirect_uris: vec!["https://spa.example.com/cb".into()],
@@ -222,7 +222,7 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             updated_at: now,
         },
         OAuthClient {
-            id: conf_client_id.clone(),
+            client_id: conf_client_id.clone(),
             name: "Backend v1".into(),
             client_secret_hash: Some(SecretString::from("hash-v1")),
             redirect_uris: vec!["https://api.example.com/cb".into()],
@@ -365,7 +365,38 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             .unwrap()
             .unwrap();
         assert!(found_rt2.revoked_at.is_some());
+        // Consuming an already-revoked token must return None.
+        assert!(
+            tx.consume_refresh_token(rt2.id, now + Duration::seconds(4))
+                .await
+                .unwrap()
+                .is_none()
+        );
         tx.commit().await.unwrap();
+    }
+
+    // Consuming an expired refresh token must also return None.
+    let expired_for_consume = RefreshToken {
+        id: RefreshTokenId::new_at(now - Duration::hours(2)),
+        family_id,
+        user_id: user.id,
+        client_id: conf_client_id.clone(),
+        token_hash: SecretString::from(format!("rt-exp-consume-{suffix}")),
+        expires_at: now - Duration::seconds(1),
+        used_at: None,
+        revoked_at: None,
+        created_at: now - Duration::hours(2),
+    };
+    {
+        let mut tx = storage.begin().await.unwrap();
+        tx.create_refresh_token(&expired_for_consume).await.unwrap();
+        assert!(
+            tx.consume_refresh_token(expired_for_consume.id, now)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        tx.rollback().await.unwrap();
     }
 
     // 9. Signing keys partial unique index: UNIQUE (algorithm) WHERE status = 'active'.
@@ -428,8 +459,22 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
         tx.create_signing_key(&key2_active).await.unwrap();
         let active = tx.find_active_signing_key(&alg).await.unwrap().unwrap();
         assert_eq!(active.kid, key2_active.kid);
+        // Transitioning VerifyOnly -> Retired with rotated_at=None must preserve rotated_at.
+        let retired = tx
+            .update_signing_key_status(&key1.kid, SigningKeyStatus::Retired, None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(retired.status, SigningKeyStatus::Retired);
+        assert_eq!(retired.rotated_at, Some(now + Duration::seconds(10)));
         tx.commit().await.unwrap();
     }
+
+    // Zero or negative audit_retention must be rejected to prevent accidental full-table wipes.
+    assert!(matches!(
+        storage.cleanup_expired(now, Duration::ZERO).await,
+        Err(CoreError::InvalidInput(_))
+    ));
 
     // 10. Retention cleanup prunes expired sessions, refresh tokens, and aged audit logs only.
     let expired_session = Session {

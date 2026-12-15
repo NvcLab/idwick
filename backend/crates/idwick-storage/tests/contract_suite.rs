@@ -10,7 +10,7 @@ use idwick_core::domain::OAuthClient;
 use idwick_core::ids::ClientId;
 use idwick_core::ports::{CacheStore, Storage};
 use idwick_storage::{
-    InMemoryCacheStore, MemoryStorage, PostgresStorage, RetentionCleanupConfig, ValkeyCache,
+    MemoryCache, MemoryStorage, PostgresStorage, RetentionCleanupConfig, ValkeyCache,
     spawn_retention_cleanup_task,
 };
 use time::OffsetDateTime;
@@ -20,7 +20,7 @@ use uuid::Uuid;
 
 #[tokio::test]
 async fn memory_cache_passes_contract_suite() {
-    let cache = Arc::new(InMemoryCacheStore::new());
+    let cache = Arc::new(MemoryCache::new());
     contracts::cache::run_cache_contract_suite(cache).await;
 }
 
@@ -28,7 +28,7 @@ async fn memory_cache_passes_contract_suite() {
 async fn memory_cache_deterministic_clock_ttl_for_get_del() {
     let start = OffsetDateTime::from_unix_timestamp(1_760_000_000).unwrap();
     let clock = Arc::new(FakeClock::new(start));
-    let cache = InMemoryCacheStore::with_clock(clock.clone());
+    let cache = MemoryCache::with_clock(clock.clone());
 
     cache
         .set_ex("auth_code:det", "secret-code", Duration::from_secs(60))
@@ -121,7 +121,7 @@ async fn postgres_storage_passes_contract_suite_and_advisory_locks() {
     // Concurrent declarative oauth_clients sync under pg_advisory_lock.
     let now = OffsetDateTime::from_unix_timestamp(1_760_000_000).unwrap();
     let sync_client = OAuthClient {
-        id: ClientId::new(format!("concurrent-sync-{}", Uuid::now_v7())).unwrap(),
+        client_id: ClientId::new(format!("concurrent-sync-{}", Uuid::now_v7())).unwrap(),
         name: "Concurrent Sync Client".into(),
         client_secret_hash: None,
         redirect_uris: vec!["https://sync.example.com/cb".into()],

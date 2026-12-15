@@ -3,7 +3,7 @@
 
 CREATE TABLE users (
     id                UUID        PRIMARY KEY,
-    username          TEXT        UNIQUE CHECK (username IS NULL OR btrim(username) <> ''),
+    username          TEXT        UNIQUE CHECK (username IS NULL OR username !~ '^\s*$'),
     display_name      TEXT,
     avatar_url        TEXT,
     email             TEXT,
@@ -41,7 +41,7 @@ CREATE TABLE user_credentials (
 CREATE INDEX idx_user_credentials_user_kind ON user_credentials (user_id, kind);
 
 CREATE TABLE oauth_clients (
-    client_id              TEXT        PRIMARY KEY,
+    client_id              TEXT        PRIMARY KEY CHECK (client_id !~ '^\s*$'),
     name                   TEXT        NOT NULL DEFAULT '',
     client_secret_hash     TEXT,
     redirect_uris          TEXT[]      NOT NULL DEFAULT '{}',
@@ -65,7 +65,7 @@ CREATE TABLE sessions (
 );
 
 CREATE INDEX idx_sessions_expires_at ON sessions (expires_at);
-CREATE INDEX idx_sessions_user_id ON sessions (user_id);
+CREATE INDEX idx_sessions_user_created ON sessions (user_id, created_at DESC);
 
 CREATE TABLE refresh_tokens (
     id         UUID        PRIMARY KEY,
@@ -82,11 +82,12 @@ CREATE TABLE refresh_tokens (
 CREATE INDEX idx_refresh_tokens_family_id ON refresh_tokens (family_id);
 CREATE INDEX idx_refresh_tokens_expires_at ON refresh_tokens (expires_at);
 CREATE INDEX idx_refresh_tokens_user_id ON refresh_tokens (user_id);
+CREATE INDEX idx_refresh_tokens_client_id ON refresh_tokens (client_id);
 
 CREATE TABLE signing_keys (
-    kid                   TEXT        PRIMARY KEY,
+    kid                   TEXT        PRIMARY KEY CHECK (kid !~ '^\s*$'),
     algorithm             TEXT        NOT NULL,
-    kek_version           SMALLINT    NOT NULL,
+    kek_version           SMALLINT    NOT NULL CHECK (kek_version > 0),
     public_jwk            JSONB       NOT NULL,
     private_key_encrypted BYTEA       NOT NULL,
     status                TEXT        NOT NULL CHECK (status IN ('active', 'verify_only', 'retired')),
@@ -109,4 +110,4 @@ CREATE TABLE audit_logs (
 );
 
 CREATE INDEX idx_audit_logs_created_at ON audit_logs (created_at);
-CREATE INDEX idx_audit_logs_user_id ON audit_logs (user_id);
+CREATE INDEX idx_audit_logs_user_created ON audit_logs (user_id, created_at DESC);

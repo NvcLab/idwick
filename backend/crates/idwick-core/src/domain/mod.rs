@@ -16,6 +16,9 @@ use crate::secrets::{ExposeSecret, SecretBox, SecretString};
 pub const MAX_USER_PREFERENCES_BYTES: usize = 4096;
 
 /// Validates that a user preferences JSON value stays within the 4 KiB storage bound.
+///
+/// Note: PostgreSQL's `jsonb::text` inserts formatting spaces after `:` and `,`, so
+/// PostgreSQL's `CHECK (octet_length(preferences::text) <= 4096)` remains the final authority.
 pub fn validate_user_preferences(preferences: &Value) -> Result<(), CoreError> {
     let serialized = serde_json::to_vec(preferences)
         .map_err(|err| CoreError::InvalidInput(format!("invalid preferences JSON: {err}")))?;
@@ -137,7 +140,7 @@ impl fmt::Debug for UserCredential {
 /// Registered OAuth2/OIDC client metadata.
 #[derive(Debug, Clone)]
 pub struct OAuthClient {
-    pub id: ClientId,
+    pub client_id: ClientId,
     pub name: String,
     pub client_secret_hash: Option<SecretString>,
     pub redirect_uris: Vec<String>,

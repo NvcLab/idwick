@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -102,7 +103,7 @@ impl DeclarativeOAuthClientConfig {
         }
 
         Ok(OAuthClient {
-            id,
+            client_id: id,
             name: self.name.clone(),
             client_secret_hash: secret_hash,
             redirect_uris: self.redirect_uris.clone(),
@@ -253,11 +254,22 @@ impl AppConfig {
         if self.valkey.url.expose_secret().trim().is_empty() {
             anyhow::bail!("valkey.url (or VALKEY_URL) must be configured");
         }
+        if self.retention.audit_retention_days == 0 || self.retention.audit_retention_days > 365_000
+        {
+            anyhow::bail!("retention.audit_retention_days must be between 1 and 365000");
+        }
         if self.retention.cleanup_interval_secs == 0 {
             anyhow::bail!("retention.cleanup_interval_secs must be greater than zero");
         }
+        let mut seen_clients = HashSet::with_capacity(self.oauth_clients.len());
         for client in &self.oauth_clients {
-            client.to_domain(OffsetDateTime::UNIX_EPOCH)?;
+            let domain_client = client.to_domain(OffsetDateTime::UNIX_EPOCH)?;
+            if !seen_clients.insert(domain_client.client_id.as_str().to_owned()) {
+                anyhow::bail!(
+                    "duplicate client_id '{}' in oauth_clients configuration",
+                    domain_client.client_id
+                );
+            }
         }
         Ok(())
     }

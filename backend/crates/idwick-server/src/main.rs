@@ -69,7 +69,7 @@ async fn main() -> anyhow::Result<()> {
         config.retention.audit_retention_days,
         config.retention_cleanup_interval(),
     );
-    let retention_handle = spawn_retention_cleanup_task(
+    let mut retention_handle = spawn_retention_cleanup_task(
         pg_storage.clone(),
         Arc::clone(&clock),
         retention_config,
@@ -105,11 +105,12 @@ async fn main() -> anyhow::Result<()> {
     tracing::info!("stopping background workers and draining storage/cache connections");
     let _ = retention_shutdown_tx.send(true);
     let shutdown_timeout = Duration::from_secs(5);
-    if tokio::time::timeout(shutdown_timeout, retention_handle)
+    if tokio::time::timeout(shutdown_timeout, &mut retention_handle)
         .await
         .is_err()
     {
-        tracing::warn!("timed out waiting for retention cleanup worker shutdown");
+        tracing::warn!("timed out waiting for retention cleanup worker shutdown; aborting task");
+        retention_handle.abort();
     }
     if tokio::time::timeout(shutdown_timeout, valkey_cache.quit())
         .await

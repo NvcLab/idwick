@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use idwick_core::CoreError;
 use idwick_core::domain::{
     AuditLogEntry, OAuthClient, RefreshToken, Session, SigningKey, SigningKeyStatus, User,
-    UserCredential, UserIdentity,
+    UserCredential, UserIdentity, validate_user_preferences,
 };
 use idwick_core::ids::{
     ClientId, CredentialId, IdentityId, KeyId, RefreshTokenId, SessionId, TokenFamilyId, UserId,
@@ -40,9 +40,23 @@ RETURNING
     is_public, backchannel_logout_uri, created_at, updated_at
 "#;
 
+fn validate_username(username: Option<&str>) -> Result<(), CoreError> {
+    if let Some(name) = username
+        && name.trim().is_empty()
+    {
+        return Err(CoreError::InvalidInput(
+            "username must not be blank when provided".into(),
+        ));
+    }
+    Ok(())
+}
+
 #[async_trait]
 impl UserRepo for PostgresUnitOfWork {
     async fn create_user(&mut self, user: &User) -> Result<User, CoreError> {
+        validate_username(user.username.as_deref())?;
+        validate_user_preferences(&user.preferences)?;
+
         let row = sqlx::query_as::<_, UserRow>(
             r#"
             INSERT INTO users (
@@ -111,6 +125,9 @@ impl UserRepo for PostgresUnitOfWork {
     }
 
     async fn update_user(&mut self, user: &User) -> Result<User, CoreError> {
+        validate_username(user.username.as_deref())?;
+        validate_user_preferences(&user.preferences)?;
+
         let row = sqlx::query_as::<_, UserRow>(
             r#"
             UPDATE users
@@ -217,7 +234,7 @@ impl IdentityRepo for PostgresUnitOfWork {
             SELECT id, user_id, provider, provider_user_id, metadata, linked_at
             FROM user_identities
             WHERE user_id = $1
-            ORDER BY linked_at ASC
+            ORDER BY linked_at ASC, id ASC
             "#,
         )
         .bind(user_id.as_uuid())
@@ -274,7 +291,7 @@ impl CredentialRepo for PostgresUnitOfWork {
             SELECT id, user_id, kind, secret_data, created_at, last_used_at
             FROM user_credentials
             WHERE user_id = $1
-            ORDER BY created_at ASC
+            ORDER BY created_at ASC, id ASC
             "#,
         )
         .bind(user_id.as_uuid())
@@ -323,7 +340,7 @@ impl OAuthClientRepo for PostgresUnitOfWork {
             .map(|s| s.expose_secret().to_owned());
 
         let row = sqlx::query_as::<_, OAuthClientRow>(UPSERT_OAUTH_CLIENT_SQL)
-            .bind(client.id.as_str())
+            .bind(client.client_id.as_str())
             .bind(&client.name)
             .bind(secret_hash)
             .bind(&client.redirect_uris)
@@ -443,7 +460,7 @@ impl SessionRepo for PostgresUnitOfWork {
                 id, user_id, session_hash, user_agent, ip_address, expires_at, revoked_at, created_at
             FROM sessions
             WHERE user_id = $1
-            ORDER BY created_at DESC
+            ORDER BY created_at DESC, id DESC
             "#,
         )
         .bind(user_id.as_uuid())
@@ -552,7 +569,10 @@ impl RefreshTokenRepo for PostgresUnitOfWork {
             r#"
             UPDATE refresh_tokens
             SET used_at = $2
-            WHERE id = $1 AND used_at IS NULL
+            WHERE id = $1
+              AND used_at IS NULL
+              AND revoked_at IS NULL
+              AND expires_at > $2
             RETURNING
                 id, family_id, user_id, client_id, token_hash,
                 expires_at, used_at, revoked_at, created_at
@@ -661,7 +681,7 @@ impl SigningKeyRepo for PostgresUnitOfWork {
                 kid, algorithm, kek_version, public_jwk, private_key_encrypted,
                 status, created_at, rotated_at
             FROM signing_keys
-            ORDER BY created_at DESC
+            ORDER BY created_at DESC, kid DESC
             "#,
         )
         .fetch_all(self.conn())
@@ -680,7 +700,7 @@ impl SigningKeyRepo for PostgresUnitOfWork {
         let row = sqlx::query_as::<_, SigningKeyRow>(
             r#"
             UPDATE signing_keys
-            SET status = $2, rotated_at = $3
+            SET status = $2, rotated_at = COALESCE($3, rotated_at)
             WHERE kid = $1
             RETURNING
                 kid, algorithm, kek_version, public_jwk, private_key_encrypted,
@@ -736,7 +756,7 @@ impl AuditLogRepo for PostgresUnitOfWork {
             SELECT id, user_id, event_type, ip_address, user_agent, metadata, created_at
             FROM audit_logs
             WHERE user_id = $1
-            ORDER BY created_at DESC
+            ORDER BY created_at DESC, id DESC
             LIMIT $2
             "#,
         )

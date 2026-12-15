@@ -985,7 +985,6 @@ dependencies = [
  "async-trait",
  "fred",
  "idwick-core",
- "serde",
  "serde_json",
  "sqlx",
  "time",

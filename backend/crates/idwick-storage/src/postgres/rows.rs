@@ -17,9 +17,12 @@ use time::OffsetDateTime;
 use uuid::Uuid;
 
 /// Maps `sqlx::Error` into a sanitized `CoreError` without leaking SQL text or secret parameters.
+///
+/// Logs sanitized diagnostic categories (SQLSTATE or error variant) for unexpected storage errors.
 pub(crate) fn map_sqlx_error(err: &sqlx::Error, context: &str) -> CoreError {
     if let sqlx::Error::Database(db_err) = err {
-        match db_err.code().as_deref() {
+        let code = db_err.code();
+        match code.as_deref() {
             Some("23505") => {
                 let constraint = db_err.constraint().unwrap_or("unique constraint");
                 return CoreError::Conflict(format!("{context}: {constraint} violated"));
@@ -35,9 +38,33 @@ pub(crate) fn map_sqlx_error(err: &sqlx::Error, context: &str) -> CoreError {
             Some("22001" | "22P02") => {
                 return CoreError::InvalidInput(format!("{context}: invalid data format"));
             }
-            _ => {}
+            other => {
+                tracing::error!(
+                    context = context,
+                    sqlstate = other.unwrap_or("unknown"),
+                    constraint = db_err.constraint().unwrap_or(""),
+                    "unexpected postgres database error"
+                );
+                return CoreError::Storage(format!("{context}: database operation failed"));
+            }
         }
     }
+
+    let category = match err {
+        sqlx::Error::PoolTimedOut => "pool_timed_out",
+        sqlx::Error::PoolClosed => "pool_closed",
+        sqlx::Error::Io(_) => "io_error",
+        sqlx::Error::Tls(_) => "tls_error",
+        sqlx::Error::Protocol(_) => "protocol_error",
+        sqlx::Error::Decode(_) | sqlx::Error::ColumnDecode { .. } => "decode_error",
+        sqlx::Error::RowNotFound => "row_not_found",
+        _ => "other",
+    };
+    tracing::error!(
+        context = context,
+        category = category,
+        "unexpected sqlx driver error"
+    );
     CoreError::Storage(format!("{context}: database operation failed"))
 }
 
@@ -142,7 +169,7 @@ impl TryFrom<OAuthClientRow> for OAuthClient {
 
     fn try_from(row: OAuthClientRow) -> Result<Self, Self::Error> {
         Ok(Self {
-            id: ClientId::new(row.client_id)?,
+            client_id: ClientId::new(row.client_id)?,
             name: row.name,
             client_secret_hash: row.client_secret_hash.map(SecretString::from),
             redirect_uris: row.redirect_uris,

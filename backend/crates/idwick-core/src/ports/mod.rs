@@ -104,9 +104,10 @@ pub trait RefreshTokenRepo: Send {
         &mut self,
         token_hash: &str,
     ) -> Result<Option<RefreshToken>, CoreError>;
-    /// Atomically marks an unused refresh token as used (`used_at IS NULL`) and returns it.
+    /// Atomically marks an unused, unrevoked, unexpired refresh token as used and returns it.
     ///
-    /// Returns `Ok(None)` if the token does not exist or has already been consumed.
+    /// Returns `Ok(None)` if the token does not exist, has already been consumed,
+    /// has been revoked, or has expired (`expires_at <= used_at`).
     async fn consume_refresh_token(
         &mut self,
         id: RefreshTokenId,
@@ -168,12 +169,17 @@ pub trait UnitOfWork:
 }
 
 /// Persistent storage port (implemented by PostgreSQL and in-memory adapters).
+///
+/// Timestamps persisted through `Storage` are guaranteed to preserve at least
+/// microsecond precision (matching PostgreSQL `TIMESTAMPTZ`).
 #[async_trait]
 pub trait Storage: Send + Sync {
     async fn begin(&self) -> Result<Box<dyn UnitOfWork>, CoreError>;
     /// Idempotently synchronizes declaratively configured OAuth clients.
     async fn sync_oauth_clients(&self, clients: &[OAuthClient]) -> Result<usize, CoreError>;
     /// Prunes expired `sessions`, expired `refresh_tokens`, and `audit_logs` older than `audit_retention`.
+    ///
+    /// `audit_retention` must be strictly positive (`> 0`) to prevent accidental full-table wipes.
     async fn cleanup_expired(
         &self,
         now: OffsetDateTime,
@@ -213,12 +219,6 @@ pub trait IdentityProvider: Send + Sync {
 #[async_trait]
 pub trait CredentialFactor: Send + Sync {
     fn kind(&self) -> &'static str;
-}
-
-/// Audit event sink port.
-#[async_trait]
-pub trait AuditSink: Send + Sync {
-    async fn record(&self, event: AuditLogEntry) -> Result<(), CoreError>;
 }
 
 /// Outbound email message passed to pluggable `EmailSender` adapters.

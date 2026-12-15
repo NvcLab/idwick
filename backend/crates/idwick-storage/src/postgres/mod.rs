@@ -10,7 +10,7 @@ use idwick_core::ports::{Storage, UnitOfWork};
 use idwick_core::secrets::ExposeSecret;
 use sqlx::migrate::Migrator;
 use sqlx::postgres::PgPoolOptions;
-use sqlx::{Acquire, PgPool, Postgres, Transaction};
+use sqlx::{Connection, PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
 
 use crate::postgres::repos::UPSERT_OAUTH_CLIENT_SQL;
@@ -91,41 +91,40 @@ impl PostgresStorage {
     }
 
     /// Runs embedded SQLx migrations under a session-level `pg_advisory_lock`
-    /// so concurrent rolling deploys never race on DDL.
+    /// on a **detached** connection so concurrent rolling deploys never race on DDL
+    /// and a cancelled/panicked future can never return a locked connection to `PgPool`.
     pub async fn migrate(&self) -> Result<(), CoreError> {
         let mut conn = self
             .pool
             .acquire()
             .await
-            .map_err(|err| map_sqlx_error(&err, "acquire connection for migrations"))?;
+            .map_err(|err| map_sqlx_error(&err, "acquire connection for migrations"))?
+            .detach();
 
         sqlx::query("SELECT pg_advisory_lock($1)")
             .bind(MIGRATION_ADVISORY_LOCK_KEY)
-            .execute(&mut *conn)
+            .execute(&mut conn)
             .await
             .map_err(|err| map_sqlx_error(&err, "acquire migration advisory lock"))?;
 
         let migrate_result = MIGRATOR
-            .run_direct(&mut *conn)
+            .run_direct(&mut conn)
             .await
             .map_err(|err| CoreError::Storage(format!("failed to run migrations: {err}")));
 
         if let Err(unlock_err) = sqlx::query("SELECT pg_advisory_unlock($1)")
             .bind(MIGRATION_ADVISORY_LOCK_KEY)
-            .execute(&mut *conn)
+            .execute(&mut conn)
             .await
         {
             tracing::warn!(error = %unlock_err, "failed to release migration advisory lock");
         }
 
-        migrate_result
-    }
+        if let Err(close_err) = conn.close().await {
+            tracing::warn!(error = %close_err, "failed to close detached migration connection");
+        }
 
-    /// Returns a reference to the underlying `PgPool` for storage-internal modules.
-    #[allow(dead_code)]
-    #[must_use]
-    pub(crate) fn pool(&self) -> &PgPool {
-        &self.pool
+        migrate_result
     }
 
     /// Gracefully closes all pooled connections.
@@ -179,69 +178,50 @@ impl Storage for PostgresStorage {
             return Ok(0);
         }
 
-        let mut conn = self
+        let mut tx = self
             .pool
-            .acquire()
+            .begin()
             .await
-            .map_err(|err| map_sqlx_error(&err, "acquire connection for oauth_clients sync"))?;
+            .map_err(|err| map_sqlx_error(&err, "begin oauth_clients sync transaction"))?;
 
-        sqlx::query("SELECT pg_advisory_lock($1)")
+        // Transaction-scoped advisory lock: PostgreSQL automatically releases it on commit,
+        // rollback, error, cancellation, or connection drop.
+        sqlx::query("SELECT pg_advisory_xact_lock($1)")
             .bind(OAUTH_CLIENTS_SYNC_ADVISORY_LOCK_KEY)
-            .execute(&mut *conn)
+            .execute(&mut *tx)
             .await
             .map_err(|err| map_sqlx_error(&err, "acquire oauth_clients sync advisory lock"))?;
 
-        let sync_result: Result<usize, CoreError> = async {
-            let mut tx = conn
-                .begin()
+        for client in clients {
+            let secret_hash = client
+                .client_secret_hash
+                .as_ref()
+                .map(|s| s.expose_secret().to_owned());
+
+            sqlx::query_as::<_, OAuthClientRow>(UPSERT_OAUTH_CLIENT_SQL)
+                .bind(client.client_id.as_str())
+                .bind(&client.name)
+                .bind(secret_hash)
+                .bind(&client.redirect_uris)
+                .bind(&client.allowed_scopes)
+                .bind(client.is_public)
+                .bind(&client.backchannel_logout_uri)
+                .bind(client.created_at)
+                .bind(client.updated_at)
+                .fetch_one(&mut *tx)
                 .await
-                .map_err(|err| map_sqlx_error(&err, "begin oauth_clients sync transaction"))?;
-
-            for client in clients {
-                let secret_hash = client
-                    .client_secret_hash
-                    .as_ref()
-                    .map(|s| s.expose_secret().to_owned());
-
-                sqlx::query_as::<_, OAuthClientRow>(UPSERT_OAUTH_CLIENT_SQL)
-                    .bind(client.id.as_str())
-                    .bind(&client.name)
-                    .bind(secret_hash)
-                    .bind(&client.redirect_uris)
-                    .bind(&client.allowed_scopes)
-                    .bind(client.is_public)
-                    .bind(&client.backchannel_logout_uri)
-                    .bind(client.created_at)
-                    .bind(client.updated_at)
-                    .fetch_one(&mut *tx)
-                    .await
-                    .map_err(|err| map_sqlx_error(&err, "sync_oauth_clients upsert"))?;
-            }
-
-            tx.commit()
-                .await
-                .map_err(|err| map_sqlx_error(&err, "commit oauth_clients sync transaction"))?;
-
-            Ok(clients.len())
+                .map_err(|err| map_sqlx_error(&err, "sync_oauth_clients upsert"))?;
         }
-        .await;
 
-        if let Err(unlock_err) = sqlx::query("SELECT pg_advisory_unlock($1)")
-            .bind(OAUTH_CLIENTS_SYNC_ADVISORY_LOCK_KEY)
-            .execute(&mut *conn)
+        tx.commit()
             .await
-        {
-            tracing::warn!(error = %unlock_err, "failed to release oauth_clients sync advisory lock");
-        }
+            .map_err(|err| map_sqlx_error(&err, "commit oauth_clients sync transaction"))?;
 
-        if let Ok(count) = &sync_result {
-            tracing::info!(
-                synced_clients = *count,
-                "synchronized declarative oauth_clients"
-            );
-        }
-
-        sync_result
+        tracing::info!(
+            synced_clients = clients.len(),
+            "synchronized declarative oauth_clients"
+        );
+        Ok(clients.len())
     }
 
     async fn cleanup_expired(
@@ -249,13 +229,15 @@ impl Storage for PostgresStorage {
         now: OffsetDateTime,
         audit_retention: time::Duration,
     ) -> Result<RetentionCleanupReport, CoreError> {
-        if audit_retention.is_negative() {
+        if audit_retention <= time::Duration::ZERO {
             return Err(CoreError::InvalidInput(
-                "audit_retention must not be negative".into(),
+                "audit_retention must be greater than zero".into(),
             ));
         }
 
-        let audit_cutoff = now - audit_retention;
+        let audit_cutoff = now
+            .checked_sub(audit_retention)
+            .ok_or_else(|| CoreError::InvalidInput("audit_retention out of range".into()))?;
         let mut tx = self
             .pool
             .begin()
