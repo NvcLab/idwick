@@ -435,6 +435,23 @@ impl SessionRepo for PostgresUnitOfWork {
         Ok(Session::from(row))
     }
 
+    async fn find_session_by_id(&mut self, id: SessionId) -> Result<Option<Session>, CoreError> {
+        let row = sqlx::query_as::<_, SessionRow>(
+            r#"
+            SELECT
+                id, user_id, session_hash, user_agent, ip_address, expires_at, revoked_at, created_at
+            FROM sessions
+            WHERE id = $1
+            "#,
+        )
+        .bind(id.as_uuid())
+        .fetch_optional(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "find_session_by_id"))?;
+
+        Ok(row.map(Session::from))
+    }
+
     async fn find_session_by_hash(
         &mut self,
         session_hash: &str,
@@ -487,6 +504,25 @@ impl SessionRepo for PostgresUnitOfWork {
                 .map_err(|err| map_sqlx_error(&err, "revoke_session"))?;
 
         Ok(res.rows_affected() > 0)
+    }
+
+    async fn revoke_other_user_sessions(
+        &mut self,
+        user_id: UserId,
+        keep_session_id: SessionId,
+        revoked_at: OffsetDateTime,
+    ) -> Result<u64, CoreError> {
+        let res = sqlx::query(
+            "UPDATE sessions SET revoked_at = $3 WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL AND expires_at > $3",
+        )
+        .bind(user_id.as_uuid())
+        .bind(keep_session_id.as_uuid())
+        .bind(revoked_at)
+        .execute(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "revoke_other_user_sessions"))?;
+
+        Ok(res.rows_affected())
     }
 
     async fn revoke_all_user_sessions(

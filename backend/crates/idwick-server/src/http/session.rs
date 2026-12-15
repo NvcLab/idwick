@@ -1,0 +1,268 @@
+use axum::extract::FromRequestParts;
+use axum::http::header::{COOKIE, HeaderName, ORIGIN};
+use axum::http::request::Parts;
+use axum::http::{HeaderMap, HeaderValue};
+use idwick_core::domain::{Session, User};
+use idwick_core::secrets::{ExposeSecret, SecretString};
+use idwick_crypto::{constant_time_eq, sha256_hex};
+use url::Url;
+
+use crate::http::problem::ApiProblem;
+use crate::state::AppState;
+
+/// Cookie name used to bind an interactive OAuth login transaction to the initiating browser (Login-CSRF).
+pub const AUTH_TX_COOKIE_NAME: &str = "idwick_auth_tx";
+
+/// Header carrying the double-submit CSRF token on state-changing `/api/v1/*` requests.
+pub const CSRF_HEADER_NAME: HeaderName = HeaderName::from_static("x-csrf-token");
+
+const SEC_FETCH_SITE_HEADER: HeaderName = HeaderName::from_static("sec-fetch-site");
+
+/// Extracts a cookie value by exact name from `Cookie` request headers.
+#[must_use]
+pub fn extract_cookie(headers: &HeaderMap, cookie_name: &str) -> Option<SecretString> {
+    for raw in headers
+        .get_all(COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+    {
+        for pair in raw.split(';') {
+            let trimmed = pair.trim();
+            if let Some((name, val)) = trimmed.split_once('=')
+                && name.trim() == cookie_name
+                && !val.trim().is_empty()
+            {
+                return Some(SecretString::from(val.trim().to_owned()));
+            }
+        }
+    }
+    None
+}
+
+fn secure_attr(issuer: &str) -> &'static str {
+    if issuer.starts_with("https://") {
+        "; Secure"
+    } else {
+        ""
+    }
+}
+
+/// Builds the `Set-Cookie` header for an active SSO session (`HttpOnly; SameSite=Lax; Path=/` + `Secure` on HTTPS).
+pub fn build_session_cookie(
+    cookie_name: &str,
+    raw_token: &SecretString,
+    max_age_secs: i64,
+    issuer: &str,
+) -> Result<HeaderValue, ApiProblem> {
+    let secure = secure_attr(issuer);
+    let raw = format!(
+        "{cookie_name}={}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age_secs}{secure}",
+        raw_token.expose_secret()
+    );
+    HeaderValue::from_str(&raw)
+        .map_err(|_| ApiProblem::internal("failed to format session cookie header"))
+}
+
+/// Builds a `Set-Cookie` header that clears the SSO session cookie immediately.
+pub fn clear_session_cookie(cookie_name: &str, issuer: &str) -> Result<HeaderValue, ApiProblem> {
+    let secure = secure_attr(issuer);
+    let raw = format!("{cookie_name}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{secure}");
+    HeaderValue::from_str(&raw)
+        .map_err(|_| ApiProblem::internal("failed to format clear session cookie header"))
+}
+
+/// Builds the non-HttpOnly double-submit CSRF cookie (`SameSite=Lax; Path=/` + `Secure` on HTTPS).
+pub fn build_csrf_cookie(
+    cookie_name: &str,
+    csrf_token: &SecretString,
+    max_age_secs: i64,
+    issuer: &str,
+) -> Result<HeaderValue, ApiProblem> {
+    let secure = secure_attr(issuer);
+    let raw = format!(
+        "{cookie_name}={}; Path=/; SameSite=Lax; Max-Age={max_age_secs}{secure}",
+        csrf_token.expose_secret()
+    );
+    HeaderValue::from_str(&raw)
+        .map_err(|_| ApiProblem::internal("failed to format CSRF cookie header"))
+}
+
+/// Builds a `Set-Cookie` header that clears the CSRF cookie immediately.
+pub fn clear_csrf_cookie(cookie_name: &str, issuer: &str) -> Result<HeaderValue, ApiProblem> {
+    let secure = secure_attr(issuer);
+    let raw = format!("{cookie_name}=; Path=/; SameSite=Lax; Max-Age=0{secure}");
+    HeaderValue::from_str(&raw)
+        .map_err(|_| ApiProblem::internal("failed to format clear CSRF cookie header"))
+}
+
+/// Builds the short-lived `HttpOnly` Login-CSRF transaction binding cookie scoped to `/api/v1/auth`.
+pub fn build_auth_tx_cookie(
+    binding_token: &SecretString,
+    max_age_secs: i64,
+    issuer: &str,
+) -> Result<HeaderValue, ApiProblem> {
+    let secure = secure_attr(issuer);
+    let raw = format!(
+        "{AUTH_TX_COOKIE_NAME}={}; Path=/api/v1/auth; HttpOnly; SameSite=Lax; Max-Age={max_age_secs}{secure}",
+        binding_token.expose_secret()
+    );
+    HeaderValue::from_str(&raw)
+        .map_err(|_| ApiProblem::internal("failed to format auth transaction cookie header"))
+}
+
+/// Clears the Login-CSRF transaction binding cookie.
+pub fn clear_auth_tx_cookie(issuer: &str) -> Result<HeaderValue, ApiProblem> {
+    let secure = secure_attr(issuer);
+    let raw = format!(
+        "{AUTH_TX_COOKIE_NAME}=; Path=/api/v1/auth; HttpOnly; SameSite=Lax; Max-Age=0{secure}"
+    );
+    HeaderValue::from_str(&raw)
+        .map_err(|_| ApiProblem::internal("failed to format clear auth transaction cookie header"))
+}
+
+/// Validates a relative `return_to` path to prevent open redirects.
+pub fn validate_return_to(raw: &str) -> Result<String, ApiProblem> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || !trimmed.starts_with('/')
+        || trimmed.starts_with("//")
+        || trimmed.contains('\\')
+        || trimmed.bytes().any(|b| b.is_ascii_control())
+        || HeaderValue::from_str(trimmed).is_err()
+    {
+        return Err(ApiProblem::bad_request(
+            "invalid_return_to",
+            "return_to must be a safe relative path starting with '/'",
+        ));
+    }
+    Ok(trimmed.to_owned())
+}
+
+fn canonical_origin(raw: &str) -> Option<String> {
+    let parsed = Url::parse(raw).ok()?;
+    let origin = parsed.origin().ascii_serialization();
+    if origin == "null" { None } else { Some(origin) }
+}
+
+/// Enforces dual-layer CSRF protection for state-changing `/api/v1/*` routes:
+/// 1. Validates `Origin` against the canonical `oidc.issuer` origin (or `Sec-Fetch-Site: same-origin`/`none` when `Origin` is absent).
+/// 2. Validates the double-submit `idwick_csrf` cookie against `X-CSRF-Token` in constant time.
+pub fn verify_csrf(state: &AppState, headers: &HeaderMap) -> Result<(), ApiProblem> {
+    let runtime = state.runtime_config.load();
+    let expected_origin = canonical_origin(&runtime.oidc.issuer)
+        .ok_or_else(|| ApiProblem::internal("invalid configured issuer origin"))?;
+
+    if let Some(origin_val) = headers.get(ORIGIN) {
+        let origin_str = origin_val
+            .to_str()
+            .map_err(|_| ApiProblem::forbidden("csrf_invalid", "malformed Origin header"))?;
+        let actual_origin = canonical_origin(origin_str)
+            .ok_or_else(|| ApiProblem::forbidden("csrf_invalid", "invalid Origin header"))?;
+        if actual_origin != expected_origin {
+            return Err(ApiProblem::forbidden(
+                "csrf_invalid",
+                "Origin header does not match server origin",
+            ));
+        }
+    } else if let Some(sfs_val) = headers.get(&SEC_FETCH_SITE_HEADER) {
+        let sfs = sfs_val.to_str().map_err(|_| {
+            ApiProblem::forbidden("csrf_invalid", "malformed Sec-Fetch-Site header")
+        })?;
+        if !matches!(sfs, "same-origin" | "none") {
+            return Err(ApiProblem::forbidden(
+                "csrf_invalid",
+                "cross-site request rejected by Sec-Fetch-Site policy",
+            ));
+        }
+    } else {
+        return Err(ApiProblem::forbidden(
+            "csrf_invalid",
+            "missing Origin or Sec-Fetch-Site header",
+        ));
+    }
+
+    let cookie_csrf = extract_cookie(headers, &runtime.csrf_cookie_name)
+        .ok_or_else(|| ApiProblem::forbidden("csrf_invalid", "missing CSRF cookie"))?;
+    let header_csrf = headers
+        .get(&CSRF_HEADER_NAME)
+        .and_then(|v| v.to_str().ok())
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .ok_or_else(|| ApiProblem::forbidden("csrf_invalid", "missing X-CSRF-Token header"))?;
+
+    if !constant_time_eq(
+        cookie_csrf.expose_secret().as_bytes(),
+        header_csrf.as_bytes(),
+    ) {
+        return Err(ApiProblem::forbidden("csrf_invalid", "CSRF token mismatch"));
+    }
+
+    Ok(())
+}
+
+/// Axum extractor that authenticates an incoming `/api/v1/*` request via the SSO session cookie.
+#[derive(Debug, Clone)]
+pub struct AuthenticatedSession {
+    pub session: Session,
+    pub user: User,
+}
+
+impl FromRequestParts<AppState> for AuthenticatedSession {
+    type Rejection = ApiProblem;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let runtime = state.runtime_config.load();
+        let raw_cookie = extract_cookie(&parts.headers, &runtime.session_cookie_name)
+            .ok_or_else(|| ApiProblem::unauthorized("unauthorized", "authentication required"))?;
+
+        let session_hash = sha256_hex(raw_cookie.expose_secret());
+        let now = state.clock.now();
+
+        let mut tx = state
+            .storage
+            .begin()
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+        let Some(session) = tx
+            .find_session_by_hash(&session_hash)
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?
+        else {
+            let _ = tx.rollback().await;
+            return Err(ApiProblem::unauthorized(
+                "session_invalid",
+                "session is invalid or expired",
+            ));
+        };
+
+        if session.revoked_at.is_some() || session.expires_at <= now {
+            let _ = tx.rollback().await;
+            return Err(ApiProblem::unauthorized(
+                "session_invalid",
+                "session is invalid or expired",
+            ));
+        }
+
+        let Some(user) = tx
+            .find_user_by_id(session.user_id)
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?
+        else {
+            let _ = tx.rollback().await;
+            return Err(ApiProblem::unauthorized(
+                "session_invalid",
+                "session user no longer exists",
+            ));
+        };
+
+        tx.commit()
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+        Ok(Self { session, user })
+    }
+}

@@ -11,4 +11,6 @@ pub mod telegram;
 #[cfg(feature = "provider-webauthn")]
 pub mod webauthn;
 
+#[cfg(feature = "provider-google")]
+pub use google::{GOOGLE_DEFAULT_DISCOVERY_URL, GoogleOidcConfig, GoogleOidcProvider};
 pub use registry::ProviderRegistry;

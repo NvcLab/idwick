@@ -353,6 +353,10 @@ impl SessionRepo for MemoryUnitOfWork {
         Ok(session.clone())
     }
 
+    async fn find_session_by_id(&mut self, id: SessionId) -> Result<Option<Session>, CoreError> {
+        Ok(self.staging.sessions.get(&id).cloned())
+    }
+
     async fn find_session_by_hash(
         &mut self,
         session_hash: &str,
@@ -389,6 +393,26 @@ impl SessionRepo for MemoryUnitOfWork {
             return Ok(true);
         }
         Ok(false)
+    }
+
+    async fn revoke_other_user_sessions(
+        &mut self,
+        user_id: UserId,
+        keep_session_id: SessionId,
+        revoked_at: OffsetDateTime,
+    ) -> Result<u64, CoreError> {
+        let mut count = 0u64;
+        for session in self.staging.sessions.values_mut() {
+            if session.user_id == user_id
+                && session.id != keep_session_id
+                && session.revoked_at.is_none()
+                && session.expires_at > revoked_at
+            {
+                session.revoked_at = Some(revoked_at);
+                count += 1;
+            }
+        }
+        Ok(count)
     }
 
     async fn revoke_all_user_sessions(

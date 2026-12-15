@@ -14,7 +14,10 @@ pub use cipher::{AesGcmCipher, KEK_LEN_BYTES, KekFormat, generate_master_key, pa
 pub use idwick_core::ports::KeyCipher;
 pub use jsonwebtoken::{TokenData as JwtTokenData, Validation as JwtValidation};
 pub use jwk::{JwkSet, PublicJwk, SigningAlgorithm, compute_jwks_etag, generate_ed25519_keypair};
-pub use jwt::{extract_jwt_kid, sign_jwt, verify_jwt_with_jwk};
+pub use jwt::{
+    UpstreamJwk, UpstreamJwkSet, extract_jwt_kid, sign_jwt, verify_jwt_with_jwk,
+    verify_upstream_jwt,
+};
 pub use key_manager::{CachedJwks, KeyManager, KeyRotationPolicy, KeyRotationResult};
 pub use oidc::{
     PKCE_VERIFIER_MAX_LEN, PKCE_VERIFIER_MIN_LEN, compute_at_hash_sha512,

@@ -14,18 +14,121 @@ use crate::secrets::{ExposeSecret, SecretBox, SecretString};
 
 /// Maximum serialized byte size of `users.preferences` JSONB payload.
 pub const MAX_USER_PREFERENCES_BYTES: usize = 4096;
+/// Maximum allowed byte length for `users.avatar_url`.
+pub const MAX_AVATAR_URL_BYTES: usize = 2048;
+/// Minimum allowed character length for user-chosen `users.username`.
+pub const MIN_USERNAME_LEN: usize = 3;
+/// Maximum allowed character length for user-chosen `users.username`.
+pub const MAX_USERNAME_LEN: usize = 64;
+/// Maximum allowed character length for `users.display_name`.
+pub const MAX_DISPLAY_NAME_LEN: usize = 128;
+/// Maximum allowed character length for `users.locale`.
+pub const MAX_LOCALE_LEN: usize = 35;
+/// Maximum allowed character length for `users.zoneinfo`.
+pub const MAX_ZONEINFO_LEN: usize = 64;
 
-/// Validates that a user preferences JSON value stays within the 4 KiB storage bound.
-///
-/// Note: PostgreSQL's `jsonb::text` inserts formatting spaces after `:` and `,`, so
-/// PostgreSQL's `CHECK (octet_length(preferences::text) <= 4096)` remains the final authority.
+/// Computes the exact byte length of a JSON value when formatted by PostgreSQL `jsonb::text`
+/// (which inserts a single space after every object `:` and `,` and array `,`).
+fn pg_jsonb_text_len(value: &Value) -> usize {
+    match value {
+        Value::Null => 4,
+        Value::Bool(true) => 4,
+        Value::Bool(false) => 5,
+        Value::Number(n) => n.to_string().len(),
+        Value::String(s) => serde_json::to_string(s).map_or(s.len() + 2, |enc| enc.len()),
+        Value::Array(items) => {
+            if items.is_empty() {
+                2
+            } else {
+                2 + items.iter().map(pg_jsonb_text_len).sum::<usize>()
+                    + (items.len().saturating_sub(1) * 2)
+            }
+        }
+        Value::Object(map) => {
+            if map.is_empty() {
+                2
+            } else {
+                2 + map
+                    .iter()
+                    .map(|(k, v)| {
+                        let k_len = serde_json::to_string(k).map_or(k.len() + 2, |enc| enc.len());
+                        k_len + 2 + pg_jsonb_text_len(v)
+                    })
+                    .sum::<usize>()
+                    + (map.len().saturating_sub(1) * 2)
+            }
+        }
+    }
+}
+
+/// Validates that a user preferences JSON value is a JSON object and stays within the 4 KiB bound
+/// (accounting for PostgreSQL's `jsonb::text` spacing so memory and Postgres adapters agree).
 pub fn validate_user_preferences(preferences: &Value) -> Result<(), CoreError> {
+    if !preferences.is_object() {
+        return Err(CoreError::InvalidInput(
+            "user preferences must be a JSON object".into(),
+        ));
+    }
     let serialized = serde_json::to_vec(preferences)
         .map_err(|err| CoreError::InvalidInput(format!("invalid preferences JSON: {err}")))?;
-    if serialized.len() > MAX_USER_PREFERENCES_BYTES {
+    if serialized.len() > MAX_USER_PREFERENCES_BYTES
+        || pg_jsonb_text_len(preferences) > MAX_USER_PREFERENCES_BYTES
+    {
         return Err(CoreError::InvalidInput(format!(
             "user preferences exceed maximum allowed size of {MAX_USER_PREFERENCES_BYTES} bytes"
         )));
+    }
+    Ok(())
+}
+
+/// Validates that an avatar URL uses `https://`, has a valid host, contains no credentials or
+/// control characters, and stays within length bounds.
+pub fn validate_avatar_url(raw: &str) -> Result<(), CoreError> {
+    if raw.len() > MAX_AVATAR_URL_BYTES {
+        return Err(CoreError::InvalidInput(format!(
+            "avatar_url exceeds maximum length of {MAX_AVATAR_URL_BYTES} bytes"
+        )));
+    }
+    if raw.chars().any(|c| c.is_control()) {
+        return Err(CoreError::InvalidInput(
+            "avatar_url must not contain control characters".into(),
+        ));
+    }
+    let parsed = url::Url::parse(raw)
+        .map_err(|_| CoreError::InvalidInput("avatar_url must be a valid URL".into()))?;
+    if parsed.scheme() != "https" {
+        return Err(CoreError::InvalidInput(
+            "avatar_url must use the https:// scheme".into(),
+        ));
+    }
+    if parsed.host_str().is_none() {
+        return Err(CoreError::InvalidInput(
+            "avatar_url must include a valid host".into(),
+        ));
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(CoreError::InvalidInput(
+            "avatar_url must not contain embedded credentials".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// Validates a user-chosen profile `username` (`3..=64` ASCII `[A-Za-z0-9._-]`).
+pub fn validate_profile_username(username: &str) -> Result<(), CoreError> {
+    let len = username.len();
+    if !(MIN_USERNAME_LEN..=MAX_USERNAME_LEN).contains(&len) {
+        return Err(CoreError::InvalidInput(format!(
+            "username must be between {MIN_USERNAME_LEN} and {MAX_USERNAME_LEN} characters"
+        )));
+    }
+    if !username
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    {
+        return Err(CoreError::InvalidInput(
+            "username may only contain ASCII letters, digits, '.', '_', and '-'".into(),
+        ));
     }
     Ok(())
 }

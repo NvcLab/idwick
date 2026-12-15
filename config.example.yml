@@ -1,13 +1,16 @@
 # Example declarative configuration file for idwick.
 # Point `IDWICK_CONFIG=/path/to/config.yml` to load it.
 # Environment variables (`IDWICK_*`, `DATABASE_URL`, `VALKEY_URL`, `MASTER_ENCRYPTION_KEY`,
-# `OIDC_ISSUER`, `TRUSTED_PROXIES`, `CLIENT_IP_HEADER`, `SERVE_UI`, `PORT`, `LOG_LEVEL`,
-# `AUDIT_RETENTION_DAYS`) take precedence over values defined here.
+# `OIDC_ISSUER`, `TRUSTED_PROXIES`, `CLIENT_IP_HEADER`, `SERVE_UI`, `ENABLE_DOCS`, `PORT`,
+# `LOG_LEVEL`, `AUDIT_RETENTION_DAYS`, `GOOGLE_ENABLED`, `GOOGLE_CLIENT_ID`,
+# `GOOGLE_CLIENT_SECRET`, `GOOGLE_HOSTED_DOMAIN`, `GOOGLE_DISCOVERY_URL`) take precedence
+# over values defined here.
 
 server:
   host: "0.0.0.0"
   port: 8080
   serve_ui: false
+  enable_docs: true
 
 database:
   # Prefer passing credentials via DATABASE_URL environment variable rather than plaintext files.
@@ -36,7 +39,9 @@ oidc:
   id_token_ttl_secs: 900
   refresh_token_ttl_secs: 2592000
   auth_code_ttl_secs: 60
+  session_ttl_secs: 604800
   session_cookie_name: "idwick_session"
+  csrf_cookie_name: "idwick_csrf"
 
 proxy:
   # Explicit CIDR allowlist for trusted reverse proxies (e.g. ["127.0.0.1/32", "10.0.0.0/8"]).
@@ -59,6 +64,18 @@ observability:
   log_level: "info"
   # Supported values: "json" (recommended for production) or "pretty" (local dev)
   log_format: "json"
+
+# Pluggable identity providers (disabled by default until configured).
+providers:
+  google:
+    enabled: false
+    # Prefer passing credentials via GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET env vars.
+    client_id: ""
+    client_secret: ""
+    discovery_url: "https://accounts.google.com/.well-known/openid-configuration"
+    scopes: ["openid", "email", "profile"]
+    # Optional Google Workspace hosted domain (`hd`) restriction, e.g. "example.com".
+    hosted_domain: null
 
 # Optional declarative OAuth2/OIDC clients synced idempotently under pg_advisory_lock at startup.
 oauth_clients: []

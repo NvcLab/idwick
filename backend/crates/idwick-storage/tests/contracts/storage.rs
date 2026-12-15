@@ -287,13 +287,60 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             .unwrap()
             .unwrap();
         assert_eq!(found.id, session.id);
+        let found_by_id = tx.find_session_by_id(session.id).await.unwrap().unwrap();
+        assert_eq!(found_by_id.id, session.id);
+
+        let keep_session = Session {
+            id: SessionId::new_at(now + Duration::seconds(1)),
+            user_id: user.id,
+            session_hash: SecretString::from(format!("sess-keep-{suffix}")),
+            user_agent: Some("Chrome".into()),
+            ip_address: Some("198.51.100.43".into()),
+            expires_at: now + Duration::hours(24),
+            revoked_at: None,
+            created_at: now + Duration::seconds(1),
+        };
+        let other_session = Session {
+            id: SessionId::new_at(now + Duration::seconds(2)),
+            user_id: user.id,
+            session_hash: SecretString::from(format!("sess-other-{suffix}")),
+            user_agent: Some("Safari".into()),
+            ip_address: Some("198.51.100.44".into()),
+            expires_at: now + Duration::hours(24),
+            revoked_at: None,
+            created_at: now + Duration::seconds(2),
+        };
+        tx.create_session(&keep_session).await.unwrap();
+        tx.create_session(&other_session).await.unwrap();
+
+        let revoked_others = tx
+            .revoke_other_user_sessions(user.id, keep_session.id, now + Duration::seconds(4))
+            .await
+            .unwrap();
+        assert_eq!(revoked_others, 2);
         assert!(
-            tx.revoke_session(session.id, now + Duration::seconds(5))
+            tx.find_session_by_id(keep_session.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .revoked_at
+                .is_none()
+        );
+        assert!(
+            tx.find_session_by_id(other_session.id)
+                .await
+                .unwrap()
+                .unwrap()
+                .revoked_at
+                .is_some()
+        );
+        assert!(
+            tx.revoke_session(keep_session.id, now + Duration::seconds(5))
                 .await
                 .unwrap()
         );
         assert!(
-            !tx.revoke_session(session.id, now + Duration::seconds(6))
+            !tx.revoke_session(keep_session.id, now + Duration::seconds(6))
                 .await
                 .unwrap()
         );
