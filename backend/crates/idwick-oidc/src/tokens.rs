@@ -206,7 +206,16 @@ pub async fn verify_access_token(
     Ok(claims)
 }
 
-/// Verifies an `id_token_hint` JWT signature and issuer (allowing expired tokens per OIDC RP-Initiated Logout §2).
+#[derive(Deserialize)]
+struct IdTokenHintPayload {
+    #[serde(flatten)]
+    claims: IdTokenClaims,
+    #[serde(default)]
+    token_use: Option<String>,
+}
+
+/// Verifies an `id_token_hint` JWT signature and issuer (allowing expired tokens per OIDC RP-Initiated Logout §2)
+/// while rejecting access tokens (`token_use` present) to prevent JWT type confusion.
 pub async fn verify_id_token_hint(
     key_manager: &KeyManager,
     token: &str,
@@ -221,9 +230,15 @@ pub async fn verify_id_token_hint(
     validation.set_issuer(&[expected_issuer]);
 
     let decoded = key_manager
-        .verify_jwt::<IdTokenClaims>(token, &validation)
+        .verify_jwt::<IdTokenHintPayload>(token, &validation)
         .await
         .map_err(|_| OidcError::InvalidRequest("id_token_hint is invalid".into()))?;
 
-    Ok(decoded.claims)
+    if decoded.claims.token_use.is_some() {
+        return Err(OidcError::InvalidRequest(
+            "id_token_hint must be an ID token, not an access token".into(),
+        ));
+    }
+
+    Ok(decoded.claims.claims)
 }

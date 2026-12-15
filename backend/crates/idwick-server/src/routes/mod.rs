@@ -18,6 +18,9 @@ pub fn router(state: AppState) -> Router {
         .route("/oauth/token", post(oidc::token))
         .route("/oauth/userinfo", get(oidc::userinfo).post(oidc::userinfo))
         .route("/oauth/revoke", post(oidc::revoke))
-        .route("/oauth/logout", get(oidc::logout))
+        .route(
+            "/oauth/logout",
+            get(oidc::logout_get).post(oidc::logout_post),
+        )
         .with_state(state)
 }

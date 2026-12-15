@@ -233,6 +233,25 @@ impl DeclarativeOAuthClientConfig {
                 id.as_str()
             );
         }
+        if let Some(ref hash) = secret_hash {
+            let raw = hash.expose_secret().trim();
+            let hex_part = raw.strip_prefix("sha256:").unwrap_or(raw);
+            if hex_part.len() != 64 || !hex_part.bytes().all(|b| b.is_ascii_hexdigit()) {
+                anyhow::bail!(
+                    "confidential oauth client '{}' client_secret_hash must be sha256:<64-hex> or 64-char hex",
+                    id.as_str()
+                );
+            }
+        }
+        if let Some(ref bcl_uri) = self.backchannel_logout_uri {
+            validate_redirect_uri_syntax(bcl_uri).with_context(|| {
+                format!(
+                    "invalid backchannel_logout_uri '{}' for oauth client '{}'",
+                    bcl_uri,
+                    id.as_str()
+                )
+            })?;
+        }
 
         Ok(OAuthClient {
             client_id: id,
@@ -581,8 +600,11 @@ impl AppConfig {
                     anyhow::bail!("oidc.login_url must not be empty or contain control characters");
                 }
                 if trimmed.starts_with('/') {
-                    if trimmed.starts_with("//") {
-                        anyhow::bail!("oidc.login_url must not be a protocol-relative URL");
+                    if trimmed.starts_with("//") || trimmed.contains('\\') || trimmed.contains('#')
+                    {
+                        anyhow::bail!(
+                            "relative oidc.login_url must not start with '//' or contain '\\' or '#'"
+                        );
                     }
                 } else {
                     validate_redirect_uri_syntax(trimmed)
@@ -592,6 +614,15 @@ impl AppConfig {
             }
             None => None,
         };
+
+        if self.oidc.access_token_ttl_secs > self.crypto.max_token_ttl_secs
+            || self.oidc.id_token_ttl_secs > self.crypto.max_token_ttl_secs
+        {
+            anyhow::bail!(
+                "oidc access_token_ttl_secs and id_token_ttl_secs must not exceed crypto.max_token_ttl_secs ({})",
+                self.crypto.max_token_ttl_secs
+            );
+        }
 
         let client_ip_header = self.proxy.client_ip_header.trim();
         if client_ip_header.is_empty()

@@ -162,13 +162,27 @@ pub struct RevokeRequest {
     pub token_type_hint: Option<String>,
 }
 
-/// Parameters for `GET /oauth/logout` (OIDC RP-Initiated Logout 1.0).
-#[derive(Debug, Clone, Default)]
+/// Parameters for `GET` / `POST /oauth/logout` (OIDC RP-Initiated Logout 1.0).
+#[derive(Clone, Default)]
 pub struct LogoutRequest {
-    pub id_token_hint: Option<String>,
+    pub id_token_hint: Option<SecretString>,
     pub client_id: Option<String>,
     pub post_logout_redirect_uri: Option<String>,
     pub state: Option<String>,
+}
+
+impl std::fmt::Debug for LogoutRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LogoutRequest")
+            .field(
+                "id_token_hint",
+                &self.id_token_hint.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("client_id", &self.client_id)
+            .field("post_logout_redirect_uri", &self.post_logout_redirect_uri)
+            .field("state", &self.state)
+            .finish()
+    }
 }
 
 /// Outcome of `OidcService::logout`.
@@ -300,6 +314,7 @@ impl OidcService {
                 "iat".to_owned(),
                 "nonce".to_owned(),
                 "auth_time".to_owned(),
+                "at_hash".to_owned(),
                 "preferred_username".to_owned(),
                 "name".to_owned(),
                 "picture".to_owned(),
@@ -647,6 +662,15 @@ impl OidcService {
             stored.scopes.clone()
         };
 
+        // Re-check against current client.allowed_scopes so revoking a client scope takes effect immediately.
+        for scope in &effective_scopes {
+            if !client.allowed_scopes.iter().any(|allowed| allowed == scope) {
+                return Err(OidcError::InvalidScope(format!(
+                    "scope '{scope}' is no longer allowed for this client"
+                )));
+            }
+        }
+
         let policy_decision = self
             .auth_policy
             .evaluate(&AuthPolicyContext {
@@ -881,10 +905,10 @@ impl OidcService {
     ) -> Result<LogoutOutcome, OidcError> {
         let now = self.clock.now();
 
-        let hint_claims = match req.id_token_hint.as_deref() {
-            Some(hint) if !hint.trim().is_empty() => {
-                Some(verify_id_token_hint(&self.key_manager, hint, &cfg.issuer).await?)
-            }
+        let hint_claims = match req.id_token_hint.as_ref() {
+            Some(hint) if !hint.expose_secret().trim().is_empty() => Some(
+                verify_id_token_hint(&self.key_manager, hint.expose_secret(), &cfg.issuer).await?,
+            ),
             _ => None,
         };
 
@@ -938,28 +962,31 @@ impl OidcService {
         };
 
         let mut revoked_event: Option<(idwick_core::ids::SessionId, UserId)> = None;
+        let mut session_mismatched = false;
         if let Some(raw_session) = session_token {
             let hash = sha256_hex(raw_session.expose_secret());
-            if let Some(session) = tx.find_session_by_hash(&hash).await?
-                && hint_claims
+            if let Some(session) = tx.find_session_by_hash(&hash).await? {
+                let matches_hint = hint_claims
                     .as_ref()
-                    .is_none_or(|c| c.sub == session.user_id.to_string())
-                && tx.revoke_session(session.id, now).await?
-            {
-                tx.insert_audit_log(&AuditLogEntry {
-                    id: AuditLogId::new_at(now),
-                    user_id: Some(session.user_id),
-                    event_type: "oidc.logout".into(),
-                    ip_address: ctx.ip_address.clone(),
-                    user_agent: ctx.user_agent.clone(),
-                    metadata: json!({
-                        "session_id": session.id.to_string(),
-                        "client_id": resolved_client_id.as_ref().map(ClientId::as_str),
-                    }),
-                    created_at: now,
-                })
-                .await?;
-                revoked_event = Some((session.id, session.user_id));
+                    .is_none_or(|c| c.sub == session.user_id.to_string());
+                if !matches_hint {
+                    session_mismatched = true;
+                } else if tx.revoke_session(session.id, now).await? {
+                    tx.insert_audit_log(&AuditLogEntry {
+                        id: AuditLogId::new_at(now),
+                        user_id: Some(session.user_id),
+                        event_type: "oidc.logout".into(),
+                        ip_address: ctx.ip_address.clone(),
+                        user_agent: ctx.user_agent.clone(),
+                        metadata: json!({
+                            "session_id": session.id.to_string(),
+                            "client_id": resolved_client_id.as_ref().map(ClientId::as_str),
+                        }),
+                        created_at: now,
+                    })
+                    .await?;
+                    revoked_event = Some((session.id, session.user_id));
+                }
             }
         }
 
@@ -979,7 +1006,7 @@ impl OidcService {
 
         Ok(LogoutOutcome {
             redirect_url,
-            clear_session_cookie: true,
+            clear_session_cookie: !session_mismatched,
         })
     }
 
@@ -997,7 +1024,7 @@ impl OidcService {
         if client.is_public {
             if auth.client_secret.is_some() {
                 return Err(OidcError::InvalidClient(
-                    "public client must not send client_secret".into(),
+                    "client authentication failed".into(),
                 ));
             }
             return Ok(client);

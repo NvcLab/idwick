@@ -1552,3 +1552,203 @@ async fn userinfo_enforces_rate_limit() {
         }
     }
 }
+
+#[tokio::test]
+async fn logout_rejects_access_token_hint_supports_post_and_preserves_mismatched_session() {
+    let h = make_harness().await;
+    let app = build_router(h.state.clone());
+
+    // Obtain tokens for Alice.
+    let code = obtain_auth_code(&app, PUBLIC_CLIENT_ID, "lo-st", "lo-n").await;
+    let tok_resp = app
+        .clone()
+        .oneshot(form_request(
+            "/oauth/token",
+            &[
+                ("grant_type", "authorization_code"),
+                ("client_id", PUBLIC_CLIENT_ID),
+                ("code", &code),
+                ("redirect_uri", REDIRECT_URI),
+                ("code_verifier", PKCE_VERIFIER),
+            ],
+        ))
+        .await
+        .unwrap();
+    let tokens = read_json(tok_resp).await;
+    let access_token = tokens["access_token"].as_str().unwrap().to_owned();
+    let id_token = tokens["id_token"].as_str().unwrap().to_owned();
+
+    // 1. Passing access_token as id_token_hint must be rejected (no JWT type confusion).
+    let bad_hint_resp = app
+        .clone()
+        .oneshot(form_request(
+            "/oauth/logout",
+            &[
+                ("id_token_hint", &access_token),
+                ("post_logout_redirect_uri", LOGOUT_URI),
+            ],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(bad_hint_resp.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(read_json(bad_hint_resp).await["error"], "invalid_request");
+
+    // 2. Mismatched id_token_hint (Alice's id_token) while Bob's session cookie is active
+    //    must NEITHER revoke Bob's DB session NOR emit Set-Cookie clearing Bob's cookie.
+    let now = h.clock.now();
+    let bob_session_token = "bob-separate-session-token-99999";
+    let bob = User {
+        id: UserId::new_at(now + Duration::seconds(1)),
+        username: Some("bob".into()),
+        display_name: Some("Bob".into()),
+        avatar_url: None,
+        email: Some("bob@example.com".into()),
+        email_verified_at: Some(now),
+        role: UserRole::User,
+        locale: None,
+        zoneinfo: None,
+        preferences: json!({}),
+        created_at: now,
+        updated_at: now,
+    };
+    let bob_session = Session {
+        id: SessionId::new_at(now + Duration::seconds(1)),
+        user_id: bob.id,
+        session_hash: SecretString::from(sha256_hex(bob_session_token)),
+        user_agent: None,
+        ip_address: None,
+        expires_at: now + Duration::hours(24),
+        revoked_at: None,
+        created_at: now,
+    };
+    {
+        let mut tx = h.storage.begin().await.unwrap();
+        tx.create_user(&bob).await.unwrap();
+        tx.create_session(&bob_session).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    let mut mismatch_req = form_request(
+        "/oauth/logout",
+        &[
+            ("id_token_hint", &id_token),
+            ("post_logout_redirect_uri", LOGOUT_URI),
+            ("state", "post-st"),
+        ],
+    );
+    mismatch_req.headers_mut().insert(
+        COOKIE,
+        format!("idwick_session={bob_session_token}")
+            .parse()
+            .unwrap(),
+    );
+    let mismatch_resp = app.clone().oneshot(mismatch_req).await.unwrap();
+    assert_eq!(mismatch_resp.status(), StatusCode::FOUND);
+    assert!(
+        mismatch_resp.headers().get(SET_COOKIE).is_none(),
+        "mismatched id_token_hint must NOT clear Bob's session cookie"
+    );
+    {
+        let mut tx = h.storage.begin().await.unwrap();
+        let stored_bob_sess = tx
+            .find_session_by_hash(&sha256_hex(bob_session_token))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            stored_bob_sess.revoked_at.is_none(),
+            "Bob's DB session must remain active"
+        );
+        tx.commit().await.unwrap();
+    }
+
+    // 3. POST /oauth/logout with matching Alice session cookie revokes session & clears cookie.
+    let mut post_logout = form_request(
+        "/oauth/logout",
+        &[
+            ("id_token_hint", &id_token),
+            ("post_logout_redirect_uri", LOGOUT_URI),
+            ("state", "post-ok"),
+        ],
+    );
+    post_logout.headers_mut().insert(
+        COOKIE,
+        format!("idwick_session={SESSION_TOKEN}").parse().unwrap(),
+    );
+    let ok_resp = app.clone().oneshot(post_logout).await.unwrap();
+    assert_eq!(ok_resp.status(), StatusCode::FOUND);
+    assert_eq!(
+        ok_resp.headers().get(LOCATION).unwrap().to_str().unwrap(),
+        format!("{LOGOUT_URI}?state=post-ok")
+    );
+    assert!(ok_resp.headers().get(SET_COOKIE).is_some());
+}
+
+#[tokio::test]
+async fn userinfo_supports_post_and_refresh_respects_narrowed_client_scopes() {
+    let h = make_harness().await;
+    let app = build_router(h.state.clone());
+
+    let code = obtain_auth_code(&app, PUBLIC_CLIENT_ID, "post-ui", "n-ui").await;
+    let tok_resp = app
+        .clone()
+        .oneshot(form_request(
+            "/oauth/token",
+            &[
+                ("grant_type", "authorization_code"),
+                ("client_id", PUBLIC_CLIENT_ID),
+                ("code", &code),
+                ("redirect_uri", REDIRECT_URI),
+                ("code_verifier", PKCE_VERIFIER),
+            ],
+        ))
+        .await
+        .unwrap();
+    let tokens = read_json(tok_resp).await;
+    let access_token = tokens["access_token"].as_str().unwrap().to_owned();
+    let rt1 = tokens["refresh_token"].as_str().unwrap().to_owned();
+
+    // 1. POST /oauth/userinfo works per OIDC Core §5.3.1.
+    let post_ui = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/oauth/userinfo")
+                .header(AUTHORIZATION, format!("Bearer {access_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(post_ui.status(), StatusCode::OK);
+    assert_eq!(read_json(post_ui).await["sub"], h.user.id.to_string());
+
+    // 2. Narrow client.allowed_scopes to remove 'email' -> refreshing with old token's full scopes fails.
+    {
+        let mut tx = h.storage.begin().await.unwrap();
+        let mut client = tx
+            .find_oauth_client(&ClientId::new(PUBLIC_CLIENT_ID).unwrap())
+            .await
+            .unwrap()
+            .unwrap();
+        client.allowed_scopes = vec!["openid".into(), "profile".into()];
+        tx.upsert_oauth_client(&client).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    let narrowed_fail = app
+        .clone()
+        .oneshot(form_request(
+            "/oauth/token",
+            &[
+                ("grant_type", "refresh_token"),
+                ("client_id", PUBLIC_CLIENT_ID),
+                ("refresh_token", &rt1),
+            ],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(narrowed_fail.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(read_json(narrowed_fail).await["error"], "invalid_scope");
+}

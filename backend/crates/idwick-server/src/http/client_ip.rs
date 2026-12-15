@@ -23,43 +23,66 @@ pub fn extract_client_ip(
     trusted_proxies: &[IpNet],
     client_ip_header: &str,
 ) -> IpAddr {
-    let Some(peer) = peer_ip else {
+    let Some(raw_peer) = peer_ip else {
         return IpAddr::V4(Ipv4Addr::LOCALHOST);
     };
+    let peer = raw_peer.to_canonical();
 
     if !is_trusted_proxy(peer, trusted_proxies) {
         return peer;
     }
 
-    let Some(raw_header) = headers
-        .get(client_ip_header)
-        .and_then(|v| v.to_str().ok())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-    else {
-        return peer;
-    };
-
     if client_ip_header.eq_ignore_ascii_case("x-forwarded-for") {
-        // Walk right-to-left to prevent client-injected leftmost spoofing.
-        // Fail closed on any malformed entry so we never skip past a broken proxy entry
-        // into attacker-controlled leftmost values.
-        for candidate in raw_header.rsplit(',').map(str::trim) {
-            let Ok(ip) = candidate.parse::<IpAddr>() else {
+        let mut saw_any = false;
+        // Walk all X-Forwarded-For headers in reverse (RFC 9110 §5.3: proxies may append
+        // a second header rather than comma-merging), and walk each header right-to-left.
+        // Fail closed to `peer` on any non-UTF-8 or malformed entry.
+        for header_val in headers.get_all(client_ip_header).iter().rev() {
+            let Ok(raw_header) = header_val.to_str() else {
                 return peer;
             };
-            if !is_trusted_proxy(ip, trusted_proxies) {
-                return ip;
+            let trimmed = raw_header.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            saw_any = true;
+            for candidate in trimmed.rsplit(',').map(str::trim) {
+                let Ok(parsed) = candidate.parse::<IpAddr>() else {
+                    return peer;
+                };
+                let canonical = parsed.to_canonical();
+                if !is_trusted_proxy(canonical, trusted_proxies) {
+                    return canonical;
+                }
             }
         }
+        let _ = saw_any;
         return peer;
     }
 
-    raw_header.parse::<IpAddr>().unwrap_or(peer)
+    // For single-IP headers (CF-Connecting-IP, X-Real-IP, etc.), fail closed if multiple
+    // headers are present (ambiguous/spoofed) or if the value is non-UTF-8 / not an IP.
+    let mut values = headers.get_all(client_ip_header).iter();
+    let Some(first) = values.next() else {
+        return peer;
+    };
+    if values.next().is_some() {
+        return peer;
+    }
+    first
+        .to_str()
+        .ok()
+        .map(str::trim)
+        .and_then(|s| s.parse::<IpAddr>().ok())
+        .map(|ip| ip.to_canonical())
+        .unwrap_or(peer)
 }
 
 fn is_trusted_proxy(ip: IpAddr, trusted_proxies: &[IpNet]) -> bool {
-    trusted_proxies.iter().any(|net| net.contains(&ip))
+    let canonical = ip.to_canonical();
+    trusted_proxies
+        .iter()
+        .any(|net| net.contains(&canonical) || net.contains(&ip))
 }
 
 #[cfg(test)]
@@ -131,5 +154,38 @@ mod tests {
                 "malformed XFF '{bad_xff}' must fail closed to peer IP"
             );
         }
+    }
+
+    #[test]
+    fn multiple_xff_headers_reads_proxy_appended_rightmost_header_and_canonicalizes_v4_mapped_v6() {
+        let mut headers = HeaderMap::new();
+        // Attacker sent first X-Forwarded-For; trusted proxy appended a second X-Forwarded-For.
+        headers.append("x-forwarded-for", HeaderValue::from_static("1.2.3.4"));
+        headers.append("x-forwarded-for", HeaderValue::from_static("198.51.100.88"));
+        let trusted: Vec<IpNet> = vec!["10.0.0.0/8".parse().unwrap()];
+        // IPv4-mapped IPv6 peer must match 10.0.0.0/8 after canonicalization.
+        let peer: IpAddr = "::ffff:10.0.0.2".parse().unwrap();
+
+        assert_eq!(
+            extract_client_ip(Some(peer), &headers, &trusted, "X-Forwarded-For"),
+            "198.51.100.88".parse::<IpAddr>().unwrap()
+        );
+    }
+
+    #[test]
+    fn duplicate_single_ip_headers_fail_closed_to_peer() {
+        let mut headers = HeaderMap::new();
+        headers.append("cf-connecting-ip", HeaderValue::from_static("1.2.3.4"));
+        headers.append(
+            "cf-connecting-ip",
+            HeaderValue::from_static("198.51.100.88"),
+        );
+        let trusted: Vec<IpNet> = vec!["172.16.0.0/12".parse().unwrap()];
+        let peer: IpAddr = "172.16.1.10".parse().unwrap();
+
+        assert_eq!(
+            extract_client_ip(Some(peer), &headers, &trusted, "CF-Connecting-IP"),
+            peer
+        );
     }
 }

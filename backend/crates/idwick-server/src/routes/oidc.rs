@@ -226,24 +226,37 @@ fn extract_client_auth(
     form_client_id: Option<&str>,
     form_client_secret: Option<&str>,
 ) -> Result<ClientAuth, OidcError> {
-    let basic_auth = match headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok()) {
-        Some(raw) if raw.len() >= 6 && raw[..6].eq_ignore_ascii_case("basic ") => {
-            let b64 = raw[6..].trim();
-            let decoded = BASE64_STANDARD.decode(b64).map_err(|_| {
-                OidcError::InvalidClient("malformed Basic authorization header".into())
+    let mut auth_headers = headers.get_all(AUTHORIZATION).iter();
+    let basic_auth = match auth_headers.next() {
+        Some(first) => {
+            if auth_headers.next().is_some() {
+                return Err(OidcError::InvalidRequest(
+                    "multiple Authorization headers provided".into(),
+                ));
+            }
+            let raw = first.to_str().map_err(|_| {
+                OidcError::InvalidClient("Authorization header is not valid UTF-8".into())
             })?;
-            let text = String::from_utf8(decoded).map_err(|_| {
-                OidcError::InvalidClient("Basic authorization header is not UTF-8".into())
-            })?;
-            let (raw_id, raw_secret) = text
-                .split_once(':')
-                .ok_or_else(|| OidcError::InvalidClient("malformed Basic credentials".into()))?;
-            Some((
-                decode_form_component(raw_id)?,
-                SecretString::from(decode_form_component(raw_secret)?),
-            ))
+            if raw.len() >= 6 && raw[..6].eq_ignore_ascii_case("basic ") {
+                let b64 = raw[6..].trim();
+                let decoded = BASE64_STANDARD.decode(b64).map_err(|_| {
+                    OidcError::InvalidClient("malformed Basic authorization header".into())
+                })?;
+                let text = String::from_utf8(decoded).map_err(|_| {
+                    OidcError::InvalidClient("Basic authorization header is not UTF-8".into())
+                })?;
+                let (raw_id, raw_secret) = text.split_once(':').ok_or_else(|| {
+                    OidcError::InvalidClient("malformed Basic credentials".into())
+                })?;
+                Some((
+                    decode_form_component(raw_id)?,
+                    SecretString::from(decode_form_component(raw_secret)?),
+                ))
+            } else {
+                None
+            }
         }
-        _ => None,
+        None => None,
     };
 
     match (basic_auth, form_client_id, form_client_secret) {
@@ -616,26 +629,21 @@ pub async fn revoke(
     }
 }
 
-#[derive(Debug, Deserialize)]
-pub struct LogoutQuery {
+#[derive(Deserialize)]
+pub struct LogoutParams {
     pub id_token_hint: Option<String>,
     pub client_id: Option<String>,
     pub post_logout_redirect_uri: Option<String>,
     pub state: Option<String>,
 }
 
-/// `GET /oauth/logout` (OIDC RP-Initiated Logout 1.0)
-pub async fn logout(
+/// `GET /oauth/logout` (OIDC RP-Initiated Logout 1.0 §2)
+pub async fn logout_get(
     State(state): State<AppState>,
     OptionalPeerIp(peer_ip): OptionalPeerIp,
     headers: HeaderMap,
-    query: Result<Query<LogoutQuery>, QueryRejection>,
+    query: Result<Query<LogoutParams>, QueryRejection>,
 ) -> Response {
-    let (client_ip, ctx) = extract_request_context(&state, peer_ip, &headers);
-    if let Err(resp) = enforce_rate_limit(&state, RateLimitBucket::Auth, client_ip).await {
-        return resp;
-    }
-
     let Query(params) = match query {
         Ok(q) => q,
         Err(_) => {
@@ -646,6 +654,39 @@ pub async fn logout(
             );
         }
     };
+    handle_logout(state, peer_ip, headers, params).await
+}
+
+/// `POST /oauth/logout` (OIDC RP-Initiated Logout 1.0 §2, `application/x-www-form-urlencoded`)
+pub async fn logout_post(
+    State(state): State<AppState>,
+    OptionalPeerIp(peer_ip): OptionalPeerIp,
+    headers: HeaderMap,
+    form: Result<Form<LogoutParams>, FormRejection>,
+) -> Response {
+    let Form(params) = match form {
+        Ok(f) => f,
+        Err(_) => {
+            return oauth2_error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "expected application/x-www-form-urlencoded logout request body",
+            );
+        }
+    };
+    handle_logout(state, peer_ip, headers, params).await
+}
+
+async fn handle_logout(
+    state: AppState,
+    peer_ip: Option<IpAddr>,
+    headers: HeaderMap,
+    params: LogoutParams,
+) -> Response {
+    let (client_ip, ctx) = extract_request_context(&state, peer_ip, &headers);
+    if let Err(resp) = enforce_rate_limit(&state, RateLimitBucket::Auth, client_ip).await {
+        return resp;
+    }
 
     let runtime = state.runtime_config.load();
     let session_cookie = extract_cookie(&headers, &runtime.session_cookie_name);
@@ -655,7 +696,7 @@ pub async fn logout(
         .logout(
             &runtime.oidc,
             LogoutRequest {
-                id_token_hint: params.id_token_hint,
+                id_token_hint: params.id_token_hint.map(SecretString::from),
                 client_id: params.client_id,
                 post_logout_redirect_uri: params.post_logout_redirect_uri,
                 state: params.state,
