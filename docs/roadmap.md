@@ -1,19 +1,19 @@
 # idwick Roadmap
 
-> **Status:** `v0.x (WIP)` — planned incremental milestones toward a stable `v1.0.0` release.
+> **Status:** `v0.1.0` released (`v0.x WIP`) — incremental milestones toward a stable `v1.0.0` release.
 > Scope may evolve during early dogfooding while keeping the core minimal (~25–35 MB RAM) and auditable.
 
 ---
 
-## `v0.1` — Foundation & OIDC Core
+## `v0.1` — Foundation & OIDC Core ✅ *(Released as `v0.1.0`)*
 
-- **Modular Workspace:** 6-crate Rust Cargo Workspace (`docs/architecture.md`) with 9 anti-legacy invariants, `ClaimsEnricher` & `AuthPolicy` extension hooks (`Noop` defaults), `ArcSwap<RuntimeConfig>`, and `clap` CLI (`serve`, `doctor`, `keys generate-kek`, `keys rotate`).
-- **Self-Host Defaults:** Isolated `docker-compose.yml` (`postgres:18-alpine` + `valkey/valkey:9-alpine` in an `internal: true` network) + external PostgreSQL 16+ / RESP cache override, hardened multi-stage distroless `Dockerfile`, CI (`fmt`, `clippy`, `test`, `cargo-audit`/`cargo-deny`, `Gitleaks`).
-- **Storage & Migrations:** Extensible PostgreSQL 16+ schema (`users` with `locale`/`zoneinfo`/`preferences JSONB <= 4 KiB`, `user_identities`, `user_credentials`, `oauth_clients`, `sessions`, `refresh_tokens`, `signing_keys` with `kek_version`, `audit_logs`), transactional `UnitOfWork`, `pg_advisory_lock`, periodic retention cleanup, and port contract tests.
-- **Cryptography & JWKS:** `EdDSA` (`Ed25519`), `AES-256-GCM` KEK encryption (`kek_version`), zero-downtime key rotation (`active` → `verify_only` → `retired`), in-process JWKS cache, `Cache-Control` + `ETag`.
-- **OIDC Core:** Discovery, `/oauth/authorize` (exact `redirect_uri`, mandatory PKCE `S256`, `state`/`nonce`, atomic `GETDEL` `auth_code`), `/oauth/token` (15m JWT + 30d rotating refresh tokens with family reuse detection), `/oauth/userinfo`, `/oauth/revoke`, `/oauth/logout` (RP-Initiated Logout), `TRUSTED_PROXIES`, Valkey/local-fallback rate limiting, and mandatory Day-1 security test suite.
+- [x] **Modular Workspace:** 6-crate Rust Cargo Workspace (`docs/architecture.md`) with 9 anti-legacy invariants, `ClaimsEnricher` & `AuthPolicy` extension hooks (`Noop` defaults), `ArcSwap<RuntimeConfig>`, and `clap` CLI (`serve`, `doctor`, `keys generate-kek`, `keys rotate`).
+- [x] **Self-Host Defaults:** Isolated `docker-compose.yml` (`postgres:18-alpine` + `valkey/valkey:9-alpine` in an `internal: true` network) + external PostgreSQL 16+ / RESP cache override, hardened multi-stage distroless `Dockerfile`, CI (`fmt`, `clippy`, `test`, `cargo-audit`/`cargo-deny`, `Gitleaks`).
+- [x] **Storage & Migrations:** Extensible PostgreSQL 16+ schema (`users` with `locale`/`zoneinfo`/`preferences JSONB <= 4 KiB`, `user_identities`, `user_credentials`, `oauth_clients`, `sessions`, `refresh_tokens`, `signing_keys` with `kek_version`, `audit_logs`), transactional `UnitOfWork`, `pg_advisory_lock`, periodic retention cleanup, and port contract tests.
+- [x] **Cryptography & JWKS:** `EdDSA` (`Ed25519`), `AES-256-GCM` KEK encryption (`kek_version`), zero-downtime key rotation (`active` → `verify_only` → `retired`), in-process JWKS cache, `Cache-Control` + `ETag`.
+- [x] **OIDC Core:** Discovery, `/oauth/authorize` (exact `redirect_uri`, mandatory PKCE `S256`, `state`/`nonce`, atomic `GETDEL` `auth_code`), `/oauth/token` (15m JWT + 30d rotating refresh tokens with family reuse detection), `/oauth/userinfo`, `/oauth/revoke`, `/oauth/logout` (RP-Initiated Logout), `TRUSTED_PROXIES`, Valkey/local-fallback rate limiting, and mandatory Day-1 security test suite.
 
-## `v0.2` — Google Auth, Headless API, Admin & SPA UI *(First Usable Dogfooding Release)*
+## `v0.2` — Google Auth, Headless API, Admin & SPA UI *(Up Next — First Usable Dogfooding Release)*
 
 - **Authentication & Sessions:** Modular `IdentityProvider` trait + Google OAuth2/OIDC (strict `provider_user_id` matching, JIT provisioning, cached upstream Discovery/JWKS, strict `reqwest` timeouts), `HttpOnly; Secure; SameSite=Lax` SSO sessions.
 - **Headless API:** OpenAPI 3.1 (`utoipa` + `/docs`), RFC 9457 Problem Details errors, auto-generated TypeScript types (`openapi-typescript`), private `/api/v1/profile` & `/api/v1/sessions`.

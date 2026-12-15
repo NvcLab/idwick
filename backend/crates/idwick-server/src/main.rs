@@ -5,14 +5,14 @@ use std::time::Duration;
 
 use anyhow::Context;
 use arc_swap::ArcSwap;
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use idwick_core::ExposeSecret;
 use idwick_core::clock::{Clock, SystemClock};
 use idwick_core::events::{EventBus, NoopEventBus};
 use idwick_core::ports::{
-    AuthPolicy, ClaimsEnricher, KeyCipher, NoopAuthPolicy, NoopClaimsEnricher, Storage,
+    AuthPolicy, CacheStore, ClaimsEnricher, KeyCipher, NoopAuthPolicy, NoopClaimsEnricher, Storage,
 };
-use idwick_crypto::KeyManager;
+use idwick_crypto::{KekFormat, KeyManager, generate_master_key};
 use idwick_oidc::OidcService;
 use idwick_providers::ProviderRegistry;
 use idwick_server::config::AppConfig;
@@ -42,15 +42,31 @@ struct Cli {
 enum Command {
     /// Run the HTTP/OIDC server (default when no subcommand is given).
     Serve,
-    /// Manage asymmetric OIDC signing keys.
+    /// Run pre-flight diagnostics (config, KEK, PostgreSQL, Valkey).
+    Doctor,
+    /// Manage asymmetric OIDC signing keys and Key Encryption Keys (KEK).
     Keys {
         #[command(subcommand)]
         action: KeysCommand,
     },
 }
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum KekOutputFormat {
+    /// 64 lowercase hexadecimal characters.
+    Hex,
+    /// 44 standard Base64 characters.
+    Base64,
+}
+
 #[derive(Debug, Subcommand)]
 enum KeysCommand {
+    /// Generate a cryptographically random 256-bit MASTER_ENCRYPTION_KEY (KEK).
+    GenerateKek {
+        /// Output encoding format for the generated 256-bit key.
+        #[arg(long, value_enum, default_value_t = KekOutputFormat::Hex)]
+        format: KekOutputFormat,
+    },
     /// Rotate the active OIDC signing key without downtime.
     Rotate,
 }
@@ -61,10 +77,95 @@ async fn main() -> anyhow::Result<()> {
 
     match cli.command.unwrap_or(Command::Serve) {
         Command::Serve => run_server(cli.config.as_deref()).await,
+        Command::Doctor => run_doctor(cli.config.as_deref()).await,
+        Command::Keys {
+            action: KeysCommand::GenerateKek { format },
+        } => run_keys_generate_kek(format),
         Command::Keys {
             action: KeysCommand::Rotate,
         } => run_keys_rotate(cli.config.as_deref()).await,
     }
+}
+
+fn run_keys_generate_kek(format: KekOutputFormat) -> anyhow::Result<()> {
+    let kek_format = match format {
+        KekOutputFormat::Hex => KekFormat::Hex,
+        KekOutputFormat::Base64 => KekFormat::Base64,
+    };
+    let key = generate_master_key(kek_format).map_err(|err| anyhow::anyhow!("{err}"))?;
+    println!("{}", key.expose_secret());
+    Ok(())
+}
+
+async fn run_doctor(config_path: Option<&std::path::Path>) -> anyhow::Result<()> {
+    let config = match AppConfig::load(config_path) {
+        Ok(cfg) => {
+            println!(
+                "[OK] Configuration & KEK valid (issuer={}, kek_version={}, serve_ui={}, trusted_proxies={})",
+                cfg.oidc.issuer,
+                cfg.crypto.kek_version,
+                cfg.server.serve_ui,
+                cfg.proxy.trusted_proxies.len(),
+            );
+            cfg
+        }
+        Err(err) => {
+            eprintln!("[FAIL] Configuration validation failed: {err:#}");
+            return Err(err);
+        }
+    };
+
+    let mut failures: u8 = 0;
+
+    match PostgresStorage::connect(
+        config.database.url.expose_secret(),
+        1,
+        config.db_connect_timeout(),
+    )
+    .await
+    {
+        Ok(pg) => {
+            match pg.health_check().await {
+                Ok(()) => println!("[OK] PostgreSQL reachable and healthy"),
+                Err(err) => {
+                    eprintln!("[FAIL] PostgreSQL health check failed: {err}");
+                    failures = failures.saturating_add(1);
+                }
+            }
+            pg.close().await;
+        }
+        Err(err) => {
+            eprintln!("[FAIL] PostgreSQL connection failed: {err}");
+            failures = failures.saturating_add(1);
+        }
+    }
+
+    match ValkeyCache::connect(
+        config.valkey.url.expose_secret(),
+        config.valkey_command_timeout(),
+    ) {
+        Ok(valkey) => {
+            match valkey.health_check().await {
+                Ok(()) => println!("[OK] Valkey/RESP cache reachable and healthy"),
+                Err(err) => {
+                    eprintln!("[FAIL] Valkey/RESP cache health check failed: {err}");
+                    failures = failures.saturating_add(1);
+                }
+            }
+            let _ = tokio::time::timeout(Duration::from_secs(3), valkey.quit()).await;
+        }
+        Err(err) => {
+            eprintln!("[FAIL] Valkey/RESP client initialization failed: {err}");
+            failures = failures.saturating_add(1);
+        }
+    }
+
+    if failures > 0 {
+        anyhow::bail!("doctor found {failures} failing check(s)");
+    }
+
+    println!("All idwick pre-flight checks passed.");
+    Ok(())
 }
 
 async fn run_keys_rotate(config_path: Option<&std::path::Path>) -> anyhow::Result<()> {
