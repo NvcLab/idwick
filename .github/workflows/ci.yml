@@ -139,6 +139,51 @@ jobs:
       - name: Run cargo-deny
         run: cargo deny check
 
+  frontend:
+    name: Frontend (OpenAPI drift, lint, typecheck, build)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install Rust toolchain (for OpenAPI export)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "backend -> target"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: "frontend/package-lock.json"
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Verify OpenAPI TypeScript types do not drift
+        run: |
+          set -euo pipefail
+          cargo run --locked --manifest-path backend/Cargo.toml --bin idwick -- openapi > /tmp/idwick-openapi.json
+          ./frontend/node_modules/.bin/openapi-typescript /tmp/idwick-openapi.json -o frontend/src/api/schema.d.ts
+          git diff --exit-code frontend/src/api/schema.d.ts
+
+      - name: Lint frontend
+        working-directory: frontend
+        run: npm run lint
+
+      - name: Typecheck frontend
+        working-directory: frontend
+        run: npm run typecheck
+
+      - name: Build production SPA bundle
+        working-directory: frontend
+        run: npm run build
+
   compose:
     name: Validate Docker Compose manifests
     runs-on: ubuntu-latest

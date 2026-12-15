@@ -1,0 +1,37 @@
+import { createContext, use } from 'react'
+import type { UiConfigResponse } from '@/api/client'
+
+export type ThemeMode = 'system' | 'light' | 'dark'
+
+export interface BrandingContextValue {
+  config: UiConfigResponse
+  logoSrc: string
+  theme: ThemeMode
+  setTheme: (next: ThemeMode) => void
+  isLoading: boolean
+}
+
+export const DEFAULT_UI_CONFIG: UiConfigResponse = {
+  brand_name: 'idwick',
+  logo_url: null,
+  primary_color: '#2563eb',
+  default_theme: 'system',
+  issuer: typeof window !== 'undefined' ? window.location.origin : 'http://localhost:8080',
+  oidc_discovery_url:
+    typeof window !== 'undefined'
+      ? `${window.location.origin}/.well-known/openid-configuration`
+      : 'http://localhost:8080/.well-known/openid-configuration',
+  csrf_cookie_name: 'idwick_csrf',
+}
+
+export const BrandingContext = createContext<BrandingContextValue>({
+  config: DEFAULT_UI_CONFIG,
+  logoSrc: '/logo.svg',
+  theme: 'system',
+  setTheme: () => {},
+  isLoading: false,
+})
+
+export function useBranding(): BrandingContextValue {
+  return use(BrandingContext)
+}

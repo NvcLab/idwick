@@ -36,7 +36,7 @@ idwick-oidc = { path = "crates/idwick-oidc" }
 idwick-providers = { path = "crates/idwick-providers" }
 
 # Async & Traits
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "net", "sync", "time"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "net", "sync", "time", "fs"] }
 async-trait = "0.1"
 
 # Serialization & Config

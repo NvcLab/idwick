@@ -26,6 +26,8 @@ use crate::tokens::{
 use crate::validation::{append_query_params, match_exact_redirect_uri, parse_and_validate_scopes};
 
 const AUTH_CODE_KEY_PREFIX: &str = "oidc:auth_code:";
+const CONSENT_CHALLENGE_KEY_PREFIX: &str = "oidc:consent:";
+const CONSENT_CHALLENGE_TTL_SECS: u64 = 300;
 
 /// Per-request metadata (client IP and user-agent) used for `AuthPolicy` and synchronous `audit_logs`.
 #[derive(Debug, Clone, Default)]
@@ -86,6 +88,24 @@ pub struct AuthorizeRequest {
     pub code_challenge: Option<String>,
     pub code_challenge_method: Option<String>,
     pub prompt: Option<String>,
+    /// When `true`, pauses after authentication and policy evaluation to require explicit user consent.
+    pub require_consent: bool,
+}
+
+/// Public metadata for a pending OIDC consent challenge displayed on `/consent`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConsentChallengeInfo {
+    pub client_id: String,
+    pub client_name: String,
+    pub redirect_uri: String,
+    pub scopes: Vec<String>,
+}
+
+/// User decision on a pending OIDC consent challenge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConsentDecision {
+    Approve,
+    Deny,
 }
 
 /// Outcome of `OidcService::authorize`.
@@ -95,6 +115,8 @@ pub enum AuthorizeOutcome {
     Redirect(String),
     /// No valid authenticated session exists and `prompt != "none"`.
     LoginRequired,
+    /// User must explicitly approve or deny the authorization request using the opaque challenge token.
+    ConsentRequired { challenge_token: String },
 }
 
 /// Parameters for `POST /oauth/token` with `grant_type=authorization_code`.
@@ -201,6 +223,23 @@ struct AuthCodeRecord {
     scopes: Vec<String>,
     code_challenge: String,
     nonce: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    auth_time: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    expires_at: OffsetDateTime,
+}
+
+/// Ephemeral payload persisted in `CacheStore` under `oidc:consent:<sha256(challenge)>`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ConsentChallengeRecord {
+    user_id: UserId,
+    client_id: String,
+    client_name: String,
+    redirect_uri: String,
+    scopes: Vec<String>,
+    code_challenge: String,
+    nonce: Option<String>,
+    state: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     auth_time: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339")]
@@ -419,6 +458,7 @@ impl OidcService {
             .unwrap_or_default();
         let prompt_none = prompt_tokens.contains(&"none");
         let prompt_login = prompt_tokens.contains(&"login");
+        let prompt_consent = prompt_tokens.contains(&"consent");
         if prompt_none && prompt_tokens.len() > 1 {
             return Ok(error_redirect(&OidcError::InvalidRequest(
                 "prompt=none cannot be combined with other prompt values".into(),
@@ -453,18 +493,202 @@ impl OidcService {
             return Ok(error_redirect(&OidcError::AccessDenied(reason)));
         }
 
+        if (req.require_consent || prompt_consent) && !prompt_none {
+            let raw_challenge = generate_opaque_token(32)?;
+            let challenge_key = format!(
+                "{CONSENT_CHALLENGE_KEY_PREFIX}{}",
+                sha256_hex(raw_challenge.expose_secret())
+            );
+            let consent_ttl =
+                time::Duration::seconds(i64::try_from(CONSENT_CHALLENGE_TTL_SECS).unwrap_or(300));
+            let record = ConsentChallengeRecord {
+                user_id: user.id,
+                client_id: client.client_id.as_str().to_owned(),
+                client_name: if client.name.trim().is_empty() {
+                    client.client_id.as_str().to_owned()
+                } else {
+                    client.name.clone()
+                },
+                redirect_uri: req.redirect_uri,
+                scopes,
+                code_challenge: code_challenge.to_owned(),
+                nonce: req.nonce,
+                state: req.state,
+                auth_time,
+                expires_at: now + consent_ttl,
+            };
+            let payload = serde_json::to_string(&record).map_err(|_| {
+                OidcError::ServerError("failed to serialize consent challenge payload".into())
+            })?;
+            self.cache
+                .set_ex(
+                    &challenge_key,
+                    &payload,
+                    StdDuration::from_secs(CONSENT_CHALLENGE_TTL_SECS),
+                )
+                .await?;
+            return Ok(AuthorizeOutcome::ConsentRequired {
+                challenge_token: raw_challenge.expose_secret().to_owned(),
+            });
+        }
+
+        let target = self
+            .issue_authorization_code(
+                cfg,
+                user.id,
+                client.client_id.as_str(),
+                &req.redirect_uri,
+                &redirect_url,
+                scopes,
+                code_challenge,
+                req.nonce,
+                req.state.as_deref(),
+                auth_time,
+                now,
+            )
+            .await?;
+        Ok(AuthorizeOutcome::Redirect(target))
+    }
+
+    /// Reads metadata for an active consent challenge bound to `user_id` without consuming it.
+    pub async fn get_consent_challenge(
+        &self,
+        challenge_token: &SecretString,
+        user_id: UserId,
+    ) -> Result<ConsentChallengeInfo, OidcError> {
+        let token = challenge_token.expose_secret().trim();
+        if token.is_empty() {
+            return Err(OidcError::InvalidRequest(
+                "consent challenge is invalid or expired".into(),
+            ));
+        }
+        let challenge_key = format!("{CONSENT_CHALLENGE_KEY_PREFIX}{}", sha256_hex(token));
+        let Some(raw) = self.cache.get(&challenge_key).await? else {
+            return Err(OidcError::InvalidRequest(
+                "consent challenge is invalid or expired".into(),
+            ));
+        };
+        let record: ConsentChallengeRecord = serde_json::from_str(&raw)
+            .map_err(|_| OidcError::ServerError("corrupted consent challenge payload".into()))?;
+        if record.user_id != user_id || record.expires_at <= self.clock.now() {
+            return Err(OidcError::InvalidRequest(
+                "consent challenge is invalid or expired".into(),
+            ));
+        }
+        Ok(ConsentChallengeInfo {
+            client_id: record.client_id,
+            client_name: record.client_name,
+            redirect_uri: record.redirect_uri,
+            scopes: record.scopes,
+        })
+    }
+
+    /// Atomically resolves (`GETDEL`) a pending consent challenge for `user_id`, returning the
+    /// validated `redirect_uri` with either an authorization `code` or `error=access_denied`.
+    pub async fn resolve_consent_challenge(
+        &self,
+        cfg: &OidcConfig,
+        challenge_token: &SecretString,
+        user_id: UserId,
+        decision: ConsentDecision,
+    ) -> Result<String, OidcError> {
+        let token = challenge_token.expose_secret().trim();
+        if token.is_empty() {
+            return Err(OidcError::InvalidRequest(
+                "consent challenge is invalid or expired".into(),
+            ));
+        }
+        let challenge_key = format!("{CONSENT_CHALLENGE_KEY_PREFIX}{}", sha256_hex(token));
+
+        // Verify ownership before atomic GETDEL so another user cannot invalidate the challenge.
+        let Some(peek_raw) = self.cache.get(&challenge_key).await? else {
+            return Err(OidcError::InvalidRequest(
+                "consent challenge is invalid or expired".into(),
+            ));
+        };
+        let peek: ConsentChallengeRecord = serde_json::from_str(&peek_raw)
+            .map_err(|_| OidcError::ServerError("corrupted consent challenge payload".into()))?;
+        let now = self.clock.now();
+        if peek.user_id != user_id || peek.expires_at <= now {
+            return Err(OidcError::InvalidRequest(
+                "consent challenge is invalid or expired".into(),
+            ));
+        }
+
+        // Single-use atomic consume via GETDEL.
+        let Some(consumed_raw) = self.cache.get_del(&challenge_key).await? else {
+            return Err(OidcError::InvalidRequest(
+                "consent challenge is invalid or expired".into(),
+            ));
+        };
+        let record: ConsentChallengeRecord = serde_json::from_str(&consumed_raw)
+            .map_err(|_| OidcError::ServerError("corrupted consent challenge payload".into()))?;
+        if record.user_id != user_id || record.expires_at <= now {
+            return Err(OidcError::InvalidRequest(
+                "consent challenge is invalid or expired".into(),
+            ));
+        }
+
+        let redirect_url = url::Url::parse(&record.redirect_uri)
+            .map_err(|_| OidcError::ServerError("stored consent redirect_uri is invalid".into()))?;
+
+        match decision {
+            ConsentDecision::Deny => {
+                let mut params: Vec<(&str, &str)> = vec![
+                    ("error", "access_denied"),
+                    ("error_description", "user denied authorization"),
+                ];
+                if let Some(ref st) = record.state {
+                    params.push(("state", st.as_str()));
+                }
+                Ok(append_query_params(&redirect_url, &params))
+            }
+            ConsentDecision::Approve => {
+                self.issue_authorization_code(
+                    cfg,
+                    record.user_id,
+                    &record.client_id,
+                    &record.redirect_uri,
+                    &redirect_url,
+                    record.scopes,
+                    &record.code_challenge,
+                    record.nonce,
+                    record.state.as_deref(),
+                    record.auth_time,
+                    now,
+                )
+                .await
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn issue_authorization_code(
+        &self,
+        cfg: &OidcConfig,
+        user_id: UserId,
+        client_id: &str,
+        redirect_uri: &str,
+        redirect_url: &url::Url,
+        scopes: Vec<String>,
+        code_challenge: &str,
+        nonce: Option<String>,
+        state: Option<&str>,
+        auth_time: OffsetDateTime,
+        now: OffsetDateTime,
+    ) -> Result<String, OidcError> {
         let raw_code = generate_opaque_token(32)?;
         let code_key = format!(
             "{AUTH_CODE_KEY_PREFIX}{}",
             sha256_hex(raw_code.expose_secret())
         );
         let record = AuthCodeRecord {
-            user_id: user.id,
-            client_id: client.client_id.as_str().to_owned(),
-            redirect_uri: req.redirect_uri,
+            user_id,
+            client_id: client_id.to_owned(),
+            redirect_uri: redirect_uri.to_owned(),
             scopes,
             code_challenge: code_challenge.to_owned(),
-            nonce: req.nonce,
+            nonce,
             auth_time,
             expires_at: now + cfg.auth_code_ttl,
         };
@@ -477,19 +701,16 @@ impl OidcService {
             .await?;
 
         let mut params: Vec<(&str, &str)> = vec![("code", raw_code.expose_secret())];
-        if let Some(ref st) = req.state {
-            params.push(("state", st.as_str()));
+        if let Some(st) = state {
+            params.push(("state", st));
         }
 
         tracing::info!(
-            client_id = %client.client_id,
-            user_id = %user.id,
+            client_id = %client_id,
+            user_id = %user_id,
             "issued single-use OIDC authorization code"
         );
-        Ok(AuthorizeOutcome::Redirect(append_query_params(
-            &redirect_url,
-            &params,
-        )))
+        Ok(append_query_params(redirect_url, &params))
     }
 
     /// Handles `POST /oauth/token` with `grant_type=authorization_code`.

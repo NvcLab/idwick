@@ -41,6 +41,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub internal: InternalConfig,
     #[serde(default)]
+    pub branding: BrandingConfig,
+    #[serde(default)]
     pub oauth_clients: Vec<DeclarativeOAuthClientConfig>,
 }
 
@@ -50,6 +52,116 @@ pub struct ServerConfig {
     pub port: u16,
     pub serve_ui: bool,
     pub enable_docs: bool,
+    #[serde(default)]
+    pub ui_dir: Option<String>,
+}
+
+/// Configurable UI branding exposed publicly via `GET /api/v1/ui/config`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct BrandingConfig {
+    #[serde(default = "default_brand_name")]
+    pub name: String,
+    #[serde(default)]
+    pub logo_url: Option<String>,
+    #[serde(default = "default_brand_primary_color")]
+    pub primary_color: String,
+    #[serde(default = "default_brand_theme")]
+    pub default_theme: String,
+}
+
+fn default_brand_name() -> String {
+    "idwick".to_owned()
+}
+
+fn default_brand_primary_color() -> String {
+    "#2563eb".to_owned()
+}
+
+fn default_brand_theme() -> String {
+    "system".to_owned()
+}
+
+impl Default for BrandingConfig {
+    fn default() -> Self {
+        Self {
+            name: default_brand_name(),
+            logo_url: None,
+            primary_color: default_brand_primary_color(),
+            default_theme: default_brand_theme(),
+        }
+    }
+}
+
+/// Resolves the default static UI assets directory (`/usr/share/idwick/ui` in containers,
+/// falling back to `./frontend/dist` in local workspaces).
+#[must_use]
+pub fn default_ui_dir() -> PathBuf {
+    let container_default = PathBuf::from("/usr/share/idwick/ui");
+    if container_default.is_dir() {
+        container_default
+    } else {
+        PathBuf::from("frontend/dist")
+    }
+}
+
+/// Validates branding settings (strict `https://` logo URL, `#RRGGBB` accent color, valid theme).
+pub fn validate_branding(branding: &BrandingConfig) -> anyhow::Result<BrandingConfig> {
+    let name = branding.name.trim();
+    if name.is_empty() || name.chars().count() > 64 || name.chars().any(char::is_control) {
+        anyhow::bail!(
+            "branding.name (or BRAND_NAME) must be 1..=64 printable characters without control characters"
+        );
+    }
+
+    let logo_url = match branding.logo_url.as_deref() {
+        Some(raw) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                None
+            } else {
+                if trimmed.len() > 2048 || trimmed.chars().any(char::is_control) {
+                    anyhow::bail!("branding.logo_url exceeds 2048 bytes or contains control chars");
+                }
+                let parsed = url::Url::parse(trimmed)
+                    .with_context(|| format!("invalid branding.logo_url '{trimmed}'"))?;
+                if parsed.scheme() != "https"
+                    || parsed.host_str().is_none()
+                    || !parsed.username().is_empty()
+                    || parsed.password().is_some()
+                {
+                    anyhow::bail!(
+                        "branding.logo_url (or BRAND_LOGO_URL) must be an https:// URL without embedded credentials"
+                    );
+                }
+                Some(trimmed.to_owned())
+            }
+        }
+        None => None,
+    };
+
+    let color = branding.primary_color.trim();
+    let valid_hex = color.len() == 7
+        && color.starts_with('#')
+        && color.as_bytes()[1..].iter().all(u8::is_ascii_hexdigit);
+    if !valid_hex {
+        anyhow::bail!(
+            "branding.primary_color (or BRAND_PRIMARY_COLOR) must be a 6-digit hex color like #2563eb"
+        );
+    }
+
+    let theme = branding.default_theme.trim().to_ascii_lowercase();
+    if !matches!(theme.as_str(), "system" | "light" | "dark") {
+        anyhow::bail!(
+            "branding.default_theme (or BRAND_DEFAULT_THEME) must be one of: system, light, dark"
+        );
+    }
+
+    Ok(BrandingConfig {
+        name: name.to_owned(),
+        logo_url,
+        primary_color: color.to_ascii_lowercase(),
+        default_theme: theme,
+    })
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -207,6 +319,8 @@ pub struct RuntimeConfig {
     pub oidc: OidcConfig,
     pub serve_ui: bool,
     pub enable_docs: bool,
+    pub ui_dir: PathBuf,
+    pub branding: BrandingConfig,
     pub session_ttl: time::Duration,
     pub session_cookie_name: String,
     pub csrf_cookie_name: String,
@@ -226,6 +340,8 @@ impl RuntimeConfig {
             oidc,
             serve_ui: false,
             enable_docs: true,
+            ui_dir: default_ui_dir(),
+            branding: BrandingConfig::default(),
             session_ttl: time::Duration::seconds(
                 i64::try_from(DEFAULT_SESSION_TTL_SECS).unwrap_or(604_800),
             ),
@@ -372,6 +488,7 @@ struct DefaultConfig {
     rate_limit: RateLimitConfig,
     retention: RetentionConfig,
     observability: ObservabilityConfig,
+    branding: BrandingConfig,
     oauth_clients: Vec<()>,
 }
 
@@ -407,6 +524,7 @@ impl Default for DefaultConfig {
                 port: 8080,
                 serve_ui: false,
                 enable_docs: true,
+                ui_dir: None,
             },
             database: DefaultDatabaseConfig {
                 url: String::new(),
@@ -457,6 +575,7 @@ impl Default for DefaultConfig {
                 log_level: "info".to_owned(),
                 log_format: "json".to_owned(),
             },
+            branding: BrandingConfig::default(),
             oauth_clients: Vec::new(),
         }
     }
@@ -549,6 +668,21 @@ impl AppConfig {
         if let Some(enable_docs) = non_empty_env("ENABLE_DOCS") {
             let parsed = parse_bool_env("ENABLE_DOCS", &enable_docs)?;
             figment = figment.merge(("server.enable_docs", parsed));
+        }
+        if let Some(ui_dir) = non_empty_env("UI_DIR") {
+            figment = figment.merge(("server.ui_dir", ui_dir));
+        }
+        if let Some(brand_name) = non_empty_env("BRAND_NAME") {
+            figment = figment.merge(("branding.name", brand_name));
+        }
+        if let Some(brand_logo_url) = non_empty_env("BRAND_LOGO_URL") {
+            figment = figment.merge(("branding.logo_url", brand_logo_url));
+        }
+        if let Some(brand_primary_color) = non_empty_env("BRAND_PRIMARY_COLOR") {
+            figment = figment.merge(("branding.primary_color", brand_primary_color));
+        }
+        if let Some(brand_default_theme) = non_empty_env("BRAND_DEFAULT_THEME") {
+            figment = figment.merge(("branding.default_theme", brand_default_theme));
         }
         if let Some(port) = non_empty_env("PORT") {
             let parsed = port
@@ -945,10 +1079,22 @@ impl AppConfig {
             );
         }
 
+        let branding = validate_branding(&self.branding)?;
+        let ui_dir = self
+            .server
+            .ui_dir
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(default_ui_dir);
+
         Ok(RuntimeConfig {
             oidc,
             serve_ui: self.server.serve_ui,
             enable_docs: self.server.enable_docs,
+            ui_dir,
+            branding,
             session_ttl: time::Duration::seconds(session_ttl),
             session_cookie_name: cookie_name.to_owned(),
             csrf_cookie_name: csrf_cookie_name.to_owned(),

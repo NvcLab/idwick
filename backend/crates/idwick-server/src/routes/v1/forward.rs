@@ -28,6 +28,7 @@ const X_FORWARDED_URI: HeaderName = HeaderName::from_static("x-forwarded-uri");
 
 /// Query parameters for `GET /api/v1/auth/forward`.
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct ForwardAuthQuery {
     /// Unauthenticated behavior: `"status"` (default, returns `401`) or `"redirect"` (returns `302` to login URL).
     pub mode: Option<String>,

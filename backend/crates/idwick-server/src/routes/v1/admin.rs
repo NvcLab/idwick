@@ -661,6 +661,7 @@ pub async fn delete_client(
 
 /// Query parameters for `GET /api/v1/admin/users`.
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct AdminUsersQuery {
     /// Optional case-insensitive search substring across username, email, and display_name.
     pub q: Option<String>,
@@ -984,6 +985,7 @@ pub async fn revoke_user_sessions(
 
 /// Query parameters for `GET /api/v1/admin/audit-logs`.
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct AdminAuditLogsQuery {
     /// Filter by actor/subject user UUID.
     pub user_id: Option<Uuid>,

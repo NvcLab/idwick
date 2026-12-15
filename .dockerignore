@@ -5,6 +5,7 @@
 config.example.yml
 backend/target
 frontend/node_modules
+frontend/dist
 docs
 *.md
 docker-compose*.yml

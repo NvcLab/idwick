@@ -213,6 +213,7 @@ fn config_fails_fast_when_master_encryption_key_missing_or_invalid() {
             port: 8080,
             serve_ui: false,
             enable_docs: true,
+            ui_dir: None,
         },
         database: DatabaseConfig {
             url: SecretString::from("postgres://idwick:pw@localhost:5432/idwick"),
@@ -264,6 +265,7 @@ fn config_fails_fast_when_master_encryption_key_missing_or_invalid() {
         },
         providers: Default::default(),
         internal: Default::default(),
+        branding: Default::default(),
         oauth_clients: Vec::new(),
     };
 

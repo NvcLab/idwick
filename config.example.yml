@@ -11,6 +11,18 @@ server:
   port: 8080
   serve_ui: false
   enable_docs: true
+  # Optional override for static SPA assets directory (defaults to /usr/share/idwick/ui in Docker, ./frontend/dist locally).
+  ui_dir: null
+
+# Configurable UI branding exposed publicly via GET /api/v1/ui/config.
+branding:
+  name: "idwick"
+  # Optional custom https:// logo URL (defaults to bundled assets/logo.svg when null).
+  logo_url: null
+  # 6-digit hex accent color.
+  primary_color: "#2563eb"
+  # Default UI theme: "system" | "light" | "dark"
+  default_theme: "system"
 
 database:
   # Prefer passing credentials via DATABASE_URL environment variable rather than plaintext files.

@@ -69,6 +69,7 @@ impl fmt::Debug for AuthTransactionState {
 
 /// Query parameters for `GET /api/v1/auth/{provider}/login`.
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct LoginStartQuery {
     /// Optional relative path (e.g. `/oauth/authorize?...`) to redirect to after login completes.
     pub return_to: Option<String>,
@@ -76,6 +77,7 @@ pub struct LoginStartQuery {
 
 /// Query parameters for `GET /api/v1/auth/{provider}/callback`.
 #[derive(Debug, Deserialize, IntoParams)]
+#[into_params(parameter_in = Query)]
 pub struct LoginCallbackQuery {
     pub code: Option<String>,
     pub state: Option<String>,

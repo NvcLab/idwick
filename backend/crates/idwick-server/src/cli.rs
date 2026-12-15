@@ -177,6 +177,8 @@ pub async fn seed_dev_sandbox(storage: &dyn Storage, clock: &dyn Clock) -> anyho
             "http://127.0.0.1:3000/callback".to_owned(),
             "http://localhost:8080/callback".to_owned(),
             "http://127.0.0.1:8080/callback".to_owned(),
+            "http://localhost:8080/admin/tester".to_owned(),
+            "http://127.0.0.1:8080/admin/tester".to_owned(),
         ],
         post_logout_redirect_uris: vec![
             "http://localhost:3000".to_owned(),

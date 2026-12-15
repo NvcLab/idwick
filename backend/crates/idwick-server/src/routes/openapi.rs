@@ -7,7 +7,7 @@ use utoipa::{Modify, OpenApi};
 
 use crate::http::problem::ApiProblem;
 use crate::routes::internal;
-use crate::routes::v1::{admin, auth, dto, forward, profile, sessions};
+use crate::routes::v1::{admin, auth, consent, dto, forward, profile, sessions, ui_config};
 
 struct SecurityAddon;
 
@@ -47,6 +47,9 @@ impl Modify for SecurityAddon {
     ),
     modifiers(&SecurityAddon),
     paths(
+        ui_config::get_ui_config,
+        consent::get_consent,
+        consent::submit_consent,
         auth::list_providers,
         auth::login_start,
         auth::login_callback,
@@ -103,10 +106,15 @@ impl Modify for SecurityAddon {
             dto::InternalUsersBatchRequest,
             dto::InternalPublicUserDto,
             dto::InternalUsersBatchResponse,
+            dto::UiConfigResponse,
+            dto::ConsentChallengeResponse,
+            dto::ConsentDecisionRequest,
+            dto::ConsentDecisionResponse,
         )
     ),
     tags(
-        (name = "Auth", description = "Interactive provider login, callback, discovery, ForwardAuth, and logout"),
+        (name = "UI", description = "Public UI branding and runtime configuration"),
+        (name = "Auth", description = "Interactive provider login, callback, discovery, consent, ForwardAuth, and logout"),
         (name = "Profile", description = "Authenticated user profile and preferences management"),
         (name = "Sessions", description = "Active SSO session listing and revocation"),
         (name = "Admin", description = "RBAC-protected administrative management endpoints"),
