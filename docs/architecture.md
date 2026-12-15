@@ -15,7 +15,10 @@ idwick/
 │       │   └── src/
 │       │       ├── domain/           # User, Identity, Credential, Session, RefreshToken, OAuthClient, SigningKey, AuditEvent
 │       │       ├── events/           # Typed DomainEvent definitions & EventBus trait
-│       │       ├── ports/            # Storage/UnitOfWork, CacheStore, KeyCipher, IdentityProvider, CredentialFactor, ClaimsEnricher, AuthPolicy, Clock, AuditSink
+│       │       ├── ports/            # Storage/UnitOfWork, CacheStore, KeyCipher, IdentityProvider, CredentialFactor, ClaimsEnricher, AuthPolicy
+│       │       ├── clock.rs          # Injectable Clock trait (SystemClock / FakeClock)
+│       │       ├── ids.rs            # Zero-cost Newtype IDs (UserId, SessionId, ClientId, KeyId, etc.)
+│       │       ├── secrets.rs        # secrecy::SecretString / SecretBox re-exports
 │       │       └── errors.rs         # Unified domain errors (thiserror)
 │       │
 │       ├── idwick-crypto/            # Cryptographic adapters (JWT/JWKS EdDSA & RS256, AES-256-GCM KEK, PKCE S256, constant-time HMAC)
@@ -42,8 +45,9 @@ idwick/
 │           └── src/
 │               ├── config.rs         # Declarative YAML + env configuration
 │               ├── state.rs          # Dependency injection container (ArcSwap<RuntimeConfig> for hot-reloadable settings)
+│               ├── http/             # Trusted-proxy client IP extraction & hybrid Valkey/governor rate limiter
 │               ├── observability/    # Structured JSON tracing, Prometheus /metrics, Sentry scrubbing
-│               └── routes/           # Independent routers: health, oidc, v1/auth, v1/profile, v1/sessions, v1/admin, internal, ui
+│               └── routes/           # Independent routers: health, jwks, oidc, v1/auth, v1/profile, v1/sessions, v1/admin, internal, ui
 │
 ├── frontend/                         # Optional React + Vite TypeScript SPA (bundled when SERVE_UI=true)
 │   └── src/
@@ -107,7 +111,7 @@ idwick/
   - Rotate `refresh_tokens` via atomic `UPDATE ... WHERE id = $1 AND used_at IS NULL RETURNING *` inside a transaction.
   - Guard startup migrations, initial `signing_key` bootstrap, and `oauth_clients` sync with **`pg_advisory_lock`**, backed by a partial unique index `UNIQUE (algorithm) WHERE status = 'active'` (safe for concurrent rolling deploys).
 - **Storage Growth & Retention:** Index `expires_at` / `created_at` on `sessions`, `refresh_tokens`, and `audit_logs`; run a periodic background cleanup task for expired sessions/tokens and configurable `AUDIT_RETENTION_DAYS`. Enforce `CHECK (octet_length(preferences::text) <= 4096)` on `users.preferences`.
-- **Caching & Degraded Resilience:** Cache public JWKS in-process (`Arc<RwLock<...>>`, invalidated on rotation) to prevent database stampedes on `/.well-known/jwks.json`. Fall back to local in-memory rate limiting (`tower_governor`) if Valkey is temporarily unavailable.
+- **Caching & Degraded Resilience:** Cache public JWKS in-process (`Arc<RwLock<...>>`, invalidated on rotation) to prevent database stampedes on `/.well-known/jwks.json`. Fall back to local in-memory rate limiting (`governor` via `HybridRateLimiter`) if Valkey is temporarily unavailable.
 - **External HTTP Timeouts:** Share a single configured `reqwest::Client` with strict timeouts (`connect: 3s`, `request: 10s`) and cache upstream OIDC Discovery/JWKS (e.g. Google) instead of fetching per login.
 - **Event Durability Split:** Persist `audit_logs` synchronously inside the same `UnitOfWork` SQL transaction as the auth action. Keep `DomainEvent` in-process for metrics/observability, and use a PostgreSQL **Outbox** table (`v0.6`) with retry/backoff for outbound Webhooks and Back-Channel Logout.
-- **Backpressure & Limits:** Enforce explicit Axum request body size limits (`DefaultBodyLimit::max(64 KiB)`) and bounded `sqlx` pool settings (`max_connections`, `acquire_timeout: 3s`).
+- **Backpressure & Limits:** Enforce explicit Axum request body size limits (`DefaultBodyLimit::max(64 KiB)`) and bounded `sqlx` pool settings (`max_connections`, configurable `connect_timeout_secs`, default `5s`).
