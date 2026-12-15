@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
 use crate::CoreError;
-use crate::ids::{ClientId, SessionId, UserId};
+use crate::ids::{ClientId, SessionId, TokenFamilyId, UserId};
 
 /// Typed in-process domain events published by core services.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,7 +24,7 @@ pub enum DomainEvent {
     },
     RefreshTokenReused {
         user_id: UserId,
-        family_id: String,
+        family_id: TokenFamilyId,
         #[serde(with = "time::serde::rfc3339")]
         occurred_at: OffsetDateTime,
     },

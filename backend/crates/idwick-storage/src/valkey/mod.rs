@@ -64,13 +64,18 @@ impl ValkeyCache {
     }
 }
 
+fn map_fred_error(err: &fred::error::Error, op: &str) -> CoreError {
+    tracing::warn!(op = op, kind = ?err.kind(), "valkey command failed");
+    CoreError::Cache(format!("valkey {op} failed"))
+}
+
 #[async_trait]
 impl CacheStore for ValkeyCache {
     async fn get(&self, key: &str) -> Result<Option<String>, CoreError> {
         self.client
             .get(key)
             .await
-            .map_err(|err| CoreError::Cache(format!("valkey GET failed: {err}")))
+            .map_err(|err| map_fred_error(&err, "GET"))
     }
 
     async fn set_ex(&self, key: &str, value: &str, ttl: Duration) -> Result<(), CoreError> {
@@ -80,18 +85,25 @@ impl CacheStore for ValkeyCache {
             ));
         }
         let ttl_ms = i64::try_from(ttl.as_millis().max(1))
-            .map_err(|_| CoreError::Cache("ttl exceeds i64 milliseconds".into()))?;
+            .map_err(|_| CoreError::InvalidInput("cache ttl out of range".into()))?;
         self.client
             .set::<(), _, _>(key, value, Some(Expiration::PX(ttl_ms)), None, false)
             .await
-            .map_err(|err| CoreError::Cache(format!("valkey SET PX failed: {err}")))
+            .map_err(|err| map_fred_error(&err, "SET PX"))
+    }
+
+    async fn get_del(&self, key: &str) -> Result<Option<String>, CoreError> {
+        self.client
+            .getdel(key)
+            .await
+            .map_err(|err| map_fred_error(&err, "GETDEL"))
     }
 
     async fn delete(&self, key: &str) -> Result<(), CoreError> {
         self.client
             .del::<(), _>(key)
             .await
-            .map_err(|err| CoreError::Cache(format!("valkey DEL failed: {err}")))
+            .map_err(|err| map_fred_error(&err, "DEL"))
     }
 
     async fn health_check(&self) -> Result<(), CoreError> {

@@ -49,6 +49,7 @@ idwick-storage.workspace = true
 serde.workspace = true
 serde-saphyr.workspace = true
 serde_json.workspace = true
+time.workspace = true
 tokio.workspace = true
 tower.workspace = true
 tower-http.workspace = true
@@ -58,4 +59,3 @@ uuid.workspace = true
 
 [dev-dependencies]
 http-body-util = "0.1"
-time.workspace = true

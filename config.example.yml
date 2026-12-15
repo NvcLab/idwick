@@ -1,6 +1,6 @@
 # Example declarative configuration file for idwick.
 # Point `IDWICK_CONFIG=/path/to/config.yml` to load it.
-# Environment variables (`IDWICK_*`, `DATABASE_URL`, `VALKEY_URL`, `SERVE_UI`, `PORT`, `LOG_LEVEL`)
+# Environment variables (`IDWICK_*`, `DATABASE_URL`, `VALKEY_URL`, `SERVE_UI`, `PORT`, `LOG_LEVEL`, `AUDIT_RETENTION_DAYS`)
 # take precedence over values defined here.
 
 server:
@@ -13,13 +13,21 @@ database:
   url: ""
   max_connections: 20
   connect_timeout_secs: 5
+  run_migrations: true
 
 valkey:
   # Prefer passing credentials via VALKEY_URL environment variable rather than plaintext files.
   url: ""
   command_timeout_secs: 3
 
+retention:
+  audit_retention_days: 90
+  cleanup_interval_secs: 3600
+
 observability:
   log_level: "info"
   # Supported values: "json" (recommended for production) or "pretty" (local dev)
   log_format: "json"
+
+# Optional declarative OAuth2/OIDC clients synced idempotently under pg_advisory_lock at startup.
+oauth_clients: []

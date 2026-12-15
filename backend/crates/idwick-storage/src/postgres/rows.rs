@@ -1,0 +1,295 @@
+use std::str::FromStr;
+
+use idwick_core::CoreError;
+use idwick_core::domain::{
+    AuditLogEntry, OAuthClient, RefreshToken, Session, SigningKey, SigningKeyStatus, User,
+    UserCredential, UserIdentity, UserRole,
+};
+use idwick_core::ids::{
+    AuditLogId, ClientId, CredentialId, IdentityId, KeyId, RefreshTokenId, SessionId,
+    TokenFamilyId, UserId,
+};
+use idwick_core::secrets::{SecretBox, SecretString};
+use serde_json::Value;
+use sqlx::FromRow;
+use sqlx::types::Json;
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+/// Maps `sqlx::Error` into a sanitized `CoreError` without leaking SQL text or secret parameters.
+///
+/// Logs sanitized diagnostic categories (SQLSTATE or error variant) for unexpected storage errors.
+pub(crate) fn map_sqlx_error(err: &sqlx::Error, context: &str) -> CoreError {
+    if let sqlx::Error::Database(db_err) = err {
+        let code = db_err.code();
+        match code.as_deref() {
+            Some("23505") => {
+                let constraint = db_err.constraint().unwrap_or("unique constraint");
+                return CoreError::Conflict(format!("{context}: {constraint} violated"));
+            }
+            Some("23514") => {
+                let constraint = db_err.constraint().unwrap_or("check constraint");
+                return CoreError::InvalidInput(format!("{context}: {constraint} violated"));
+            }
+            Some("23503") => {
+                let constraint = db_err.constraint().unwrap_or("foreign key constraint");
+                return CoreError::InvalidInput(format!("{context}: {constraint} violated"));
+            }
+            Some("22001" | "22P02") => {
+                return CoreError::InvalidInput(format!("{context}: invalid data format"));
+            }
+            other => {
+                tracing::error!(
+                    context = context,
+                    sqlstate = other.unwrap_or("unknown"),
+                    constraint = db_err.constraint().unwrap_or(""),
+                    "unexpected postgres database error"
+                );
+                return CoreError::Storage(format!("{context}: database operation failed"));
+            }
+        }
+    }
+
+    let category = match err {
+        sqlx::Error::PoolTimedOut => "pool_timed_out",
+        sqlx::Error::PoolClosed => "pool_closed",
+        sqlx::Error::Io(_) => "io_error",
+        sqlx::Error::Tls(_) => "tls_error",
+        sqlx::Error::Protocol(_) => "protocol_error",
+        sqlx::Error::Decode(_) | sqlx::Error::ColumnDecode { .. } => "decode_error",
+        sqlx::Error::RowNotFound => "row_not_found",
+        _ => "other",
+    };
+    tracing::error!(
+        context = context,
+        category = category,
+        "unexpected sqlx driver error"
+    );
+    CoreError::Storage(format!("{context}: database operation failed"))
+}
+
+#[derive(FromRow)]
+pub(crate) struct UserRow {
+    pub id: Uuid,
+    pub username: Option<String>,
+    pub display_name: Option<String>,
+    pub avatar_url: Option<String>,
+    pub email: Option<String>,
+    pub email_verified_at: Option<OffsetDateTime>,
+    pub role: String,
+    pub locale: Option<String>,
+    pub zoneinfo: Option<String>,
+    pub preferences: Json<Value>,
+    pub created_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
+}
+
+impl TryFrom<UserRow> for User {
+    type Error = CoreError;
+
+    fn try_from(row: UserRow) -> Result<Self, Self::Error> {
+        Ok(Self {
+            id: UserId::from_uuid(row.id),
+            username: row.username,
+            display_name: row.display_name,
+            avatar_url: row.avatar_url,
+            email: row.email,
+            email_verified_at: row.email_verified_at,
+            role: UserRole::from_str(&row.role)?,
+            locale: row.locale,
+            zoneinfo: row.zoneinfo,
+            preferences: row.preferences.0,
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+        })
+    }
+}
+
+#[derive(FromRow)]
+pub(crate) struct UserIdentityRow {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub provider: String,
+    pub provider_user_id: String,
+    pub metadata: Json<Value>,
+    pub linked_at: OffsetDateTime,
+}
+
+impl From<UserIdentityRow> for UserIdentity {
+    fn from(row: UserIdentityRow) -> Self {
+        Self {
+            id: IdentityId::from_uuid(row.id),
+            user_id: UserId::from_uuid(row.user_id),
+            provider: row.provider,
+            provider_user_id: row.provider_user_id,
+            metadata: row.metadata.0,
+            linked_at: row.linked_at,
+        }
+    }
+}
+
+#[derive(FromRow)]
+pub(crate) struct UserCredentialRow {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub kind: String,
+    pub secret_data: Vec<u8>,
+    pub created_at: OffsetDateTime,
+    pub last_used_at: Option<OffsetDateTime>,
+}
+
+impl From<UserCredentialRow> for UserCredential {
+    fn from(row: UserCredentialRow) -> Self {
+        Self {
+            id: CredentialId::from_uuid(row.id),
+            user_id: UserId::from_uuid(row.user_id),
+            kind: row.kind,
+            secret_data: SecretBox::new(row.secret_data.into_boxed_slice()),
+            created_at: row.created_at,
+            last_used_at: row.last_used_at,
+        }
+    }
+}
+
+#[derive(FromRow)]
+pub(crate) struct OAuthClientRow {
+    pub client_id: String,
+    pub name: String,
+    pub client_secret_hash: Option<String>,
+    pub redirect_uris: Vec<String>,
+    pub allowed_scopes: Vec<String>,
+    pub is_public: bool,
+    pub backchannel_logout_uri: Option<String>,
+    pub created_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
+}
+
+impl TryFrom<OAuthClientRow> for OAuthClient {
+    type Error = CoreError;
+
+    fn try_from(row: OAuthClientRow) -> Result<Self, Self::Error> {
+        Ok(Self {
+            client_id: ClientId::new(row.client_id)?,
+            name: row.name,
+            client_secret_hash: row.client_secret_hash.map(SecretString::from),
+            redirect_uris: row.redirect_uris,
+            allowed_scopes: row.allowed_scopes,
+            is_public: row.is_public,
+            backchannel_logout_uri: row.backchannel_logout_uri,
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+        })
+    }
+}
+
+#[derive(FromRow)]
+pub(crate) struct SessionRow {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub session_hash: String,
+    pub user_agent: Option<String>,
+    pub ip_address: Option<String>,
+    pub expires_at: OffsetDateTime,
+    pub revoked_at: Option<OffsetDateTime>,
+    pub created_at: OffsetDateTime,
+}
+
+impl From<SessionRow> for Session {
+    fn from(row: SessionRow) -> Self {
+        Self {
+            id: SessionId::from_uuid(row.id),
+            user_id: UserId::from_uuid(row.user_id),
+            session_hash: SecretString::from(row.session_hash),
+            user_agent: row.user_agent,
+            ip_address: row.ip_address,
+            expires_at: row.expires_at,
+            revoked_at: row.revoked_at,
+            created_at: row.created_at,
+        }
+    }
+}
+
+#[derive(FromRow)]
+pub(crate) struct RefreshTokenRow {
+    pub id: Uuid,
+    pub family_id: Uuid,
+    pub user_id: Uuid,
+    pub client_id: String,
+    pub token_hash: String,
+    pub expires_at: OffsetDateTime,
+    pub used_at: Option<OffsetDateTime>,
+    pub revoked_at: Option<OffsetDateTime>,
+    pub created_at: OffsetDateTime,
+}
+
+impl TryFrom<RefreshTokenRow> for RefreshToken {
+    type Error = CoreError;
+
+    fn try_from(row: RefreshTokenRow) -> Result<Self, Self::Error> {
+        Ok(Self {
+            id: RefreshTokenId::from_uuid(row.id),
+            family_id: TokenFamilyId::from_uuid(row.family_id),
+            user_id: UserId::from_uuid(row.user_id),
+            client_id: ClientId::new(row.client_id)?,
+            token_hash: SecretString::from(row.token_hash),
+            expires_at: row.expires_at,
+            used_at: row.used_at,
+            revoked_at: row.revoked_at,
+            created_at: row.created_at,
+        })
+    }
+}
+
+#[derive(FromRow)]
+pub(crate) struct SigningKeyRow {
+    pub kid: String,
+    pub algorithm: String,
+    pub kek_version: i16,
+    pub public_jwk: Json<Value>,
+    pub private_key_encrypted: Vec<u8>,
+    pub status: String,
+    pub created_at: OffsetDateTime,
+    pub rotated_at: Option<OffsetDateTime>,
+}
+
+impl TryFrom<SigningKeyRow> for SigningKey {
+    type Error = CoreError;
+
+    fn try_from(row: SigningKeyRow) -> Result<Self, Self::Error> {
+        Ok(Self {
+            kid: KeyId::new(row.kid)?,
+            algorithm: row.algorithm,
+            kek_version: row.kek_version,
+            public_jwk: row.public_jwk.0,
+            private_key_encrypted: row.private_key_encrypted,
+            status: SigningKeyStatus::from_str(&row.status)?,
+            created_at: row.created_at,
+            rotated_at: row.rotated_at,
+        })
+    }
+}
+
+#[derive(FromRow)]
+pub(crate) struct AuditLogRow {
+    pub id: Uuid,
+    pub user_id: Option<Uuid>,
+    pub event_type: String,
+    pub ip_address: Option<String>,
+    pub user_agent: Option<String>,
+    pub metadata: Json<Value>,
+    pub created_at: OffsetDateTime,
+}
+
+impl From<AuditLogRow> for AuditLogEntry {
+    fn from(row: AuditLogRow) -> Self {
+        Self {
+            id: AuditLogId::from_uuid(row.id),
+            user_id: row.user_id.map(UserId::from_uuid),
+            event_type: row.event_type,
+            ip_address: row.ip_address,
+            user_agent: row.user_agent,
+            metadata: row.metadata.0,
+            created_at: row.created_at,
+        }
+    }
+}

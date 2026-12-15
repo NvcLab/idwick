@@ -6,12 +6,42 @@ use std::time::Duration;
 use async_trait::async_trait;
 use idwick_core::CoreError;
 use idwick_core::clock::{Clock, SystemClock};
-use idwick_core::ports::{CacheStore, Storage, UnitOfWork};
+use idwick_core::domain::{
+    AuditLogEntry, OAuthClient, RefreshToken, RetentionCleanupReport, Session, SigningKey,
+    SigningKeyStatus, User, UserCredential, UserIdentity, validate_user_preferences,
+};
+use idwick_core::ids::{
+    AuditLogId, ClientId, CredentialId, IdentityId, KeyId, RefreshTokenId, SessionId,
+    TokenFamilyId, UserId,
+};
+use idwick_core::ports::{
+    AuditLogRepo, CacheStore, CredentialRepo, IdentityRepo, OAuthClientRepo, RefreshTokenRepo,
+    SessionRepo, SigningKeyRepo, Storage, UnitOfWork, UserRepo,
+};
+use idwick_core::secrets::ExposeSecret;
 use time::OffsetDateTime;
+use tokio::sync::{Mutex, OwnedMutexGuard};
 
-/// In-memory `Storage` adapter for fast, Docker-free unit and contract tests.
-#[derive(Debug, Clone)]
+#[derive(Default, Clone)]
+struct MemoryDb {
+    users: HashMap<UserId, User>,
+    identities: HashMap<IdentityId, UserIdentity>,
+    credentials: HashMap<CredentialId, UserCredential>,
+    oauth_clients: HashMap<ClientId, OAuthClient>,
+    sessions: HashMap<SessionId, Session>,
+    refresh_tokens: HashMap<RefreshTokenId, RefreshToken>,
+    signing_keys: HashMap<KeyId, SigningKey>,
+    audit_logs: HashMap<AuditLogId, AuditLogEntry>,
+}
+
+/// Transactional in-memory `Storage` adapter for fast, Docker-free unit and contract tests.
+///
+/// Mirrors PostgreSQL uniqueness, foreign-key, check, and partial-unique constraints.
+/// Note: `MemoryUnitOfWork` serializes transactions via a single async mutex guard; do not
+/// hold two open `MemoryUnitOfWork` transactions simultaneously on the same task.
+#[derive(Clone)]
 pub struct MemoryStorage {
+    db: Arc<Mutex<MemoryDb>>,
     healthy: Arc<AtomicBool>,
 }
 
@@ -25,6 +55,7 @@ impl MemoryStorage {
     #[must_use]
     pub fn new() -> Self {
         Self {
+            db: Arc::new(Mutex::new(MemoryDb::default())),
             healthy: Arc::new(AtomicBool::new(true)),
         }
     }
@@ -34,12 +65,553 @@ impl MemoryStorage {
     }
 }
 
-/// No-op in-memory transaction for unit tests.
-pub struct MemoryUnitOfWork;
+/// Active in-memory transaction with atomic commit and rollback-on-drop semantics.
+pub struct MemoryUnitOfWork {
+    guard: OwnedMutexGuard<MemoryDb>,
+    staging: MemoryDb,
+}
+
+fn validate_username(username: Option<&str>) -> Result<(), CoreError> {
+    if let Some(name) = username
+        && name.trim().is_empty()
+    {
+        return Err(CoreError::InvalidInput(
+            "username must not be blank when provided".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn upsert_client_in_db(db: &mut MemoryDb, client: &OAuthClient) -> Result<OAuthClient, CoreError> {
+    if client.is_public && client.client_secret_hash.is_some() {
+        return Err(CoreError::InvalidInput(
+            "public oauth client must not have client_secret_hash".into(),
+        ));
+    }
+    let mut stored = client.clone();
+    if let Some(existing) = db.oauth_clients.get(&client.client_id) {
+        stored.created_at = existing.created_at;
+    }
+    db.oauth_clients
+        .insert(stored.client_id.clone(), stored.clone());
+    Ok(stored)
+}
+
+#[async_trait]
+impl UserRepo for MemoryUnitOfWork {
+    async fn create_user(&mut self, user: &User) -> Result<User, CoreError> {
+        validate_username(user.username.as_deref())?;
+        validate_user_preferences(&user.preferences)?;
+
+        if self.staging.users.contains_key(&user.id) {
+            return Err(CoreError::Conflict(format!(
+                "user {} already exists",
+                user.id
+            )));
+        }
+        if let Some(ref uname) = user.username
+            && self
+                .staging
+                .users
+                .values()
+                .any(|u| u.username.as_deref() == Some(uname.as_str()))
+        {
+            return Err(CoreError::Conflict("users_username_key violated".into()));
+        }
+
+        self.staging.users.insert(user.id, user.clone());
+        Ok(user.clone())
+    }
+
+    async fn find_user_by_id(&mut self, id: UserId) -> Result<Option<User>, CoreError> {
+        Ok(self.staging.users.get(&id).cloned())
+    }
+
+    async fn find_user_by_username(&mut self, username: &str) -> Result<Option<User>, CoreError> {
+        Ok(self
+            .staging
+            .users
+            .values()
+            .find(|u| u.username.as_deref() == Some(username))
+            .cloned())
+    }
+
+    async fn update_user(&mut self, user: &User) -> Result<User, CoreError> {
+        validate_username(user.username.as_deref())?;
+        validate_user_preferences(&user.preferences)?;
+
+        let existing_created_at = self
+            .staging
+            .users
+            .get(&user.id)
+            .map(|u| u.created_at)
+            .ok_or_else(|| CoreError::NotFound(format!("user {}", user.id)))?;
+
+        if let Some(ref uname) = user.username
+            && self
+                .staging
+                .users
+                .values()
+                .any(|u| u.id != user.id && u.username.as_deref() == Some(uname.as_str()))
+        {
+            return Err(CoreError::Conflict("users_username_key violated".into()));
+        }
+
+        let mut updated = user.clone();
+        updated.created_at = existing_created_at;
+        self.staging.users.insert(updated.id, updated.clone());
+        Ok(updated)
+    }
+
+    async fn delete_user(&mut self, id: UserId) -> Result<bool, CoreError> {
+        let existed = self.staging.users.remove(&id).is_some();
+        if existed {
+            self.staging.identities.retain(|_, row| row.user_id != id);
+            self.staging.credentials.retain(|_, row| row.user_id != id);
+            self.staging.sessions.retain(|_, row| row.user_id != id);
+            self.staging
+                .refresh_tokens
+                .retain(|_, row| row.user_id != id);
+            for log in self.staging.audit_logs.values_mut() {
+                if log.user_id == Some(id) {
+                    log.user_id = None;
+                }
+            }
+        }
+        Ok(existed)
+    }
+}
+
+#[async_trait]
+impl IdentityRepo for MemoryUnitOfWork {
+    async fn create_identity(
+        &mut self,
+        identity: &UserIdentity,
+    ) -> Result<UserIdentity, CoreError> {
+        if !self.staging.users.contains_key(&identity.user_id) {
+            return Err(CoreError::InvalidInput(
+                "user_identities_user_id_fkey violated".into(),
+            ));
+        }
+        if self.staging.identities.contains_key(&identity.id) {
+            return Err(CoreError::Conflict("user_identities_pkey violated".into()));
+        }
+        if self.staging.identities.values().any(|i| {
+            i.provider == identity.provider && i.provider_user_id == identity.provider_user_id
+        }) {
+            return Err(CoreError::Conflict(
+                "user_identities_provider_user_unique violated".into(),
+            ));
+        }
+        self.staging
+            .identities
+            .insert(identity.id, identity.clone());
+        Ok(identity.clone())
+    }
+
+    async fn find_identity_by_provider(
+        &mut self,
+        provider: &str,
+        provider_user_id: &str,
+    ) -> Result<Option<UserIdentity>, CoreError> {
+        Ok(self
+            .staging
+            .identities
+            .values()
+            .find(|i| i.provider == provider && i.provider_user_id == provider_user_id)
+            .cloned())
+    }
+
+    async fn list_identities_for_user(
+        &mut self,
+        user_id: UserId,
+    ) -> Result<Vec<UserIdentity>, CoreError> {
+        let mut items: Vec<UserIdentity> = self
+            .staging
+            .identities
+            .values()
+            .filter(|i| i.user_id == user_id)
+            .cloned()
+            .collect();
+        items.sort_by_key(|i| (i.linked_at, i.id));
+        Ok(items)
+    }
+
+    async fn delete_identity(&mut self, id: IdentityId) -> Result<bool, CoreError> {
+        Ok(self.staging.identities.remove(&id).is_some())
+    }
+}
+
+#[async_trait]
+impl CredentialRepo for MemoryUnitOfWork {
+    async fn create_credential(
+        &mut self,
+        credential: &UserCredential,
+    ) -> Result<UserCredential, CoreError> {
+        if !self.staging.users.contains_key(&credential.user_id) {
+            return Err(CoreError::InvalidInput(
+                "user_credentials_user_id_fkey violated".into(),
+            ));
+        }
+        if self.staging.credentials.contains_key(&credential.id) {
+            return Err(CoreError::Conflict("user_credentials_pkey violated".into()));
+        }
+        self.staging
+            .credentials
+            .insert(credential.id, credential.clone());
+        Ok(credential.clone())
+    }
+
+    async fn list_credentials_for_user(
+        &mut self,
+        user_id: UserId,
+    ) -> Result<Vec<UserCredential>, CoreError> {
+        let mut items: Vec<UserCredential> = self
+            .staging
+            .credentials
+            .values()
+            .filter(|c| c.user_id == user_id)
+            .cloned()
+            .collect();
+        items.sort_by_key(|c| (c.created_at, c.id));
+        Ok(items)
+    }
+
+    async fn touch_credential_last_used(
+        &mut self,
+        id: CredentialId,
+        used_at: OffsetDateTime,
+    ) -> Result<bool, CoreError> {
+        if let Some(cred) = self.staging.credentials.get_mut(&id) {
+            cred.last_used_at = Some(used_at);
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    async fn delete_credential(&mut self, id: CredentialId) -> Result<bool, CoreError> {
+        Ok(self.staging.credentials.remove(&id).is_some())
+    }
+}
+
+#[async_trait]
+impl OAuthClientRepo for MemoryUnitOfWork {
+    async fn upsert_oauth_client(
+        &mut self,
+        client: &OAuthClient,
+    ) -> Result<OAuthClient, CoreError> {
+        upsert_client_in_db(&mut self.staging, client)
+    }
+
+    async fn find_oauth_client(
+        &mut self,
+        client_id: &ClientId,
+    ) -> Result<Option<OAuthClient>, CoreError> {
+        Ok(self.staging.oauth_clients.get(client_id).cloned())
+    }
+
+    async fn list_oauth_clients(&mut self) -> Result<Vec<OAuthClient>, CoreError> {
+        let mut items: Vec<OAuthClient> = self.staging.oauth_clients.values().cloned().collect();
+        items.sort_by(|a, b| a.client_id.cmp(&b.client_id));
+        Ok(items)
+    }
+
+    async fn delete_oauth_client(&mut self, client_id: &ClientId) -> Result<bool, CoreError> {
+        let existed = self.staging.oauth_clients.remove(client_id).is_some();
+        if existed {
+            self.staging
+                .refresh_tokens
+                .retain(|_, row| &row.client_id != client_id);
+        }
+        Ok(existed)
+    }
+}
+
+#[async_trait]
+impl SessionRepo for MemoryUnitOfWork {
+    async fn create_session(&mut self, session: &Session) -> Result<Session, CoreError> {
+        if !self.staging.users.contains_key(&session.user_id) {
+            return Err(CoreError::InvalidInput(
+                "sessions_user_id_fkey violated".into(),
+            ));
+        }
+        if self.staging.sessions.contains_key(&session.id) {
+            return Err(CoreError::Conflict("sessions_pkey violated".into()));
+        }
+        if self
+            .staging
+            .sessions
+            .values()
+            .any(|s| s.session_hash.expose_secret() == session.session_hash.expose_secret())
+        {
+            return Err(CoreError::Conflict(
+                "sessions_session_hash_key violated".into(),
+            ));
+        }
+        self.staging.sessions.insert(session.id, session.clone());
+        Ok(session.clone())
+    }
+
+    async fn find_session_by_hash(
+        &mut self,
+        session_hash: &str,
+    ) -> Result<Option<Session>, CoreError> {
+        Ok(self
+            .staging
+            .sessions
+            .values()
+            .find(|s| s.session_hash.expose_secret() == session_hash)
+            .cloned())
+    }
+
+    async fn list_sessions_for_user(&mut self, user_id: UserId) -> Result<Vec<Session>, CoreError> {
+        let mut items: Vec<Session> = self
+            .staging
+            .sessions
+            .values()
+            .filter(|s| s.user_id == user_id)
+            .cloned()
+            .collect();
+        items.sort_by_key(|a| std::cmp::Reverse((a.created_at, a.id)));
+        Ok(items)
+    }
+
+    async fn revoke_session(
+        &mut self,
+        id: SessionId,
+        revoked_at: OffsetDateTime,
+    ) -> Result<bool, CoreError> {
+        if let Some(session) = self.staging.sessions.get_mut(&id)
+            && session.revoked_at.is_none()
+        {
+            session.revoked_at = Some(revoked_at);
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    async fn revoke_all_user_sessions(
+        &mut self,
+        user_id: UserId,
+        revoked_at: OffsetDateTime,
+    ) -> Result<u64, CoreError> {
+        let mut count = 0u64;
+        for session in self.staging.sessions.values_mut() {
+            if session.user_id == user_id && session.revoked_at.is_none() {
+                session.revoked_at = Some(revoked_at);
+                count += 1;
+            }
+        }
+        Ok(count)
+    }
+}
+
+#[async_trait]
+impl RefreshTokenRepo for MemoryUnitOfWork {
+    async fn create_refresh_token(
+        &mut self,
+        token: &RefreshToken,
+    ) -> Result<RefreshToken, CoreError> {
+        if !self.staging.users.contains_key(&token.user_id) {
+            return Err(CoreError::InvalidInput(
+                "refresh_tokens_user_id_fkey violated".into(),
+            ));
+        }
+        if !self.staging.oauth_clients.contains_key(&token.client_id) {
+            return Err(CoreError::InvalidInput(
+                "refresh_tokens_client_id_fkey violated".into(),
+            ));
+        }
+        if self.staging.refresh_tokens.contains_key(&token.id) {
+            return Err(CoreError::Conflict("refresh_tokens_pkey violated".into()));
+        }
+        if self
+            .staging
+            .refresh_tokens
+            .values()
+            .any(|t| t.token_hash.expose_secret() == token.token_hash.expose_secret())
+        {
+            return Err(CoreError::Conflict(
+                "refresh_tokens_token_hash_key violated".into(),
+            ));
+        }
+        self.staging.refresh_tokens.insert(token.id, token.clone());
+        Ok(token.clone())
+    }
+
+    async fn find_refresh_token_by_hash(
+        &mut self,
+        token_hash: &str,
+    ) -> Result<Option<RefreshToken>, CoreError> {
+        Ok(self
+            .staging
+            .refresh_tokens
+            .values()
+            .find(|t| t.token_hash.expose_secret() == token_hash)
+            .cloned())
+    }
+
+    async fn consume_refresh_token(
+        &mut self,
+        id: RefreshTokenId,
+        used_at: OffsetDateTime,
+    ) -> Result<Option<RefreshToken>, CoreError> {
+        if let Some(token) = self.staging.refresh_tokens.get_mut(&id)
+            && token.used_at.is_none()
+            && token.revoked_at.is_none()
+            && token.expires_at > used_at
+        {
+            token.used_at = Some(used_at);
+            return Ok(Some(token.clone()));
+        }
+        Ok(None)
+    }
+
+    async fn revoke_refresh_token_family(
+        &mut self,
+        family_id: TokenFamilyId,
+        revoked_at: OffsetDateTime,
+    ) -> Result<u64, CoreError> {
+        let mut count = 0u64;
+        for token in self.staging.refresh_tokens.values_mut() {
+            if token.family_id == family_id && token.revoked_at.is_none() {
+                token.revoked_at = Some(revoked_at);
+                count += 1;
+            }
+        }
+        Ok(count)
+    }
+}
+
+#[async_trait]
+impl SigningKeyRepo for MemoryUnitOfWork {
+    async fn create_signing_key(&mut self, key: &SigningKey) -> Result<SigningKey, CoreError> {
+        if key.kek_version <= 0 {
+            return Err(CoreError::InvalidInput(
+                "signing_keys_kek_version_check violated".into(),
+            ));
+        }
+        if self.staging.signing_keys.contains_key(&key.kid) {
+            return Err(CoreError::Conflict("signing_keys_pkey violated".into()));
+        }
+        if key.status == SigningKeyStatus::Active
+            && self
+                .staging
+                .signing_keys
+                .values()
+                .any(|k| k.algorithm == key.algorithm && k.status == SigningKeyStatus::Active)
+        {
+            return Err(CoreError::Conflict(
+                "idx_signing_keys_active_algorithm violated".into(),
+            ));
+        }
+        self.staging
+            .signing_keys
+            .insert(key.kid.clone(), key.clone());
+        Ok(key.clone())
+    }
+
+    async fn find_signing_key(&mut self, kid: &KeyId) -> Result<Option<SigningKey>, CoreError> {
+        Ok(self.staging.signing_keys.get(kid).cloned())
+    }
+
+    async fn find_active_signing_key(
+        &mut self,
+        algorithm: &str,
+    ) -> Result<Option<SigningKey>, CoreError> {
+        Ok(self
+            .staging
+            .signing_keys
+            .values()
+            .find(|k| k.algorithm == algorithm && k.status == SigningKeyStatus::Active)
+            .cloned())
+    }
+
+    async fn list_signing_keys(&mut self) -> Result<Vec<SigningKey>, CoreError> {
+        let mut items: Vec<SigningKey> = self.staging.signing_keys.values().cloned().collect();
+        items.sort_by(|a, b| (b.created_at, &b.kid).cmp(&(a.created_at, &a.kid)));
+        Ok(items)
+    }
+
+    async fn update_signing_key_status(
+        &mut self,
+        kid: &KeyId,
+        status: SigningKeyStatus,
+        rotated_at: Option<OffsetDateTime>,
+    ) -> Result<Option<SigningKey>, CoreError> {
+        let Some(algorithm) = self
+            .staging
+            .signing_keys
+            .get(kid)
+            .map(|k| k.algorithm.clone())
+        else {
+            return Ok(None);
+        };
+
+        if status == SigningKeyStatus::Active
+            && self.staging.signing_keys.values().any(|k| {
+                &k.kid != kid && k.algorithm == algorithm && k.status == SigningKeyStatus::Active
+            })
+        {
+            return Err(CoreError::Conflict(
+                "idx_signing_keys_active_algorithm violated".into(),
+            ));
+        }
+
+        if let Some(key) = self.staging.signing_keys.get_mut(kid) {
+            key.status = status;
+            if let Some(ts) = rotated_at {
+                key.rotated_at = Some(ts);
+            }
+            return Ok(Some(key.clone()));
+        }
+        Ok(None)
+    }
+}
+
+#[async_trait]
+impl AuditLogRepo for MemoryUnitOfWork {
+    async fn insert_audit_log(
+        &mut self,
+        entry: &AuditLogEntry,
+    ) -> Result<AuditLogEntry, CoreError> {
+        if let Some(uid) = entry.user_id
+            && !self.staging.users.contains_key(&uid)
+        {
+            return Err(CoreError::InvalidInput(
+                "audit_logs_user_id_fkey violated".into(),
+            ));
+        }
+        if self.staging.audit_logs.contains_key(&entry.id) {
+            return Err(CoreError::Conflict("audit_logs_pkey violated".into()));
+        }
+        self.staging.audit_logs.insert(entry.id, entry.clone());
+        Ok(entry.clone())
+    }
+
+    async fn list_audit_logs_for_user(
+        &mut self,
+        user_id: UserId,
+        limit: u32,
+    ) -> Result<Vec<AuditLogEntry>, CoreError> {
+        let mut items: Vec<AuditLogEntry> = self
+            .staging
+            .audit_logs
+            .values()
+            .filter(|e| e.user_id == Some(user_id))
+            .cloned()
+            .collect();
+        items.sort_by_key(|a| std::cmp::Reverse((a.created_at, a.id)));
+        items.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
+        Ok(items)
+    }
+}
 
 #[async_trait]
 impl UnitOfWork for MemoryUnitOfWork {
-    async fn commit(self: Box<Self>) -> Result<(), CoreError> {
+    async fn commit(mut self: Box<Self>) -> Result<(), CoreError> {
+        *self.guard = self.staging;
         Ok(())
     }
 
@@ -56,7 +628,68 @@ impl Storage for MemoryStorage {
                 "in-memory storage marked unhealthy".into(),
             ));
         }
-        Ok(Box::new(MemoryUnitOfWork))
+        let guard = Arc::clone(&self.db).lock_owned().await;
+        let staging = guard.clone();
+        Ok(Box::new(MemoryUnitOfWork { guard, staging }))
+    }
+
+    async fn sync_oauth_clients(&self, clients: &[OAuthClient]) -> Result<usize, CoreError> {
+        if clients.is_empty() {
+            return Ok(0);
+        }
+        if !self.healthy.load(Ordering::SeqCst) {
+            return Err(CoreError::Storage(
+                "in-memory storage marked unhealthy".into(),
+            ));
+        }
+        let mut guard = self.db.lock().await;
+        let mut staging = guard.clone();
+        for client in clients {
+            upsert_client_in_db(&mut staging, client)?;
+        }
+        *guard = staging;
+        Ok(clients.len())
+    }
+
+    async fn cleanup_expired(
+        &self,
+        now: OffsetDateTime,
+        audit_retention: time::Duration,
+    ) -> Result<RetentionCleanupReport, CoreError> {
+        if !self.healthy.load(Ordering::SeqCst) {
+            return Err(CoreError::Storage(
+                "in-memory storage marked unhealthy".into(),
+            ));
+        }
+        if audit_retention <= time::Duration::ZERO {
+            return Err(CoreError::InvalidInput(
+                "audit_retention must be greater than zero".into(),
+            ));
+        }
+
+        let audit_cutoff = now
+            .checked_sub(audit_retention)
+            .ok_or_else(|| CoreError::InvalidInput("audit_retention out of range".into()))?;
+        let mut db = self.db.lock().await;
+
+        let sessions_before = db.sessions.len();
+        db.sessions.retain(|_, s| s.expires_at >= now);
+        let expired_sessions = u64::try_from(sessions_before - db.sessions.len()).unwrap_or(0);
+
+        let tokens_before = db.refresh_tokens.len();
+        db.refresh_tokens.retain(|_, t| t.expires_at >= now);
+        let expired_refresh_tokens =
+            u64::try_from(tokens_before - db.refresh_tokens.len()).unwrap_or(0);
+
+        let logs_before = db.audit_logs.len();
+        db.audit_logs.retain(|_, l| l.created_at >= audit_cutoff);
+        let expired_audit_logs = u64::try_from(logs_before - db.audit_logs.len()).unwrap_or(0);
+
+        Ok(RetentionCleanupReport {
+            expired_sessions,
+            expired_refresh_tokens,
+            expired_audit_logs,
+        })
     }
 
     async fn health_check(&self) -> Result<(), CoreError> {
@@ -142,6 +775,9 @@ impl CacheStore for MemoryCache {
         let time_ttl = time::Duration::try_from(ttl)
             .map_err(|_| CoreError::InvalidInput("cache ttl out of range".into()))?;
         let now = self.clock.now();
+        let expires_at = now
+            .checked_add(time_ttl)
+            .ok_or_else(|| CoreError::InvalidInput("cache ttl out of range".into()))?;
         let mut guard = self
             .entries
             .write()
@@ -151,10 +787,25 @@ impl CacheStore for MemoryCache {
             key.to_owned(),
             CacheEntry {
                 value: value.to_owned(),
-                expires_at: now + time_ttl,
+                expires_at,
             },
         );
         Ok(())
+    }
+
+    async fn get_del(&self, key: &str) -> Result<Option<String>, CoreError> {
+        if !self.healthy.load(Ordering::SeqCst) {
+            return Err(CoreError::Cache("in-memory cache marked unhealthy".into()));
+        }
+        let now = self.clock.now();
+        let mut guard = self
+            .entries
+            .write()
+            .map_err(|_| CoreError::Cache("cache lock poisoned".into()))?;
+        match guard.remove(key) {
+            Some(entry) if entry.expires_at > now => Ok(Some(entry.value)),
+            _ => Ok(None),
+        }
     }
 
     async fn delete(&self, key: &str) -> Result<(), CoreError> {
@@ -186,7 +837,7 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn memory_cache_roundtrip_ttl_and_health() {
+    async fn memory_cache_roundtrip_ttl_get_del_and_health() {
         let clock = Arc::new(FakeClock::new(OffsetDateTime::UNIX_EPOCH));
         let cache = MemoryCache::with_clock(clock.clone());
         assert!(cache.health_check().await.is_ok());
@@ -203,6 +854,17 @@ mod tests {
         // Deterministic expiration via FakeClock.
         clock.advance(time::Duration::seconds(61));
         assert_eq!(cache.get("k1").await.unwrap(), None);
+
+        // Single-use GETDEL.
+        cache
+            .set_ex("auth_code:1", "payload", Duration::from_secs(60))
+            .await
+            .unwrap();
+        assert_eq!(
+            cache.get_del("auth_code:1").await.unwrap().as_deref(),
+            Some("payload")
+        );
+        assert_eq!(cache.get_del("auth_code:1").await.unwrap(), None);
 
         cache
             .set_ex("k2", "v2", Duration::from_secs(60))

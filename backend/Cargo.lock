@@ -925,6 +925,7 @@ dependencies = [
  "async-trait",
  "secrecy",
  "serde",
+ "serde_json",
  "thiserror",
  "time",
  "uuid",
@@ -984,10 +985,12 @@ dependencies = [
  "async-trait",
  "fred",
  "idwick-core",
+ "serde_json",
  "sqlx",
  "time",
  "tokio",
  "tracing",
+ "uuid",
 ]
 
 [[package]]

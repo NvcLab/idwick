@@ -1,0 +1,146 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+mod contracts;
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use idwick_core::clock::{Clock, FakeClock};
+use idwick_core::domain::OAuthClient;
+use idwick_core::ids::ClientId;
+use idwick_core::ports::{CacheStore, Storage};
+use idwick_storage::{
+    MemoryCache, MemoryStorage, PostgresStorage, RetentionCleanupConfig, ValkeyCache,
+    spawn_retention_cleanup_task,
+};
+use time::OffsetDateTime;
+use tokio::sync::watch;
+use tokio::task::JoinSet;
+use uuid::Uuid;
+
+#[tokio::test]
+async fn memory_cache_passes_contract_suite() {
+    let cache = Arc::new(MemoryCache::new());
+    contracts::cache::run_cache_contract_suite(cache).await;
+}
+
+#[tokio::test]
+async fn memory_cache_deterministic_clock_ttl_for_get_del() {
+    let start = OffsetDateTime::from_unix_timestamp(1_760_000_000).unwrap();
+    let clock = Arc::new(FakeClock::new(start));
+    let cache = MemoryCache::with_clock(clock.clone());
+
+    cache
+        .set_ex("auth_code:det", "secret-code", Duration::from_secs(60))
+        .await
+        .unwrap();
+
+    clock.advance(time::Duration::seconds(61));
+    assert_eq!(cache.get_del("auth_code:det").await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn memory_storage_passes_contract_suite() {
+    let storage = Arc::new(MemoryStorage::new());
+    contracts::storage::run_storage_contract_suite(storage).await;
+}
+
+#[tokio::test]
+async fn retention_cleanup_worker_shuts_down_gracefully() {
+    let storage = Arc::new(MemoryStorage::new());
+    let clock: Arc<dyn Clock> = Arc::new(FakeClock::new(OffsetDateTime::UNIX_EPOCH));
+    let (tx, rx) = watch::channel(false);
+
+    let handle = spawn_retention_cleanup_task(
+        storage,
+        clock,
+        RetentionCleanupConfig::from_days_and_interval(90, Duration::from_secs(60)),
+        rx,
+    );
+
+    tx.send(true).unwrap();
+    tokio::time::timeout(Duration::from_secs(2), handle)
+        .await
+        .expect("retention worker should stop promptly")
+        .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires TEST_VALKEY_URL pointing to a live Valkey/Redis instance"]
+async fn valkey_cache_passes_contract_suite() {
+    let valkey_url =
+        std::env::var("TEST_VALKEY_URL").expect("TEST_VALKEY_URL must be set for Valkey test");
+    let cache = Arc::new(ValkeyCache::connect(&valkey_url, Duration::from_secs(5)).unwrap());
+
+    // Wait briefly for the background connection task to establish the RESP session.
+    let mut connected = false;
+    for _ in 0..20 {
+        if cache.health_check().await.is_ok() {
+            connected = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(connected, "Valkey did not become ready in time");
+
+    contracts::cache::run_cache_contract_suite(cache.clone()).await;
+
+    // Verify real TTL expiration on Valkey.
+    let ttl_key = format!("contract:ttl:{}", Uuid::now_v7());
+    cache
+        .set_ex(&ttl_key, "ephemeral", Duration::from_millis(150))
+        .await
+        .unwrap();
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    assert_eq!(cache.get(&ttl_key).await.unwrap(), None);
+
+    cache.quit().await;
+}
+
+#[tokio::test]
+#[ignore = "requires TEST_DATABASE_URL pointing to a live PostgreSQL 16+ instance"]
+async fn postgres_storage_passes_contract_suite_and_advisory_locks() {
+    let db_url = std::env::var("TEST_DATABASE_URL")
+        .expect("TEST_DATABASE_URL must be set for PostgreSQL test");
+    let storage = Arc::new(
+        PostgresStorage::connect(&db_url, 10, Duration::from_secs(5))
+            .await
+            .unwrap(),
+    );
+
+    // Concurrent rolling-deploy simulation: 4 instances running migrate() simultaneously under pg_advisory_lock.
+    let mut migrate_set = JoinSet::new();
+    for _ in 0..4 {
+        let st = Arc::clone(&storage);
+        migrate_set.spawn(async move { st.migrate().await });
+    }
+    while let Some(res) = migrate_set.join_next().await {
+        res.unwrap().unwrap();
+    }
+
+    // Concurrent declarative oauth_clients sync under pg_advisory_lock.
+    let now = OffsetDateTime::from_unix_timestamp(1_760_000_000).unwrap();
+    let sync_client = OAuthClient {
+        client_id: ClientId::new(format!("concurrent-sync-{}", Uuid::now_v7())).unwrap(),
+        name: "Concurrent Sync Client".into(),
+        client_secret_hash: None,
+        redirect_uris: vec!["https://sync.example.com/cb".into()],
+        allowed_scopes: vec!["openid".into()],
+        is_public: true,
+        backchannel_logout_uri: None,
+        created_at: now,
+        updated_at: now,
+    };
+    let mut sync_set = JoinSet::new();
+    for _ in 0..4 {
+        let st = Arc::clone(&storage);
+        let client = sync_client.clone();
+        sync_set.spawn(async move { st.sync_oauth_clients(&[client]).await });
+    }
+    while let Some(res) = sync_set.join_next().await {
+        assert_eq!(res.unwrap().unwrap(), 1);
+    }
+
+    contracts::storage::run_storage_contract_suite(storage.clone()).await;
+    storage.close().await;
+}

@@ -1,11 +1,14 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::Context;
 use figment::Figment;
 use figment::providers::{Env, Serialized};
-use idwick_core::SecretString;
+use idwick_core::domain::OAuthClient;
+use idwick_core::{ClientId, ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
 
 /// Top-level application configuration loaded from defaults, optional YAML, and environment variables.
 #[derive(Debug, Clone, Deserialize)]
@@ -13,7 +16,10 @@ pub struct AppConfig {
     pub server: ServerConfig,
     pub database: DatabaseConfig,
     pub valkey: ValkeyConfig,
+    pub retention: RetentionConfig,
     pub observability: ObservabilityConfig,
+    #[serde(default)]
+    pub oauth_clients: Vec<DeclarativeOAuthClientConfig>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -28,6 +34,7 @@ pub struct DatabaseConfig {
     pub url: SecretString,
     pub max_connections: u32,
     pub connect_timeout_secs: u64,
+    pub run_migrations: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -37,9 +44,76 @@ pub struct ValkeyConfig {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RetentionConfig {
+    pub audit_retention_days: u32,
+    pub cleanup_interval_secs: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ObservabilityConfig {
     pub log_level: String,
     pub log_format: String,
+}
+
+/// Declarative OAuth2/OIDC client entry synced idempotently to PostgreSQL at startup.
+///
+/// Confidential clients provide a pre-hashed `client_secret_hash` wrapped in `SecretString`
+/// so secrets are never logged in plaintext.
+#[derive(Debug, Clone, Deserialize)]
+pub struct DeclarativeOAuthClientConfig {
+    pub client_id: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub client_secret_hash: Option<SecretString>,
+    #[serde(default)]
+    pub redirect_uris: Vec<String>,
+    #[serde(default)]
+    pub allowed_scopes: Vec<String>,
+    #[serde(default)]
+    pub is_public: bool,
+    #[serde(default)]
+    pub backchannel_logout_uri: Option<String>,
+}
+
+impl DeclarativeOAuthClientConfig {
+    /// Validates and converts this declarative client config into a domain `OAuthClient`.
+    pub fn to_domain(&self, now: OffsetDateTime) -> anyhow::Result<OAuthClient> {
+        let id = ClientId::new(&self.client_id).with_context(|| {
+            format!("invalid oauth_clients entry client_id '{}'", self.client_id)
+        })?;
+
+        let secret_hash = self
+            .client_secret_hash
+            .as_ref()
+            .filter(|s| !s.expose_secret().trim().is_empty())
+            .cloned();
+
+        if self.is_public && secret_hash.is_some() {
+            anyhow::bail!(
+                "public oauth client '{}' must not specify client_secret_hash",
+                id.as_str()
+            );
+        }
+        if !self.is_public && secret_hash.is_none() {
+            anyhow::bail!(
+                "confidential oauth client '{}' must specify client_secret_hash",
+                id.as_str()
+            );
+        }
+
+        Ok(OAuthClient {
+            client_id: id,
+            name: self.name.clone(),
+            client_secret_hash: secret_hash,
+            redirect_uris: self.redirect_uris.clone(),
+            allowed_scopes: self.allowed_scopes.clone(),
+            is_public: self.is_public,
+            backchannel_logout_uri: self.backchannel_logout_uri.clone(),
+            created_at: now,
+            updated_at: now,
+        })
+    }
 }
 
 #[derive(Serialize)]
@@ -47,7 +121,9 @@ struct DefaultConfig {
     server: ServerConfig,
     database: DefaultDatabaseConfig,
     valkey: DefaultValkeyConfig,
+    retention: RetentionConfig,
     observability: ObservabilityConfig,
+    oauth_clients: Vec<()>,
 }
 
 #[derive(Serialize)]
@@ -55,6 +131,7 @@ struct DefaultDatabaseConfig {
     url: String,
     max_connections: u32,
     connect_timeout_secs: u64,
+    run_migrations: bool,
 }
 
 #[derive(Serialize)]
@@ -75,15 +152,21 @@ impl Default for DefaultConfig {
                 url: String::new(),
                 max_connections: 20,
                 connect_timeout_secs: 5,
+                run_migrations: true,
             },
             valkey: DefaultValkeyConfig {
                 url: String::new(),
                 command_timeout_secs: 3,
             },
+            retention: RetentionConfig {
+                audit_retention_days: 90,
+                cleanup_interval_secs: 3600,
+            },
             observability: ObservabilityConfig {
                 log_level: "info".to_owned(),
                 log_format: "json".to_owned(),
             },
+            oauth_clients: Vec::new(),
         }
     }
 }
@@ -146,6 +229,12 @@ impl AppConfig {
         if let Some(log_level) = non_empty_env("LOG_LEVEL") {
             figment = figment.merge(("observability.log_level", log_level));
         }
+        if let Some(audit_retention_days) = non_empty_env("AUDIT_RETENTION_DAYS") {
+            let parsed = audit_retention_days.parse::<u32>().with_context(|| {
+                format!("invalid AUDIT_RETENTION_DAYS value: '{audit_retention_days}'")
+            })?;
+            figment = figment.merge(("retention.audit_retention_days", parsed));
+        }
 
         let config: Self = figment
             .extract()
@@ -156,18 +245,50 @@ impl AppConfig {
     }
 
     fn validate(&self) -> anyhow::Result<()> {
-        use idwick_core::ExposeSecret;
-
         if self.database.url.expose_secret().trim().is_empty() {
             anyhow::bail!("database.url (or DATABASE_URL) must be configured");
         }
         if self.database.max_connections == 0 {
             anyhow::bail!("database.max_connections must be greater than zero");
         }
+        if self.database.connect_timeout_secs == 0 {
+            anyhow::bail!("database.connect_timeout_secs must be greater than zero");
+        }
         if self.valkey.url.expose_secret().trim().is_empty() {
             anyhow::bail!("valkey.url (or VALKEY_URL) must be configured");
         }
+        if self.valkey.command_timeout_secs == 0 {
+            anyhow::bail!("valkey.command_timeout_secs must be greater than zero");
+        }
+        if self.retention.audit_retention_days == 0 || self.retention.audit_retention_days > 365_000
+        {
+            anyhow::bail!("retention.audit_retention_days must be between 1 and 365000");
+        }
+        if self.retention.cleanup_interval_secs == 0 {
+            anyhow::bail!("retention.cleanup_interval_secs must be greater than zero");
+        }
+        let mut seen_clients = HashSet::with_capacity(self.oauth_clients.len());
+        for client in &self.oauth_clients {
+            let domain_client = client.to_domain(OffsetDateTime::UNIX_EPOCH)?;
+            if !seen_clients.insert(domain_client.client_id.as_str().to_owned()) {
+                anyhow::bail!(
+                    "duplicate client_id '{}' in oauth_clients configuration",
+                    domain_client.client_id
+                );
+            }
+        }
         Ok(())
+    }
+
+    /// Converts all declaratively configured OAuth clients into domain entities stamped at `now`.
+    pub fn declarative_oauth_clients(
+        &self,
+        now: OffsetDateTime,
+    ) -> anyhow::Result<Vec<OAuthClient>> {
+        self.oauth_clients
+            .iter()
+            .map(|cfg| cfg.to_domain(now))
+            .collect()
     }
 
     #[must_use]
@@ -183,6 +304,11 @@ impl AppConfig {
     #[must_use]
     pub fn valkey_command_timeout(&self) -> Duration {
         Duration::from_secs(self.valkey.command_timeout_secs.max(1))
+    }
+
+    #[must_use]
+    pub fn retention_cleanup_interval(&self) -> Duration {
+        Duration::from_secs(self.retention.cleanup_interval_secs.max(1))
     }
 }
 
@@ -213,5 +339,41 @@ mod tests {
         let parsed = load_yaml_value(&example).unwrap();
         assert_eq!(parsed["server"]["port"], 8080);
         assert_eq!(parsed["observability"]["log_format"], "json");
+        assert_eq!(parsed["retention"]["audit_retention_days"], 90);
+    }
+
+    #[test]
+    fn declarative_oauth_client_validation_enforces_secret_invariants() {
+        let valid_public = DeclarativeOAuthClientConfig {
+            client_id: "spa-client".into(),
+            name: "SPA".into(),
+            client_secret_hash: None,
+            redirect_uris: vec!["https://app.example.com/callback".into()],
+            allowed_scopes: vec!["openid".into(), "profile".into()],
+            is_public: true,
+            backchannel_logout_uri: None,
+        };
+        assert!(valid_public.to_domain(OffsetDateTime::UNIX_EPOCH).is_ok());
+
+        let invalid_public_with_secret = DeclarativeOAuthClientConfig {
+            client_secret_hash: Some(SecretString::from("argon2id-hash")),
+            ..valid_public.clone()
+        };
+        assert!(
+            invalid_public_with_secret
+                .to_domain(OffsetDateTime::UNIX_EPOCH)
+                .is_err()
+        );
+
+        let invalid_confidential_no_secret = DeclarativeOAuthClientConfig {
+            is_public: false,
+            client_secret_hash: None,
+            ..valid_public
+        };
+        assert!(
+            invalid_confidential_no_secret
+                .to_domain(OffsetDateTime::UNIX_EPOCH)
+                .is_err()
+        );
     }
 }
