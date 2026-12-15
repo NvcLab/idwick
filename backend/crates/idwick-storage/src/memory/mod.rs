@@ -634,13 +634,13 @@ impl Storage for MemoryStorage {
     }
 
     async fn sync_oauth_clients(&self, clients: &[OAuthClient]) -> Result<usize, CoreError> {
+        if clients.is_empty() {
+            return Ok(0);
+        }
         if !self.healthy.load(Ordering::SeqCst) {
             return Err(CoreError::Storage(
                 "in-memory storage marked unhealthy".into(),
             ));
-        }
-        if clients.is_empty() {
-            return Ok(0);
         }
         let mut guard = self.db.lock().await;
         let mut staging = guard.clone();

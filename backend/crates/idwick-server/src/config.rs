@@ -251,8 +251,14 @@ impl AppConfig {
         if self.database.max_connections == 0 {
             anyhow::bail!("database.max_connections must be greater than zero");
         }
+        if self.database.connect_timeout_secs == 0 {
+            anyhow::bail!("database.connect_timeout_secs must be greater than zero");
+        }
         if self.valkey.url.expose_secret().trim().is_empty() {
             anyhow::bail!("valkey.url (or VALKEY_URL) must be configured");
+        }
+        if self.valkey.command_timeout_secs == 0 {
+            anyhow::bail!("valkey.command_timeout_secs must be greater than zero");
         }
         if self.retention.audit_retention_days == 0 || self.retention.audit_retention_days > 365_000
         {

@@ -196,7 +196,7 @@ impl Storage for PostgresStorage {
             let secret_hash = client
                 .client_secret_hash
                 .as_ref()
-                .map(|s| s.expose_secret().to_owned());
+                .map(ExposeSecret::expose_secret);
 
             sqlx::query_as::<_, OAuthClientRow>(UPSERT_OAUTH_CLIENT_SQL)
                 .bind(client.client_id.as_str())
