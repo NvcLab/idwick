@@ -607,6 +607,15 @@ impl RefreshTokenRepo for PostgresUnitOfWork {
 
 #[async_trait]
 impl SigningKeyRepo for PostgresUnitOfWork {
+    async fn lock_signing_keys(&mut self) -> Result<(), CoreError> {
+        sqlx::query("SELECT pg_advisory_xact_lock($1)")
+            .bind(crate::postgres::SIGNING_KEYS_ADVISORY_LOCK_KEY)
+            .execute(self.conn())
+            .await
+            .map_err(|err| map_sqlx_error(&err, "lock_signing_keys"))?;
+        Ok(())
+    }
+
     async fn create_signing_key(&mut self, key: &SigningKey) -> Result<SigningKey, CoreError> {
         let row = sqlx::query_as::<_, SigningKeyRow>(
             r#"

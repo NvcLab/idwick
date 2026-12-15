@@ -117,17 +117,27 @@ impl fmt::Display for ClientId {
     }
 }
 
+/// Maximum allowed byte length of a `KeyId` (`kid`).
+pub const MAX_KEY_ID_LEN: usize = 128;
+
 /// Strongly typed signing key identifier (`kid`).
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct KeyId(String);
 
 impl KeyId {
-    /// Creates a validated non-empty `KeyId`.
+    /// Creates a validated `KeyId` (non-empty, `<= 128` bytes, printable ASCII without whitespace).
     pub fn new(value: impl Into<String>) -> Result<Self, CoreError> {
         let value = value.into();
-        if value.trim().is_empty() {
-            return Err(CoreError::InvalidInput("kid must not be empty".into()));
+        if value.is_empty() || value.len() > MAX_KEY_ID_LEN {
+            return Err(CoreError::InvalidInput(format!(
+                "kid must be between 1 and {MAX_KEY_ID_LEN} characters"
+            )));
+        }
+        if !value.bytes().all(|b| b.is_ascii_graphic()) {
+            return Err(CoreError::InvalidInput(
+                "kid must contain only printable ASCII characters without whitespace".into(),
+            ));
         }
         Ok(Self(value))
     }

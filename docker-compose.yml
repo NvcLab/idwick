@@ -22,6 +22,7 @@ services:
     environment:
       DATABASE_URL: "postgres://${POSTGRES_USER:-idwick}:${POSTGRES_PASSWORD:-change_me_before_production}@postgres:5432/${POSTGRES_DB:-idwick}"
       VALKEY_URL: "redis://valkey:6379"
+      MASTER_ENCRYPTION_KEY: "${MASTER_ENCRYPTION_KEY:-}"
       SERVE_UI: "${SERVE_UI:-false}"
       LOG_LEVEL: "${LOG_LEVEL:-info}"
       IDWICK_OBSERVABILITY__LOG_FORMAT: "${IDWICK_OBSERVABILITY__LOG_FORMAT:-json}"

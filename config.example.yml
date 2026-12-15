@@ -20,6 +20,14 @@ valkey:
   url: ""
   command_timeout_secs: 3
 
+crypto:
+  # Prefer passing the 256-bit KEK via MASTER_ENCRYPTION_KEY environment variable.
+  master_encryption_key: ""
+  kek_version: 1
+  max_token_ttl_secs: 3600
+  key_rotation_buffer_secs: 3600
+  jwks_cache_ttl_secs: 60
+
 retention:
   audit_retention_days: 90
   cleanup_interval_secs: 3600
