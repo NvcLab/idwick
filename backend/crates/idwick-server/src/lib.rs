@@ -1,4 +1,5 @@
 pub mod config;
+pub mod http;
 pub mod observability;
 pub mod routes;
 pub mod state;
@@ -40,7 +41,16 @@ pub fn build_router(state: AppState) -> Router {
             StatusCode::REQUEST_TIMEOUT,
             REQUEST_TIMEOUT,
         ))
-        .layer(TraceLayer::new_for_http())
+        .layer(
+            // Log only method + path (NEVER query string, which may carry `id_token_hint`, `code`, or `state`).
+            TraceLayer::new_for_http().make_span_with(|request: &Request<_>| {
+                tracing::info_span!(
+                    "http_request",
+                    method = %request.method(),
+                    path = %request.uri().path(),
+                )
+            }),
+        )
         .layer(PropagateRequestIdLayer::new(x_request_id.clone()))
         .layer(SetRequestIdLayer::new(x_request_id, MakeRequestUuidV7))
 }

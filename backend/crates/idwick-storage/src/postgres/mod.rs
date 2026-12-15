@@ -206,6 +206,7 @@ impl Storage for PostgresStorage {
                 .bind(&client.name)
                 .bind(secret_hash)
                 .bind(&client.redirect_uris)
+                .bind(&client.post_logout_redirect_uris)
                 .bind(&client.allowed_scopes)
                 .bind(client.is_public)
                 .bind(&client.backchannel_logout_uri)

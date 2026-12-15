@@ -1,0 +1,770 @@
+use std::net::{IpAddr, SocketAddr};
+
+use axum::Json;
+use axum::extract::rejection::{FormRejection, QueryRejection};
+use axum::extract::{ConnectInfo, Form, FromRequestParts, OriginalUri, Query, State};
+use axum::http::header::{
+    AUTHORIZATION, CACHE_CONTROL, COOKIE, LOCATION, PRAGMA, RETRY_AFTER, SET_COOKIE, USER_AGENT,
+    WWW_AUTHENTICATE,
+};
+use axum::http::request::Parts;
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+use idwick_core::secrets::SecretString;
+use idwick_oidc::{
+    AuthorizationCodeGrantRequest, AuthorizeOutcome, AuthorizeRequest, ClientAuth, LogoutRequest,
+    OidcError, RefreshTokenGrantRequest, RequestContext, RevokeRequest,
+};
+use serde::{Deserialize, Serialize};
+use url::form_urlencoded;
+
+use crate::http::client_ip::extract_client_ip;
+use crate::http::rate_limit::RateLimitBucket;
+use crate::state::AppState;
+
+const DISCOVERY_CACHE_CONTROL: &str = "public, max-age=3600";
+
+/// Extractor for optional peer socket IP (`ConnectInfo<SocketAddr>` in production, `None` in bare `oneshot` tests).
+pub struct OptionalPeerIp(pub Option<IpAddr>);
+
+impl<S: Send + Sync> FromRequestParts<S> for OptionalPeerIp {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        let ip = parts
+            .extensions
+            .get::<ConnectInfo<SocketAddr>>()
+            .map(|ci| ci.0.ip());
+        Ok(Self(ip))
+    }
+}
+
+/// Strict OAuth2 error response body (`{"error", "error_description"}`) on `/oauth/*`.
+#[derive(Debug, Serialize)]
+struct OAuth2ErrorBody<'a> {
+    error: &'a str,
+    error_description: &'a str,
+}
+
+fn oauth2_error_response(status: StatusCode, error: &str, description: &str) -> Response {
+    let mut response = (
+        status,
+        Json(OAuth2ErrorBody {
+            error,
+            error_description: description,
+        }),
+    )
+        .into_response();
+    response
+        .headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+        .headers_mut()
+        .insert(PRAGMA, HeaderValue::from_static("no-cache"));
+    response
+}
+
+fn map_oidc_error(err: &OidcError) -> Response {
+    let status = match err {
+        OidcError::InvalidClient(_) | OidcError::InvalidToken(_) | OidcError::LoginRequired(_) => {
+            StatusCode::UNAUTHORIZED
+        }
+        OidcError::AccessDenied(_) => StatusCode::FORBIDDEN,
+        OidcError::ServerError(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        OidcError::InvalidRequest(_)
+        | OidcError::UnauthorizedClient(_)
+        | OidcError::UnsupportedResponseType(_)
+        | OidcError::InvalidScope(_)
+        | OidcError::InvalidGrant(_)
+        | OidcError::UnsupportedGrantType(_) => StatusCode::BAD_REQUEST,
+    };
+
+    let mut response = oauth2_error_response(status, err.error_code(), err.error_description());
+    if matches!(err, OidcError::InvalidToken(_)) {
+        response.headers_mut().insert(
+            WWW_AUTHENTICATE,
+            HeaderValue::from_static("Bearer error=\"invalid_token\""),
+        );
+    } else if matches!(err, OidcError::InvalidClient(_)) {
+        response.headers_mut().insert(
+            WWW_AUTHENTICATE,
+            HeaderValue::from_static("Basic realm=\"idwick\""),
+        );
+    }
+    response
+}
+
+fn extract_request_context(
+    state: &AppState,
+    peer_ip: Option<IpAddr>,
+    headers: &HeaderMap,
+) -> (IpAddr, RequestContext) {
+    let runtime = state.runtime_config.load();
+    let client_ip = extract_client_ip(
+        peer_ip,
+        headers,
+        &runtime.trusted_proxies,
+        &runtime.client_ip_header,
+    );
+    let user_agent = headers
+        .get(USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    (
+        client_ip,
+        RequestContext {
+            ip_address: Some(client_ip.to_string()),
+            user_agent,
+        },
+    )
+}
+
+async fn enforce_rate_limit(
+    state: &AppState,
+    bucket: RateLimitBucket,
+    client_ip: IpAddr,
+) -> Result<(), Response> {
+    let runtime = state.runtime_config.load();
+    let outcome = state
+        .rate_limiter
+        .check(
+            state.cache.as_ref(),
+            state.clock.as_ref(),
+            &runtime.rate_limit,
+            bucket,
+            client_ip,
+        )
+        .await;
+
+    if !outcome.allowed {
+        let mut resp = oauth2_error_response(
+            StatusCode::TOO_MANY_REQUESTS,
+            "temporarily_unavailable",
+            "rate limit exceeded",
+        );
+        if let Ok(retry) = HeaderValue::from_str(&outcome.reset_after_secs.to_string()) {
+            resp.headers_mut().insert(RETRY_AFTER, retry);
+        }
+        return Err(resp);
+    }
+    Ok(())
+}
+
+fn extract_cookie(headers: &HeaderMap, cookie_name: &str) -> Option<SecretString> {
+    for raw in headers
+        .get_all(COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+    {
+        for pair in raw.split(';') {
+            let trimmed = pair.trim();
+            if let Some((name, val)) = trimmed.split_once('=')
+                && name.trim() == cookie_name
+                && !val.trim().is_empty()
+            {
+                return Some(SecretString::from(val.trim().to_owned()));
+            }
+        }
+    }
+    None
+}
+
+/// Decodes a single `application/x-www-form-urlencoded` component (RFC 6749 §2.3.1)
+/// WITHOUT splitting on `=` or `&` (preserving Base64-padded secrets like `abc123==`).
+fn decode_form_component(raw: &str) -> Result<String, OidcError> {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' if i + 2 < bytes.len() => {
+                let Some(hi) = hex_val(bytes[i + 1]) else {
+                    return Err(OidcError::InvalidClient(
+                        "malformed percent-encoding in Basic credentials".into(),
+                    ));
+                };
+                let Some(lo) = hex_val(bytes[i + 2]) else {
+                    return Err(OidcError::InvalidClient(
+                        "malformed percent-encoding in Basic credentials".into(),
+                    ));
+                };
+                out.push((hi << 4) | lo);
+                i += 3;
+            }
+            b'%' => {
+                return Err(OidcError::InvalidClient(
+                    "truncated percent-encoding in Basic credentials".into(),
+                ));
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out)
+        .map_err(|_| OidcError::InvalidClient("Basic credentials contain invalid UTF-8".into()))
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn extract_client_auth(
+    headers: &HeaderMap,
+    form_client_id: Option<&str>,
+    form_client_secret: Option<&str>,
+) -> Result<ClientAuth, OidcError> {
+    let mut auth_headers = headers.get_all(AUTHORIZATION).iter();
+    let basic_auth = match auth_headers.next() {
+        Some(first) => {
+            if auth_headers.next().is_some() {
+                return Err(OidcError::InvalidRequest(
+                    "multiple Authorization headers provided".into(),
+                ));
+            }
+            let raw = first.to_str().map_err(|_| {
+                OidcError::InvalidClient("Authorization header is not valid UTF-8".into())
+            })?;
+            if raw.len() >= 6 && raw[..6].eq_ignore_ascii_case("basic ") {
+                let b64 = raw[6..].trim();
+                let decoded = BASE64_STANDARD.decode(b64).map_err(|_| {
+                    OidcError::InvalidClient("malformed Basic authorization header".into())
+                })?;
+                let text = String::from_utf8(decoded).map_err(|_| {
+                    OidcError::InvalidClient("Basic authorization header is not UTF-8".into())
+                })?;
+                let (raw_id, raw_secret) = text.split_once(':').ok_or_else(|| {
+                    OidcError::InvalidClient("malformed Basic credentials".into())
+                })?;
+                Some((
+                    decode_form_component(raw_id)?,
+                    SecretString::from(decode_form_component(raw_secret)?),
+                ))
+            } else {
+                None
+            }
+        }
+        None => None,
+    };
+
+    match (basic_auth, form_client_id, form_client_secret) {
+        (Some(_), _, Some(_)) => Err(OidcError::InvalidRequest(
+            "multiple client authentication methods provided".into(),
+        )),
+        (Some((basic_id, _basic_secret)), Some(form_id), None) if form_id != basic_id => Err(
+            OidcError::InvalidRequest("client_id mismatch between header and body".into()),
+        ),
+        (Some((basic_id, basic_secret)), _, None) => Ok(ClientAuth {
+            client_id: basic_id,
+            client_secret: Some(basic_secret),
+        }),
+        (None, Some(client_id), secret) => Ok(ClientAuth {
+            client_id: client_id.to_owned(),
+            client_secret: secret
+                .filter(|s| !s.is_empty())
+                .map(|s| SecretString::from(s.to_owned())),
+        }),
+        (None, None, _) => Err(OidcError::InvalidClient(
+            "missing client_id authentication".into(),
+        )),
+    }
+}
+
+fn extract_bearer_token(headers: &HeaderMap) -> Result<SecretString, OidcError> {
+    let mut auth_headers = headers.get_all(AUTHORIZATION).iter();
+    let first = auth_headers
+        .next()
+        .ok_or_else(|| OidcError::InvalidToken("missing Authorization header".into()))?;
+    if auth_headers.next().is_some() {
+        return Err(OidcError::InvalidToken(
+            "multiple Authorization headers provided".into(),
+        ));
+    }
+    let raw = first
+        .to_str()
+        .map_err(|_| OidcError::InvalidToken("Authorization header is not valid UTF-8".into()))?;
+    if raw.len() < 7 || !raw[..7].eq_ignore_ascii_case("bearer ") {
+        return Err(OidcError::InvalidToken(
+            "Authorization header must use Bearer scheme".into(),
+        ));
+    }
+    let token = raw[7..].trim();
+    if token.is_empty() {
+        return Err(OidcError::InvalidToken("empty Bearer token".into()));
+    }
+    Ok(SecretString::from(token.to_owned()))
+}
+
+/// `GET /.well-known/openid-configuration`
+pub async fn discovery(State(state): State<AppState>) -> Response {
+    let runtime = state.runtime_config.load();
+    let doc = state.oidc.discovery(&runtime.oidc);
+    let mut response = (StatusCode::OK, Json(doc)).into_response();
+    response.headers_mut().insert(
+        CACHE_CONTROL,
+        HeaderValue::from_static(DISCOVERY_CACHE_CONTROL),
+    );
+    response
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AuthorizeQuery {
+    #[serde(default)]
+    pub response_type: String,
+    #[serde(default)]
+    pub client_id: String,
+    #[serde(default)]
+    pub redirect_uri: String,
+    #[serde(default)]
+    pub scope: String,
+    pub state: Option<String>,
+    pub nonce: Option<String>,
+    pub code_challenge: Option<String>,
+    pub code_challenge_method: Option<String>,
+    pub prompt: Option<String>,
+}
+
+/// `GET /oauth/authorize`
+pub async fn authorize(
+    State(state): State<AppState>,
+    OptionalPeerIp(peer_ip): OptionalPeerIp,
+    OriginalUri(original_uri): OriginalUri,
+    headers: HeaderMap,
+    query: Result<Query<AuthorizeQuery>, QueryRejection>,
+) -> Response {
+    let (client_ip, ctx) = extract_request_context(&state, peer_ip, &headers);
+    if let Err(resp) = enforce_rate_limit(&state, RateLimitBucket::Auth, client_ip).await {
+        return resp;
+    }
+
+    let Query(params) = match query {
+        Ok(q) => q,
+        Err(_) => {
+            return oauth2_error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "malformed authorization query parameters",
+            );
+        }
+    };
+
+    let runtime = state.runtime_config.load();
+    let session_cookie = extract_cookie(&headers, &runtime.session_cookie_name);
+
+    let req = AuthorizeRequest {
+        response_type: params.response_type,
+        client_id: params.client_id,
+        redirect_uri: params.redirect_uri,
+        scope: params.scope,
+        state: params.state,
+        nonce: params.nonce,
+        code_challenge: params.code_challenge,
+        code_challenge_method: params.code_challenge_method,
+        prompt: params.prompt,
+    };
+
+    match state
+        .oidc
+        .authorize(&runtime.oidc, req, session_cookie.as_ref(), &ctx)
+        .await
+    {
+        Ok(AuthorizeOutcome::Redirect(target)) => redirect_response(&target),
+        Ok(AuthorizeOutcome::LoginRequired) => {
+            let login_base = runtime.login_url.as_deref().or(if runtime.serve_ui {
+                Some("/login")
+            } else {
+                None
+            });
+
+            if let Some(base) = login_base {
+                let encoded_return: String = form_urlencoded::Serializer::new(String::new())
+                    .append_pair("return_to", &original_uri.to_string())
+                    .finish();
+                let sep = if base.contains('?') { '&' } else { '?' };
+                redirect_response(&format!("{base}{sep}{encoded_return}"))
+            } else {
+                oauth2_error_response(
+                    StatusCode::UNAUTHORIZED,
+                    "login_required",
+                    "authentication required",
+                )
+            }
+        }
+        Err(err) => map_oidc_error(&err),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct TokenForm {
+    pub grant_type: Option<String>,
+    pub code: Option<String>,
+    pub redirect_uri: Option<String>,
+    pub code_verifier: Option<String>,
+    pub refresh_token: Option<String>,
+    pub scope: Option<String>,
+    pub client_id: Option<String>,
+    pub client_secret: Option<String>,
+}
+
+/// `POST /oauth/token`
+pub async fn token(
+    State(state): State<AppState>,
+    OptionalPeerIp(peer_ip): OptionalPeerIp,
+    headers: HeaderMap,
+    form: Result<Form<TokenForm>, FormRejection>,
+) -> Response {
+    let (client_ip, ctx) = extract_request_context(&state, peer_ip, &headers);
+    if let Err(resp) = enforce_rate_limit(&state, RateLimitBucket::Token, client_ip).await {
+        return resp;
+    }
+
+    let Form(payload) = match form {
+        Ok(f) => f,
+        Err(_) => {
+            return oauth2_error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "expected application/x-www-form-urlencoded token request body",
+            );
+        }
+    };
+
+    let client_auth = match extract_client_auth(
+        &headers,
+        payload.client_id.as_deref(),
+        payload.client_secret.as_deref(),
+    ) {
+        Ok(auth) => auth,
+        Err(err) => return map_oidc_error(&err),
+    };
+
+    let runtime = state.runtime_config.load();
+    let grant_type = payload.grant_type.as_deref().unwrap_or("");
+
+    let result = match grant_type {
+        "authorization_code" => {
+            let Some(code) = payload.code.filter(|s| !s.is_empty()) else {
+                return oauth2_error_response(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_request",
+                    "missing required parameter 'code'",
+                );
+            };
+            let Some(redirect_uri) = payload.redirect_uri.filter(|s| !s.is_empty()) else {
+                return oauth2_error_response(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_request",
+                    "missing required parameter 'redirect_uri'",
+                );
+            };
+            let Some(code_verifier) = payload.code_verifier.filter(|s| !s.is_empty()) else {
+                return oauth2_error_response(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_request",
+                    "missing required PKCE parameter 'code_verifier'",
+                );
+            };
+            state
+                .oidc
+                .exchange_authorization_code(
+                    &runtime.oidc,
+                    AuthorizationCodeGrantRequest {
+                        code: SecretString::from(code),
+                        redirect_uri,
+                        code_verifier: SecretString::from(code_verifier),
+                    },
+                    &client_auth,
+                    &ctx,
+                )
+                .await
+        }
+        "refresh_token" => {
+            let Some(refresh_token) = payload.refresh_token.filter(|s| !s.is_empty()) else {
+                return oauth2_error_response(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_request",
+                    "missing required parameter 'refresh_token'",
+                );
+            };
+            state
+                .oidc
+                .refresh_access_token(
+                    &runtime.oidc,
+                    RefreshTokenGrantRequest {
+                        refresh_token: SecretString::from(refresh_token),
+                        scope: payload.scope,
+                    },
+                    &client_auth,
+                    &ctx,
+                )
+                .await
+        }
+        _ => Err(OidcError::UnsupportedGrantType(
+            "supported grant_types are authorization_code and refresh_token".into(),
+        )),
+    };
+
+    match result {
+        Ok(token_resp) => {
+            let mut response = (StatusCode::OK, Json(token_resp)).into_response();
+            response
+                .headers_mut()
+                .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            response
+                .headers_mut()
+                .insert(PRAGMA, HeaderValue::from_static("no-cache"));
+            response
+        }
+        Err(err) => map_oidc_error(&err),
+    }
+}
+
+/// `GET` / `POST /oauth/userinfo`
+pub async fn userinfo(
+    State(state): State<AppState>,
+    OptionalPeerIp(peer_ip): OptionalPeerIp,
+    headers: HeaderMap,
+) -> Response {
+    let (client_ip, _) = extract_request_context(&state, peer_ip, &headers);
+    if let Err(resp) = enforce_rate_limit(&state, RateLimitBucket::Auth, client_ip).await {
+        return resp;
+    }
+
+    let bearer = match extract_bearer_token(&headers) {
+        Ok(tok) => tok,
+        Err(err) => return map_oidc_error(&err),
+    };
+
+    let runtime = state.runtime_config.load();
+    match state.oidc.userinfo(&runtime.oidc, &bearer).await {
+        Ok(info) => {
+            let mut response = (StatusCode::OK, Json(info)).into_response();
+            response
+                .headers_mut()
+                .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            response
+                .headers_mut()
+                .insert(PRAGMA, HeaderValue::from_static("no-cache"));
+            response
+        }
+        Err(err) => map_oidc_error(&err),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct RevokeForm {
+    pub token: Option<String>,
+    pub token_type_hint: Option<String>,
+    pub client_id: Option<String>,
+    pub client_secret: Option<String>,
+}
+
+/// `POST /oauth/revoke` (RFC 7009)
+pub async fn revoke(
+    State(state): State<AppState>,
+    OptionalPeerIp(peer_ip): OptionalPeerIp,
+    headers: HeaderMap,
+    form: Result<Form<RevokeForm>, FormRejection>,
+) -> Response {
+    let (client_ip, ctx) = extract_request_context(&state, peer_ip, &headers);
+    if let Err(resp) = enforce_rate_limit(&state, RateLimitBucket::Token, client_ip).await {
+        return resp;
+    }
+
+    let Form(payload) = match form {
+        Ok(f) => f,
+        Err(_) => {
+            return oauth2_error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "expected application/x-www-form-urlencoded revoke request body",
+            );
+        }
+    };
+
+    let client_auth = match extract_client_auth(
+        &headers,
+        payload.client_id.as_deref(),
+        payload.client_secret.as_deref(),
+    ) {
+        Ok(auth) => auth,
+        Err(err) => return map_oidc_error(&err),
+    };
+
+    let Some(token) = payload.token.filter(|s| !s.is_empty()) else {
+        return oauth2_error_response(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "missing required parameter 'token'",
+        );
+    };
+
+    match state
+        .oidc
+        .revoke_token(
+            RevokeRequest {
+                token: SecretString::from(token),
+                token_type_hint: payload.token_type_hint,
+            },
+            &client_auth,
+            &ctx,
+        )
+        .await
+    {
+        Ok(()) => {
+            let mut response = StatusCode::OK.into_response();
+            response
+                .headers_mut()
+                .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            response
+                .headers_mut()
+                .insert(PRAGMA, HeaderValue::from_static("no-cache"));
+            response
+        }
+        Err(err) => map_oidc_error(&err),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct LogoutParams {
+    pub id_token_hint: Option<String>,
+    pub client_id: Option<String>,
+    pub post_logout_redirect_uri: Option<String>,
+    pub state: Option<String>,
+}
+
+/// `GET /oauth/logout` (OIDC RP-Initiated Logout 1.0 §2)
+pub async fn logout_get(
+    State(state): State<AppState>,
+    OptionalPeerIp(peer_ip): OptionalPeerIp,
+    headers: HeaderMap,
+    query: Result<Query<LogoutParams>, QueryRejection>,
+) -> Response {
+    let Query(params) = match query {
+        Ok(q) => q,
+        Err(_) => {
+            return oauth2_error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "malformed logout query parameters",
+            );
+        }
+    };
+    handle_logout(state, peer_ip, headers, params).await
+}
+
+/// `POST /oauth/logout` (OIDC RP-Initiated Logout 1.0 §2, `application/x-www-form-urlencoded`)
+pub async fn logout_post(
+    State(state): State<AppState>,
+    OptionalPeerIp(peer_ip): OptionalPeerIp,
+    headers: HeaderMap,
+    form: Result<Form<LogoutParams>, FormRejection>,
+) -> Response {
+    let Form(params) = match form {
+        Ok(f) => f,
+        Err(_) => {
+            return oauth2_error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "expected application/x-www-form-urlencoded logout request body",
+            );
+        }
+    };
+    handle_logout(state, peer_ip, headers, params).await
+}
+
+async fn handle_logout(
+    state: AppState,
+    peer_ip: Option<IpAddr>,
+    headers: HeaderMap,
+    params: LogoutParams,
+) -> Response {
+    let (client_ip, ctx) = extract_request_context(&state, peer_ip, &headers);
+    if let Err(resp) = enforce_rate_limit(&state, RateLimitBucket::Auth, client_ip).await {
+        return resp;
+    }
+
+    let runtime = state.runtime_config.load();
+    let session_cookie = extract_cookie(&headers, &runtime.session_cookie_name);
+
+    match state
+        .oidc
+        .logout(
+            &runtime.oidc,
+            LogoutRequest {
+                id_token_hint: params.id_token_hint.map(SecretString::from),
+                client_id: params.client_id,
+                post_logout_redirect_uri: params.post_logout_redirect_uri,
+                state: params.state,
+            },
+            session_cookie.as_ref(),
+            &ctx,
+        )
+        .await
+    {
+        Ok(outcome) => {
+            let mut response = if let Some(ref target) = outcome.redirect_url {
+                redirect_response(target)
+            } else {
+                let mut resp = (
+                    StatusCode::OK,
+                    Json(serde_json::json!({ "logged_out": true })),
+                )
+                    .into_response();
+                resp.headers_mut()
+                    .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+                resp.headers_mut()
+                    .insert(PRAGMA, HeaderValue::from_static("no-cache"));
+                resp
+            };
+
+            if outcome.clear_session_cookie {
+                let secure_attr = if runtime.oidc.issuer.starts_with("https://") {
+                    "; Secure"
+                } else {
+                    ""
+                };
+                let clear_cookie = format!(
+                    "{}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0{secure_attr}",
+                    runtime.session_cookie_name
+                );
+                if let Ok(val) = HeaderValue::from_str(&clear_cookie) {
+                    response.headers_mut().append(SET_COOKIE, val);
+                }
+            }
+            response
+        }
+        Err(err) => map_oidc_error(&err),
+    }
+}
+
+fn redirect_response(location: &str) -> Response {
+    let Ok(header_val) = HeaderValue::from_str(location) else {
+        return oauth2_error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "server_error",
+            "invalid redirect location",
+        );
+    };
+    let mut response = StatusCode::FOUND.into_response();
+    response.headers_mut().insert(LOCATION, header_val);
+    response
+        .headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+        .headers_mut()
+        .insert(PRAGMA, HeaderValue::from_static("no-cache"));
+    response
+}

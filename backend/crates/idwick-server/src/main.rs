@@ -1,17 +1,22 @@
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
+use arc_swap::ArcSwap;
 use clap::{Parser, Subcommand};
 use idwick_core::ExposeSecret;
 use idwick_core::clock::{Clock, SystemClock};
 use idwick_core::events::{EventBus, NoopEventBus};
-use idwick_core::ports::{KeyCipher, Storage};
+use idwick_core::ports::{
+    AuthPolicy, ClaimsEnricher, KeyCipher, NoopAuthPolicy, NoopClaimsEnricher, Storage,
+};
 use idwick_crypto::KeyManager;
 use idwick_oidc::OidcService;
 use idwick_providers::ProviderRegistry;
 use idwick_server::config::AppConfig;
+use idwick_server::http::rate_limit::HybridRateLimiter;
 use idwick_server::observability::init_tracing;
 use idwick_server::state::AppState;
 use idwick_server::{build_router, shutdown_signal};
@@ -165,8 +170,22 @@ async fn run_server(config_path: Option<&std::path::Path>) -> anyhow::Result<()>
         .context("failed to initialize valkey client")?,
     );
 
+    let runtime_cfg = config.runtime_config()?;
+    let rate_limiter = Arc::new(HybridRateLimiter::new(&runtime_cfg.rate_limit));
+    let runtime_config = Arc::new(ArcSwap::from_pointee(runtime_cfg));
+
     let events: Arc<dyn EventBus> = Arc::new(NoopEventBus);
-    let oidc = Arc::new(OidcService::new(Arc::clone(&clock), Arc::clone(&events)));
+    let claims_enricher: Arc<dyn ClaimsEnricher> = Arc::new(NoopClaimsEnricher);
+    let auth_policy: Arc<dyn AuthPolicy> = Arc::new(NoopAuthPolicy);
+    let oidc = Arc::new(OidcService::with_hooks(
+        pg_storage.clone(),
+        valkey_cache.clone(),
+        Arc::clone(&key_manager),
+        Arc::clone(&clock),
+        Arc::clone(&events),
+        claims_enricher,
+        auth_policy,
+    ));
     let providers = Arc::new(ProviderRegistry::new());
 
     let (worker_shutdown_tx, worker_shutdown_rx) = watch::channel(false);
@@ -194,6 +213,8 @@ async fn run_server(config_path: Option<&std::path::Path>) -> anyhow::Result<()>
         key_manager,
         oidc,
         providers,
+        runtime_config,
+        rate_limiter,
     };
 
     let app = build_router(state);
@@ -208,10 +229,13 @@ async fn run_server(config_path: Option<&std::path::Path>) -> anyhow::Result<()>
         "idwick server listening"
     );
 
-    axum::serve(listener, app)
-        .with_graceful_shutdown(shutdown_signal())
-        .await
-        .context("http server error")?;
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(shutdown_signal())
+    .await
+    .context("http server error")?;
 
     tracing::info!("stopping background workers and draining storage/cache connections");
     let _ = worker_shutdown_tx.send(true);

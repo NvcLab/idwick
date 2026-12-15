@@ -15,3 +15,15 @@ workspace = true
 [dependencies]
 idwick-core.workspace = true
 idwick-crypto.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+time.workspace = true
+tracing.workspace = true
+url.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true
+idwick-storage.workspace = true
+tokio.workspace = true

@@ -1,7 +1,8 @@
 # Example declarative configuration file for idwick.
 # Point `IDWICK_CONFIG=/path/to/config.yml` to load it.
-# Environment variables (`IDWICK_*`, `DATABASE_URL`, `VALKEY_URL`, `SERVE_UI`, `PORT`, `LOG_LEVEL`, `AUDIT_RETENTION_DAYS`)
-# take precedence over values defined here.
+# Environment variables (`IDWICK_*`, `DATABASE_URL`, `VALKEY_URL`, `MASTER_ENCRYPTION_KEY`,
+# `OIDC_ISSUER`, `TRUSTED_PROXIES`, `CLIENT_IP_HEADER`, `SERVE_UI`, `PORT`, `LOG_LEVEL`,
+# `AUDIT_RETENTION_DAYS`) take precedence over values defined here.
 
 server:
   host: "0.0.0.0"
@@ -27,6 +28,28 @@ crypto:
   max_token_ttl_secs: 3600
   key_rotation_buffer_secs: 3600
   jwks_cache_ttl_secs: 60
+
+oidc:
+  # Canonical OIDC issuer URL (no trailing slash). Overridden by OIDC_ISSUER.
+  issuer: "http://localhost:8080"
+  access_token_ttl_secs: 900
+  id_token_ttl_secs: 900
+  refresh_token_ttl_secs: 2592000
+  auth_code_ttl_secs: 60
+  session_cookie_name: "idwick_session"
+
+proxy:
+  # Explicit CIDR allowlist for trusted reverse proxies (e.g. ["127.0.0.1/32", "10.0.0.0/8"]).
+  # Overridden by comma-separated TRUSTED_PROXIES env var.
+  trusted_proxies: []
+  # Header inspected only when peer IP matches trusted_proxies. Overridden by CLIENT_IP_HEADER.
+  client_ip_header: "X-Forwarded-For"
+
+rate_limit:
+  token_max_requests: 30
+  token_window_secs: 60
+  auth_max_requests: 60
+  auth_window_secs: 60
 
 retention:
   audit_retention_days: 90

@@ -40,14 +40,18 @@ bundled-ui = []
 
 [dependencies]
 anyhow.workspace = true
+arc-swap.workspace = true
 axum.workspace = true
+base64.workspace = true
 clap.workspace = true
 figment.workspace = true
+governor.workspace = true
 idwick-core.workspace = true
 idwick-crypto.workspace = true
 idwick-oidc.workspace = true
 idwick-providers.workspace = true
 idwick-storage.workspace = true
+ipnet.workspace = true
 serde.workspace = true
 serde-saphyr.workspace = true
 serde_json.workspace = true
@@ -57,7 +61,9 @@ tower.workspace = true
 tower-http.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
+url.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+async-trait.workspace = true
 http-body-util = "0.1"

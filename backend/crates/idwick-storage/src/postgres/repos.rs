@@ -23,20 +23,21 @@ use crate::postgres::rows::{
 
 pub(crate) const UPSERT_OAUTH_CLIENT_SQL: &str = r#"
 INSERT INTO oauth_clients (
-    client_id, name, client_secret_hash, redirect_uris, allowed_scopes,
+    client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris, allowed_scopes,
     is_public, backchannel_logout_uri, created_at, updated_at
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 ON CONFLICT (client_id) DO UPDATE SET
     name = EXCLUDED.name,
     client_secret_hash = EXCLUDED.client_secret_hash,
     redirect_uris = EXCLUDED.redirect_uris,
+    post_logout_redirect_uris = EXCLUDED.post_logout_redirect_uris,
     allowed_scopes = EXCLUDED.allowed_scopes,
     is_public = EXCLUDED.is_public,
     backchannel_logout_uri = EXCLUDED.backchannel_logout_uri,
     updated_at = EXCLUDED.updated_at
 RETURNING
-    client_id, name, client_secret_hash, redirect_uris, allowed_scopes,
+    client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris, allowed_scopes,
     is_public, backchannel_logout_uri, created_at, updated_at
 "#;
 
@@ -344,6 +345,7 @@ impl OAuthClientRepo for PostgresUnitOfWork {
             .bind(&client.name)
             .bind(secret_hash)
             .bind(&client.redirect_uris)
+            .bind(&client.post_logout_redirect_uris)
             .bind(&client.allowed_scopes)
             .bind(client.is_public)
             .bind(&client.backchannel_logout_uri)
@@ -363,8 +365,8 @@ impl OAuthClientRepo for PostgresUnitOfWork {
         let row = sqlx::query_as::<_, OAuthClientRow>(
             r#"
             SELECT
-                client_id, name, client_secret_hash, redirect_uris, allowed_scopes,
-                is_public, backchannel_logout_uri, created_at, updated_at
+                client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris,
+                allowed_scopes, is_public, backchannel_logout_uri, created_at, updated_at
             FROM oauth_clients
             WHERE client_id = $1
             "#,
@@ -381,8 +383,8 @@ impl OAuthClientRepo for PostgresUnitOfWork {
         let rows = sqlx::query_as::<_, OAuthClientRow>(
             r#"
             SELECT
-                client_id, name, client_secret_hash, redirect_uris, allowed_scopes,
-                is_public, backchannel_logout_uri, created_at, updated_at
+                client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris,
+                allowed_scopes, is_public, backchannel_logout_uri, created_at, updated_at
             FROM oauth_clients
             ORDER BY client_id ASC
             "#,
@@ -514,12 +516,12 @@ impl RefreshTokenRepo for PostgresUnitOfWork {
         let row = sqlx::query_as::<_, RefreshTokenRow>(
             r#"
             INSERT INTO refresh_tokens (
-                id, family_id, user_id, client_id, token_hash,
+                id, family_id, user_id, client_id, token_hash, scopes,
                 expires_at, used_at, revoked_at, created_at
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
             RETURNING
-                id, family_id, user_id, client_id, token_hash,
+                id, family_id, user_id, client_id, token_hash, scopes,
                 expires_at, used_at, revoked_at, created_at
             "#,
         )
@@ -528,6 +530,7 @@ impl RefreshTokenRepo for PostgresUnitOfWork {
         .bind(token.user_id.as_uuid())
         .bind(token.client_id.as_str())
         .bind(token.token_hash.expose_secret())
+        .bind(&token.scopes)
         .bind(token.expires_at)
         .bind(token.used_at)
         .bind(token.revoked_at)
@@ -546,7 +549,7 @@ impl RefreshTokenRepo for PostgresUnitOfWork {
         let row = sqlx::query_as::<_, RefreshTokenRow>(
             r#"
             SELECT
-                id, family_id, user_id, client_id, token_hash,
+                id, family_id, user_id, client_id, token_hash, scopes,
                 expires_at, used_at, revoked_at, created_at
             FROM refresh_tokens
             WHERE token_hash = $1
@@ -574,7 +577,7 @@ impl RefreshTokenRepo for PostgresUnitOfWork {
               AND revoked_at IS NULL
               AND expires_at > $2
             RETURNING
-                id, family_id, user_id, client_id, token_hash,
+                id, family_id, user_id, client_id, token_hash, scopes,
                 expires_at, used_at, revoked_at, created_at
             "#,
         )

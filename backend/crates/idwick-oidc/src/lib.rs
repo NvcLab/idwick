@@ -1,32 +1,26 @@
 //! Pure OIDC Provider domain service for idwick.
 //!
-//! Intentionally depends only on `idwick-core` and `idwick-crypto` (no `sqlx`, no `axum`).
+//! Intentionally depends only on `idwick-core` and `idwick-crypto` (no `sqlx`, no `axum`, no `chrono`).
 
-use std::sync::Arc;
+pub mod config;
+pub mod error;
+pub mod service;
+pub mod tokens;
+pub mod validation;
 
-use idwick_core::clock::Clock;
-use idwick_core::events::EventBus;
+pub use config::{
+    DEFAULT_ACCESS_TOKEN_TTL_SECS, DEFAULT_AUTH_CODE_TTL_SECS, DEFAULT_ID_TOKEN_TTL_SECS,
+    DEFAULT_REFRESH_TOKEN_TTL_SECS, OidcConfig, normalize_issuer,
+};
+pub use error::OidcError;
 pub use idwick_crypto::KeyCipher;
-
-/// Core OIDC Provider service orchestrating discovery, authorization, token issuance, and JWKS.
-pub struct OidcService {
-    clock: Arc<dyn Clock>,
-    events: Arc<dyn EventBus>,
-}
-
-impl OidcService {
-    #[must_use]
-    pub fn new(clock: Arc<dyn Clock>, events: Arc<dyn EventBus>) -> Self {
-        Self { clock, events }
-    }
-
-    #[must_use]
-    pub fn clock(&self) -> &Arc<dyn Clock> {
-        &self.clock
-    }
-
-    #[must_use]
-    pub fn events(&self) -> &Arc<dyn EventBus> {
-        &self.events
-    }
-}
+pub use service::{
+    AuthorizationCodeGrantRequest, AuthorizeOutcome, AuthorizeRequest, ClientAuth,
+    DiscoveryDocument, LogoutOutcome, LogoutRequest, OidcService, RefreshTokenGrantRequest,
+    RequestContext, RevokeRequest, TokenResponse, UserInfoResponse,
+};
+pub use tokens::{AccessTokenClaims, IdTokenClaims};
+pub use validation::{
+    append_query_params, match_exact_redirect_uri, parse_and_validate_scopes,
+    validate_redirect_uri_syntax,
+};

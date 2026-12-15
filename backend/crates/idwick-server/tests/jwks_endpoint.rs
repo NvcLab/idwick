@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+use arc_swap::ArcSwap;
 use axum::body::Body;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH};
 use axum::http::{Request, StatusCode};
@@ -16,9 +17,10 @@ use idwick_oidc::OidcService;
 use idwick_providers::ProviderRegistry;
 use idwick_server::build_router;
 use idwick_server::config::{
-    AppConfig, CryptoConfig, DatabaseConfig, ObservabilityConfig, RetentionConfig, ServerConfig,
-    ValkeyConfig,
+    AppConfig, CryptoConfig, DatabaseConfig, ObservabilityConfig, OidcServerConfig, ProxyConfig,
+    RateLimitConfig, RetentionConfig, RuntimeConfig, ServerConfig, ValkeyConfig,
 };
+use idwick_server::http::rate_limit::HybridRateLimiter;
 use idwick_server::state::AppState;
 use idwick_storage::{MemoryCache, MemoryStorage};
 use time::{Duration, OffsetDateTime};
@@ -45,7 +47,16 @@ async fn make_jwks_test_state() -> (AppState, Arc<FakeClock>, Arc<KeyManager>) {
     ));
     key_manager.bootstrap().await.unwrap();
 
-    let oidc = Arc::new(OidcService::new(Arc::clone(&clock), Arc::clone(&events)));
+    let runtime_cfg = RuntimeConfig::for_issuer("https://auth.example.com").unwrap();
+    let rate_limiter = Arc::new(HybridRateLimiter::new(&runtime_cfg.rate_limit));
+    let runtime_config = Arc::new(ArcSwap::from_pointee(runtime_cfg));
+    let oidc = Arc::new(OidcService::new(
+        storage.clone(),
+        cache.clone(),
+        Arc::clone(&key_manager),
+        Arc::clone(&clock),
+        Arc::clone(&events),
+    ));
     let providers = Arc::new(ProviderRegistry::new());
 
     let state = AppState {
@@ -56,6 +67,8 @@ async fn make_jwks_test_state() -> (AppState, Arc<FakeClock>, Arc<KeyManager>) {
         key_manager: Arc::clone(&key_manager),
         oidc,
         providers,
+        runtime_config,
+        rate_limiter,
     };
 
     (state, fake_clock, key_manager)
@@ -217,6 +230,25 @@ fn config_fails_fast_when_master_encryption_key_missing_or_invalid() {
             max_token_ttl_secs: 3600,
             key_rotation_buffer_secs: 3600,
             jwks_cache_ttl_secs: 60,
+        },
+        oidc: OidcServerConfig {
+            issuer: "https://auth.example.com".into(),
+            access_token_ttl_secs: 900,
+            id_token_ttl_secs: 900,
+            refresh_token_ttl_secs: 2_592_000,
+            auth_code_ttl_secs: 60,
+            session_cookie_name: "idwick_session".into(),
+            login_url: None,
+        },
+        proxy: ProxyConfig {
+            trusted_proxies: Vec::new(),
+            client_ip_header: "X-Forwarded-For".into(),
+        },
+        rate_limit: RateLimitConfig {
+            token_max_requests: 30,
+            token_window_secs: 60,
+            auth_max_requests: 60,
+            auth_window_secs: 60,
         },
         retention: RetentionConfig {
             audit_retention_days: 90,

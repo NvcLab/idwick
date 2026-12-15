@@ -67,4 +67,38 @@ pub async fn run_cache_contract_suite(cache: Arc<dyn CacheStore>) {
         }
     }
     assert_eq!(winners, 1, "strictly one concurrent GETDEL call must win");
+
+    // 6. Sliding-window rate limiting: allow up to limit, deny thereafter, recover after window.
+    let rl_key = format!("contract:rl:{}", Uuid::now_v7());
+    let base_time = time::OffsetDateTime::from_unix_timestamp(1_767_225_600).unwrap();
+    let window = Duration::from_secs(60);
+
+    let r1 = cache
+        .check_rate_limit(&rl_key, 2, window, base_time)
+        .await
+        .unwrap();
+    assert!(r1.allowed);
+    assert_eq!(r1.remaining, 1);
+
+    let r2 = cache
+        .check_rate_limit(&rl_key, 2, window, base_time + time::Duration::seconds(10))
+        .await
+        .unwrap();
+    assert!(r2.allowed);
+    assert_eq!(r2.remaining, 0);
+
+    let r3 = cache
+        .check_rate_limit(&rl_key, 2, window, base_time + time::Duration::seconds(20))
+        .await
+        .unwrap();
+    assert!(!r3.allowed);
+    assert_eq!(r3.remaining, 0);
+    assert!(r3.reset_after_secs >= 1);
+
+    // After the first entry slides out of the 60s window, a request is allowed again.
+    let r4 = cache
+        .check_rate_limit(&rl_key, 2, window, base_time + time::Duration::seconds(61))
+        .await
+        .unwrap();
+    assert!(r4.allowed);
 }

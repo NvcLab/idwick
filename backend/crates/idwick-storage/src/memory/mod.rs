@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
@@ -15,8 +15,8 @@ use idwick_core::ids::{
     TokenFamilyId, UserId,
 };
 use idwick_core::ports::{
-    AuditLogRepo, CacheStore, CredentialRepo, IdentityRepo, OAuthClientRepo, RefreshTokenRepo,
-    SessionRepo, SigningKeyRepo, Storage, UnitOfWork, UserRepo,
+    AuditLogRepo, CacheStore, CredentialRepo, IdentityRepo, OAuthClientRepo, RateLimitOutcome,
+    RefreshTokenRepo, SessionRepo, SigningKeyRepo, Storage, UnitOfWork, UserRepo,
 };
 use idwick_core::secrets::ExposeSecret;
 use time::OffsetDateTime;
@@ -718,6 +718,7 @@ struct CacheEntry {
 #[derive(Clone)]
 pub struct MemoryCache {
     entries: Arc<RwLock<HashMap<String, CacheEntry>>>,
+    rate_limits: Arc<RwLock<HashMap<String, VecDeque<OffsetDateTime>>>>,
     clock: Arc<dyn Clock>,
     healthy: Arc<AtomicBool>,
 }
@@ -738,6 +739,7 @@ impl MemoryCache {
     pub fn with_clock(clock: Arc<dyn Clock>) -> Self {
         Self {
             entries: Arc::new(RwLock::new(HashMap::new())),
+            rate_limits: Arc::new(RwLock::new(HashMap::new())),
             clock,
             healthy: Arc::new(AtomicBool::new(true)),
         }
@@ -824,6 +826,59 @@ impl CacheStore for MemoryCache {
             .map_err(|_| CoreError::Cache("cache lock poisoned".into()))?;
         guard.remove(key);
         Ok(())
+    }
+
+    async fn check_rate_limit(
+        &self,
+        key: &str,
+        limit: u64,
+        window: Duration,
+        now: OffsetDateTime,
+    ) -> Result<RateLimitOutcome, CoreError> {
+        if !self.healthy.load(Ordering::SeqCst) {
+            return Err(CoreError::Cache("in-memory cache marked unhealthy".into()));
+        }
+        if limit == 0 || window.is_zero() {
+            return Err(CoreError::InvalidInput(
+                "rate limit and window must be greater than zero".into(),
+            ));
+        }
+        let time_window = time::Duration::try_from(window)
+            .map_err(|_| CoreError::InvalidInput("rate limit window out of range".into()))?;
+        let cutoff = now - time_window;
+
+        let mut guard = self
+            .rate_limits
+            .write()
+            .map_err(|_| CoreError::Cache("rate limit lock poisoned".into()))?;
+        let bucket = guard.entry(key.to_owned()).or_default();
+        bucket.retain(|&ts| ts > cutoff);
+
+        let current = bucket.len() as u64;
+        if current >= limit {
+            let oldest_ts = bucket.iter().copied().min();
+            let reset_ms = oldest_ts.map_or_else(
+                || window.as_millis().max(1),
+                |oldest| {
+                    let remaining = (oldest + time_window) - now;
+                    u128::try_from(remaining.whole_milliseconds().max(1)).unwrap_or(1)
+                },
+            );
+            let reset_after_secs = u64::try_from(reset_ms).unwrap_or(1).div_ceil(1000).max(1);
+            return Ok(RateLimitOutcome {
+                allowed: false,
+                remaining: 0,
+                reset_after_secs,
+            });
+        }
+
+        bucket.push_back(now);
+        let reset_after_secs = window.as_secs().max(1);
+        Ok(RateLimitOutcome {
+            allowed: true,
+            remaining: limit.saturating_sub(current + 1),
+            reset_after_secs,
+        })
     }
 
     async fn health_check(&self) -> Result<(), CoreError> {

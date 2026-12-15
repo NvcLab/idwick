@@ -65,12 +65,16 @@ sha2 = "0.11"
 clap = { version = "4", features = ["derive"] }
 
 # HTTP & Observability
+arc-swap = "1"
 axum = "0.8"
+governor = "0.10"
+ipnet = { version = "2", features = ["serde"] }
 tower = "0.5"
 tower-http = { version = "0.7", features = ["trace", "request-id", "timeout", "util"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json", "fmt"] }
+url = { version = "2", features = ["serde"] }
 
 # Storage & Cache
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "uuid", "time", "migrate", "json", "macros"] }
-fred = { version = "10.1", default-features = false, features = ["enable-rustls-ring", "i-keys"] }
+fred = { version = "10.1", default-features = false, features = ["enable-rustls-ring", "i-keys", "i-scripts"] }

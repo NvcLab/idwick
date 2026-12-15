@@ -8,9 +8,17 @@ pub mod cipher;
 pub mod jwk;
 pub mod jwt;
 pub mod key_manager;
+pub mod oidc;
 
 pub use cipher::{AesGcmCipher, KEK_LEN_BYTES, parse_master_key};
 pub use idwick_core::ports::KeyCipher;
+pub use jsonwebtoken::{TokenData as JwtTokenData, Validation as JwtValidation};
 pub use jwk::{JwkSet, PublicJwk, SigningAlgorithm, compute_jwks_etag, generate_ed25519_keypair};
 pub use jwt::{extract_jwt_kid, sign_jwt, verify_jwt_with_jwk};
 pub use key_manager::{CachedJwks, KeyManager, KeyRotationPolicy, KeyRotationResult};
+pub use oidc::{
+    PKCE_VERIFIER_MAX_LEN, PKCE_VERIFIER_MIN_LEN, compute_at_hash_sha512,
+    compute_pkce_s256_challenge, constant_time_eq, generate_opaque_token, hash_client_secret,
+    is_valid_pkce_s256_challenge, is_valid_pkce_verifier, sha256_hex, verify_client_secret_hash,
+    verify_pkce_s256,
+};

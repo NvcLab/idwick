@@ -8,6 +8,11 @@ use figment::providers::{Env, Serialized};
 use idwick_core::domain::OAuthClient;
 use idwick_core::{ClientId, ExposeSecret, SecretString};
 use idwick_crypto::{AesGcmCipher, KeyRotationPolicy, SigningAlgorithm};
+use idwick_oidc::{
+    DEFAULT_ACCESS_TOKEN_TTL_SECS, DEFAULT_AUTH_CODE_TTL_SECS, DEFAULT_ID_TOKEN_TTL_SECS,
+    DEFAULT_REFRESH_TOKEN_TTL_SECS, OidcConfig, validate_redirect_uri_syntax,
+};
+use ipnet::IpNet;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
@@ -18,6 +23,9 @@ pub struct AppConfig {
     pub database: DatabaseConfig,
     pub valkey: ValkeyConfig,
     pub crypto: CryptoConfig,
+    pub oidc: OidcServerConfig,
+    pub proxy: ProxyConfig,
+    pub rate_limit: RateLimitConfig,
     pub retention: RetentionConfig,
     pub observability: ObservabilityConfig,
     #[serde(default)]
@@ -87,6 +95,66 @@ where
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OidcServerConfig {
+    pub issuer: String,
+    pub access_token_ttl_secs: u64,
+    pub id_token_ttl_secs: u64,
+    pub refresh_token_ttl_secs: u64,
+    pub auth_code_ttl_secs: u64,
+    pub session_cookie_name: String,
+    #[serde(default)]
+    pub login_url: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProxyConfig {
+    #[serde(default)]
+    pub trusted_proxies: Vec<String>,
+    pub client_ip_header: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RateLimitConfig {
+    pub token_max_requests: u64,
+    pub token_window_secs: u64,
+    pub auth_max_requests: u64,
+    pub auth_window_secs: u64,
+}
+
+/// Hot-reloadable runtime settings held in `ArcSwap<RuntimeConfig>` inside `AppState`.
+#[derive(Debug, Clone)]
+pub struct RuntimeConfig {
+    pub oidc: OidcConfig,
+    pub serve_ui: bool,
+    pub session_cookie_name: String,
+    pub login_url: Option<String>,
+    pub trusted_proxies: Vec<IpNet>,
+    pub client_ip_header: String,
+    pub rate_limit: RateLimitConfig,
+}
+
+impl RuntimeConfig {
+    /// Creates a `RuntimeConfig` with standard defaults for the given OIDC issuer (handy for tests).
+    pub fn for_issuer(issuer: impl Into<String>) -> anyhow::Result<Self> {
+        let oidc = OidcConfig::with_defaults(issuer).map_err(|e| anyhow::anyhow!("{e}"))?;
+        Ok(Self {
+            oidc,
+            serve_ui: false,
+            session_cookie_name: "idwick_session".to_owned(),
+            login_url: None,
+            trusted_proxies: Vec::new(),
+            client_ip_header: "X-Forwarded-For".to_owned(),
+            rate_limit: RateLimitConfig {
+                token_max_requests: 30,
+                token_window_secs: 60,
+                auth_max_requests: 60,
+                auth_window_secs: 60,
+            },
+        })
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RetentionConfig {
     pub audit_retention_days: u32,
     pub cleanup_interval_secs: u64,
@@ -112,6 +180,8 @@ pub struct DeclarativeOAuthClientConfig {
     #[serde(default)]
     pub redirect_uris: Vec<String>,
     #[serde(default)]
+    pub post_logout_redirect_uris: Vec<String>,
+    #[serde(default)]
     pub allowed_scopes: Vec<String>,
     #[serde(default)]
     pub is_public: bool,
@@ -126,11 +196,31 @@ impl DeclarativeOAuthClientConfig {
             format!("invalid oauth_clients entry client_id '{}'", self.client_id)
         })?;
 
+        for uri in &self.redirect_uris {
+            validate_redirect_uri_syntax(uri).with_context(|| {
+                format!(
+                    "invalid redirect_uri '{}' for oauth client '{}'",
+                    uri,
+                    id.as_str()
+                )
+            })?;
+        }
+        for uri in &self.post_logout_redirect_uris {
+            validate_redirect_uri_syntax(uri).with_context(|| {
+                format!(
+                    "invalid post_logout_redirect_uri '{}' for oauth client '{}'",
+                    uri,
+                    id.as_str()
+                )
+            })?;
+        }
+
         let secret_hash = self
             .client_secret_hash
             .as_ref()
-            .filter(|s| !s.expose_secret().trim().is_empty())
-            .cloned();
+            .map(|s| s.expose_secret().trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .map(SecretString::from);
 
         if self.is_public && secret_hash.is_some() {
             anyhow::bail!(
@@ -144,12 +234,32 @@ impl DeclarativeOAuthClientConfig {
                 id.as_str()
             );
         }
+        if let Some(ref hash) = secret_hash {
+            let raw = hash.expose_secret().trim();
+            let hex_part = raw.strip_prefix("sha256:").unwrap_or(raw);
+            if hex_part.len() != 64 || !hex_part.bytes().all(|b| b.is_ascii_hexdigit()) {
+                anyhow::bail!(
+                    "confidential oauth client '{}' client_secret_hash must be sha256:<64-hex> or 64-char hex",
+                    id.as_str()
+                );
+            }
+        }
+        if let Some(ref bcl_uri) = self.backchannel_logout_uri {
+            validate_redirect_uri_syntax(bcl_uri).with_context(|| {
+                format!(
+                    "invalid backchannel_logout_uri '{}' for oauth client '{}'",
+                    bcl_uri,
+                    id.as_str()
+                )
+            })?;
+        }
 
         Ok(OAuthClient {
             client_id: id,
             name: self.name.clone(),
             client_secret_hash: secret_hash,
             redirect_uris: self.redirect_uris.clone(),
+            post_logout_redirect_uris: self.post_logout_redirect_uris.clone(),
             allowed_scopes: self.allowed_scopes.clone(),
             is_public: self.is_public,
             backchannel_logout_uri: self.backchannel_logout_uri.clone(),
@@ -165,6 +275,9 @@ struct DefaultConfig {
     database: DefaultDatabaseConfig,
     valkey: DefaultValkeyConfig,
     crypto: DefaultCryptoConfig,
+    oidc: OidcServerConfig,
+    proxy: ProxyConfig,
+    rate_limit: RateLimitConfig,
     retention: RetentionConfig,
     observability: ObservabilityConfig,
     oauth_clients: Vec<()>,
@@ -219,6 +332,26 @@ impl Default for DefaultConfig {
                 max_token_ttl_secs: 3600,
                 key_rotation_buffer_secs: 3600,
                 jwks_cache_ttl_secs: 60,
+            },
+            oidc: OidcServerConfig {
+                issuer: "http://localhost:8080".to_owned(),
+                access_token_ttl_secs: u64::try_from(DEFAULT_ACCESS_TOKEN_TTL_SECS).unwrap_or(900),
+                id_token_ttl_secs: u64::try_from(DEFAULT_ID_TOKEN_TTL_SECS).unwrap_or(900),
+                refresh_token_ttl_secs: u64::try_from(DEFAULT_REFRESH_TOKEN_TTL_SECS)
+                    .unwrap_or(2_592_000),
+                auth_code_ttl_secs: u64::try_from(DEFAULT_AUTH_CODE_TTL_SECS).unwrap_or(60),
+                session_cookie_name: "idwick_session".to_owned(),
+                login_url: None,
+            },
+            proxy: ProxyConfig {
+                trusted_proxies: Vec::new(),
+                client_ip_header: "X-Forwarded-For".to_owned(),
+            },
+            rate_limit: RateLimitConfig {
+                token_max_requests: 30,
+                token_window_secs: 60,
+                auth_max_requests: 60,
+                auth_window_secs: 60,
             },
             retention: RetentionConfig {
                 audit_retention_days: 90,
@@ -309,6 +442,21 @@ impl AppConfig {
             })?;
             figment = figment.merge(("retention.audit_retention_days", parsed));
         }
+        if let Some(issuer) = non_empty_env("OIDC_ISSUER") {
+            figment = figment.merge(("oidc.issuer", issuer));
+        }
+        if let Some(trusted_proxies) = non_empty_env("TRUSTED_PROXIES") {
+            let cidrs: Vec<String> = trusted_proxies
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect();
+            figment = figment.merge(("proxy.trusted_proxies", cidrs));
+        }
+        if let Some(client_ip_header) = non_empty_env("CLIENT_IP_HEADER") {
+            figment = figment.merge(("proxy.client_ip_header", client_ip_header));
+        }
 
         let config: Self = figment
             .extract()
@@ -344,6 +492,8 @@ impl AppConfig {
             .context("invalid crypto configuration (check MASTER_ENCRYPTION_KEY)")?;
         self.key_rotation_policy()
             .context("invalid key rotation policy configuration")?;
+        self.runtime_config()
+            .context("invalid OIDC / proxy / rate-limit runtime configuration")?;
         if self.retention.audit_retention_days == 0 || self.retention.audit_retention_days > 365_000
         {
             anyhow::bail!("retention.audit_retention_days must be between 1 and 365000");
@@ -394,6 +544,119 @@ impl AppConfig {
             self.crypto.jwks_cache_ttl_secs,
         )
         .map_err(|err| anyhow::anyhow!("{err}"))
+    }
+
+    /// Builds the hot-reloadable `RuntimeConfig` (validating OIDC issuer, TTLs, CIDRs, and rate limits).
+    pub fn runtime_config(&self) -> anyhow::Result<RuntimeConfig> {
+        let access_ttl = i64::try_from(self.oidc.access_token_ttl_secs)
+            .context("oidc.access_token_ttl_secs out of range")?;
+        let id_ttl = i64::try_from(self.oidc.id_token_ttl_secs)
+            .context("oidc.id_token_ttl_secs out of range")?;
+        let refresh_ttl = i64::try_from(self.oidc.refresh_token_ttl_secs)
+            .context("oidc.refresh_token_ttl_secs out of range")?;
+        let code_ttl = i64::try_from(self.oidc.auth_code_ttl_secs)
+            .context("oidc.auth_code_ttl_secs out of range")?;
+
+        let oidc = OidcConfig::new(
+            &self.oidc.issuer,
+            time::Duration::seconds(access_ttl),
+            time::Duration::seconds(id_ttl),
+            time::Duration::seconds(refresh_ttl),
+            time::Duration::seconds(code_ttl),
+        )
+        .map_err(|err| anyhow::anyhow!("{err}"))?;
+
+        let cookie_name = self.oidc.session_cookie_name.trim();
+        if cookie_name.is_empty()
+            || !cookie_name.bytes().all(|b| {
+                b.is_ascii_graphic()
+                    && !matches!(
+                        b,
+                        b'(' | b')'
+                            | b'<'
+                            | b'>'
+                            | b'@'
+                            | b','
+                            | b';'
+                            | b':'
+                            | b'\\'
+                            | b'"'
+                            | b'/'
+                            | b'['
+                            | b']'
+                            | b'?'
+                            | b'='
+                            | b'{'
+                            | b'}'
+                    )
+            })
+        {
+            anyhow::bail!("oidc.session_cookie_name must be a valid RFC 6265 cookie token name");
+        }
+
+        let validated_login_url = match self.oidc.login_url.as_deref() {
+            Some(raw) => {
+                let trimmed = raw.trim();
+                if trimmed.is_empty() || trimmed.bytes().any(|b| b.is_ascii_control()) {
+                    anyhow::bail!("oidc.login_url must not be empty or contain control characters");
+                }
+                if trimmed.starts_with('/') {
+                    if trimmed.starts_with("//") || trimmed.contains('\\') || trimmed.contains('#')
+                    {
+                        anyhow::bail!(
+                            "relative oidc.login_url must not start with '//' or contain '\\' or '#'"
+                        );
+                    }
+                } else {
+                    validate_redirect_uri_syntax(trimmed)
+                        .map_err(|err| anyhow::anyhow!("invalid oidc.login_url: {err}"))?;
+                }
+                Some(trimmed.to_owned())
+            }
+            None => None,
+        };
+
+        if self.oidc.access_token_ttl_secs > self.crypto.max_token_ttl_secs
+            || self.oidc.id_token_ttl_secs > self.crypto.max_token_ttl_secs
+        {
+            anyhow::bail!(
+                "oidc access_token_ttl_secs and id_token_ttl_secs must not exceed crypto.max_token_ttl_secs ({})",
+                self.crypto.max_token_ttl_secs
+            );
+        }
+
+        let client_ip_header = self.proxy.client_ip_header.trim();
+        if client_ip_header.is_empty()
+            || axum::http::header::HeaderName::from_bytes(client_ip_header.as_bytes()).is_err()
+        {
+            anyhow::bail!("proxy.client_ip_header must be a valid HTTP header name");
+        }
+
+        let mut trusted_proxies = Vec::with_capacity(self.proxy.trusted_proxies.len());
+        for raw_cidr in &self.proxy.trusted_proxies {
+            let trimmed = raw_cidr.trim();
+            let parsed = trimmed.parse::<IpNet>().with_context(|| {
+                format!("invalid CIDR '{trimmed}' in proxy.trusted_proxies / TRUSTED_PROXIES")
+            })?;
+            trusted_proxies.push(parsed);
+        }
+
+        if self.rate_limit.token_max_requests == 0 || self.rate_limit.token_window_secs == 0 {
+            anyhow::bail!("rate_limit token_max_requests and token_window_secs must be > 0");
+        }
+        if self.rate_limit.auth_max_requests == 0 || self.rate_limit.auth_window_secs == 0 {
+            anyhow::bail!("rate_limit auth_max_requests and auth_window_secs must be > 0");
+        }
+
+        Ok(RuntimeConfig {
+            oidc,
+            serve_ui: self.server.serve_ui,
+            session_cookie_name: cookie_name.to_owned(),
+            login_url: validated_login_url,
+            trusted_proxies,
+            client_ip_header: client_ip_header.to_owned(),
+            rate_limit: self.rate_limit.clone(),
+        })
     }
 
     /// Converts all declaratively configured OAuth clients into domain entities stamped at `now`.
@@ -465,6 +728,7 @@ mod tests {
             name: "SPA".into(),
             client_secret_hash: None,
             redirect_uris: vec!["https://app.example.com/callback".into()],
+            post_logout_redirect_uris: vec!["https://app.example.com/logged-out".into()],
             allowed_scopes: vec!["openid".into(), "profile".into()],
             is_public: true,
             backchannel_logout_uri: None,

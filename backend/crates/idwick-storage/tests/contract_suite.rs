@@ -125,6 +125,7 @@ async fn postgres_storage_passes_contract_suite_and_advisory_locks() {
         name: "Concurrent Sync Client".into(),
         client_secret_hash: None,
         redirect_uris: vec!["https://sync.example.com/cb".into()],
+        post_logout_redirect_uris: Vec::new(),
         allowed_scopes: vec!["openid".into()],
         is_public: true,
         backchannel_logout_uri: None,
