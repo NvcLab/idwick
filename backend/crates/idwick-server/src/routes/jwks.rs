@@ -61,9 +61,8 @@ fn if_none_match_matches(header_value: &str, current_etag: &str) -> bool {
 }
 
 fn strip_weak_prefix(etag: &str) -> &str {
-    etag.strip_prefix("W/")
-        .or_else(|| etag.strip_prefix("w/"))
-        .unwrap_or(etag)
+    // RFC 9110 §8.8.3: weak indicator `W/` is case-sensitive.
+    etag.strip_prefix("W/").unwrap_or(etag)
 }
 
 #[cfg(test)]

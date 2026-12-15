@@ -27,28 +27,52 @@ pub fn sign_jwt<T: Serialize>(
         .map_err(|err| CoreError::Crypto(format!("failed to sign JWT: {err}")))
 }
 
-/// Extracts the `kid` header from an unverified JWT so the caller can select the verification key.
-pub fn extract_jwt_kid(token: &str) -> Result<KeyId, CoreError> {
+/// Decodes an unverified JWT header and validates its required `kid`.
+pub fn decode_jwt_header(token: &str) -> Result<(Header, KeyId), CoreError> {
     let header = jsonwebtoken::decode_header(token)
-        .map_err(|err| CoreError::Unauthorized(format!("invalid JWT header: {err}")))?;
+        .map_err(|_| CoreError::Unauthorized("invalid JWT header".into()))?;
     let raw_kid = header
         .kid
+        .as_deref()
         .ok_or_else(|| CoreError::Unauthorized("JWT header missing required 'kid'".into()))?;
-    KeyId::new(raw_kid).map_err(|_| CoreError::Unauthorized("JWT header has invalid 'kid'".into()))
+    let kid = KeyId::new(raw_kid)
+        .map_err(|_| CoreError::Unauthorized("JWT header has invalid 'kid'".into()))?;
+    Ok((header, kid))
+}
+
+/// Extracts the `kid` header from an unverified JWT so the caller can select the verification key.
+pub fn extract_jwt_kid(token: &str) -> Result<KeyId, CoreError> {
+    decode_jwt_header(token).map(|(_, kid)| kid)
 }
 
 /// Verifies a compact JWS against a specific `PublicJwk`, pinning the expected algorithm
-/// to prevent algorithm-confusion attacks.
+/// and validating JWK parameters (`kty`, `crv`, `use`, `kid`) to prevent algorithm confusion.
 pub fn verify_jwt_with_jwk<T: DeserializeOwned>(
     token: &str,
     jwk: &PublicJwk,
     validation: &Validation,
 ) -> Result<TokenData<T>, CoreError> {
+    let (header, _) = decode_jwt_header(token)?;
+    verify_jwt_with_decoded_header(token, &header, jwk, validation)
+}
+
+pub(crate) fn verify_jwt_with_decoded_header<T: DeserializeOwned>(
+    token: &str,
+    header: &Header,
+    jwk: &PublicJwk,
+    validation: &Validation,
+) -> Result<TokenData<T>, CoreError> {
+    if jwk.key_use != "sig" {
+        return Err(CoreError::Unauthorized(
+            "JWK is not authorized for signature verification".into(),
+        ));
+    }
+    if header.kid.as_deref() != Some(jwk.kid.as_str()) {
+        return Err(CoreError::Unauthorized("JWT 'kid' mismatch".into()));
+    }
+
     let algorithm: SigningAlgorithm = jwk.alg.parse()?;
     let expected_alg = algorithm.jwt_algorithm();
-
-    let header = jsonwebtoken::decode_header(token)
-        .map_err(|err| CoreError::Unauthorized(format!("invalid JWT header: {err}")))?;
     if header.alg != expected_alg {
         return Err(CoreError::Unauthorized(format!(
             "JWT algorithm mismatch: expected {}",
@@ -57,8 +81,16 @@ pub fn verify_jwt_with_jwk<T: DeserializeOwned>(
     }
 
     let decoding_key = match algorithm {
-        SigningAlgorithm::EdDsa => DecodingKey::from_ed_components(&jwk.x)
-            .map_err(|err| CoreError::Crypto(format!("invalid Ed25519 JWK public key: {err}")))?,
+        SigningAlgorithm::EdDsa => {
+            if jwk.kty != "OKP" || jwk.crv != "Ed25519" {
+                return Err(CoreError::Crypto(
+                    "invalid JWK parameters for EdDSA key".into(),
+                ));
+            }
+            DecodingKey::from_ed_components(&jwk.x).map_err(|err| {
+                CoreError::Crypto(format!("invalid Ed25519 JWK public key: {err}"))
+            })?
+        }
     };
 
     // Pin validation algorithms strictly to the key's algorithm.

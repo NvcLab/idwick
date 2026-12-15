@@ -49,11 +49,41 @@ pub struct ValkeyConfig {
 pub struct CryptoConfig {
     pub master_encryption_key: SecretString,
     pub kek_version: i16,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_versioned_keks")]
     pub previous_encryption_keys: BTreeMap<i16, SecretString>,
     pub max_token_ttl_secs: u64,
     pub key_rotation_buffer_secs: u64,
     pub jwks_cache_ttl_secs: u64,
+}
+
+/// Deserializes versioned KEK maps whose keys arrive as strings from Figment YAML/Env providers
+/// (e.g. `IDWICK_CRYPTO__PREVIOUS_ENCRYPTION_KEYS__1=...` or YAML `{ 1: "..." }`).
+fn deserialize_versioned_keks<'de, D>(
+    deserializer: D,
+) -> Result<BTreeMap<i16, SecretString>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let raw = BTreeMap::<String, SecretString>::deserialize(deserializer)?;
+    let mut parsed = BTreeMap::new();
+    for (k, v) in raw {
+        let version = k.trim().parse::<i16>().map_err(|_| {
+            serde::de::Error::custom(format!(
+                "invalid previous_encryption_keys version '{k}': expected positive integer"
+            ))
+        })?;
+        if version <= 0 {
+            return Err(serde::de::Error::custom(format!(
+                "invalid previous_encryption_keys version '{version}': must be > 0"
+            )));
+        }
+        if parsed.insert(version, v).is_some() {
+            return Err(serde::de::Error::custom(format!(
+                "duplicate previous_encryption_keys version '{version}'"
+            )));
+        }
+    }
+    Ok(parsed)
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -336,6 +366,16 @@ impl AppConfig {
 
     /// Builds the versioned `AesGcmCipher` from `MASTER_ENCRYPTION_KEY` and any configured previous KEKs.
     pub fn build_key_cipher(&self) -> anyhow::Result<AesGcmCipher> {
+        if self
+            .crypto
+            .previous_encryption_keys
+            .contains_key(&self.crypto.kek_version)
+        {
+            anyhow::bail!(
+                "crypto.previous_encryption_keys must not contain active kek_version {}",
+                self.crypto.kek_version
+            );
+        }
         let mut keys = self.crypto.previous_encryption_keys.clone();
         keys.insert(
             self.crypto.kek_version,

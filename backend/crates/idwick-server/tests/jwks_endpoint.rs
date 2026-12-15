@@ -239,4 +239,47 @@ fn config_fails_fast_when_master_encryption_key_missing_or_invalid() {
     // Valid 64-char hex MASTER_ENCRYPTION_KEY succeeds.
     cfg.crypto.master_encryption_key = SecretString::from(TEST_KEK_HEX);
     assert!(cfg.validate().is_ok());
+
+    // Collision between active kek_version and previous_encryption_keys must fail fast.
+    cfg.crypto
+        .previous_encryption_keys
+        .insert(1, SecretString::from(TEST_KEK_HEX));
+    assert!(cfg.validate().is_err());
+
+    // Bumping kek_version to 2 resolves collision and builds multi-version cipher cleanly.
+    cfg.crypto.kek_version = 2;
+    assert!(cfg.validate().is_ok());
+    let cipher = cfg.build_key_cipher().unwrap();
+    assert_eq!(cipher.active_version(), 2);
+}
+
+#[test]
+fn config_deserializes_previous_encryption_keys_from_yaml_via_figment() {
+    let dir = std::env::temp_dir();
+    let cfg_path = dir.join(format!(
+        "idwick-test-kek-rotation-{}.yml",
+        uuid::Uuid::now_v7()
+    ));
+    let yaml = format!(
+        r#"
+database:
+  url: "postgres://idwick:pw@localhost:5432/idwick"
+valkey:
+  url: "redis://localhost:6379"
+crypto:
+  master_encryption_key: "{TEST_KEK_HEX}"
+  kek_version: 2
+  previous_encryption_keys:
+    1: "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
+"#
+    );
+    std::fs::write(&cfg_path, yaml).unwrap();
+
+    let loaded = AppConfig::load(Some(&cfg_path)).unwrap();
+    let _ = std::fs::remove_file(&cfg_path);
+
+    assert_eq!(loaded.crypto.kek_version, 2);
+    assert!(loaded.crypto.previous_encryption_keys.contains_key(&1));
+    let cipher = loaded.build_key_cipher().unwrap();
+    assert_eq!(cipher.active_version(), 2);
 }

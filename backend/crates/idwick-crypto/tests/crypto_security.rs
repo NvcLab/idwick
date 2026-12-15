@@ -117,6 +117,14 @@ fn parse_master_key_accepts_hex_and_base64_and_rejects_invalid() {
     assert!(parse_master_key(&SecretString::from("short")).is_err());
     assert!(parse_master_key(&SecretString::from("z".repeat(64))).is_err());
     assert!(parse_master_key(&SecretString::from("!".repeat(44))).is_err());
+    // 44-char unpadded base64 decodes to 33 bytes -> must be rejected.
+    let b64_33 = STANDARD.encode([0xABu8; 33]);
+    assert_eq!(b64_33.len(), 44);
+    assert!(parse_master_key(&SecretString::from(b64_33)).is_err());
+    // 44-char ==-padded base64 decodes to 31 bytes -> must be rejected.
+    let b64_31 = STANDARD.encode([0xCDu8; 31]);
+    assert_eq!(b64_31.len(), 44);
+    assert!(parse_master_key(&SecretString::from(b64_31)).is_err());
 }
 
 #[test]
@@ -400,4 +408,162 @@ async fn secrets_never_appear_in_debug_or_tracing_logs() {
     assert!(!logs.contains(TEST_HEX_KEY_V1));
     assert!(!logs.contains(&priv_hex));
     assert!(!logs.contains(&priv_b64));
+}
+
+#[tokio::test]
+async fn verify_jwt_rejects_algorithm_confusion_and_throttles_unknown_kid_reloads() {
+    let mem = Arc::new(MemoryStorage::new());
+    let begin_calls = Arc::new(AtomicUsize::new(0));
+    let storage: Arc<dyn Storage> = Arc::new(CountingStorage {
+        inner: mem,
+        begin_calls: Arc::clone(&begin_calls),
+    });
+    let cipher: Arc<dyn KeyCipher> =
+        Arc::new(AesGcmCipher::from_single_key(1, &SecretString::from(TEST_HEX_KEY_V1)).unwrap());
+    let fake_clock = Arc::new(FakeClock::new(fixed_time()));
+    let clock: Arc<dyn Clock> = fake_clock.clone();
+
+    let manager = KeyManager::new(storage, cipher, clock, KeyRotationPolicy::default());
+    let active = manager.bootstrap().await.unwrap();
+    let jwks = manager.jwks().await.unwrap();
+    let pub_x = &jwks.jwk_set.keys[0].x;
+
+    // 1. Algorithm confusion: `alg: none` must be rejected.
+    let none_header = URL_SAFE_NO_PAD.encode(format!(
+        r#"{{"alg":"none","typ":"JWT","kid":"{}"}}"#,
+        active.kid
+    ));
+    let payload = URL_SAFE_NO_PAD.encode(r#"{"sub":"attacker","iss":"x","exp":2000000000}"#);
+    let none_token = format!("{none_header}.{payload}.");
+    assert!(
+        manager
+            .verify_jwt::<TestClaims>(&none_token, &test_validation())
+            .await
+            .is_err()
+    );
+
+    // 2. Algorithm confusion: HS256 signed with Ed25519 public key `x` must be rejected.
+    let mut hs_header = jsonwebtoken::Header::new(Algorithm::HS256);
+    hs_header.kid = Some(active.kid.as_str().to_owned());
+    let hs_token = jsonwebtoken::encode(
+        &hs_header,
+        &TestClaims {
+            sub: "attacker".into(),
+            iss: "x".into(),
+            exp: 2_000_000_000,
+        },
+        &jsonwebtoken::EncodingKey::from_secret(pub_x.as_bytes()).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        manager
+            .verify_jwt::<TestClaims>(&hs_token, &test_validation())
+            .await
+            .is_err()
+    );
+
+    // 3. Unknown-kid DoS throttling: 20 forged tokens with random kids within cooldown
+    // must NOT trigger 20 DB reloads (0 DB calls since cache was just populated).
+    begin_calls.store(0, Ordering::SeqCst);
+    for i in 0..20 {
+        let forged_header = URL_SAFE_NO_PAD.encode(format!(
+            r#"{{"alg":"EdDSA","typ":"JWT","kid":"forged-kid-{i}"}}"#
+        ));
+        let forged_token = format!("{forged_header}.{payload}.AAAA");
+        let err = manager
+            .verify_jwt::<TestClaims>(&forged_token, &test_validation())
+            .await
+            .unwrap_err();
+        assert!(matches!(err, CoreError::Unauthorized(_)));
+        // Attacker-controlled kid must not be echoed into error message.
+        assert!(!err.to_string().contains("forged-kid-"));
+    }
+    assert_eq!(begin_calls.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn verify_only_key_expires_from_jwks_cache_without_overshoot() {
+    let storage: Arc<dyn Storage> = Arc::new(MemoryStorage::new());
+    let cipher: Arc<dyn KeyCipher> =
+        Arc::new(AesGcmCipher::from_single_key(1, &SecretString::from(TEST_HEX_KEY_V1)).unwrap());
+    let fake_clock = Arc::new(FakeClock::new(fixed_time()));
+    let clock: Arc<dyn Clock> = fake_clock.clone();
+
+    // Grace period = 20s, JWKS cache TTL = 60s (larger than grace period!).
+    let policy = KeyRotationPolicy::from_secs(SigningAlgorithm::EdDsa, 10, 10, 60).unwrap();
+    let manager = KeyManager::new(storage, cipher, clock, policy);
+    manager.bootstrap().await.unwrap();
+    let token1 = manager
+        .sign_jwt(&TestClaims {
+            sub: "u1".into(),
+            iss: "x".into(),
+            exp: 2_000_000_000,
+        })
+        .await
+        .unwrap();
+
+    // Rotate -> key1 enters verify_only for 20s; populate JWKS cache immediately.
+    manager.rotate().await.unwrap();
+    assert_eq!(manager.jwks().await.unwrap().jwk_set.keys.len(), 2);
+
+    // Advance 20s (still well inside 60s JWKS cache TTL, but grace period has elapsed!).
+    // Even without calling retire_expired_keys(), valid_until clamps the cache so key1 is dropped.
+    fake_clock.advance(Duration::seconds(20));
+    assert_eq!(manager.jwks().await.unwrap().jwk_set.keys.len(), 1);
+    assert!(
+        manager
+            .verify_jwt::<TestClaims>(&token1, &test_validation())
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn cross_process_rotation_keeps_sign_jwt_and_jwks_consistent() {
+    let storage: Arc<dyn Storage> = Arc::new(MemoryStorage::new());
+    let cipher: Arc<dyn KeyCipher> =
+        Arc::new(AesGcmCipher::from_single_key(1, &SecretString::from(TEST_HEX_KEY_V1)).unwrap());
+    let fake_clock = Arc::new(FakeClock::new(fixed_time()));
+    let clock: Arc<dyn Clock> = fake_clock.clone();
+
+    let policy = KeyRotationPolicy::from_secs(SigningAlgorithm::EdDsa, 3600, 3600, 60).unwrap();
+    let server_replica = KeyManager::new(
+        Arc::clone(&storage),
+        Arc::clone(&cipher),
+        Arc::clone(&clock),
+        policy,
+    );
+    let cli_process = KeyManager::new(storage, cipher, clock, policy);
+
+    server_replica.bootstrap().await.unwrap();
+    // Warm server_replica's JWKS cache with K1.
+    assert_eq!(server_replica.jwks().await.unwrap().jwk_set.keys.len(), 1);
+
+    // External CLI process rotates K1 -> K2.
+    fake_clock.advance(Duration::seconds(10));
+    let rot = cli_process.rotate().await.unwrap();
+
+    // Server replica can verify tokens signed by K2 after unknown-kid cooldown (10s >= 5s).
+    let token_from_cli = cli_process
+        .sign_jwt(&TestClaims {
+            sub: "u-cli".into(),
+            iss: "x".into(),
+            exp: 2_000_000_000,
+        })
+        .await
+        .unwrap();
+    assert!(
+        server_replica
+            .verify_jwt::<TestClaims>(&token_from_cli, &test_validation())
+            .await
+            .is_ok()
+    );
+    // And server_replica's JWKS cache now publishes K2.
+    let jwks = server_replica.jwks().await.unwrap();
+    assert!(
+        jwks.jwk_set
+            .keys
+            .iter()
+            .any(|k| k.kid == rot.new_active_kid.as_str())
+    );
 }

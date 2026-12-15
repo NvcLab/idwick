@@ -72,7 +72,7 @@ async fn run_keys_rotate(config_path: Option<&std::path::Path>) -> anyhow::Resul
     let pg_storage = Arc::new(
         PostgresStorage::connect(
             config.database.url.expose_secret(),
-            config.database.max_connections,
+            config.database.max_connections.min(2),
             config.db_connect_timeout(),
         )
         .await
@@ -169,7 +169,7 @@ async fn run_server(config_path: Option<&std::path::Path>) -> anyhow::Result<()>
     let oidc = Arc::new(OidcService::new(Arc::clone(&clock), Arc::clone(&events)));
     let providers = Arc::new(ProviderRegistry::new());
 
-    let (retention_shutdown_tx, retention_shutdown_rx) = watch::channel(false);
+    let (worker_shutdown_tx, worker_shutdown_rx) = watch::channel(false);
     let retention_config = RetentionCleanupConfig::from_days_and_interval(
         config.retention.audit_retention_days,
         config.retention_cleanup_interval(),
@@ -178,7 +178,12 @@ async fn run_server(config_path: Option<&std::path::Path>) -> anyhow::Result<()>
         pg_storage.clone(),
         Arc::clone(&clock),
         retention_config,
-        retention_shutdown_rx,
+        worker_shutdown_rx.clone(),
+    );
+    let mut key_retirement_handle = spawn_key_retirement_task(
+        Arc::clone(&key_manager),
+        config.retention_cleanup_interval(),
+        worker_shutdown_rx,
     );
 
     let state = AppState {
@@ -209,7 +214,7 @@ async fn run_server(config_path: Option<&std::path::Path>) -> anyhow::Result<()>
         .context("http server error")?;
 
     tracing::info!("stopping background workers and draining storage/cache connections");
-    let _ = retention_shutdown_tx.send(true);
+    let _ = worker_shutdown_tx.send(true);
     let shutdown_timeout = Duration::from_secs(5);
     if tokio::time::timeout(shutdown_timeout, &mut retention_handle)
         .await
@@ -217,6 +222,13 @@ async fn run_server(config_path: Option<&std::path::Path>) -> anyhow::Result<()>
     {
         tracing::warn!("timed out waiting for retention cleanup worker shutdown; aborting task");
         retention_handle.abort();
+    }
+    if tokio::time::timeout(shutdown_timeout, &mut key_retirement_handle)
+        .await
+        .is_err()
+    {
+        tracing::warn!("timed out waiting for key retirement worker shutdown; aborting task");
+        key_retirement_handle.abort();
     }
     if tokio::time::timeout(shutdown_timeout, valkey_cache.quit())
         .await
@@ -233,4 +245,32 @@ async fn run_server(config_path: Option<&std::path::Path>) -> anyhow::Result<()>
     tracing::info!("idwick shutdown complete");
 
     Ok(())
+}
+
+fn spawn_key_retirement_task(
+    key_manager: Arc<KeyManager>,
+    interval: Duration,
+    mut shutdown: watch::Receiver<bool>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(interval);
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        // Skip immediate tick; startup already bootstrapped keys.
+        ticker.tick().await;
+
+        loop {
+            tokio::select! {
+                _ = ticker.tick() => {
+                    if let Err(err) = key_manager.retire_expired_keys().await {
+                        tracing::warn!(error = %err, "periodic signing-key retirement pass failed");
+                    }
+                }
+                changed = shutdown.changed() => {
+                    if changed.is_err() || *shutdown.borrow() {
+                        break;
+                    }
+                }
+            }
+        }
+    })
 }

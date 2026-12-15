@@ -3,8 +3,8 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
-use aes_gcm::aead::{Aead, KeyInit, Payload};
-use aes_gcm::{Aes256Gcm, Nonce};
+use aes_gcm::aead::{Aead, AeadInOut, KeyInit, Payload};
+use aes_gcm::{Aes256Gcm, Nonce, Tag};
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
@@ -64,18 +64,19 @@ pub fn parse_master_key(raw: &SecretString) -> Result<SecretBox<[u8; KEK_LEN_BYT
         ));
     }
 
-    let mut key = Zeroizing::new([0u8; KEK_LEN_BYTES]);
-    key.copy_from_slice(&decoded);
-    Ok(SecretBox::new(Box::new(*key)))
+    Ok(SecretBox::init_with_mut(|dst: &mut [u8; KEK_LEN_BYTES]| {
+        dst.copy_from_slice(&decoded);
+    }))
 }
 
 fn decode_base64_32(input: &str) -> Result<Vec<u8>, CoreError> {
     let engines = [&STANDARD, &STANDARD_NO_PAD, &URL_SAFE, &URL_SAFE_NO_PAD];
     for engine in engines {
-        if let Ok(bytes) = engine.decode(input)
-            && bytes.len() == KEK_LEN_BYTES
-        {
-            return Ok(bytes);
+        if let Ok(raw) = engine.decode(input) {
+            let mut bytes = Zeroizing::new(raw);
+            if bytes.len() == KEK_LEN_BYTES {
+                return Ok(std::mem::take(&mut *bytes));
+            }
         }
     }
     Err(CoreError::Crypto(
@@ -222,14 +223,18 @@ impl KeyCipher for AesGcmCipher {
         let nonce = Nonce::from(nonce_bytes);
         let aad = build_aad(kek_version);
 
-        let plaintext = cipher
-            .decrypt(
-                &nonce,
-                Payload {
-                    msg: body,
-                    aad: &aad,
-                },
-            )
+        let (ct_slice, tag_slice) = body.split_at(body.len() - TAG_LEN_BYTES);
+        let mut tag_bytes = [0u8; TAG_LEN_BYTES];
+        tag_bytes.copy_from_slice(tag_slice);
+        let tag = Tag::from(tag_bytes);
+
+        // Decrypt directly into an exact-sized `Zeroizing<Box<[u8]>>` so there is
+        // zero reallocation (no unzeroized heap remnants) and automatic zeroization on error.
+        let mut buf = Zeroizing::new(vec![0u8; ct_slice.len()].into_boxed_slice());
+        buf.copy_from_slice(ct_slice);
+
+        cipher
+            .decrypt_inout_detached(&nonce, &aad, (&mut buf[..]).into(), &tag)
             .map_err(|_| {
                 CoreError::Crypto(
                     "AES-256-GCM decryption failed (invalid KEK, version mismatch, or tampered ciphertext)"
@@ -237,6 +242,7 @@ impl KeyCipher for AesGcmCipher {
                 )
             })?;
 
-        Ok(SecretBox::new(plaintext.into_boxed_slice()))
+        let plaintext = std::mem::take(&mut *buf);
+        Ok(SecretBox::new(plaintext))
     }
 }
