@@ -14,7 +14,6 @@ use idwick_core::ports::{
 };
 use idwick_crypto::{KekFormat, KeyManager, generate_master_key};
 use idwick_oidc::OidcService;
-use idwick_providers::ProviderRegistry;
 use idwick_server::config::AppConfig;
 use idwick_server::http::rate_limit::HybridRateLimiter;
 use idwick_server::observability::init_tracing;
@@ -287,7 +286,11 @@ async fn run_server(config_path: Option<&std::path::Path>) -> anyhow::Result<()>
         claims_enricher,
         auth_policy,
     ));
-    let providers = Arc::new(ProviderRegistry::new());
+    let providers = Arc::new(
+        config
+            .build_provider_registry(Arc::clone(&clock))
+            .context("failed to initialize identity providers")?,
+    );
 
     let (worker_shutdown_tx, worker_shutdown_rx) = watch::channel(false);
     let retention_config = RetentionCleanupConfig::from_days_and_interval(

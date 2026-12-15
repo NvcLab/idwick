@@ -3,9 +3,9 @@
 use idwick_core::CoreError;
 use idwick_core::ids::KeyId;
 use idwick_core::secrets::{ExposeSecret, SecretBox};
-use jsonwebtoken::{DecodingKey, EncodingKey, Header, TokenData, Validation};
-use serde::Serialize;
+use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, TokenData, Validation};
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 
 use crate::jwk::{PublicJwk, SigningAlgorithm};
 
@@ -99,4 +99,177 @@ pub(crate) fn verify_jwt_with_decoded_header<T: DeserializeOwned>(
 
     jsonwebtoken::decode::<T>(token, &decoding_key, &pinned_validation)
         .map_err(|err| CoreError::Unauthorized(format!("JWT verification failed: {err}")))
+}
+
+/// External upstream JWK entry (supports `RS256` RSA and `EdDSA` Ed25519 verification keys).
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct UpstreamJwk {
+    pub kty: String,
+    #[serde(default)]
+    pub kid: Option<String>,
+    #[serde(rename = "use", default)]
+    pub key_use: Option<String>,
+    #[serde(default)]
+    pub alg: Option<String>,
+    #[serde(default)]
+    pub n: Option<String>,
+    #[serde(default)]
+    pub e: Option<String>,
+    #[serde(default)]
+    pub crv: Option<String>,
+    #[serde(default)]
+    pub x: Option<String>,
+}
+
+/// External upstream JWKS document returned by an upstream OIDC provider's `jwks_uri`.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct UpstreamJwkSet {
+    pub keys: Vec<UpstreamJwk>,
+}
+
+/// Verifies an upstream OIDC ID token against an `UpstreamJwk`, strictly pinning asymmetric
+/// algorithms (`RS256` or `EdDSA`) and validating key parameters to prevent algorithm confusion.
+pub fn verify_upstream_jwt<T: DeserializeOwned>(
+    token: &str,
+    jwk: &UpstreamJwk,
+    validation: &Validation,
+) -> Result<TokenData<T>, CoreError> {
+    let (header, kid) = decode_jwt_header(token)?;
+
+    if let Some(key_use) = jwk.key_use.as_deref()
+        && key_use != "sig"
+    {
+        return Err(CoreError::Unauthorized(
+            "upstream JWK is not authorized for signature verification".into(),
+        ));
+    }
+    if jwk.kid.as_deref() != Some(kid.as_str()) {
+        return Err(CoreError::Unauthorized(
+            "upstream JWT 'kid' mismatch".into(),
+        ));
+    }
+
+    let (expected_alg, decoding_key) = match header.alg {
+        Algorithm::RS256 => {
+            if let Some(alg) = jwk.alg.as_deref()
+                && alg != "RS256"
+            {
+                return Err(CoreError::Unauthorized(
+                    "upstream JWK algorithm mismatch for RS256".into(),
+                ));
+            }
+            if jwk.kty != "RSA" {
+                return Err(CoreError::Unauthorized(
+                    "upstream JWK kty must be RSA for RS256".into(),
+                ));
+            }
+            let n = jwk
+                .n
+                .as_deref()
+                .ok_or_else(|| CoreError::Crypto("upstream RSA JWK missing 'n'".into()))?;
+            let e = jwk
+                .e
+                .as_deref()
+                .ok_or_else(|| CoreError::Crypto("upstream RSA JWK missing 'e'".into()))?;
+            let key = DecodingKey::from_rsa_components(n, e)
+                .map_err(|err| CoreError::Crypto(format!("invalid upstream RSA JWK: {err}")))?;
+            (Algorithm::RS256, key)
+        }
+        Algorithm::EdDSA => {
+            if let Some(alg) = jwk.alg.as_deref()
+                && alg != "EdDSA"
+            {
+                return Err(CoreError::Unauthorized(
+                    "upstream JWK algorithm mismatch for EdDSA".into(),
+                ));
+            }
+            if jwk.kty != "OKP" || jwk.crv.as_deref() != Some("Ed25519") {
+                return Err(CoreError::Unauthorized(
+                    "upstream JWK must be OKP/Ed25519 for EdDSA".into(),
+                ));
+            }
+            let x = jwk
+                .x
+                .as_deref()
+                .ok_or_else(|| CoreError::Crypto("upstream Ed25519 JWK missing 'x'".into()))?;
+            let key = DecodingKey::from_ed_components(x)
+                .map_err(|err| CoreError::Crypto(format!("invalid upstream Ed25519 JWK: {err}")))?;
+            (Algorithm::EdDSA, key)
+        }
+        other => {
+            return Err(CoreError::Unauthorized(format!(
+                "unsupported upstream JWT algorithm: {other:?}"
+            )));
+        }
+    };
+
+    let mut pinned = validation.clone();
+    pinned.algorithms = vec![expected_alg];
+
+    jsonwebtoken::decode::<T>(token, &decoding_key, &pinned)
+        .map_err(|err| CoreError::Unauthorized(format!("upstream JWT verification failed: {err}")))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::jwk::generate_ed25519_keypair;
+
+    #[derive(Debug, Serialize, Deserialize, PartialEq, Eq)]
+    struct TestClaims {
+        sub: String,
+        exp: usize,
+    }
+
+    #[test]
+    fn verify_upstream_jwt_accepts_eddsa_and_rejects_algorithm_confusion_and_kid_mismatch() {
+        let kid = KeyId::new("upstream-k1").unwrap();
+        let (pub_jwk, priv_pkcs8) = generate_ed25519_keypair(&kid).unwrap();
+        let claims = TestClaims {
+            sub: "u-1".into(),
+            exp: 4_000_000_000,
+        };
+        let token = sign_jwt(&kid, SigningAlgorithm::EdDsa, &priv_pkcs8, &claims).unwrap();
+
+        let upstream_jwk = UpstreamJwk {
+            kty: "OKP".into(),
+            kid: Some("upstream-k1".into()),
+            key_use: Some("sig".into()),
+            alg: Some("EdDSA".into()),
+            n: None,
+            e: None,
+            crv: Some("Ed25519".into()),
+            x: Some(pub_jwk.x.clone()),
+        };
+
+        let validation = Validation {
+            validate_exp: false,
+            ..Default::default()
+        };
+        let verified =
+            verify_upstream_jwt::<TestClaims>(&token, &upstream_jwk, &validation).unwrap();
+        assert_eq!(verified.claims, claims);
+
+        // Missing kid on JWK must be rejected.
+        let mut no_kid_jwk = upstream_jwk.clone();
+        no_kid_jwk.kid = None;
+        assert!(verify_upstream_jwt::<TestClaims>(&token, &no_kid_jwk, &validation).is_err());
+
+        // Non-sig key use must be rejected.
+        let mut enc_jwk = upstream_jwk.clone();
+        enc_jwk.key_use = Some("enc".into());
+        assert!(verify_upstream_jwt::<TestClaims>(&token, &enc_jwk, &validation).is_err());
+
+        // HS256 algorithm confusion must be rejected.
+        let mut hs_header = Header::new(Algorithm::HS256);
+        hs_header.kid = Some("upstream-k1".into());
+        let hs_token = jsonwebtoken::encode(
+            &hs_header,
+            &claims,
+            &EncodingKey::from_secret(b"symmetric-secret").unwrap(),
+        )
+        .unwrap();
+        assert!(verify_upstream_jwt::<TestClaims>(&hs_token, &upstream_jwk, &validation).is_err());
+    }
 }

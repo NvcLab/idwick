@@ -212,6 +212,7 @@ fn config_fails_fast_when_master_encryption_key_missing_or_invalid() {
             host: "0.0.0.0".into(),
             port: 8080,
             serve_ui: false,
+            enable_docs: true,
         },
         database: DatabaseConfig {
             url: SecretString::from("postgres://idwick:pw@localhost:5432/idwick"),
@@ -237,7 +238,9 @@ fn config_fails_fast_when_master_encryption_key_missing_or_invalid() {
             id_token_ttl_secs: 900,
             refresh_token_ttl_secs: 2_592_000,
             auth_code_ttl_secs: 60,
+            session_ttl_secs: 604_800,
             session_cookie_name: "idwick_session".into(),
+            csrf_cookie_name: "idwick_csrf".into(),
             login_url: None,
         },
         proxy: ProxyConfig {
@@ -258,6 +261,7 @@ fn config_fails_fast_when_master_encryption_key_missing_or_invalid() {
             log_level: "info".into(),
             log_format: "json".into(),
         },
+        providers: Default::default(),
         oauth_clients: Vec::new(),
     };
 

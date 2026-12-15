@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use idwick_core::ports::IdentityProvider;
+use idwick_core::ports::{IdentityProvider, ProviderKind};
 
 /// WebAuthn / Passkeys provider scaffold (full implementation in v0.4).
 #[derive(Debug, Default, Clone, Copy)]
@@ -13,5 +13,9 @@ impl IdentityProvider for WebAuthnProvider {
 
     fn display_name(&self) -> &str {
         "Passkey"
+    }
+
+    fn kind(&self) -> ProviderKind {
+        ProviderKind::WebAuthn
     }
 }

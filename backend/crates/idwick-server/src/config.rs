@@ -1,10 +1,12 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
 use figment::Figment;
 use figment::providers::{Env, Serialized};
+use idwick_core::clock::Clock;
 use idwick_core::domain::OAuthClient;
 use idwick_core::{ClientId, ExposeSecret, SecretString};
 use idwick_crypto::{AesGcmCipher, KeyRotationPolicy, SigningAlgorithm};
@@ -12,9 +14,15 @@ use idwick_oidc::{
     DEFAULT_ACCESS_TOKEN_TTL_SECS, DEFAULT_AUTH_CODE_TTL_SECS, DEFAULT_ID_TOKEN_TTL_SECS,
     DEFAULT_REFRESH_TOKEN_TTL_SECS, OidcConfig, validate_redirect_uri_syntax,
 };
+use idwick_providers::ProviderRegistry;
+#[cfg(feature = "provider-google")]
+use idwick_providers::{GOOGLE_DEFAULT_DISCOVERY_URL, GoogleOidcConfig, GoogleOidcProvider};
 use ipnet::IpNet;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
+
+/// Default SSO session lifetime (7 days).
+pub const DEFAULT_SESSION_TTL_SECS: u64 = 604_800;
 
 /// Top-level application configuration loaded from defaults, optional YAML, and environment variables.
 #[derive(Debug, Clone, Deserialize)]
@@ -29,6 +37,8 @@ pub struct AppConfig {
     pub retention: RetentionConfig,
     pub observability: ObservabilityConfig,
     #[serde(default)]
+    pub providers: ProvidersConfig,
+    #[serde(default)]
     pub oauth_clients: Vec<DeclarativeOAuthClientConfig>,
 }
 
@@ -37,6 +47,7 @@ pub struct ServerConfig {
     pub host: String,
     pub port: u16,
     pub serve_ui: bool,
+    pub enable_docs: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -101,9 +112,67 @@ pub struct OidcServerConfig {
     pub id_token_ttl_secs: u64,
     pub refresh_token_ttl_secs: u64,
     pub auth_code_ttl_secs: u64,
+    pub session_ttl_secs: u64,
     pub session_cookie_name: String,
+    pub csrf_cookie_name: String,
     #[serde(default)]
     pub login_url: Option<String>,
+}
+
+/// Declarative identity providers configuration.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ProvidersConfig {
+    #[serde(default)]
+    pub google: GoogleProviderServerConfig,
+}
+
+/// Declarative Google OAuth2/OIDC provider configuration.
+#[derive(Debug, Clone, Deserialize)]
+pub struct GoogleProviderServerConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub client_id: String,
+    #[serde(default)]
+    pub client_secret: SecretString,
+    #[serde(default = "default_google_discovery_url")]
+    pub discovery_url: String,
+    #[serde(default = "default_google_scopes")]
+    pub scopes: Vec<String>,
+    #[serde(default)]
+    pub hosted_domain: Option<String>,
+}
+
+fn default_google_discovery_url() -> String {
+    #[cfg(feature = "provider-google")]
+    {
+        GOOGLE_DEFAULT_DISCOVERY_URL.to_owned()
+    }
+    #[cfg(not(feature = "provider-google"))]
+    {
+        "https://accounts.google.com/.well-known/openid-configuration".to_owned()
+    }
+}
+
+fn default_google_scopes() -> Vec<String> {
+    vec![
+        "openid".to_owned(),
+        "email".to_owned(),
+        "profile".to_owned(),
+    ]
+}
+
+impl Default for GoogleProviderServerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            client_id: String::new(),
+            client_secret: SecretString::from(String::new()),
+            discovery_url: default_google_discovery_url(),
+            scopes: default_google_scopes(),
+            hosted_domain: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -126,7 +195,10 @@ pub struct RateLimitConfig {
 pub struct RuntimeConfig {
     pub oidc: OidcConfig,
     pub serve_ui: bool,
+    pub enable_docs: bool,
+    pub session_ttl: time::Duration,
     pub session_cookie_name: String,
+    pub csrf_cookie_name: String,
     pub login_url: Option<String>,
     pub trusted_proxies: Vec<IpNet>,
     pub client_ip_header: String,
@@ -140,7 +212,12 @@ impl RuntimeConfig {
         Ok(Self {
             oidc,
             serve_ui: false,
+            enable_docs: true,
+            session_ttl: time::Duration::seconds(
+                i64::try_from(DEFAULT_SESSION_TTL_SECS).unwrap_or(604_800),
+            ),
             session_cookie_name: "idwick_session".to_owned(),
+            csrf_cookie_name: "idwick_csrf".to_owned(),
             login_url: None,
             trusted_proxies: Vec::new(),
             client_ip_header: "X-Forwarded-For".to_owned(),
@@ -314,6 +391,7 @@ impl Default for DefaultConfig {
                 host: "0.0.0.0".to_owned(),
                 port: 8080,
                 serve_ui: false,
+                enable_docs: true,
             },
             database: DefaultDatabaseConfig {
                 url: String::new(),
@@ -340,7 +418,9 @@ impl Default for DefaultConfig {
                 refresh_token_ttl_secs: u64::try_from(DEFAULT_REFRESH_TOKEN_TTL_SECS)
                     .unwrap_or(2_592_000),
                 auth_code_ttl_secs: u64::try_from(DEFAULT_AUTH_CODE_TTL_SECS).unwrap_or(60),
+                session_ttl_secs: DEFAULT_SESSION_TTL_SECS,
                 session_cookie_name: "idwick_session".to_owned(),
+                csrf_cookie_name: "idwick_csrf".to_owned(),
                 login_url: None,
             },
             proxy: ProxyConfig {
@@ -427,6 +507,10 @@ impl AppConfig {
             let parsed = parse_bool_env("SERVE_UI", &serve_ui)?;
             figment = figment.merge(("server.serve_ui", parsed));
         }
+        if let Some(enable_docs) = non_empty_env("ENABLE_DOCS") {
+            let parsed = parse_bool_env("ENABLE_DOCS", &enable_docs)?;
+            figment = figment.merge(("server.enable_docs", parsed));
+        }
         if let Some(port) = non_empty_env("PORT") {
             let parsed = port
                 .parse::<u16>()
@@ -456,6 +540,22 @@ impl AppConfig {
         }
         if let Some(client_ip_header) = non_empty_env("CLIENT_IP_HEADER") {
             figment = figment.merge(("proxy.client_ip_header", client_ip_header));
+        }
+        if let Some(google_enabled) = non_empty_env("GOOGLE_ENABLED") {
+            let parsed = parse_bool_env("GOOGLE_ENABLED", &google_enabled)?;
+            figment = figment.merge(("providers.google.enabled", parsed));
+        }
+        if let Some(google_client_id) = non_empty_env("GOOGLE_CLIENT_ID") {
+            figment = figment.merge(("providers.google.client_id", google_client_id));
+        }
+        if let Some(google_client_secret) = non_empty_env("GOOGLE_CLIENT_SECRET") {
+            figment = figment.merge(("providers.google.client_secret", google_client_secret));
+        }
+        if let Some(google_discovery_url) = non_empty_env("GOOGLE_DISCOVERY_URL") {
+            figment = figment.merge(("providers.google.discovery_url", google_discovery_url));
+        }
+        if let Some(google_hosted_domain) = non_empty_env("GOOGLE_HOSTED_DOMAIN") {
+            figment = figment.merge(("providers.google.hosted_domain", google_hosted_domain));
         }
 
         let config: Self = figment
@@ -500,6 +600,27 @@ impl AppConfig {
         }
         if self.retention.cleanup_interval_secs == 0 {
             anyhow::bail!("retention.cleanup_interval_secs must be greater than zero");
+        }
+        if self.providers.google.enabled {
+            if self.providers.google.client_id.trim().is_empty() {
+                anyhow::bail!(
+                    "providers.google.client_id (or GOOGLE_CLIENT_ID) must be configured when Google provider is enabled"
+                );
+            }
+            if self
+                .providers
+                .google
+                .client_secret
+                .expose_secret()
+                .trim()
+                .is_empty()
+            {
+                anyhow::bail!(
+                    "providers.google.client_secret (or GOOGLE_CLIENT_SECRET) must be configured when Google provider is enabled"
+                );
+            }
+            url::Url::parse(&self.providers.google.discovery_url)
+                .context("invalid providers.google.discovery_url")?;
         }
         let mut seen_clients = HashSet::with_capacity(self.oauth_clients.len());
         for client in &self.oauth_clients {
@@ -648,15 +769,102 @@ impl AppConfig {
             anyhow::bail!("rate_limit auth_max_requests and auth_window_secs must be > 0");
         }
 
+        if self.oidc.session_ttl_secs == 0 {
+            anyhow::bail!("oidc.session_ttl_secs must be greater than zero");
+        }
+        let session_ttl = i64::try_from(self.oidc.session_ttl_secs)
+            .context("oidc.session_ttl_secs out of range")?;
+
+        let csrf_cookie_name = self.oidc.csrf_cookie_name.trim();
+        if csrf_cookie_name.is_empty()
+            || !csrf_cookie_name.bytes().all(|b| {
+                b.is_ascii_graphic()
+                    && !matches!(
+                        b,
+                        b'(' | b')'
+                            | b'<'
+                            | b'>'
+                            | b'@'
+                            | b','
+                            | b';'
+                            | b':'
+                            | b'\\'
+                            | b'"'
+                            | b'/'
+                            | b'['
+                            | b']'
+                            | b'?'
+                            | b'='
+                            | b'{'
+                            | b'}'
+                    )
+            })
+        {
+            anyhow::bail!("oidc.csrf_cookie_name must be a valid RFC 6265 cookie token name");
+        }
+
+        if cookie_name == csrf_cookie_name
+            || cookie_name == crate::http::session::AUTH_TX_COOKIE_NAME
+            || csrf_cookie_name == crate::http::session::AUTH_TX_COOKIE_NAME
+        {
+            anyhow::bail!(
+                "oidc.session_cookie_name, oidc.csrf_cookie_name, and internal '{}' cookie must have distinct names",
+                crate::http::session::AUTH_TX_COOKIE_NAME
+            );
+        }
+
         Ok(RuntimeConfig {
             oidc,
             serve_ui: self.server.serve_ui,
+            enable_docs: self.server.enable_docs,
+            session_ttl: time::Duration::seconds(session_ttl),
             session_cookie_name: cookie_name.to_owned(),
+            csrf_cookie_name: csrf_cookie_name.to_owned(),
             login_url: validated_login_url,
             trusted_proxies,
             client_ip_header: client_ip_header.to_owned(),
             rate_limit: self.rate_limit.clone(),
         })
+    }
+
+    /// Builds the runtime `ProviderRegistry` from enabled declarative provider settings.
+    pub fn build_provider_registry(
+        &self,
+        clock: Arc<dyn Clock>,
+    ) -> anyhow::Result<ProviderRegistry> {
+        #[cfg_attr(not(feature = "provider-google"), allow(unused_mut))]
+        let mut registry = ProviderRegistry::new();
+
+        if self.providers.google.enabled {
+            #[cfg(feature = "provider-google")]
+            {
+                let mut google_cfg = GoogleOidcConfig::new(
+                    self.providers.google.client_id.trim(),
+                    self.providers.google.client_secret.clone(),
+                );
+                google_cfg.discovery_url = self.providers.google.discovery_url.trim().to_owned();
+                if !self.providers.google.scopes.is_empty() {
+                    google_cfg.scopes = self.providers.google.scopes.clone();
+                }
+                google_cfg.hosted_domain = self.providers.google.hosted_domain.clone();
+
+                let provider = GoogleOidcProvider::new(google_cfg, clock).map_err(|err| {
+                    anyhow::anyhow!("failed to initialize google provider: {err}")
+                })?;
+                registry.register(Arc::new(provider));
+            }
+            #[cfg(not(feature = "provider-google"))]
+            {
+                let _ = clock;
+                anyhow::bail!(
+                    "providers.google.enabled is true, but idwick was compiled without the 'provider-google' feature"
+                );
+            }
+        } else {
+            let _ = clock;
+        }
+
+        Ok(registry)
     }
 
     /// Converts all declaratively configured OAuth clients into domain entities stamped at `now`.

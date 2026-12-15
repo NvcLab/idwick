@@ -13,7 +13,7 @@ use crate::domain::{
 use crate::ids::{
     ClientId, CredentialId, IdentityId, KeyId, RefreshTokenId, SessionId, TokenFamilyId, UserId,
 };
-use crate::secrets::SecretBox;
+use crate::secrets::{SecretBox, SecretString};
 
 /// Transactional repository for `users`.
 #[async_trait]
@@ -78,6 +78,7 @@ pub trait OAuthClientRepo: Send {
 #[async_trait]
 pub trait SessionRepo: Send {
     async fn create_session(&mut self, session: &Session) -> Result<Session, CoreError>;
+    async fn find_session_by_id(&mut self, id: SessionId) -> Result<Option<Session>, CoreError>;
     async fn find_session_by_hash(
         &mut self,
         session_hash: &str,
@@ -88,6 +89,12 @@ pub trait SessionRepo: Send {
         id: SessionId,
         revoked_at: OffsetDateTime,
     ) -> Result<bool, CoreError>;
+    async fn revoke_other_user_sessions(
+        &mut self,
+        user_id: UserId,
+        keep_session_id: SessionId,
+        revoked_at: OffsetDateTime,
+    ) -> Result<u64, CoreError>;
     async fn revoke_all_user_sessions(
         &mut self,
         user_id: UserId,
@@ -229,11 +236,103 @@ pub trait KeyCipher: Send + Sync {
     fn decrypt(&self, kek_version: i16, ciphertext: &[u8]) -> Result<SecretBox<[u8]>, CoreError>;
 }
 
+/// Category of an authentication provider exposed to headless API clients.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProviderKind {
+    Oidc,
+    Telegram,
+    WebAuthn,
+    Password,
+}
+
+impl ProviderKind {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Oidc => "oidc",
+            Self::Telegram => "telegram",
+            Self::WebAuthn => "webauthn",
+            Self::Password => "password",
+        }
+    }
+}
+
+/// Parameters passed to `IdentityProvider::start_auth` to build an upstream authorization redirect.
+#[derive(Debug, Clone)]
+pub struct ProviderAuthStartRequest {
+    pub redirect_uri: String,
+    pub state: String,
+    pub nonce: String,
+    pub code_challenge: String,
+}
+
+/// Result of `IdentityProvider::start_auth`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProviderAuthStart {
+    pub authorization_url: String,
+}
+
+/// Parameters passed to `IdentityProvider::complete_auth` on upstream callback.
+pub struct ProviderAuthCompleteRequest {
+    pub code: SecretString,
+    pub redirect_uri: String,
+    pub code_verifier: SecretString,
+    pub expected_nonce: String,
+}
+
+impl std::fmt::Debug for ProviderAuthCompleteRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProviderAuthCompleteRequest")
+            .field("code", &"[REDACTED]")
+            .field("redirect_uri", &self.redirect_uri)
+            .field("code_verifier", &"[REDACTED]")
+            .field("expected_nonce", &"[REDACTED]")
+            .finish()
+    }
+}
+
+/// Normalized external identity returned after verifying an upstream provider callback.
+///
+/// Accounts are matched strictly by `(provider, provider_user_id)` — never by `email`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExternalIdentity {
+    pub provider: String,
+    pub provider_user_id: String,
+    pub email: Option<String>,
+    pub email_verified: bool,
+    pub display_name: Option<String>,
+    pub avatar_url: Option<String>,
+    pub locale: Option<String>,
+    pub metadata: Value,
+}
+
 /// Pluggable external or local identity provider port.
 #[async_trait]
 pub trait IdentityProvider: Send + Sync {
     fn id(&self) -> &str;
     fn display_name(&self) -> &str;
+    fn kind(&self) -> ProviderKind;
+
+    async fn start_auth(
+        &self,
+        _req: &ProviderAuthStartRequest,
+    ) -> Result<ProviderAuthStart, CoreError> {
+        Err(CoreError::InvalidInput(format!(
+            "provider '{}' does not support redirect-based authentication",
+            self.id()
+        )))
+    }
+
+    async fn complete_auth(
+        &self,
+        _req: &ProviderAuthCompleteRequest,
+    ) -> Result<ExternalIdentity, CoreError> {
+        Err(CoreError::InvalidInput(format!(
+            "provider '{}' does not support redirect-based callback completion",
+            self.id()
+        )))
+    }
 }
 
 /// Pluggable credential factor port (passkey, password, TOTP, etc.).

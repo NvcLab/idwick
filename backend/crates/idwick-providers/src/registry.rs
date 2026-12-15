@@ -28,4 +28,9 @@ impl ProviderRegistry {
     pub fn enabled_ids(&self) -> Vec<&str> {
         self.providers.keys().map(String::as_str).collect()
     }
+
+    #[must_use]
+    pub fn list(&self) -> Vec<&Arc<dyn IdentityProvider>> {
+        self.providers.values().collect()
+    }
 }

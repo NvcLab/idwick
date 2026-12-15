@@ -743,6 +743,13 @@ async fn handle_logout(
                 if let Ok(val) = HeaderValue::from_str(&clear_cookie) {
                     response.headers_mut().append(SET_COOKIE, val);
                 }
+                let clear_csrf = format!(
+                    "{}=; Path=/; SameSite=Lax; Max-Age=0{secure_attr}",
+                    runtime.csrf_cookie_name
+                );
+                if let Ok(val) = HeaderValue::from_str(&clear_csrf) {
+                    response.headers_mut().append(SET_COOKIE, val);
+                }
             }
             response
         }
