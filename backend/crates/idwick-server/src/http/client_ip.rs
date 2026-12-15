@@ -33,19 +33,17 @@ pub fn extract_client_ip(
     }
 
     if client_ip_header.eq_ignore_ascii_case("x-forwarded-for") {
-        let mut saw_any = false;
         // Walk all X-Forwarded-For headers in reverse (RFC 9110 §5.3: proxies may append
         // a second header rather than comma-merging), and walk each header right-to-left.
-        // Fail closed to `peer` on any non-UTF-8 or malformed entry.
+        // Fail closed to `peer` on any empty, non-UTF-8, or malformed entry.
         for header_val in headers.get_all(client_ip_header).iter().rev() {
             let Ok(raw_header) = header_val.to_str() else {
                 return peer;
             };
             let trimmed = raw_header.trim();
             if trimmed.is_empty() {
-                continue;
+                return peer;
             }
-            saw_any = true;
             for candidate in trimmed.rsplit(',').map(str::trim) {
                 let Ok(parsed) = candidate.parse::<IpAddr>() else {
                     return peer;
@@ -56,7 +54,6 @@ pub fn extract_client_ip(
                 }
             }
         }
-        let _ = saw_any;
         return peer;
     }
 

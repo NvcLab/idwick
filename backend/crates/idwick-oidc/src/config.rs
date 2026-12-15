@@ -93,5 +93,10 @@ pub fn normalize_issuer(raw: &str) -> Result<String, OidcError> {
             "OIDC issuer must not contain query or fragment components".into(),
         ));
     }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(OidcError::InvalidRequest(
+            "OIDC issuer must not contain userinfo credentials".into(),
+        ));
+    }
     Ok(trimmed.to_owned())
 }

@@ -218,8 +218,9 @@ impl DeclarativeOAuthClientConfig {
         let secret_hash = self
             .client_secret_hash
             .as_ref()
-            .filter(|s| !s.expose_secret().trim().is_empty())
-            .cloned();
+            .map(|s| s.expose_secret().trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .map(SecretString::from);
 
         if self.is_public && secret_hash.is_some() {
             anyhow::bail!(

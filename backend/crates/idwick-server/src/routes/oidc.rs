@@ -283,10 +283,18 @@ fn extract_client_auth(
 }
 
 fn extract_bearer_token(headers: &HeaderMap) -> Result<SecretString, OidcError> {
-    let raw = headers
-        .get(AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
+    let mut auth_headers = headers.get_all(AUTHORIZATION).iter();
+    let first = auth_headers
+        .next()
         .ok_or_else(|| OidcError::InvalidToken("missing Authorization header".into()))?;
+    if auth_headers.next().is_some() {
+        return Err(OidcError::InvalidToken(
+            "multiple Authorization headers provided".into(),
+        ));
+    }
+    let raw = first
+        .to_str()
+        .map_err(|_| OidcError::InvalidToken("Authorization header is not valid UTF-8".into()))?;
     if raw.len() < 7 || !raw[..7].eq_ignore_ascii_case("bearer ") {
         return Err(OidcError::InvalidToken(
             "Authorization header must use Bearer scheme".into(),

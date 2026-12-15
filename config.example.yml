@@ -1,7 +1,8 @@
 # Example declarative configuration file for idwick.
 # Point `IDWICK_CONFIG=/path/to/config.yml` to load it.
-# Environment variables (`IDWICK_*`, `DATABASE_URL`, `VALKEY_URL`, `SERVE_UI`, `PORT`, `LOG_LEVEL`, `AUDIT_RETENTION_DAYS`)
-# take precedence over values defined here.
+# Environment variables (`IDWICK_*`, `DATABASE_URL`, `VALKEY_URL`, `MASTER_ENCRYPTION_KEY`,
+# `OIDC_ISSUER`, `TRUSTED_PROXIES`, `CLIENT_IP_HEADER`, `SERVE_UI`, `PORT`, `LOG_LEVEL`,
+# `AUDIT_RETENTION_DAYS`) take precedence over values defined here.
 
 server:
   host: "0.0.0.0"

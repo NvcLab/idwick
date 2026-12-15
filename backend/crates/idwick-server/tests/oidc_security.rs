@@ -1752,3 +1752,166 @@ async fn userinfo_supports_post_and_refresh_respects_narrowed_client_scopes() {
     assert_eq!(narrowed_fail.status(), StatusCode::BAD_REQUEST);
     assert_eq!(read_json(narrowed_fail).await["error"], "invalid_scope");
 }
+
+#[tokio::test]
+async fn cross_client_isolation_expired_refresh_and_unauthenticated_prompt_none() {
+    let h = make_harness().await;
+    let app = build_router(h.state.clone());
+
+    // 1. Cross-client auth_code theft: code issued to PUBLIC_CLIENT_ID cannot be exchanged by CONF_CLIENT_ID.
+    let stolen_code = obtain_auth_code(&app, PUBLIC_CLIENT_ID, "iso-1", "n-1").await;
+    let basic_conf = BASE64_STANDARD.encode(format!("{CONF_CLIENT_ID}:{CONF_CLIENT_SECRET}"));
+    let mut steal_code_req = form_request(
+        "/oauth/token",
+        &[
+            ("grant_type", "authorization_code"),
+            ("code", &stolen_code),
+            ("redirect_uri", REDIRECT_URI),
+            ("code_verifier", PKCE_VERIFIER),
+        ],
+    );
+    steal_code_req.headers_mut().insert(
+        AUTHORIZATION,
+        format!("Basic {basic_conf}").parse().unwrap(),
+    );
+    let steal_code_resp = app.clone().oneshot(steal_code_req).await.unwrap();
+    assert_eq!(steal_code_resp.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(read_json(steal_code_resp).await["error"], "invalid_grant");
+
+    // 2. Confidential client omitting client_secret -> 401 invalid_client.
+    let no_secret_resp = app
+        .clone()
+        .oneshot(form_request(
+            "/oauth/token",
+            &[
+                ("grant_type", "refresh_token"),
+                ("client_id", CONF_CLIENT_ID),
+                ("refresh_token", "dummy"),
+            ],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(no_secret_resp.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(read_json(no_secret_resp).await["error"], "invalid_client");
+
+    // 3. Cross-client refresh & revoke isolation: CONF_CLIENT_ID cannot refresh or revoke PUBLIC_CLIENT_ID's token.
+    let pub_code = obtain_auth_code(&app, PUBLIC_CLIENT_ID, "iso-2", "n-2").await;
+    let pub_tok = app
+        .clone()
+        .oneshot(form_request(
+            "/oauth/token",
+            &[
+                ("grant_type", "authorization_code"),
+                ("client_id", PUBLIC_CLIENT_ID),
+                ("code", &pub_code),
+                ("redirect_uri", REDIRECT_URI),
+                ("code_verifier", PKCE_VERIFIER),
+            ],
+        ))
+        .await
+        .unwrap();
+    let pub_rt = read_json(pub_tok).await["refresh_token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // CONF_CLIENT_ID attempts to refresh PUBLIC_CLIENT_ID's token -> rejected, does NOT revoke PUBLIC_CLIENT_ID's family.
+    let mut cross_ref = form_request(
+        "/oauth/token",
+        &[("grant_type", "refresh_token"), ("refresh_token", &pub_rt)],
+    );
+    cross_ref.headers_mut().insert(
+        AUTHORIZATION,
+        format!("Basic {basic_conf}").parse().unwrap(),
+    );
+    let cross_ref_resp = app.clone().oneshot(cross_ref).await.unwrap();
+    assert_eq!(cross_ref_resp.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(read_json(cross_ref_resp).await["error"], "invalid_grant");
+
+    // CONF_CLIENT_ID attempts to revoke PUBLIC_CLIENT_ID's token -> 200 OK (RFC 7009) but does NOT revoke it.
+    let mut cross_rev = form_request("/oauth/revoke", &[("token", &pub_rt)]);
+    cross_rev.headers_mut().insert(
+        AUTHORIZATION,
+        format!("Basic {basic_conf}").parse().unwrap(),
+    );
+    let cross_rev_resp = app.clone().oneshot(cross_rev).await.unwrap();
+    assert_eq!(cross_rev_resp.status(), StatusCode::OK);
+
+    // PUBLIC_CLIENT_ID can still legitimately rotate its refresh token!
+    let legit_rot = app
+        .clone()
+        .oneshot(form_request(
+            "/oauth/token",
+            &[
+                ("grant_type", "refresh_token"),
+                ("client_id", PUBLIC_CLIENT_ID),
+                ("refresh_token", &pub_rt),
+            ],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(legit_rot.status(), StatusCode::OK);
+    let pub_rt2 = read_json(legit_rot).await["refresh_token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // 4. Expired refresh_token returns invalid_grant WITHOUT firing RefreshTokenReused.
+    h.clock.advance(Duration::days(31));
+    let expired_ref = app
+        .clone()
+        .oneshot(form_request(
+            "/oauth/token",
+            &[
+                ("grant_type", "refresh_token"),
+                ("client_id", PUBLIC_CLIENT_ID),
+                ("refresh_token", &pub_rt2),
+            ],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(expired_ref.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(read_json(expired_ref).await["error"], "invalid_grant");
+    assert!(
+        !h.events
+            .snapshot()
+            .iter()
+            .any(|e| matches!(e, DomainEvent::RefreshTokenReused { .. })),
+        "expired refresh token must NOT emit RefreshTokenReused"
+    );
+
+    // 5. Unauthenticated prompt=none redirects with error=login_required & preserves state.
+    let challenge = compute_pkce_s256_challenge(PKCE_VERIFIER);
+    let prompt_none_uri = format!(
+        "{}&prompt=none",
+        authorize_uri(
+            PUBLIC_CLIENT_ID,
+            REDIRECT_URI,
+            "openid",
+            Some("none-st"),
+            None,
+            Some(&challenge),
+            Some("S256"),
+        )
+    );
+    let pn_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(&prompt_none_uri)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(pn_resp.status(), StatusCode::FOUND);
+    let loc = pn_resp.headers().get(LOCATION).unwrap().to_str().unwrap();
+    assert_eq!(
+        extract_query_param(loc, "error").as_deref(),
+        Some("login_required")
+    );
+    assert_eq!(
+        extract_query_param(loc, "state").as_deref(),
+        Some("none-st")
+    );
+}
