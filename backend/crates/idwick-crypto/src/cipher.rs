@@ -25,6 +25,29 @@ const TAG_LEN_BYTES: usize = 16;
 /// Domain separation prefix bound into AES-GCM AAD along with `kek_version`.
 const AAD_PREFIX: &[u8] = b"idwick:kek:v1:";
 
+/// Output encoding format for [`generate_master_key`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KekFormat {
+    /// 64 lowercase hexadecimal characters.
+    Hex,
+    /// 44 standard Base64 characters (with `=` padding).
+    Base64,
+}
+
+/// Generates a fresh cryptographically random 256-bit `MASTER_ENCRYPTION_KEY`.
+pub fn generate_master_key(format: KekFormat) -> Result<SecretString, CoreError> {
+    let rng = SystemRandom::new();
+    let mut raw = Zeroizing::new([0u8; KEK_LEN_BYTES]);
+    rng.fill(&mut *raw)
+        .map_err(|_| CoreError::Crypto("failed to generate random 256-bit KEK".into()))?;
+
+    let encoded = match format {
+        KekFormat::Hex => hex::encode(raw.as_slice()),
+        KekFormat::Base64 => STANDARD.encode(raw.as_slice()),
+    };
+    Ok(SecretString::from(encoded))
+}
+
 /// Parses `MASTER_ENCRYPTION_KEY` into a 32-byte (256-bit) `SecretBox<[u8; 32]>`.
 ///
 /// Accepts two unambiguous, standard representations of 32 random bytes:

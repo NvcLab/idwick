@@ -10,7 +10,7 @@ pub mod jwt;
 pub mod key_manager;
 pub mod oidc;
 
-pub use cipher::{AesGcmCipher, KEK_LEN_BYTES, parse_master_key};
+pub use cipher::{AesGcmCipher, KEK_LEN_BYTES, KekFormat, generate_master_key, parse_master_key};
 pub use idwick_core::ports::KeyCipher;
 pub use jsonwebtoken::{TokenData as JwtTokenData, Validation as JwtValidation};
 pub use jwk::{JwkSet, PublicJwk, SigningAlgorithm, compute_jwks_etag, generate_ed25519_keypair};

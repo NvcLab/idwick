@@ -5,66 +5,86 @@
 <h1 align="center">idwick</h1>
 
 <p align="center">
-  <a href="#status"><img src="https://img.shields.io/badge/status-v0.x%20WIP-orange.svg" alt="Status: v0.x WIP" /></a>
+  <a href="https://idwick.nvclab.com"><img src="https://img.shields.io/badge/website-idwick.nvclab.com-EB550C.svg" alt="Website" /></a>
+  <a href="docs/roadmap.md"><img src="https://img.shields.io/badge/release-v0.1.0%20WIP-orange.svg" alt="Release: v0.1.0 WIP" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MPL_2.0-brightgreen.svg" alt="License: MPL 2.0" /></a>
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/backend-Rust%20%28Axum%29-000000.svg?logo=rust" alt="Rust (Axum)" /></a>
 </p>
 
-**idwick** is a lightweight, headless-first **OpenID Connect (OIDC) Identity Provider** and user account portal written in **Rust**, designed for self-hosting with a minimal memory footprint (~25–35 MB RAM) and zero Node.js runtime in production.
+**idwick** is a lightweight, modular, headless-first **OpenID Connect (OIDC) Identity Provider** and user account portal written in **Rust**, designed for self-hosting with a minimal memory footprint (~25–35 MB RAM), zero Node.js runtime in production, and zero phone-home telemetry.
 
 > [!WARNING]
-> ### Status: `v0.x` (Work in Progress)
-> **idwick** is currently in early design and active development. It is **not yet ready for production use**. The architecture, database schema, and APIs may change before `v1.0`.
+> ### Status: `v0.1.0` (`v0.x` Work in Progress)
+> **idwick** is under active development and **not yet ready for production use**. The `v0.1` OIDC Core, storage, and EdDSA JWKS foundation are complete; interactive login providers, Admin API, and optional Web UI arrive in `v0.2`.
 
 ---
 
 ## Core Design Principles
 
 1. **Headless-First API + Optional Bundled UI**
-   - Every authentication, OIDC, and profile flow is exposed via a documented **OpenAPI 3.1** REST/OIDC API.
-   - Run **backend-only** (`SERVE_UI=false`) and build your own custom frontend against the API docs, or run the **single-container** distribution with the bundled React + Vite SPA (`SERVE_UI=true`).
+   - Every authentication, OIDC, and profile flow is exposed via documented **OpenAPI 3.1** REST/OIDC endpoints (`v0.2+`).
+   - Run **backend-only** (`SERVE_UI=false`) with your own custom frontend, or run a **single container** with the bundled React + Vite SPA (`SERVE_UI=true`).
 2. **Zero Custom Cryptography**
-   - OIDC/PKCE (`S256`), JWT/JWKS (`EdDSA` / `RS256`), key-at-rest encryption (`AES-256-GCM`), password hashing (`Argon2id`), WebAuthn/Passkeys, and constant-time HMAC verification rely strictly on audited, battle-tested libraries.
+   - OIDC/PKCE (`S256`), JWT/JWKS (`EdDSA` default), versioned KEK key-at-rest encryption (`AES-256-GCM`), `Argon2id`, WebAuthn/Passkeys, and constant-time HMAC rely strictly on vetted libraries (`aws-lc-rs`, `jsonwebtoken`, `aes-gcm`).
 3. **Security Tests from Day One**
-   - Automated security test suite covering `redirect_uri` open-redirect attacks, PKCE/`state`/`nonce` validation, authorization code single-use enforcement, refresh-token reuse detection, rate limiting, and zero secret leakage in logs.
-4. **GitOps & Self-Host Friendly**
-   - Declarative YAML/environment configuration for OAuth2/OIDC clients and service keys synced on startup, backed by PostgreSQL 17 and Valkey 9 (Redis-compatible).
+   - Automated security regression suite covering exact `redirect_uri` matching, mandatory PKCE `S256`, single-use `GETDEL` authorization codes, rotating refresh tokens with family-wide reuse detection, `TRUSTED_PROXIES` rate limiting, and zero secret leakage in logs.
+4. **Security-First Self-Hosting**
+   - Isolated default `docker-compose.yml` running dedicated `postgres:18-alpine` and `valkey/valkey:9-alpine` inside an `internal: true` network (with zero host port exposure), while keeping full compatibility with external **PostgreSQL 16+** and any RESP-compatible Valkey/Redis server (`docker-compose.external.yml`).
 
 ---
 
-## Planned Architecture
+## Architecture
 
-- **Backend:** Rust (`axum`, `tokio`, `sqlx` + PostgreSQL, `fred` + Valkey, `jsonwebtoken` with `EdDSA` default and `RS256` support, `openidconnect`, `aes-gcm`, `utoipa` OpenAPI, `tracing`).
-- **Frontend (optional):** React + Vite TypeScript SPA compiled into static assets and served directly by `axum` (single container, no Node.js runtime).
-- **JWKS & Token Security:**
-  - `EdDSA` (`Ed25519`) default signing with zero-downtime key rotation (`active` → `verify_only` → `retired`) and KEK-encrypted private keys at rest.
-  - Short-lived stateless JWT access tokens (15 min) + rotating opaque refresh tokens (30 days) with family-wide reuse detection.
-  - Strict `(provider, provider_user_id)` identity matching — no silent email auto-merging (prevents account takeover).
+6-crate hexagonal Rust Cargo Workspace ([`docs/architecture.md`](docs/architecture.md)):
+
+- **`idwick-core`** — pure domain entities, UUIDv7 IDs, repository/cache/cipher ports, `UnitOfWork`, `ClaimsEnricher`, `AuthPolicy` (zero I/O).
+- **`idwick-crypto`** — `EdDSA` (`Ed25519`) JWT/JWKS, versioned `AES-256-GCM` KEK cipher, zero-downtime key rotation (`active` → `verify_only` → `retired`).
+- **`idwick-storage`** — PostgreSQL 16+ (`sqlx`) + Valkey 9 (`fred`) + in-memory test adapters, `pg_advisory_lock` client sync, retention cleanup.
+- **`idwick-oidc`** — OIDC Discovery, `/oauth/authorize`, `/oauth/token`, `/oauth/userinfo`, `/oauth/revoke`, `/oauth/logout` (RP-Initiated Logout).
+- **`idwick-providers`** — pluggable `IdentityProvider` registry (Google OAuth2 in `v0.2`, Telegram / GitHub / Discord / custom OIDC in `v0.3`).
+- **`idwick-server`** — `axum` HTTP server, `ArcSwap<RuntimeConfig>`, hybrid Valkey + local `governor` rate limiter, and `clap` CLI (`serve`, `doctor`, `keys generate-kek`, `keys rotate`).
+
+---
+
+## Quick Start (Local / Self-Host Preview)
+
+```bash
+cp .env.example .env
+
+# Generate a 256-bit AES-256-GCM Master Encryption Key (KEK)
+cargo run --manifest-path backend/Cargo.toml -- keys generate-kek
+# Put the generated key into MASTER_ENCRYPTION_KEY in .env (and set POSTGRES_PASSWORD + OIDC_ISSUER)
+
+# Start the isolated PostgreSQL 18 + Valkey 9 + idwick stack
+docker compose up -d --build
+
+# Run pre-flight diagnostics or rotate OIDC signing keys without downtime
+docker compose exec idwick idwick doctor
+docker compose exec idwick idwick keys rotate
+```
 
 ---
 
 ## Roadmap
 
-- [ ] **`v0.1` (MVP)**
-  - Core Rust OIDC Provider (`/.well-known/openid-configuration`, `/.well-known/jwks.json`, `/oauth/authorize`, `/oauth/token`, `/oauth/userinfo`, `/oauth/revoke`, Authorization Code + PKCE `S256`).
-  - Google OAuth2 sign-in via modular `IdentityProvider` trait.
-  - Headless OpenAPI 3.1 REST API + optional React/Vite SPA (`/login`, `/consent`, private `/profile` with display name, username, avatar URL, linked identities, and active session management).
-  - Declarative YAML/env config for `oauth_clients` and internal service keys.
-  - Security test suite + self-host `docker-compose.yml`.
-- [ ] **`v0.2` (Telegram & Multi-Provider Linking)**
-  - Multi-bot Telegram Mini App `initData` internal exchange + Telegram Login Widget.
-  - Explicit authenticated account linking/unlinking in `/profile`.
-- [ ] **`v0.3` / `v1.0` (Full Auth & Production Release)**
-  - Passkeys / WebAuthn (`webauthn-rs`), optional Email + Password (`Argon2id` + SMTP/API), and 2FA (TOTP + recovery codes).
-  - OIDC Back-Channel Logout.
-  - Optional Admin API/UI and public profile pages.
+See the complete milestone breakdown in [`docs/roadmap.md`](docs/roadmap.md) and live progress on [GitHub Milestones](https://github.com/NvcLab/idwick/milestones):
+
+| Milestone | Scope | Status |
+| :--- | :--- | :--- |
+| **`v0.1`** | 6-crate workspace, PG 16+ / Valkey 9, EdDSA JWKS + KEK rotation, OIDC Core, rate limiting, Day-1 security suite, CLI | ✅ Released (`v0.1.0`) |
+| **`v0.2`** | Google OAuth2/OIDC, SSO sessions, OpenAPI 3.1, `/profile`, RBAC Admin API & optional React SPA, ForwardAuth, GHCR | 🔄 Up Next |
+| **`v0.3`** | Multi-bot Telegram Mini App / Widget / OTP, explicit account linking, GitHub/Discord/Apple/custom OIDC, Python & TS SDKs | Planned |
+| **`v0.4`** | Passkeys / WebAuthn (`webauthn-rs`), Conditional UI passwordless sign-in | Planned |
+| **`v0.5`** | Optional Email + Password (`Argon2id` + HIBP), Magic Links, Email OTP, anti-abuse, 2FA (TOTP / WebAuthn / Backup Codes) | Planned |
+| **`v0.6`** | M2M Client Credentials, `/oauth/introspect`, Device Flow, RBAC/Custom Claims, Back-Channel Logout, HMAC Webhooks, OTLP | Planned |
+| **`v1.0`** | Production dogfooding, full docs, RAM/RPS benchmarks, stable public release | Planned |
 
 ---
 
 ## Contributing & Security
 
-- Please read [CONTRIBUTING.md](CONTRIBUTING.md) and our [Code of Conduct](CODE_OF_CONDUCT.md) before opening issues or pull requests.
-- To report a security vulnerability, **do not open a public issue** — follow [SECURITY.md](SECURITY.md).
+- Read [`docs/architecture.md`](docs/architecture.md), [`CONTRIBUTING.md`](CONTRIBUTING.md), and [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) before opening issues or pull requests.
+- To report a security vulnerability, **do not open a public issue** — follow [`SECURITY.md`](SECURITY.md).
 
 ## License
 
