@@ -3,6 +3,8 @@ pub mod internal;
 pub mod jwks;
 pub mod oidc;
 pub mod openapi;
+#[cfg(feature = "bundled-ui")]
+pub mod ui;
 pub mod v1;
 
 use axum::Router;
@@ -14,7 +16,9 @@ use crate::state::AppState;
 
 /// Assembles all HTTP routes into a single Axum `Router`.
 pub fn router(state: AppState) -> Router {
-    let enable_docs = state.runtime_config.load().enable_docs;
+    let runtime = state.runtime_config.load();
+    let enable_docs = runtime.enable_docs;
+    let serve_ui = runtime.serve_ui;
 
     let mut router = Router::new()
         .route("/health", get(health::health))
@@ -36,6 +40,13 @@ pub fn router(state: AppState) -> Router {
     if enable_docs {
         router = router.merge(Scalar::with_url("/docs", openapi::ApiDoc::openapi()));
     }
+
+    #[cfg(feature = "bundled-ui")]
+    if serve_ui {
+        router = router.merge(ui::router());
+    }
+    #[cfg(not(feature = "bundled-ui"))]
+    let _ = serve_ui;
 
     router.with_state(state)
 }

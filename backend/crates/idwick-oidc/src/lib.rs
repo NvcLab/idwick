@@ -16,8 +16,9 @@ pub use error::OidcError;
 pub use idwick_crypto::KeyCipher;
 pub use service::{
     AuthorizationCodeGrantRequest, AuthorizeOutcome, AuthorizeRequest, ClientAuth,
-    DiscoveryDocument, LogoutOutcome, LogoutRequest, OidcService, RefreshTokenGrantRequest,
-    RequestContext, RevokeRequest, TokenResponse, UserInfoResponse,
+    ConsentChallengeInfo, ConsentDecision, DiscoveryDocument, LogoutOutcome, LogoutRequest,
+    OidcService, RefreshTokenGrantRequest, RequestContext, RevokeRequest, TokenResponse,
+    UserInfoResponse,
 };
 pub use tokens::{AccessTokenClaims, IdTokenClaims};
 pub use validation::{

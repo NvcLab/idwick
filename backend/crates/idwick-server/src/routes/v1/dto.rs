@@ -460,3 +460,44 @@ impl From<&User> for InternalPublicUserDto {
 pub struct InternalUsersBatchResponse {
     pub users: Vec<InternalPublicUserDto>,
 }
+
+// =============================================================================
+// UI Branding Config & OIDC Consent DTOs
+// =============================================================================
+
+/// Public branding and runtime metadata returned by `GET /api/v1/ui/config`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct UiConfigResponse {
+    pub brand_name: String,
+    pub logo_url: Option<String>,
+    pub primary_color: String,
+    pub default_theme: String,
+    pub issuer: String,
+    pub oidc_discovery_url: String,
+    pub csrf_cookie_name: String,
+}
+
+/// Pending OIDC consent challenge details returned by `GET /api/v1/oidc/consent/{challenge}`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ConsentChallengeResponse {
+    pub client_id: String,
+    pub client_name: String,
+    pub redirect_uri: String,
+    pub scopes: Vec<String>,
+    pub user_email: Option<String>,
+    pub user_display_name: Option<String>,
+}
+
+/// Request body for `POST /api/v1/oidc/consent/{challenge}`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ConsentDecisionRequest {
+    /// User decision: `"approve"` or `"deny"`.
+    pub decision: String,
+}
+
+/// Response body for `POST /api/v1/oidc/consent/{challenge}`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ConsentDecisionResponse {
+    /// Validated OAuth2/OIDC `redirect_uri` carrying either `code` or `error=access_denied`.
+    pub redirect_to: String,
+}

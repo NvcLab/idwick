@@ -1,9 +1,11 @@
 pub mod admin;
 pub mod auth;
+pub mod consent;
 pub mod dto;
 pub mod forward;
 pub mod profile;
 pub mod sessions;
+pub mod ui_config;
 
 use std::net::SocketAddr;
 
@@ -61,6 +63,11 @@ async fn v1_guard_middleware(State(state): State<AppState>, req: Request, next: 
 /// Assembles all headless `/api/v1/*` routes with pre-auth rate limiting and no-store cache headers.
 pub fn router(state: AppState) -> Router<AppState> {
     Router::new()
+        .route("/api/v1/ui/config", get(ui_config::get_ui_config))
+        .route(
+            "/api/v1/oidc/consent/{challenge}",
+            get(consent::get_consent).post(consent::submit_consent),
+        )
         .route("/api/v1/auth/providers", get(auth::list_providers))
         .route("/api/v1/auth/{provider}/login", get(auth::login_start))
         .route(

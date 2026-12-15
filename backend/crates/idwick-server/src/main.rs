@@ -66,6 +66,8 @@ enum Command {
         #[command(subcommand)]
         action: AdminCommand,
     },
+    /// Print the OpenAPI 3.1 schema document as JSON to stdout (no database/Valkey required).
+    Openapi,
 }
 
 #[derive(Debug, Subcommand)]
@@ -127,6 +129,14 @@ async fn main() -> anyhow::Result<()> {
         Command::Admin {
             action: AdminCommand::Demote { identifier },
         } => run_admin_role_change(cli.config.as_deref(), &identifier, UserRole::User).await,
+        Command::Openapi => {
+            use utoipa::OpenApi;
+            let json = idwick_server::routes::openapi::ApiDoc::openapi()
+                .to_pretty_json()
+                .context("failed to serialize OpenAPI 3.1 document")?;
+            println!("{json}");
+            Ok(())
+        }
     }
 }
 

@@ -355,6 +355,7 @@ pub async fn authorize(
         code_challenge: params.code_challenge,
         code_challenge_method: params.code_challenge_method,
         prompt: params.prompt,
+        require_consent: runtime.serve_ui,
     };
 
     match state
@@ -383,6 +384,12 @@ pub async fn authorize(
                     "authentication required",
                 )
             }
+        }
+        Ok(AuthorizeOutcome::ConsentRequired { challenge_token }) => {
+            let encoded: String = form_urlencoded::Serializer::new(String::new())
+                .append_pair("challenge", &challenge_token)
+                .finish();
+            redirect_response(&format!("/consent?{encoded}"))
         }
         Err(err) => map_oidc_error(&err),
     }
