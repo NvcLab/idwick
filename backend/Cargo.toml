@@ -49,8 +49,20 @@ serde-saphyr = { version = "3", default-features = false, features = ["deseriali
 uuid = { version = "1", features = ["v7", "serde"] }
 time = { version = "0.3", features = ["serde-well-known", "formatting", "parsing"] }
 secrecy = { version = "0.10", features = ["serde"] }
+zeroize = { version = "1", features = ["derive"] }
 thiserror = "2"
 anyhow = "1"
+
+# Cryptography & Encoding
+aes-gcm = { version = "0.11", features = ["zeroize"] }
+aws-lc-rs = "1"
+jsonwebtoken = { version = "12", default-features = false, features = ["aws_lc_rs"] }
+base64 = "0.23"
+hex = "0.4"
+sha2 = "0.11"
+
+# CLI
+clap = { version = "4", features = ["derive"] }
 
 # HTTP & Observability
 axum = "0.8"

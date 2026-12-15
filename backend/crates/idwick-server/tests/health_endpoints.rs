@@ -7,6 +7,9 @@ use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use idwick_core::clock::{Clock, FakeClock};
 use idwick_core::events::{EventBus, RecordingEventBus};
+use idwick_core::ports::KeyCipher;
+use idwick_core::secrets::SecretString;
+use idwick_crypto::{AesGcmCipher, KeyManager, KeyRotationPolicy};
 use idwick_oidc::OidcService;
 use idwick_providers::ProviderRegistry;
 use idwick_server::build_router;
@@ -14,11 +17,21 @@ use idwick_server::state::AppState;
 use idwick_storage::{MemoryCache, MemoryStorage};
 use tower::ServiceExt;
 
+const TEST_KEK_HEX: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
 fn make_test_state() -> (AppState, Arc<MemoryStorage>, Arc<MemoryCache>) {
     let storage = Arc::new(MemoryStorage::new());
     let cache = Arc::new(MemoryCache::new());
     let clock: Arc<dyn Clock> = Arc::new(FakeClock::new(time::OffsetDateTime::UNIX_EPOCH));
     let events: Arc<dyn EventBus> = Arc::new(RecordingEventBus::new());
+    let cipher: Arc<dyn KeyCipher> =
+        Arc::new(AesGcmCipher::from_single_key(1, &SecretString::from(TEST_KEK_HEX)).unwrap());
+    let key_manager = Arc::new(KeyManager::new(
+        storage.clone(),
+        cipher,
+        Arc::clone(&clock),
+        KeyRotationPolicy::default(),
+    ));
     let oidc = Arc::new(OidcService::new(Arc::clone(&clock), Arc::clone(&events)));
     let providers = Arc::new(ProviderRegistry::new());
 
@@ -27,6 +40,7 @@ fn make_test_state() -> (AppState, Arc<MemoryStorage>, Arc<MemoryCache>) {
         cache: cache.clone(),
         clock,
         events,
+        key_manager,
         oidc,
         providers,
     };

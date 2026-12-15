@@ -486,6 +486,12 @@ impl RefreshTokenRepo for MemoryUnitOfWork {
 
 #[async_trait]
 impl SigningKeyRepo for MemoryUnitOfWork {
+    async fn lock_signing_keys(&mut self) -> Result<(), CoreError> {
+        // `MemoryUnitOfWork` already holds the exclusive `OwnedMutexGuard<MemoryDb>`
+        // for the full transaction lifetime, mirroring `pg_advisory_xact_lock`.
+        Ok(())
+    }
+
     async fn create_signing_key(&mut self, key: &SigningKey) -> Result<SigningKey, CoreError> {
         if key.kek_version <= 0 {
             return Err(CoreError::InvalidInput(

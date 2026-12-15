@@ -13,4 +13,23 @@ description = "Cryptographic adapters (JWT/JWKS, AES-256-GCM KEK, PKCE S256, HMA
 workspace = true
 
 [dependencies]
+aes-gcm.workspace = true
+aws-lc-rs.workspace = true
+base64.workspace = true
+hex.workspace = true
 idwick-core.workspace = true
+jsonwebtoken.workspace = true
+secrecy.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+time.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+zeroize.workspace = true
+
+[dev-dependencies]
+async-trait.workspace = true
+idwick-storage.workspace = true
+tokio.workspace = true
+tracing-subscriber.workspace = true

@@ -1,0 +1,406 @@
+//! Asymmetric signing key lifecycle manager, zero-downtime rotation, and in-process JWKS cache.
+
+use std::sync::{Arc, RwLock};
+
+use idwick_core::CoreError;
+use idwick_core::clock::Clock;
+use idwick_core::domain::{SigningKey, SigningKeyStatus};
+use idwick_core::ids::KeyId;
+use idwick_core::ports::{KeyCipher, Storage};
+use jsonwebtoken::{TokenData, Validation};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use time::{Duration, OffsetDateTime};
+use uuid::Uuid;
+
+use crate::jwk::{
+    JwkSet, PublicJwk, SigningAlgorithm, compute_jwks_etag, generate_ed25519_keypair,
+};
+use crate::jwt::{extract_jwt_kid, sign_jwt, verify_jwt_with_jwk};
+
+/// Policy controlling signing algorithm, `verify_only` grace window, and in-process JWKS caching.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct KeyRotationPolicy {
+    pub algorithm: SigningAlgorithm,
+    /// Duration a rotated key stays in `verify_only` (`max_token_ttl + buffer`) before becoming `retired`.
+    pub verify_only_grace_period: Duration,
+    /// Maximum age of the in-process JWKS cache before refreshing from storage.
+    pub jwks_cache_ttl: Duration,
+}
+
+impl KeyRotationPolicy {
+    /// Builds a policy from `max_token_ttl_secs`, `buffer_secs`, and `jwks_cache_ttl_secs`.
+    pub fn from_secs(
+        algorithm: SigningAlgorithm,
+        max_token_ttl_secs: u64,
+        buffer_secs: u64,
+        jwks_cache_ttl_secs: u64,
+    ) -> Result<Self, CoreError> {
+        let grace_secs = max_token_ttl_secs
+            .checked_add(buffer_secs)
+            .ok_or_else(|| CoreError::InvalidInput("key rotation grace period overflow".into()))?;
+        let grace_i64 = i64::try_from(grace_secs).map_err(|_| {
+            CoreError::InvalidInput("key rotation grace period out of range".into())
+        })?;
+        let cache_i64 = i64::try_from(jwks_cache_ttl_secs)
+            .map_err(|_| CoreError::InvalidInput("jwks_cache_ttl_secs out of range".into()))?;
+
+        if grace_i64 <= 0 {
+            return Err(CoreError::InvalidInput(
+                "verify_only grace period must be greater than zero".into(),
+            ));
+        }
+        if cache_i64 <= 0 {
+            return Err(CoreError::InvalidInput(
+                "jwks_cache_ttl_secs must be greater than zero".into(),
+            ));
+        }
+
+        Ok(Self {
+            algorithm,
+            verify_only_grace_period: Duration::seconds(grace_i64),
+            jwks_cache_ttl: Duration::seconds(cache_i64),
+        })
+    }
+}
+
+impl Default for KeyRotationPolicy {
+    fn default() -> Self {
+        Self {
+            algorithm: SigningAlgorithm::EdDsa,
+            verify_only_grace_period: Duration::seconds(7200),
+            jwks_cache_ttl: Duration::seconds(60),
+        }
+    }
+}
+
+/// Snapshot of public JWKS cached in memory to avoid hitting PostgreSQL on every request.
+#[derive(Debug, Clone)]
+pub struct CachedJwks {
+    pub jwk_set: JwkSet,
+    pub serialized_json: Arc<[u8]>,
+    pub etag: String,
+    pub cached_at: OffsetDateTime,
+}
+
+/// Summary of a zero-downtime key rotation operation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyRotationResult {
+    pub new_active_kid: KeyId,
+    pub previous_active_kid: Option<KeyId>,
+    pub retired_kids: Vec<KeyId>,
+}
+
+/// Orchestrates signing key bootstrap, zero-downtime rotation, JWT signing/verification,
+/// and in-process JWKS caching.
+pub struct KeyManager {
+    storage: Arc<dyn Storage>,
+    cipher: Arc<dyn KeyCipher>,
+    clock: Arc<dyn Clock>,
+    policy: KeyRotationPolicy,
+    jwks_cache: Arc<RwLock<Option<CachedJwks>>>,
+}
+
+impl KeyManager {
+    #[must_use]
+    pub fn new(
+        storage: Arc<dyn Storage>,
+        cipher: Arc<dyn KeyCipher>,
+        clock: Arc<dyn Clock>,
+        policy: KeyRotationPolicy,
+    ) -> Self {
+        Self {
+            storage,
+            cipher,
+            clock,
+            policy,
+            jwks_cache: Arc::new(RwLock::new(None)),
+        }
+    }
+
+    /// Returns the configured rotation policy.
+    #[must_use]
+    pub const fn policy(&self) -> KeyRotationPolicy {
+        self.policy
+    }
+
+    /// Ensures an `active` signing key exists for the configured algorithm.
+    ///
+    /// Guarded by `lock_signing_keys()` (`pg_advisory_xact_lock` in PostgreSQL) so concurrent
+    /// rolling deploys never race or fail with duplicate-active-key errors.
+    pub async fn bootstrap(&self) -> Result<SigningKey, CoreError> {
+        let mut tx = self.storage.begin().await?;
+        tx.lock_signing_keys().await?;
+
+        if let Some(existing) = tx
+            .find_active_signing_key(self.policy.algorithm.as_str())
+            .await?
+        {
+            tx.commit().await?;
+            return Ok(existing);
+        }
+
+        let now = self.clock.now();
+        let new_key = self.generate_encrypted_signing_key(now)?;
+        let created = tx.create_signing_key(&new_key).await?;
+        tx.commit().await?;
+
+        self.invalidate_jwks_cache();
+        tracing::info!(
+            kid = %created.kid,
+            algorithm = %created.algorithm,
+            kek_version = created.kek_version,
+            "bootstrapped initial active OIDC signing key"
+        );
+        Ok(created)
+    }
+
+    /// Performs a zero-downtime key rotation:
+    /// 1. Transitions the current `active` key (if any) to `verify_only` (`rotated_at = now`).
+    /// 2. Transitions any `verify_only` keys past `verify_only_grace_period` to `retired`.
+    /// 3. Generates and activates a fresh signing key.
+    /// 4. Invalidates the in-process JWKS cache.
+    pub async fn rotate(&self) -> Result<KeyRotationResult, CoreError> {
+        let now = self.clock.now();
+        let mut tx = self.storage.begin().await?;
+        tx.lock_signing_keys().await?;
+
+        let previous_active = tx
+            .find_active_signing_key(self.policy.algorithm.as_str())
+            .await?;
+
+        let previous_active_kid = if let Some(active) = previous_active {
+            tx.update_signing_key_status(&active.kid, SigningKeyStatus::VerifyOnly, Some(now))
+                .await?;
+            Some(active.kid)
+        } else {
+            None
+        };
+
+        let retired_kids = self.retire_expired_in_tx(&mut *tx, now).await?;
+
+        let new_key = self.generate_encrypted_signing_key(now)?;
+        let created = tx.create_signing_key(&new_key).await?;
+        tx.commit().await?;
+
+        self.invalidate_jwks_cache();
+        tracing::info!(
+            new_active_kid = %created.kid,
+            previous_active_kid = ?previous_active_kid,
+            retired_count = retired_kids.len(),
+            algorithm = %created.algorithm,
+            kek_version = created.kek_version,
+            "rotated OIDC signing key"
+        );
+
+        Ok(KeyRotationResult {
+            new_active_kid: created.kid,
+            previous_active_kid,
+            retired_kids,
+        })
+    }
+
+    /// Transitions any `verify_only` keys whose grace period (`max_token_ttl + buffer`)
+    /// has elapsed into `retired` and invalidates the JWKS cache if any changed.
+    pub async fn retire_expired_keys(&self) -> Result<Vec<KeyId>, CoreError> {
+        let now = self.clock.now();
+        let mut tx = self.storage.begin().await?;
+        tx.lock_signing_keys().await?;
+
+        let retired_kids = self.retire_expired_in_tx(&mut *tx, now).await?;
+        tx.commit().await?;
+
+        if !retired_kids.is_empty() {
+            self.invalidate_jwks_cache();
+            tracing::info!(
+                retired_count = retired_kids.len(),
+                "retired expired verify_only OIDC signing keys"
+            );
+        }
+
+        Ok(retired_kids)
+    }
+
+    /// Returns the public JWKS (containing `active` and non-expired `verify_only` keys)
+    /// served from the in-process `Arc<RwLock<...>>` cache.
+    pub async fn jwks(&self) -> Result<CachedJwks, CoreError> {
+        let now = self.clock.now();
+        if let Some(cached) = self.read_fresh_cache(now) {
+            return Ok(cached);
+        }
+        self.reload_jwks_cache(now).await
+    }
+
+    /// Explicitly invalidates the in-process JWKS cache.
+    pub fn invalidate_jwks_cache(&self) {
+        let mut guard = self
+            .jwks_cache
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard = None;
+    }
+
+    /// Signs `claims` with the currently `active` signing key.
+    pub async fn sign_jwt<T: Serialize>(&self, claims: &T) -> Result<String, CoreError> {
+        let mut tx = self.storage.begin().await?;
+        let active = tx
+            .find_active_signing_key(self.policy.algorithm.as_str())
+            .await?
+            .ok_or_else(|| {
+                CoreError::Crypto(format!(
+                    "no active signing key found for algorithm {}",
+                    self.policy.algorithm
+                ))
+            })?;
+        tx.commit().await?;
+
+        let algorithm: SigningAlgorithm = active.algorithm.parse()?;
+        let private_pkcs8 = self
+            .cipher
+            .decrypt(active.kek_version, &active.private_key_encrypted)?;
+
+        sign_jwt(&active.kid, algorithm, &private_pkcs8, claims)
+    }
+
+    /// Verifies a JWT against `active` or `verify_only` keys in the JWKS cache.
+    ///
+    /// On an unknown `kid` cache miss, refreshes the JWKS cache once (handles cross-process
+    /// rotations such as `idwick keys rotate`). Tokens signed by `retired` or unknown keys
+    /// are rejected with `CoreError::Unauthorized`.
+    pub async fn verify_jwt<T: DeserializeOwned>(
+        &self,
+        token: &str,
+        validation: &Validation,
+    ) -> Result<TokenData<T>, CoreError> {
+        let kid = extract_jwt_kid(token)?;
+
+        let cached = self.jwks().await?;
+        if let Some(jwk) = cached.jwk_set.keys.iter().find(|k| k.kid == kid.as_str()) {
+            return verify_jwt_with_jwk(token, jwk, validation);
+        }
+
+        // Single cache-miss reload to pick up keys rotated by an external CLI process.
+        let refreshed = self.reload_jwks_cache(self.clock.now()).await?;
+        let jwk = refreshed
+            .jwk_set
+            .keys
+            .iter()
+            .find(|k| k.kid == kid.as_str())
+            .ok_or_else(|| {
+                CoreError::Unauthorized(format!(
+                    "signing key '{}' is unknown or retired",
+                    kid.as_str()
+                ))
+            })?;
+
+        verify_jwt_with_jwk(token, jwk, validation)
+    }
+
+    fn read_fresh_cache(&self, now: OffsetDateTime) -> Option<CachedJwks> {
+        let guard = self
+            .jwks_cache
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let cached = guard.as_ref()?;
+        let age = now - cached.cached_at;
+        if age >= Duration::ZERO && age < self.policy.jwks_cache_ttl {
+            Some(cached.clone())
+        } else {
+            None
+        }
+    }
+
+    async fn reload_jwks_cache(&self, now: OffsetDateTime) -> Result<CachedJwks, CoreError> {
+        let mut tx = self.storage.begin().await?;
+        let all_keys = tx.list_signing_keys().await?;
+        tx.commit().await?;
+
+        let mut public_keys = Vec::new();
+        for key in all_keys {
+            if !self.is_key_published(&key, now) {
+                continue;
+            }
+            let jwk: PublicJwk = serde_json::from_value(key.public_jwk).map_err(|err| {
+                CoreError::Crypto(format!("corrupt public_jwk for kid '{}': {err}", key.kid))
+            })?;
+            public_keys.push(jwk);
+        }
+
+        let jwk_set = JwkSet { keys: public_keys };
+        let serialized_vec = serde_json::to_vec(&jwk_set)
+            .map_err(|err| CoreError::Crypto(format!("failed to serialize JWKS: {err}")))?;
+        let etag = compute_jwks_etag(&serialized_vec);
+        let cached = CachedJwks {
+            jwk_set,
+            serialized_json: Arc::from(serialized_vec),
+            etag,
+            cached_at: now,
+        };
+
+        let mut guard = self
+            .jwks_cache
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *guard = Some(cached.clone());
+
+        Ok(cached)
+    }
+
+    fn is_key_published(&self, key: &SigningKey, now: OffsetDateTime) -> bool {
+        match key.status {
+            SigningKeyStatus::Active => true,
+            SigningKeyStatus::VerifyOnly => !self.is_verify_only_expired(key, now),
+            SigningKeyStatus::Retired => false,
+        }
+    }
+
+    fn is_verify_only_expired(&self, key: &SigningKey, now: OffsetDateTime) -> bool {
+        if key.status != SigningKeyStatus::VerifyOnly {
+            return false;
+        }
+        let reference = key.rotated_at.unwrap_or(key.created_at);
+        now - reference >= self.policy.verify_only_grace_period
+    }
+
+    async fn retire_expired_in_tx(
+        &self,
+        tx: &mut dyn idwick_core::ports::UnitOfWork,
+        now: OffsetDateTime,
+    ) -> Result<Vec<KeyId>, CoreError> {
+        let all_keys = tx.list_signing_keys().await?;
+        let mut retired = Vec::new();
+        for key in all_keys {
+            if self.is_verify_only_expired(&key, now) {
+                tx.update_signing_key_status(&key.kid, SigningKeyStatus::Retired, None)
+                    .await?;
+                retired.push(key.kid);
+            }
+        }
+        Ok(retired)
+    }
+
+    fn generate_encrypted_signing_key(&self, now: OffsetDateTime) -> Result<SigningKey, CoreError> {
+        let kid = KeyId::new(format!("idw_{}", Uuid::now_v7()))?;
+        let (public_jwk, private_pkcs8) = match self.policy.algorithm {
+            SigningAlgorithm::EdDsa => generate_ed25519_keypair(&kid)?,
+        };
+
+        let (kek_version, private_key_encrypted) = self
+            .cipher
+            .encrypt(idwick_core::ExposeSecret::expose_secret(&private_pkcs8))?;
+
+        let public_jwk_value = serde_json::to_value(&public_jwk)
+            .map_err(|err| CoreError::Crypto(format!("failed to serialize PublicJwk: {err}")))?;
+
+        Ok(SigningKey {
+            kid,
+            algorithm: self.policy.algorithm.as_str().to_owned(),
+            kek_version,
+            public_jwk: public_jwk_value,
+            private_key_encrypted,
+            status: SigningKeyStatus::Active,
+            created_at: now,
+            rotated_at: None,
+        })
+    }
+}

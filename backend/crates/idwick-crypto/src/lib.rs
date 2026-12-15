@@ -1,6 +1,16 @@
 //! Cryptographic adapters for idwick.
 //!
-//! Concrete implementations (EdDSA/RS256 JWT & JWKS, AES-256-GCM KEK envelope encryption,
-//! PKCE S256, and constant-time HMAC) are introduced in dedicated v0.1+ issues.
+//! Provides AES-256-GCM versioned KEK encryption (`AesGcmCipher`), EdDSA (`Ed25519`)
+//! JWT signing/verification, RFC 7517/8037 JWKS serialization, and zero-downtime
+//! key lifecycle management (`KeyManager`).
 
+pub mod cipher;
+pub mod jwk;
+pub mod jwt;
+pub mod key_manager;
+
+pub use cipher::{AesGcmCipher, KEK_LEN_BYTES, parse_master_key};
 pub use idwick_core::ports::KeyCipher;
+pub use jwk::{JwkSet, PublicJwk, SigningAlgorithm, compute_jwks_etag, generate_ed25519_keypair};
+pub use jwt::{extract_jwt_kid, sign_jwt, verify_jwt_with_jwk};
+pub use key_manager::{CachedJwks, KeyManager, KeyRotationPolicy, KeyRotationResult};

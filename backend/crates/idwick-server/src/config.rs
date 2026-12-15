@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -7,6 +7,7 @@ use figment::Figment;
 use figment::providers::{Env, Serialized};
 use idwick_core::domain::OAuthClient;
 use idwick_core::{ClientId, ExposeSecret, SecretString};
+use idwick_crypto::{AesGcmCipher, KeyRotationPolicy, SigningAlgorithm};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
@@ -16,6 +17,7 @@ pub struct AppConfig {
     pub server: ServerConfig,
     pub database: DatabaseConfig,
     pub valkey: ValkeyConfig,
+    pub crypto: CryptoConfig,
     pub retention: RetentionConfig,
     pub observability: ObservabilityConfig,
     #[serde(default)]
@@ -41,6 +43,17 @@ pub struct DatabaseConfig {
 pub struct ValkeyConfig {
     pub url: SecretString,
     pub command_timeout_secs: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CryptoConfig {
+    pub master_encryption_key: SecretString,
+    pub kek_version: i16,
+    #[serde(default)]
+    pub previous_encryption_keys: BTreeMap<i16, SecretString>,
+    pub max_token_ttl_secs: u64,
+    pub key_rotation_buffer_secs: u64,
+    pub jwks_cache_ttl_secs: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -121,6 +134,7 @@ struct DefaultConfig {
     server: ServerConfig,
     database: DefaultDatabaseConfig,
     valkey: DefaultValkeyConfig,
+    crypto: DefaultCryptoConfig,
     retention: RetentionConfig,
     observability: ObservabilityConfig,
     oauth_clients: Vec<()>,
@@ -140,6 +154,16 @@ struct DefaultValkeyConfig {
     command_timeout_secs: u64,
 }
 
+#[derive(Serialize)]
+struct DefaultCryptoConfig {
+    master_encryption_key: String,
+    kek_version: i16,
+    previous_encryption_keys: BTreeMap<i16, String>,
+    max_token_ttl_secs: u64,
+    key_rotation_buffer_secs: u64,
+    jwks_cache_ttl_secs: u64,
+}
+
 impl Default for DefaultConfig {
     fn default() -> Self {
         Self {
@@ -157,6 +181,14 @@ impl Default for DefaultConfig {
             valkey: DefaultValkeyConfig {
                 url: String::new(),
                 command_timeout_secs: 3,
+            },
+            crypto: DefaultCryptoConfig {
+                master_encryption_key: String::new(),
+                kek_version: 1,
+                previous_encryption_keys: BTreeMap::new(),
+                max_token_ttl_secs: 3600,
+                key_rotation_buffer_secs: 3600,
+                jwks_cache_ttl_secs: 60,
             },
             retention: RetentionConfig {
                 audit_retention_days: 90,
@@ -194,8 +226,17 @@ fn load_yaml_value(path: &Path) -> anyhow::Result<serde_json::Value> {
 }
 
 impl AppConfig {
-    /// Loads configuration with precedence: defaults < YAML file < `IDWICK_*` env < standard env vars.
+    /// Loads full server configuration with precedence: defaults < YAML < `IDWICK_*` env < standard env vars.
     pub fn load(config_path: Option<&Path>) -> anyhow::Result<Self> {
+        Self::load_with_options(config_path, true)
+    }
+
+    /// Loads configuration for key management CLI subcommands (Valkey is not required).
+    pub fn load_for_keys_cli(config_path: Option<&Path>) -> anyhow::Result<Self> {
+        Self::load_with_options(config_path, false)
+    }
+
+    fn load_with_options(config_path: Option<&Path>, require_valkey: bool) -> anyhow::Result<Self> {
         let mut figment = Figment::from(Serialized::defaults(DefaultConfig::default()));
 
         let yaml_path: Option<PathBuf> = config_path
@@ -215,6 +256,9 @@ impl AppConfig {
         }
         if let Some(valkey_url) = non_empty_env("VALKEY_URL") {
             figment = figment.merge(("valkey.url", valkey_url));
+        }
+        if let Some(master_key) = non_empty_env("MASTER_ENCRYPTION_KEY") {
+            figment = figment.merge(("crypto.master_encryption_key", master_key));
         }
         if let Some(serve_ui) = non_empty_env("SERVE_UI") {
             let parsed = parse_bool_env("SERVE_UI", &serve_ui)?;
@@ -240,11 +284,16 @@ impl AppConfig {
             .extract()
             .context("failed to load idwick configuration")?;
 
-        config.validate()?;
+        config.validate_with_options(require_valkey)?;
         Ok(config)
     }
 
-    fn validate(&self) -> anyhow::Result<()> {
+    /// Validates configuration invariants (fail-fast on missing/invalid `MASTER_ENCRYPTION_KEY`, etc.).
+    pub fn validate(&self) -> anyhow::Result<()> {
+        self.validate_with_options(true)
+    }
+
+    fn validate_with_options(&self, require_valkey: bool) -> anyhow::Result<()> {
         if self.database.url.expose_secret().trim().is_empty() {
             anyhow::bail!("database.url (or DATABASE_URL) must be configured");
         }
@@ -254,12 +303,17 @@ impl AppConfig {
         if self.database.connect_timeout_secs == 0 {
             anyhow::bail!("database.connect_timeout_secs must be greater than zero");
         }
-        if self.valkey.url.expose_secret().trim().is_empty() {
+        if require_valkey && self.valkey.url.expose_secret().trim().is_empty() {
             anyhow::bail!("valkey.url (or VALKEY_URL) must be configured");
         }
         if self.valkey.command_timeout_secs == 0 {
             anyhow::bail!("valkey.command_timeout_secs must be greater than zero");
         }
+        // Fail fast if MASTER_ENCRYPTION_KEY or rotation policy is missing/invalid.
+        self.build_key_cipher()
+            .context("invalid crypto configuration (check MASTER_ENCRYPTION_KEY)")?;
+        self.key_rotation_policy()
+            .context("invalid key rotation policy configuration")?;
         if self.retention.audit_retention_days == 0 || self.retention.audit_retention_days > 365_000
         {
             anyhow::bail!("retention.audit_retention_days must be between 1 and 365000");
@@ -278,6 +332,28 @@ impl AppConfig {
             }
         }
         Ok(())
+    }
+
+    /// Builds the versioned `AesGcmCipher` from `MASTER_ENCRYPTION_KEY` and any configured previous KEKs.
+    pub fn build_key_cipher(&self) -> anyhow::Result<AesGcmCipher> {
+        let mut keys = self.crypto.previous_encryption_keys.clone();
+        keys.insert(
+            self.crypto.kek_version,
+            self.crypto.master_encryption_key.clone(),
+        );
+        AesGcmCipher::from_versioned_keys(self.crypto.kek_version, &keys)
+            .map_err(|err| anyhow::anyhow!("{err}"))
+    }
+
+    /// Builds the `KeyRotationPolicy` from configured token TTL, buffer, and JWKS cache TTL.
+    pub fn key_rotation_policy(&self) -> anyhow::Result<KeyRotationPolicy> {
+        KeyRotationPolicy::from_secs(
+            SigningAlgorithm::EdDsa,
+            self.crypto.max_token_ttl_secs,
+            self.crypto.key_rotation_buffer_secs,
+            self.crypto.jwks_cache_ttl_secs,
+        )
+        .map_err(|err| anyhow::anyhow!("{err}"))
     }
 
     /// Converts all declaratively configured OAuth clients into domain entities stamped at `now`.

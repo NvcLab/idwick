@@ -124,6 +124,9 @@ pub trait RefreshTokenRepo: Send {
 /// Transactional repository for `signing_keys`.
 #[async_trait]
 pub trait SigningKeyRepo: Send {
+    /// Acquires an exclusive transaction-scoped lock guarding signing-key bootstrap and rotation
+    /// (e.g. `pg_advisory_xact_lock` in PostgreSQL).
+    async fn lock_signing_keys(&mut self) -> Result<(), CoreError>;
     async fn create_signing_key(&mut self, key: &SigningKey) -> Result<SigningKey, CoreError>;
     async fn find_signing_key(&mut self, kid: &KeyId) -> Result<Option<SigningKey>, CoreError>;
     async fn find_active_signing_key(

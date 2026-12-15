@@ -41,8 +41,10 @@ bundled-ui = []
 [dependencies]
 anyhow.workspace = true
 axum.workspace = true
+clap.workspace = true
 figment.workspace = true
 idwick-core.workspace = true
+idwick-crypto.workspace = true
 idwick-oidc.workspace = true
 idwick-providers.workspace = true
 idwick-storage.workspace = true

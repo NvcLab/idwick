@@ -1,11 +1,14 @@
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Context;
+use clap::{Parser, Subcommand};
 use idwick_core::ExposeSecret;
 use idwick_core::clock::{Clock, SystemClock};
 use idwick_core::events::{EventBus, NoopEventBus};
-use idwick_core::ports::Storage;
+use idwick_core::ports::{KeyCipher, Storage};
+use idwick_crypto::KeyManager;
 use idwick_oidc::OidcService;
 use idwick_providers::ProviderRegistry;
 use idwick_server::config::AppConfig;
@@ -18,13 +21,104 @@ use idwick_storage::{
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
+/// Self-hosted modular OIDC Identity Provider.
+#[derive(Debug, Parser)]
+#[command(name = "idwick", version, about)]
+struct Cli {
+    /// Optional path to YAML configuration file (overrides IDWICK_CONFIG).
+    #[arg(long, global = true)]
+    config: Option<PathBuf>,
+
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Debug, Subcommand)]
+enum Command {
+    /// Run the HTTP/OIDC server (default when no subcommand is given).
+    Serve,
+    /// Manage asymmetric OIDC signing keys.
+    Keys {
+        #[command(subcommand)]
+        action: KeysCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum KeysCommand {
+    /// Rotate the active OIDC signing key without downtime.
+    Rotate,
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
-    let config = AppConfig::load(None)?;
+    let cli = Cli::parse();
+
+    match cli.command.unwrap_or(Command::Serve) {
+        Command::Serve => run_server(cli.config.as_deref()).await,
+        Command::Keys {
+            action: KeysCommand::Rotate,
+        } => run_keys_rotate(cli.config.as_deref()).await,
+    }
+}
+
+async fn run_keys_rotate(config_path: Option<&std::path::Path>) -> anyhow::Result<()> {
+    let config = AppConfig::load_for_keys_cli(config_path)?;
     init_tracing(
         &config.observability.log_level,
         &config.observability.log_format,
     )?;
+
+    let pg_storage = Arc::new(
+        PostgresStorage::connect(
+            config.database.url.expose_secret(),
+            config.database.max_connections,
+            config.db_connect_timeout(),
+        )
+        .await
+        .context("failed to connect to postgres for key rotation")?,
+    );
+
+    if config.database.run_migrations {
+        pg_storage
+            .migrate()
+            .await
+            .context("failed to apply database migrations")?;
+    }
+
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let cipher: Arc<dyn KeyCipher> = Arc::new(config.build_key_cipher()?);
+    let policy = config.key_rotation_policy()?;
+    let key_manager = KeyManager::new(pg_storage.clone(), cipher, clock, policy);
+
+    let result = key_manager
+        .rotate()
+        .await
+        .context("failed to rotate OIDC signing key")?;
+
+    println!(
+        "Rotated OIDC signing key: active={}, previous_verify_only={}, retired_count={}",
+        result.new_active_kid,
+        result
+            .previous_active_kid
+            .as_ref()
+            .map_or("none", |kid| kid.as_str()),
+        result.retired_kids.len(),
+    );
+
+    pg_storage.close().await;
+    Ok(())
+}
+
+async fn run_server(config_path: Option<&std::path::Path>) -> anyhow::Result<()> {
+    let config = AppConfig::load(config_path)?;
+    init_tracing(
+        &config.observability.log_level,
+        &config.observability.log_format,
+    )?;
+
+    let cipher: Arc<dyn KeyCipher> = Arc::new(config.build_key_cipher()?);
+    let rotation_policy = config.key_rotation_policy()?;
 
     let pg_storage = Arc::new(
         PostgresStorage::connect_lazy(
@@ -43,6 +137,17 @@ async fn main() -> anyhow::Result<()> {
     }
 
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+
+    let key_manager = Arc::new(KeyManager::new(
+        pg_storage.clone(),
+        cipher,
+        Arc::clone(&clock),
+        rotation_policy,
+    ));
+    key_manager
+        .bootstrap()
+        .await
+        .context("failed to bootstrap initial OIDC signing key")?;
 
     let declarative_clients = config.declarative_oauth_clients(clock.now())?;
     if !declarative_clients.is_empty() {
@@ -81,6 +186,7 @@ async fn main() -> anyhow::Result<()> {
         cache: valkey_cache.clone(),
         clock,
         events,
+        key_manager,
         oidc,
         providers,
     };

@@ -26,6 +26,7 @@ services:
     environment:
       DATABASE_URL: "${DATABASE_URL:?DATABASE_URL must be set}"
       VALKEY_URL: "${VALKEY_URL:?VALKEY_URL must be set}"
+      MASTER_ENCRYPTION_KEY: "${MASTER_ENCRYPTION_KEY:-}"
       SERVE_UI: "${SERVE_UI:-false}"
       LOG_LEVEL: "${LOG_LEVEL:-info}"
       IDWICK_OBSERVABILITY__LOG_FORMAT: "${IDWICK_OBSERVABILITY__LOG_FORMAT:-json}"
