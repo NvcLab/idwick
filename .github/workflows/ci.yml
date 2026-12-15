@@ -64,6 +64,57 @@ jobs:
             exit 1
           fi
 
+  storage-integration:
+    name: Storage & Cache Contract Tests (PG ${{ matrix.pg_version }} + Valkey 9)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        pg_version: ["16", "17", "18"]
+    services:
+      postgres:
+        image: postgres:${{ matrix.pg_version }}-alpine
+        env:
+          POSTGRES_USER: idwick
+          POSTGRES_PASSWORD: idwick-ci-password
+          POSTGRES_DB: idwick
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U idwick -d idwick"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+      valkey:
+        image: valkey/valkey:9-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="valkey-cli ping"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "backend -> target"
+
+      - name: Run PostgreSQL & Valkey contract test suites
+        env:
+          TEST_DATABASE_URL: "postgres://idwick:idwick-ci-password@127.0.0.1:5432/idwick"
+          TEST_VALKEY_URL: "redis://127.0.0.1:6379/0"
+        run: cargo test -p idwick-storage --test contract_suite --locked -- --include-ignored
+
   audit:
     name: Security & License Audit (cargo-audit, cargo-deny)
     runs-on: ubuntu-latest

@@ -87,6 +87,13 @@ impl CacheStore for ValkeyCache {
             .map_err(|err| CoreError::Cache(format!("valkey SET PX failed: {err}")))
     }
 
+    async fn get_del(&self, key: &str) -> Result<Option<String>, CoreError> {
+        self.client
+            .getdel(key)
+            .await
+            .map_err(|err| CoreError::Cache(format!("valkey GETDEL failed: {err}")))
+    }
+
     async fn delete(&self, key: &str) -> Result<(), CoreError> {
         self.client
             .del::<(), _>(key)

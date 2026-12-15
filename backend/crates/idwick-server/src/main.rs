@@ -5,14 +5,18 @@ use anyhow::Context;
 use idwick_core::ExposeSecret;
 use idwick_core::clock::{Clock, SystemClock};
 use idwick_core::events::{EventBus, NoopEventBus};
+use idwick_core::ports::Storage;
 use idwick_oidc::OidcService;
 use idwick_providers::ProviderRegistry;
 use idwick_server::config::AppConfig;
 use idwick_server::observability::init_tracing;
 use idwick_server::state::AppState;
 use idwick_server::{build_router, shutdown_signal};
-use idwick_storage::{PostgresStorage, ValkeyCache};
+use idwick_storage::{
+    PostgresStorage, RetentionCleanupConfig, ValkeyCache, spawn_retention_cleanup_task,
+};
 use tokio::net::TcpListener;
+use tokio::sync::watch;
 
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
@@ -31,6 +35,23 @@ async fn main() -> anyhow::Result<()> {
         .context("failed to initialize postgres pool")?,
     );
 
+    if config.database.run_migrations {
+        pg_storage
+            .migrate()
+            .await
+            .context("failed to apply database migrations")?;
+    }
+
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+
+    let declarative_clients = config.declarative_oauth_clients(clock.now())?;
+    if !declarative_clients.is_empty() {
+        pg_storage
+            .sync_oauth_clients(&declarative_clients)
+            .await
+            .context("failed to synchronize declarative oauth_clients")?;
+    }
+
     let valkey_cache = Arc::new(
         ValkeyCache::connect(
             config.valkey.url.expose_secret(),
@@ -39,10 +60,21 @@ async fn main() -> anyhow::Result<()> {
         .context("failed to initialize valkey client")?,
     );
 
-    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let events: Arc<dyn EventBus> = Arc::new(NoopEventBus);
     let oidc = Arc::new(OidcService::new(Arc::clone(&clock), Arc::clone(&events)));
     let providers = Arc::new(ProviderRegistry::new());
+
+    let (retention_shutdown_tx, retention_shutdown_rx) = watch::channel(false);
+    let retention_config = RetentionCleanupConfig::from_days_and_interval(
+        config.retention.audit_retention_days,
+        config.retention_cleanup_interval(),
+    );
+    let retention_handle = spawn_retention_cleanup_task(
+        pg_storage.clone(),
+        Arc::clone(&clock),
+        retention_config,
+        retention_shutdown_rx,
+    );
 
     let state = AppState {
         storage: pg_storage.clone(),
@@ -70,8 +102,15 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("http server error")?;
 
-    tracing::info!("draining storage and cache connections");
+    tracing::info!("stopping background workers and draining storage/cache connections");
+    let _ = retention_shutdown_tx.send(true);
     let shutdown_timeout = Duration::from_secs(5);
+    if tokio::time::timeout(shutdown_timeout, retention_handle)
+        .await
+        .is_err()
+    {
+        tracing::warn!("timed out waiting for retention cleanup worker shutdown");
+    }
     if tokio::time::timeout(shutdown_timeout, valkey_cache.quit())
         .await
         .is_err()

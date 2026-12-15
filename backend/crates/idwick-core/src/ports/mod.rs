@@ -1,18 +1,168 @@
 use std::time::Duration;
 
 use async_trait::async_trait;
+use time::OffsetDateTime;
 
 use crate::CoreError;
-use crate::domain::AuditEvent;
+use crate::domain::{
+    AuditLogEntry, OAuthClient, RefreshToken, RetentionCleanupReport, Session, SigningKey,
+    SigningKeyStatus, User, UserCredential, UserIdentity,
+};
+use crate::ids::{
+    ClientId, CredentialId, IdentityId, KeyId, RefreshTokenId, SessionId, TokenFamilyId, UserId,
+};
 use crate::secrets::SecretBox;
 
-/// Transactional unit of work ensuring multi-table mutations commit atomically.
-///
-/// As domain repositories are added in v0.1+, transactional repository traits
-/// compose onto `UnitOfWork` (as supertraits) so `idwick-oidc` and core services
-/// execute atomic multi-table operations without knowing the concrete storage driver.
+/// Transactional repository for `users`.
 #[async_trait]
-pub trait UnitOfWork: Send {
+pub trait UserRepo: Send {
+    async fn create_user(&mut self, user: &User) -> Result<User, CoreError>;
+    async fn find_user_by_id(&mut self, id: UserId) -> Result<Option<User>, CoreError>;
+    async fn find_user_by_username(&mut self, username: &str) -> Result<Option<User>, CoreError>;
+    async fn update_user(&mut self, user: &User) -> Result<User, CoreError>;
+    async fn delete_user(&mut self, id: UserId) -> Result<bool, CoreError>;
+}
+
+/// Transactional repository for `user_identities`.
+#[async_trait]
+pub trait IdentityRepo: Send {
+    async fn create_identity(&mut self, identity: &UserIdentity)
+    -> Result<UserIdentity, CoreError>;
+    async fn find_identity_by_provider(
+        &mut self,
+        provider: &str,
+        provider_user_id: &str,
+    ) -> Result<Option<UserIdentity>, CoreError>;
+    async fn list_identities_for_user(
+        &mut self,
+        user_id: UserId,
+    ) -> Result<Vec<UserIdentity>, CoreError>;
+    async fn delete_identity(&mut self, id: IdentityId) -> Result<bool, CoreError>;
+}
+
+/// Transactional repository for `user_credentials`.
+#[async_trait]
+pub trait CredentialRepo: Send {
+    async fn create_credential(
+        &mut self,
+        credential: &UserCredential,
+    ) -> Result<UserCredential, CoreError>;
+    async fn list_credentials_for_user(
+        &mut self,
+        user_id: UserId,
+    ) -> Result<Vec<UserCredential>, CoreError>;
+    async fn touch_credential_last_used(
+        &mut self,
+        id: CredentialId,
+        used_at: OffsetDateTime,
+    ) -> Result<bool, CoreError>;
+    async fn delete_credential(&mut self, id: CredentialId) -> Result<bool, CoreError>;
+}
+
+/// Transactional repository for `oauth_clients`.
+#[async_trait]
+pub trait OAuthClientRepo: Send {
+    async fn upsert_oauth_client(&mut self, client: &OAuthClient)
+    -> Result<OAuthClient, CoreError>;
+    async fn find_oauth_client(
+        &mut self,
+        client_id: &ClientId,
+    ) -> Result<Option<OAuthClient>, CoreError>;
+    async fn list_oauth_clients(&mut self) -> Result<Vec<OAuthClient>, CoreError>;
+    async fn delete_oauth_client(&mut self, client_id: &ClientId) -> Result<bool, CoreError>;
+}
+
+/// Transactional repository for `sessions`.
+#[async_trait]
+pub trait SessionRepo: Send {
+    async fn create_session(&mut self, session: &Session) -> Result<Session, CoreError>;
+    async fn find_session_by_hash(
+        &mut self,
+        session_hash: &str,
+    ) -> Result<Option<Session>, CoreError>;
+    async fn list_sessions_for_user(&mut self, user_id: UserId) -> Result<Vec<Session>, CoreError>;
+    async fn revoke_session(
+        &mut self,
+        id: SessionId,
+        revoked_at: OffsetDateTime,
+    ) -> Result<bool, CoreError>;
+    async fn revoke_all_user_sessions(
+        &mut self,
+        user_id: UserId,
+        revoked_at: OffsetDateTime,
+    ) -> Result<u64, CoreError>;
+}
+
+/// Transactional repository for `refresh_tokens`.
+#[async_trait]
+pub trait RefreshTokenRepo: Send {
+    async fn create_refresh_token(
+        &mut self,
+        token: &RefreshToken,
+    ) -> Result<RefreshToken, CoreError>;
+    async fn find_refresh_token_by_hash(
+        &mut self,
+        token_hash: &str,
+    ) -> Result<Option<RefreshToken>, CoreError>;
+    /// Atomically marks an unused refresh token as used (`used_at IS NULL`) and returns it.
+    ///
+    /// Returns `Ok(None)` if the token does not exist or has already been consumed.
+    async fn consume_refresh_token(
+        &mut self,
+        id: RefreshTokenId,
+        used_at: OffsetDateTime,
+    ) -> Result<Option<RefreshToken>, CoreError>;
+    /// Revokes every unrevoked token in `family_id` (used on refresh-token reuse detection).
+    async fn revoke_refresh_token_family(
+        &mut self,
+        family_id: TokenFamilyId,
+        revoked_at: OffsetDateTime,
+    ) -> Result<u64, CoreError>;
+}
+
+/// Transactional repository for `signing_keys`.
+#[async_trait]
+pub trait SigningKeyRepo: Send {
+    async fn create_signing_key(&mut self, key: &SigningKey) -> Result<SigningKey, CoreError>;
+    async fn find_signing_key(&mut self, kid: &KeyId) -> Result<Option<SigningKey>, CoreError>;
+    async fn find_active_signing_key(
+        &mut self,
+        algorithm: &str,
+    ) -> Result<Option<SigningKey>, CoreError>;
+    async fn list_signing_keys(&mut self) -> Result<Vec<SigningKey>, CoreError>;
+    async fn update_signing_key_status(
+        &mut self,
+        kid: &KeyId,
+        status: SigningKeyStatus,
+        rotated_at: Option<OffsetDateTime>,
+    ) -> Result<Option<SigningKey>, CoreError>;
+}
+
+/// Transactional repository for `audit_logs`.
+#[async_trait]
+pub trait AuditLogRepo: Send {
+    async fn insert_audit_log(&mut self, entry: &AuditLogEntry)
+    -> Result<AuditLogEntry, CoreError>;
+    async fn list_audit_logs_for_user(
+        &mut self,
+        user_id: UserId,
+        limit: u32,
+    ) -> Result<Vec<AuditLogEntry>, CoreError>;
+}
+
+/// Transactional unit of work ensuring multi-table mutations commit atomically.
+#[async_trait]
+pub trait UnitOfWork:
+    UserRepo
+    + IdentityRepo
+    + CredentialRepo
+    + OAuthClientRepo
+    + SessionRepo
+    + RefreshTokenRepo
+    + SigningKeyRepo
+    + AuditLogRepo
+    + Send
+{
     async fn commit(self: Box<Self>) -> Result<(), CoreError>;
     async fn rollback(self: Box<Self>) -> Result<(), CoreError>;
 }
@@ -21,6 +171,14 @@ pub trait UnitOfWork: Send {
 #[async_trait]
 pub trait Storage: Send + Sync {
     async fn begin(&self) -> Result<Box<dyn UnitOfWork>, CoreError>;
+    /// Idempotently synchronizes declaratively configured OAuth clients.
+    async fn sync_oauth_clients(&self, clients: &[OAuthClient]) -> Result<usize, CoreError>;
+    /// Prunes expired `sessions`, expired `refresh_tokens`, and `audit_logs` older than `audit_retention`.
+    async fn cleanup_expired(
+        &self,
+        now: OffsetDateTime,
+        audit_retention: time::Duration,
+    ) -> Result<RetentionCleanupReport, CoreError>;
     async fn health_check(&self) -> Result<(), CoreError>;
 }
 
@@ -29,6 +187,8 @@ pub trait Storage: Send + Sync {
 pub trait CacheStore: Send + Sync {
     async fn get(&self, key: &str) -> Result<Option<String>, CoreError>;
     async fn set_ex(&self, key: &str, value: &str, ttl: Duration) -> Result<(), CoreError>;
+    /// Atomically fetches and deletes `key` in a single operation (Valkey `GETDEL`).
+    async fn get_del(&self, key: &str) -> Result<Option<String>, CoreError>;
     async fn delete(&self, key: &str) -> Result<(), CoreError>;
     async fn health_check(&self) -> Result<(), CoreError>;
 }
@@ -58,7 +218,7 @@ pub trait CredentialFactor: Send + Sync {
 /// Audit event sink port.
 #[async_trait]
 pub trait AuditSink: Send + Sync {
-    async fn record(&self, event: AuditEvent) -> Result<(), CoreError>;
+    async fn record(&self, event: AuditLogEntry) -> Result<(), CoreError>;
 }
 
 /// Outbound email message passed to pluggable `EmailSender` adapters.

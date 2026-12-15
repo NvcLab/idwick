@@ -1,0 +1,512 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::sync::Arc;
+
+use idwick_core::CoreError;
+use idwick_core::domain::{
+    AuditLogEntry, MAX_USER_PREFERENCES_BYTES, OAuthClient, RefreshToken, Session, SigningKey,
+    SigningKeyStatus, User, UserCredential, UserIdentity, UserRole,
+};
+use idwick_core::ids::{
+    AuditLogId, ClientId, CredentialId, IdentityId, KeyId, RefreshTokenId, SessionId,
+    TokenFamilyId, UserId,
+};
+use idwick_core::ports::Storage;
+use idwick_core::secrets::{ExposeSecret, SecretBox, SecretString};
+use serde_json::json;
+use time::{Duration, OffsetDateTime};
+use tokio::task::JoinSet;
+use uuid::Uuid;
+
+fn sample_user(now: OffsetDateTime, suffix: &str) -> User {
+    User {
+        id: UserId::new_at(now),
+        username: Some(format!("user_{suffix}")),
+        display_name: Some("Alice".into()),
+        avatar_url: Some("https://example.com/avatar.png".into()),
+        email: Some(format!("alice+{suffix}@example.com")),
+        email_verified_at: Some(now),
+        role: UserRole::User,
+        locale: Some("en-US".into()),
+        zoneinfo: Some("UTC".into()),
+        preferences: json!({"theme": "dark"}),
+        created_at: now,
+        updated_at: now,
+    }
+}
+
+/// Shared contract test suite for any `Storage` implementation (PostgreSQL or in-memory).
+pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
+    let now = OffsetDateTime::from_unix_timestamp(1_760_000_000).unwrap();
+
+    // 1. Health check.
+    storage.health_check().await.unwrap();
+
+    // 2. Atomic multi-table UnitOfWork rollback and commit (users + user_identities + audit_logs).
+    let suffix = Uuid::now_v7().to_string();
+    let rolled_back_user = sample_user(now, &format!("rb_{suffix}"));
+    let rolled_back_identity = UserIdentity {
+        id: IdentityId::new_at(now),
+        user_id: rolled_back_user.id,
+        provider: "google".into(),
+        provider_user_id: format!("sub-rb-{suffix}"),
+        metadata: json!({"hd": "example.com"}),
+        linked_at: now,
+    };
+    let rolled_back_audit = AuditLogEntry {
+        id: AuditLogId::new_at(now),
+        user_id: Some(rolled_back_user.id),
+        event_type: "user.created".into(),
+        ip_address: Some("203.0.113.10".into()),
+        user_agent: Some("idwick-contract-test".into()),
+        metadata: json!({"provider": "google"}),
+        created_at: now,
+    };
+
+    {
+        let mut tx = storage.begin().await.unwrap();
+        tx.create_user(&rolled_back_user).await.unwrap();
+        tx.create_identity(&rolled_back_identity).await.unwrap();
+        tx.insert_audit_log(&rolled_back_audit).await.unwrap();
+        tx.rollback().await.unwrap();
+    }
+    {
+        let mut tx = storage.begin().await.unwrap();
+        assert!(
+            tx.find_user_by_id(rolled_back_user.id)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            tx.find_identity_by_provider("google", &rolled_back_identity.provider_user_id)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        tx.commit().await.unwrap();
+    }
+
+    let user = sample_user(now, &format!("ok_{suffix}"));
+    let identity = UserIdentity {
+        id: IdentityId::new_at(now),
+        user_id: user.id,
+        provider: "google".into(),
+        provider_user_id: format!("sub-ok-{suffix}"),
+        metadata: json!({"verified": true}),
+        linked_at: now,
+    };
+    let audit = AuditLogEntry {
+        id: AuditLogId::new_at(now),
+        user_id: Some(user.id),
+        event_type: "user.created".into(),
+        ip_address: Some("203.0.113.11".into()),
+        user_agent: Some("idwick-contract-test".into()),
+        metadata: json!({"provider": "google"}),
+        created_at: now,
+    };
+
+    {
+        let mut tx = storage.begin().await.unwrap();
+        tx.create_user(&user).await.unwrap();
+        tx.create_identity(&identity).await.unwrap();
+        tx.insert_audit_log(&audit).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+    {
+        let mut tx = storage.begin().await.unwrap();
+        let fetched_user = tx.find_user_by_id(user.id).await.unwrap().unwrap();
+        assert_eq!(fetched_user.username, user.username);
+        assert_eq!(fetched_user.preferences, json!({"theme": "dark"}));
+
+        let fetched_id = tx
+            .find_identity_by_provider("google", &identity.provider_user_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(fetched_id.user_id, user.id);
+
+        let logs = tx.list_audit_logs_for_user(user.id, 10).await.unwrap();
+        assert_eq!(logs.len(), 1);
+        assert_eq!(logs[0].event_type, "user.created");
+        tx.commit().await.unwrap();
+    }
+
+    // 3. Enforce users.preferences <= 4096 bytes CHECK constraint.
+    let oversized_prefs = json!({"blob": "x".repeat(MAX_USER_PREFERENCES_BYTES + 64)});
+    let mut bad_user = sample_user(now, &format!("bigprefs_{suffix}"));
+    bad_user.preferences = oversized_prefs.clone();
+    {
+        let mut tx = storage.begin().await.unwrap();
+        let err = tx.create_user(&bad_user).await.unwrap_err();
+        assert!(
+            matches!(err, CoreError::InvalidInput(_)),
+            "expected InvalidInput for oversized preferences, got {err:?}"
+        );
+        tx.rollback().await.unwrap();
+    }
+    {
+        let mut tx = storage.begin().await.unwrap();
+        let mut updated = user.clone();
+        updated.preferences = oversized_prefs;
+        let err = tx.update_user(&updated).await.unwrap_err();
+        assert!(
+            matches!(err, CoreError::InvalidInput(_)),
+            "expected InvalidInput on update_user with oversized preferences, got {err:?}"
+        );
+        tx.rollback().await.unwrap();
+    }
+
+    // 4. Enforce UNIQUE (provider, provider_user_id) — no silent account merging.
+    let other_user = sample_user(now, &format!("other_{suffix}"));
+    {
+        let mut tx = storage.begin().await.unwrap();
+        tx.create_user(&other_user).await.unwrap();
+        let duplicate_identity = UserIdentity {
+            id: IdentityId::new_at(now),
+            user_id: other_user.id,
+            provider: identity.provider.clone(),
+            provider_user_id: identity.provider_user_id.clone(),
+            metadata: json!({}),
+            linked_at: now,
+        };
+        let err = tx.create_identity(&duplicate_identity).await.unwrap_err();
+        assert!(
+            matches!(err, CoreError::Conflict(_)),
+            "expected Conflict on duplicate (provider, provider_user_id), got {err:?}"
+        );
+        tx.rollback().await.unwrap();
+    }
+
+    // 5. Credentials CRUD + redacted Debug.
+    let credential = UserCredential {
+        id: CredentialId::new_at(now),
+        user_id: user.id,
+        kind: "passkey".into(),
+        secret_data: SecretBox::new(b"opaque-passkey-material".to_vec().into_boxed_slice()),
+        created_at: now,
+        last_used_at: None,
+    };
+    assert!(!format!("{credential:?}").contains("opaque-passkey-material"));
+    {
+        let mut tx = storage.begin().await.unwrap();
+        tx.create_credential(&credential).await.unwrap();
+        assert!(
+            tx.touch_credential_last_used(credential.id, now + Duration::seconds(10))
+                .await
+                .unwrap()
+        );
+        let creds = tx.list_credentials_for_user(user.id).await.unwrap();
+        assert_eq!(creds.len(), 1);
+        assert_eq!(
+            creds[0].secret_data.expose_secret(),
+            b"opaque-passkey-material"
+        );
+        assert_eq!(creds[0].last_used_at, Some(now + Duration::seconds(10)));
+        tx.commit().await.unwrap();
+    }
+
+    // 6. Idempotent declarative oauth_clients sync.
+    let public_client_id = ClientId::new(format!("spa-{suffix}")).unwrap();
+    let conf_client_id = ClientId::new(format!("srv-{suffix}")).unwrap();
+    let initial_clients = vec![
+        OAuthClient {
+            id: public_client_id.clone(),
+            name: "SPA v1".into(),
+            client_secret_hash: None,
+            redirect_uris: vec!["https://spa.example.com/cb".into()],
+            allowed_scopes: vec!["openid".into(), "profile".into()],
+            is_public: true,
+            backchannel_logout_uri: None,
+            created_at: now,
+            updated_at: now,
+        },
+        OAuthClient {
+            id: conf_client_id.clone(),
+            name: "Backend v1".into(),
+            client_secret_hash: Some(SecretString::from("hash-v1")),
+            redirect_uris: vec!["https://api.example.com/cb".into()],
+            allowed_scopes: vec!["openid".into(), "email".into()],
+            is_public: false,
+            backchannel_logout_uri: Some("https://api.example.com/logout".into()),
+            created_at: now,
+            updated_at: now,
+        },
+    ];
+    assert_eq!(
+        storage.sync_oauth_clients(&initial_clients).await.unwrap(),
+        2
+    );
+
+    let updated_clients = vec![OAuthClient {
+        name: "SPA v2".into(),
+        redirect_uris: vec![
+            "https://spa.example.com/cb".into(),
+            "https://spa.example.com/cb2".into(),
+        ],
+        updated_at: now + Duration::seconds(60),
+        ..initial_clients[0].clone()
+    }];
+    assert_eq!(
+        storage.sync_oauth_clients(&updated_clients).await.unwrap(),
+        1
+    );
+
+    {
+        let mut tx = storage.begin().await.unwrap();
+        let fetched = tx
+            .find_oauth_client(&public_client_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(fetched.name, "SPA v2");
+        assert_eq!(fetched.redirect_uris.len(), 2);
+        assert_eq!(fetched.created_at, now);
+        tx.commit().await.unwrap();
+    }
+
+    // 7. Sessions lifecycle.
+    let session = Session {
+        id: SessionId::new_at(now),
+        user_id: user.id,
+        session_hash: SecretString::from(format!("sess-hash-{suffix}")),
+        user_agent: Some("Firefox".into()),
+        ip_address: Some("198.51.100.42".into()),
+        expires_at: now + Duration::hours(24),
+        revoked_at: None,
+        created_at: now,
+    };
+    {
+        let mut tx = storage.begin().await.unwrap();
+        tx.create_session(&session).await.unwrap();
+        let found = tx
+            .find_session_by_hash(session.session_hash.expose_secret())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(found.id, session.id);
+        assert!(
+            tx.revoke_session(session.id, now + Duration::seconds(5))
+                .await
+                .unwrap()
+        );
+        assert!(
+            !tx.revoke_session(session.id, now + Duration::seconds(6))
+                .await
+                .unwrap()
+        );
+        tx.commit().await.unwrap();
+    }
+
+    // 8. Refresh token atomic consumption under concurrency + family revocation.
+    let family_id = TokenFamilyId::new_at(now);
+    let rt1 = RefreshToken {
+        id: RefreshTokenId::new_at(now),
+        family_id,
+        user_id: user.id,
+        client_id: conf_client_id.clone(),
+        token_hash: SecretString::from(format!("rt1-hash-{suffix}")),
+        expires_at: now + Duration::days(30),
+        used_at: None,
+        revoked_at: None,
+        created_at: now,
+    };
+    let rt2 = RefreshToken {
+        id: RefreshTokenId::new_at(now + Duration::seconds(1)),
+        family_id,
+        user_id: user.id,
+        client_id: conf_client_id.clone(),
+        token_hash: SecretString::from(format!("rt2-hash-{suffix}")),
+        expires_at: now + Duration::days(30),
+        used_at: None,
+        revoked_at: None,
+        created_at: now + Duration::seconds(1),
+    };
+    {
+        let mut tx = storage.begin().await.unwrap();
+        tx.create_refresh_token(&rt1).await.unwrap();
+        tx.create_refresh_token(&rt2).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    let mut set = JoinSet::new();
+    for _ in 0..8 {
+        let st = Arc::clone(&storage);
+        let token_id = rt1.id;
+        let used_at = now + Duration::seconds(2);
+        set.spawn(async move {
+            let mut tx = st.begin().await.unwrap();
+            let consumed = tx.consume_refresh_token(token_id, used_at).await.unwrap();
+            tx.commit().await.unwrap();
+            consumed.is_some()
+        });
+    }
+    let mut consume_winners = 0usize;
+    while let Some(res) = set.join_next().await {
+        if res.unwrap() {
+            consume_winners += 1;
+        }
+    }
+    assert_eq!(
+        consume_winners, 1,
+        "strictly one concurrent consume_refresh_token call must succeed"
+    );
+
+    {
+        let mut tx = storage.begin().await.unwrap();
+        let revoked_count = tx
+            .revoke_refresh_token_family(family_id, now + Duration::seconds(3))
+            .await
+            .unwrap();
+        assert_eq!(revoked_count, 2);
+        let found_rt2 = tx
+            .find_refresh_token_by_hash(rt2.token_hash.expose_secret())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(found_rt2.revoked_at.is_some());
+        tx.commit().await.unwrap();
+    }
+
+    // 9. Signing keys partial unique index: UNIQUE (algorithm) WHERE status = 'active'.
+    let alg = format!("EdDSA-{suffix}");
+    let key1 = SigningKey {
+        kid: KeyId::new(format!("kid-1-{suffix}")).unwrap(),
+        algorithm: alg.clone(),
+        kek_version: 1,
+        public_jwk: json!({"kty": "OKP", "crv": "Ed25519", "kid": "1"}),
+        private_key_encrypted: vec![1, 2, 3, 4],
+        status: SigningKeyStatus::Active,
+        created_at: now,
+        rotated_at: None,
+    };
+    let key2_active = SigningKey {
+        kid: KeyId::new(format!("kid-2-{suffix}")).unwrap(),
+        algorithm: alg.clone(),
+        kek_version: 1,
+        public_jwk: json!({"kty": "OKP", "crv": "Ed25519", "kid": "2"}),
+        private_key_encrypted: vec![5, 6, 7, 8],
+        status: SigningKeyStatus::Active,
+        created_at: now + Duration::seconds(1),
+        rotated_at: None,
+    };
+    let key3_verify = SigningKey {
+        kid: KeyId::new(format!("kid-3-{suffix}")).unwrap(),
+        algorithm: alg.clone(),
+        kek_version: 1,
+        public_jwk: json!({"kty": "OKP", "crv": "Ed25519", "kid": "3"}),
+        private_key_encrypted: vec![9, 10, 11, 12],
+        status: SigningKeyStatus::VerifyOnly,
+        created_at: now + Duration::seconds(2),
+        rotated_at: Some(now + Duration::seconds(2)),
+    };
+    {
+        let mut tx = storage.begin().await.unwrap();
+        tx.create_signing_key(&key1).await.unwrap();
+        tx.create_signing_key(&key3_verify).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+    {
+        let mut tx = storage.begin().await.unwrap();
+        let err = tx.create_signing_key(&key2_active).await.unwrap_err();
+        assert!(
+            matches!(err, CoreError::Conflict(_)),
+            "expected Conflict for second active signing key on same algorithm, got {err:?}"
+        );
+        tx.rollback().await.unwrap();
+    }
+    // Rotating key1 to verify_only allows key2 to become active.
+    {
+        let mut tx = storage.begin().await.unwrap();
+        tx.update_signing_key_status(
+            &key1.kid,
+            SigningKeyStatus::VerifyOnly,
+            Some(now + Duration::seconds(10)),
+        )
+        .await
+        .unwrap();
+        tx.create_signing_key(&key2_active).await.unwrap();
+        let active = tx.find_active_signing_key(&alg).await.unwrap().unwrap();
+        assert_eq!(active.kid, key2_active.kid);
+        tx.commit().await.unwrap();
+    }
+
+    // 10. Retention cleanup prunes expired sessions, refresh tokens, and aged audit logs only.
+    let expired_session = Session {
+        id: SessionId::new_at(now - Duration::days(2)),
+        user_id: user.id,
+        session_hash: SecretString::from(format!("expired-sess-{suffix}")),
+        user_agent: None,
+        ip_address: None,
+        expires_at: now - Duration::seconds(1),
+        revoked_at: None,
+        created_at: now - Duration::days(2),
+    };
+    let expired_rt = RefreshToken {
+        id: RefreshTokenId::new_at(now - Duration::days(40)),
+        family_id,
+        user_id: user.id,
+        client_id: conf_client_id.clone(),
+        token_hash: SecretString::from(format!("expired-rt-{suffix}")),
+        expires_at: now - Duration::seconds(1),
+        used_at: None,
+        revoked_at: None,
+        created_at: now - Duration::days(40),
+    };
+    let old_audit = AuditLogEntry {
+        id: AuditLogId::new_at(now - Duration::days(100)),
+        user_id: Some(user.id),
+        event_type: "legacy.event".into(),
+        ip_address: None,
+        user_agent: None,
+        metadata: json!({}),
+        created_at: now - Duration::days(100),
+    };
+    {
+        let mut tx = storage.begin().await.unwrap();
+        tx.create_session(&expired_session).await.unwrap();
+        tx.create_refresh_token(&expired_rt).await.unwrap();
+        tx.insert_audit_log(&old_audit).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    let report = storage
+        .cleanup_expired(now, Duration::days(90))
+        .await
+        .unwrap();
+    assert!(report.expired_sessions >= 1);
+    assert!(report.expired_refresh_tokens >= 1);
+    assert!(report.expired_audit_logs >= 1);
+
+    {
+        let mut tx = storage.begin().await.unwrap();
+        assert!(
+            tx.find_session_by_hash(expired_session.session_hash.expose_secret())
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            tx.find_session_by_hash(session.session_hash.expose_secret())
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert!(
+            tx.find_refresh_token_by_hash(expired_rt.token_hash.expose_secret())
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            tx.find_refresh_token_by_hash(rt1.token_hash.expose_secret())
+                .await
+                .unwrap()
+                .is_some()
+        );
+        let remaining_logs = tx.list_audit_logs_for_user(user.id, 10).await.unwrap();
+        assert_eq!(remaining_logs.len(), 1);
+        assert_eq!(remaining_logs[0].id, audit.id);
+        tx.commit().await.unwrap();
+    }
+}

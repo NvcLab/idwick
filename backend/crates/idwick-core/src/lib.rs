@@ -13,5 +13,8 @@ pub mod secrets;
 pub use clock::{Clock, FakeClock, SystemClock};
 pub use errors::CoreError;
 pub use events::{DomainEvent, EventBus, EventSubscriber, NoopEventBus, RecordingEventBus};
-pub use ids::{ClientId, KeyId, SessionId, UserId};
+pub use ids::{
+    AuditLogId, ClientId, CredentialId, IdentityId, KeyId, RefreshTokenId, SessionId,
+    TokenFamilyId, UserId,
+};
 pub use secrets::{ExposeSecret, SecretBox, SecretString};

@@ -6,91 +6,87 @@ use uuid::{Timestamp, Uuid};
 
 use crate::CoreError;
 
-/// Strongly typed user identifier backed by UUIDv7.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct UserId(Uuid);
+macro_rules! define_uuid_v7_id {
+    ($(#[$meta:meta])* $name:ident) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+        #[serde(transparent)]
+        pub struct $name(Uuid);
 
-impl UserId {
-    #[must_use]
-    pub fn new() -> Self {
-        Self(Uuid::now_v7())
-    }
+        impl $name {
+            #[must_use]
+            pub fn new() -> Self {
+                Self(Uuid::now_v7())
+            }
 
-    /// Generates a deterministic-timestamp UUIDv7 using an injected `Clock` instant.
-    #[must_use]
-    pub fn new_at(timestamp: OffsetDateTime) -> Self {
-        let secs = u64::try_from(timestamp.unix_timestamp()).unwrap_or(0);
-        let nanos = timestamp.nanosecond();
-        let ts = Timestamp::from_unix(uuid::NoContext, secs, nanos);
-        Self(Uuid::new_v7(ts))
-    }
+            /// Generates a deterministic-timestamp UUIDv7 using an injected `Clock` instant.
+            #[must_use]
+            pub fn new_at(timestamp: OffsetDateTime) -> Self {
+                let secs = u64::try_from(timestamp.unix_timestamp()).unwrap_or(0);
+                let nanos = timestamp.nanosecond();
+                let ts = Timestamp::from_unix(uuid::NoContext, secs, nanos);
+                Self(Uuid::new_v7(ts))
+            }
 
-    #[must_use]
-    pub const fn from_uuid(id: Uuid) -> Self {
-        Self(id)
-    }
+            #[must_use]
+            pub const fn from_uuid(id: Uuid) -> Self {
+                Self(id)
+            }
 
-    #[must_use]
-    pub const fn as_uuid(&self) -> Uuid {
-        self.0
-    }
+            #[must_use]
+            pub const fn as_uuid(&self) -> Uuid {
+                self.0
+            }
+        }
+
+        impl Default for $name {
+            fn default() -> Self {
+                Self::new()
+            }
+        }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                write!(f, "{}", self.0)
+            }
+        }
+    };
 }
 
-impl Default for UserId {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+define_uuid_v7_id!(
+    /// Strongly typed user identifier backed by UUIDv7.
+    UserId
+);
 
-impl fmt::Display for UserId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0)
-    }
-}
+define_uuid_v7_id!(
+    /// Strongly typed external/local identity link identifier backed by UUIDv7.
+    IdentityId
+);
 
-/// Strongly typed session identifier backed by UUIDv7.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(transparent)]
-pub struct SessionId(Uuid);
+define_uuid_v7_id!(
+    /// Strongly typed user credential identifier backed by UUIDv7.
+    CredentialId
+);
 
-impl SessionId {
-    #[must_use]
-    pub fn new() -> Self {
-        Self(Uuid::now_v7())
-    }
+define_uuid_v7_id!(
+    /// Strongly typed session identifier backed by UUIDv7.
+    SessionId
+);
 
-    /// Generates a deterministic-timestamp UUIDv7 using an injected `Clock` instant.
-    #[must_use]
-    pub fn new_at(timestamp: OffsetDateTime) -> Self {
-        let secs = u64::try_from(timestamp.unix_timestamp()).unwrap_or(0);
-        let nanos = timestamp.nanosecond();
-        let ts = Timestamp::from_unix(uuid::NoContext, secs, nanos);
-        Self(Uuid::new_v7(ts))
-    }
+define_uuid_v7_id!(
+    /// Strongly typed refresh token identifier backed by UUIDv7.
+    RefreshTokenId
+);
 
-    #[must_use]
-    pub const fn from_uuid(id: Uuid) -> Self {
-        Self(id)
-    }
+define_uuid_v7_id!(
+    /// Strongly typed refresh token rotation family identifier backed by UUIDv7.
+    TokenFamilyId
+);
 
-    #[must_use]
-    pub const fn as_uuid(&self) -> Uuid {
-        self.0
-    }
-}
-
-impl Default for SessionId {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl fmt::Display for SessionId {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0)
-    }
-}
+define_uuid_v7_id!(
+    /// Strongly typed audit log entry identifier backed by UUIDv7.
+    AuditLogId
+);
 
 /// Strongly typed OAuth2/OIDC client identifier.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -164,6 +160,12 @@ mod tests {
         let s2 = SessionId::new();
         assert_ne!(s1, s2);
         assert_eq!(s1.as_uuid().get_version_num(), 7);
+
+        assert_eq!(IdentityId::new().as_uuid().get_version_num(), 7);
+        assert_eq!(CredentialId::new().as_uuid().get_version_num(), 7);
+        assert_eq!(RefreshTokenId::new().as_uuid().get_version_num(), 7);
+        assert_eq!(TokenFamilyId::new().as_uuid().get_version_num(), 7);
+        assert_eq!(AuditLogId::new().as_uuid().get_version_num(), 7);
     }
 
     #[test]
