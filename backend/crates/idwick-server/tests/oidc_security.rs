@@ -1,0 +1,1158 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+use std::collections::BTreeMap;
+use std::io;
+use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
+
+use arc_swap::ArcSwap;
+use async_trait::async_trait;
+use axum::body::Body;
+use axum::extract::ConnectInfo;
+use axum::http::header::{
+    AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, COOKIE, LOCATION, RETRY_AFTER, SET_COOKIE,
+};
+use axum::http::{Method, Request, StatusCode};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+use http_body_util::BodyExt;
+use idwick_core::CoreError;
+use idwick_core::clock::{Clock, FakeClock};
+use idwick_core::domain::{OAuthClient, Session, User, UserRole};
+use idwick_core::events::{DomainEvent, EventBus, RecordingEventBus};
+use idwick_core::ids::{ClientId, SessionId, UserId};
+use idwick_core::ports::{
+    AuthPolicy, AuthPolicyContext, AuthPolicyDecision, ClaimsContext, ClaimsEnricher, KeyCipher,
+    NoopAuthPolicy, NoopClaimsEnricher, Storage,
+};
+use idwick_core::secrets::SecretString;
+use idwick_crypto::{
+    AesGcmCipher, JwtValidation, KeyManager, KeyRotationPolicy, SigningAlgorithm,
+    compute_pkce_s256_challenge, hash_client_secret, sha256_hex,
+};
+use idwick_oidc::{AccessTokenClaims, IdTokenClaims, OidcService};
+use idwick_providers::ProviderRegistry;
+use idwick_server::build_router;
+use idwick_server::config::RuntimeConfig;
+use idwick_server::http::rate_limit::HybridRateLimiter;
+use idwick_server::state::AppState;
+use idwick_storage::{MemoryCache, MemoryStorage};
+use serde_json::{Value, json};
+use time::{Duration, OffsetDateTime};
+use tokio::task::JoinSet;
+use tower::ServiceExt;
+use tracing::instrument::WithSubscriber;
+use tracing_subscriber::fmt::MakeWriter;
+use url::Url;
+
+const TEST_KEK_HEX: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+const TEST_ISSUER: &str = "https://auth.example.com";
+const PUBLIC_CLIENT_ID: &str = "spa-app";
+const CONF_CLIENT_ID: &str = "web-backend";
+const CONF_CLIENT_SECRET: &str = "super-secret-confidential-client-key-2026";
+const REDIRECT_URI: &str = "https://app.example.com/callback";
+const LOGOUT_URI: &str = "https://app.example.com/logged-out";
+const SESSION_TOKEN: &str = "raw-browser-session-secret-token-xyz987654321";
+const PKCE_VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+
+struct TestHarness {
+    state: AppState,
+    storage: Arc<MemoryStorage>,
+    cache: Arc<MemoryCache>,
+    clock: Arc<FakeClock>,
+    events: Arc<RecordingEventBus>,
+    key_manager: Arc<KeyManager>,
+    user: User,
+}
+
+async fn make_harness_with_hooks(
+    runtime_cfg: RuntimeConfig,
+    enricher: Arc<dyn ClaimsEnricher>,
+    policy: Arc<dyn AuthPolicy>,
+) -> TestHarness {
+    let base_now = OffsetDateTime::from_unix_timestamp(1_767_225_600).unwrap();
+    let clock = Arc::new(FakeClock::new(base_now));
+    let clock_dyn: Arc<dyn Clock> = clock.clone();
+    let storage = Arc::new(MemoryStorage::new());
+    let cache = Arc::new(MemoryCache::with_clock(Arc::clone(&clock_dyn)));
+    let events = Arc::new(RecordingEventBus::new());
+    let events_dyn: Arc<dyn EventBus> = events.clone();
+
+    let cipher: Arc<dyn KeyCipher> =
+        Arc::new(AesGcmCipher::from_single_key(1, &SecretString::from(TEST_KEK_HEX)).unwrap());
+    let key_policy = KeyRotationPolicy::from_secs(SigningAlgorithm::EdDsa, 3600, 600, 60).unwrap();
+    let key_manager = Arc::new(KeyManager::new(
+        storage.clone(),
+        cipher,
+        Arc::clone(&clock_dyn),
+        key_policy,
+    ));
+    key_manager.bootstrap().await.unwrap();
+
+    // Seed user, active session, public client, and confidential client.
+    let user = User {
+        id: UserId::new_at(base_now),
+        username: Some("alice".into()),
+        display_name: Some("Alice Example".into()),
+        avatar_url: Some("https://cdn.example.com/alice.png".into()),
+        email: Some("alice@example.com".into()),
+        email_verified_at: Some(base_now - Duration::days(1)),
+        role: UserRole::Admin,
+        locale: Some("en-US".into()),
+        zoneinfo: Some("Europe/Berlin".into()),
+        preferences: json!({}),
+        created_at: base_now,
+        updated_at: base_now,
+    };
+
+    let session = Session {
+        id: SessionId::new_at(base_now),
+        user_id: user.id,
+        session_hash: SecretString::from(sha256_hex(SESSION_TOKEN)),
+        user_agent: Some("TestBrowser/1.0".into()),
+        ip_address: Some("198.51.100.10".into()),
+        expires_at: base_now + Duration::hours(24),
+        revoked_at: None,
+        created_at: base_now,
+    };
+
+    let public_client = OAuthClient {
+        client_id: ClientId::new(PUBLIC_CLIENT_ID).unwrap(),
+        name: "SPA App".into(),
+        client_secret_hash: None,
+        redirect_uris: vec![REDIRECT_URI.into()],
+        post_logout_redirect_uris: vec![LOGOUT_URI.into()],
+        allowed_scopes: vec![
+            "openid".into(),
+            "profile".into(),
+            "email".into(),
+            "offline_access".into(),
+        ],
+        is_public: true,
+        backchannel_logout_uri: None,
+        created_at: base_now,
+        updated_at: base_now,
+    };
+
+    let conf_client = OAuthClient {
+        client_id: ClientId::new(CONF_CLIENT_ID).unwrap(),
+        name: "Confidential Web Backend".into(),
+        client_secret_hash: Some(hash_client_secret(&SecretString::from(CONF_CLIENT_SECRET))),
+        redirect_uris: vec![REDIRECT_URI.into()],
+        post_logout_redirect_uris: vec![LOGOUT_URI.into()],
+        allowed_scopes: vec![
+            "openid".into(),
+            "profile".into(),
+            "email".into(),
+            "offline_access".into(),
+        ],
+        is_public: false,
+        backchannel_logout_uri: None,
+        created_at: base_now,
+        updated_at: base_now,
+    };
+
+    {
+        let mut tx = storage.begin().await.unwrap();
+        tx.create_user(&user).await.unwrap();
+        tx.create_session(&session).await.unwrap();
+        tx.upsert_oauth_client(&public_client).await.unwrap();
+        tx.upsert_oauth_client(&conf_client).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    let rate_limiter = Arc::new(HybridRateLimiter::new(&runtime_cfg.rate_limit));
+    let runtime_config = Arc::new(ArcSwap::from_pointee(runtime_cfg));
+    let oidc = Arc::new(OidcService::with_hooks(
+        storage.clone(),
+        cache.clone(),
+        Arc::clone(&key_manager),
+        Arc::clone(&clock_dyn),
+        events_dyn.clone(),
+        enricher,
+        policy,
+    ));
+    let providers = Arc::new(ProviderRegistry::new());
+
+    let state = AppState {
+        storage: storage.clone(),
+        cache: cache.clone(),
+        clock: clock_dyn,
+        events: events_dyn,
+        key_manager: Arc::clone(&key_manager),
+        oidc,
+        providers,
+        runtime_config,
+        rate_limiter,
+    };
+
+    TestHarness {
+        state,
+        storage,
+        cache,
+        clock,
+        events,
+        key_manager,
+        user,
+    }
+}
+
+async fn make_harness() -> TestHarness {
+    let runtime = RuntimeConfig::for_issuer(TEST_ISSUER).unwrap();
+    make_harness_with_hooks(
+        runtime,
+        Arc::new(NoopClaimsEnricher),
+        Arc::new(NoopAuthPolicy),
+    )
+    .await
+}
+
+fn form_request(uri: &str, form_pairs: &[(&str, &str)]) -> Request<Body> {
+    let encoded = url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(form_pairs.iter().copied())
+        .finish();
+    Request::builder()
+        .method(Method::POST)
+        .uri(uri)
+        .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(encoded))
+        .unwrap()
+}
+
+fn authorize_uri(
+    client_id: &str,
+    redirect_uri: &str,
+    scope: &str,
+    state: Option<&str>,
+    nonce: Option<&str>,
+    code_challenge: Option<&str>,
+    code_challenge_method: Option<&str>,
+) -> String {
+    let mut ser = url::form_urlencoded::Serializer::new(String::new());
+    ser.append_pair("response_type", "code")
+        .append_pair("client_id", client_id)
+        .append_pair("redirect_uri", redirect_uri)
+        .append_pair("scope", scope);
+    if let Some(s) = state {
+        ser.append_pair("state", s);
+    }
+    if let Some(n) = nonce {
+        ser.append_pair("nonce", n);
+    }
+    if let Some(cc) = code_challenge {
+        ser.append_pair("code_challenge", cc);
+    }
+    if let Some(ccm) = code_challenge_method {
+        ser.append_pair("code_challenge_method", ccm);
+    }
+    format!("/oauth/authorize?{}", ser.finish())
+}
+
+async fn read_json(resp: axum::response::Response) -> Value {
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+fn extract_query_param(location: &str, key: &str) -> Option<String> {
+    let parsed = Url::parse(location).unwrap();
+    parsed
+        .query_pairs()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v.into_owned())
+}
+
+async fn obtain_auth_code(app: &axum::Router, client_id: &str, state: &str, nonce: &str) -> String {
+    let challenge = compute_pkce_s256_challenge(PKCE_VERIFIER);
+    let uri = authorize_uri(
+        client_id,
+        REDIRECT_URI,
+        "openid profile email offline_access",
+        Some(state),
+        Some(nonce),
+        Some(&challenge),
+        Some("S256"),
+    );
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(&uri)
+                .header(COOKIE, format!("idwick_session={SESSION_TOKEN}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::FOUND);
+    let location = resp.headers().get(LOCATION).unwrap().to_str().unwrap();
+    assert_eq!(
+        extract_query_param(location, "state").as_deref(),
+        Some(state)
+    );
+    extract_query_param(location, "code").unwrap()
+}
+
+#[tokio::test]
+async fn end_to_end_oidc_authorization_code_pkce_userinfo_refresh_revoke_and_logout() {
+    let h = make_harness().await;
+    let app = build_router(h.state.clone());
+
+    // 1. OIDC Discovery document.
+    let disc_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/.well-known/openid-configuration")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(disc_resp.status(), StatusCode::OK);
+    let disc = read_json(disc_resp).await;
+    assert_eq!(disc["issuer"], TEST_ISSUER);
+    assert_eq!(
+        disc["authorization_endpoint"],
+        format!("{TEST_ISSUER}/oauth/authorize")
+    );
+    assert_eq!(disc["token_endpoint"], format!("{TEST_ISSUER}/oauth/token"));
+    assert_eq!(
+        disc["userinfo_endpoint"],
+        format!("{TEST_ISSUER}/oauth/userinfo")
+    );
+    assert_eq!(
+        disc["jwks_uri"],
+        format!("{TEST_ISSUER}/.well-known/jwks.json")
+    );
+    assert_eq!(
+        disc["revocation_endpoint"],
+        format!("{TEST_ISSUER}/oauth/revoke")
+    );
+    assert_eq!(
+        disc["end_session_endpoint"],
+        format!("{TEST_ISSUER}/oauth/logout")
+    );
+    assert_eq!(disc["code_challenge_methods_supported"], json!(["S256"]));
+
+    // 2. Unauthenticated /oauth/authorize in headless mode returns 401 login_required.
+    let challenge = compute_pkce_s256_challenge(PKCE_VERIFIER);
+    let unauth_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(authorize_uri(
+                    CONF_CLIENT_ID,
+                    REDIRECT_URI,
+                    "openid profile email",
+                    Some("st-unauth"),
+                    Some("nonce-1"),
+                    Some(&challenge),
+                    Some("S256"),
+                ))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unauth_resp.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(read_json(unauth_resp).await["error"], "login_required");
+
+    // 3. Authenticated /oauth/authorize issues single-use auth_code preserving state & nonce.
+    let code = obtain_auth_code(&app, CONF_CLIENT_ID, "csrf-state-123", "oidc-nonce-456").await;
+
+    // 4. Exchange auth_code at /oauth/token using client_secret_basic.
+    let basic = BASE64_STANDARD.encode(format!("{CONF_CLIENT_ID}:{CONF_CLIENT_SECRET}"));
+    let mut tok_req = form_request(
+        "/oauth/token",
+        &[
+            ("grant_type", "authorization_code"),
+            ("code", &code),
+            ("redirect_uri", REDIRECT_URI),
+            ("code_verifier", PKCE_VERIFIER),
+        ],
+    );
+    tok_req
+        .headers_mut()
+        .insert(AUTHORIZATION, format!("Basic {basic}").parse().unwrap());
+
+    let tok_resp = app.clone().oneshot(tok_req).await.unwrap();
+    assert_eq!(tok_resp.status(), StatusCode::OK);
+    assert_eq!(tok_resp.headers().get(CACHE_CONTROL).unwrap(), "no-store");
+    let tokens = read_json(tok_resp).await;
+    let access_token = tokens["access_token"].as_str().unwrap().to_owned();
+    let id_token = tokens["id_token"].as_str().unwrap().to_owned();
+    let refresh_token_1 = tokens["refresh_token"].as_str().unwrap().to_owned();
+    assert_eq!(tokens["token_type"], "Bearer");
+    assert_eq!(tokens["expires_in"], 900);
+
+    // Verify id_token signature, nonce, issuer, and subject via KeyManager.
+    let id_val = JwtValidation {
+        validate_exp: false,
+        validate_aud: false,
+        ..Default::default()
+    };
+    let decoded_id = h
+        .key_manager
+        .verify_jwt::<IdTokenClaims>(&id_token, &id_val)
+        .await
+        .unwrap();
+    assert_eq!(decoded_id.claims.iss, TEST_ISSUER);
+    assert_eq!(decoded_id.claims.sub, h.user.id.to_string());
+    assert_eq!(decoded_id.claims.aud, CONF_CLIENT_ID);
+    assert_eq!(decoded_id.claims.nonce.as_deref(), Some("oidc-nonce-456"));
+    assert!(decoded_id.claims.at_hash.is_some());
+
+    // 5. GET /oauth/userinfo returns standard OIDC claims.
+    let ui_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/oauth/userinfo")
+                .header(AUTHORIZATION, format!("Bearer {access_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ui_resp.status(), StatusCode::OK);
+    let ui_json = read_json(ui_resp).await;
+    assert_eq!(ui_json["sub"], h.user.id.to_string());
+    assert_eq!(ui_json["preferred_username"], "alice");
+    assert_eq!(ui_json["name"], "Alice Example");
+    assert_eq!(ui_json["picture"], "https://cdn.example.com/alice.png");
+    assert_eq!(ui_json["email"], "alice@example.com");
+    assert_eq!(ui_json["email_verified"], true);
+    assert_eq!(ui_json["locale"], "en-US");
+    assert_eq!(ui_json["zoneinfo"], "Europe/Berlin");
+    assert_eq!(ui_json["role"], "admin");
+
+    // 6. Access token expiration via FakeClock -> 401 invalid_token.
+    h.clock.advance(Duration::seconds(901));
+    let expired_ui = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/oauth/userinfo")
+                .header(AUTHORIZATION, format!("Bearer {access_token}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(expired_ui.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(read_json(expired_ui).await["error"], "invalid_token");
+
+    // 7. Refresh token rotation works and returns a new refresh_token.
+    let mut ref_req = form_request(
+        "/oauth/token",
+        &[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", &refresh_token_1),
+        ],
+    );
+    ref_req
+        .headers_mut()
+        .insert(AUTHORIZATION, format!("Basic {basic}").parse().unwrap());
+    let ref_resp = app.clone().oneshot(ref_req).await.unwrap();
+    assert_eq!(ref_resp.status(), StatusCode::OK);
+    let ref_tokens = read_json(ref_resp).await;
+    let refresh_token_2 = ref_tokens["refresh_token"].as_str().unwrap().to_owned();
+    assert_ne!(refresh_token_1, refresh_token_2);
+
+    // 8. POST /oauth/revoke revokes refresh_token_2; subsequent refresh fails.
+    let mut rev_req = form_request("/oauth/revoke", &[("token", &refresh_token_2)]);
+    rev_req
+        .headers_mut()
+        .insert(AUTHORIZATION, format!("Basic {basic}").parse().unwrap());
+    let rev_resp = app.clone().oneshot(rev_req).await.unwrap();
+    assert_eq!(rev_resp.status(), StatusCode::OK);
+
+    let mut post_rev_ref = form_request(
+        "/oauth/token",
+        &[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", &refresh_token_2),
+        ],
+    );
+    post_rev_ref
+        .headers_mut()
+        .insert(AUTHORIZATION, format!("Basic {basic}").parse().unwrap());
+    let post_rev_resp = app.clone().oneshot(post_rev_ref).await.unwrap();
+    assert_eq!(post_rev_resp.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(read_json(post_rev_resp).await["error"], "invalid_grant");
+
+    // 9. GET /oauth/logout (RP-Initiated Logout) revokes session, clears cookie, redirects with state.
+    let logout_query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("id_token_hint", &id_token)
+        .append_pair("post_logout_redirect_uri", LOGOUT_URI)
+        .append_pair("state", "logout-state-99")
+        .finish();
+    let logout_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/oauth/logout?{logout_query}"))
+                .header(COOKIE, format!("idwick_session={SESSION_TOKEN}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(logout_resp.status(), StatusCode::FOUND);
+    let loc = logout_resp
+        .headers()
+        .get(LOCATION)
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert_eq!(loc, format!("{LOGOUT_URI}?state=logout-state-99"));
+    let set_cookie = logout_resp
+        .headers()
+        .get(SET_COOKIE)
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(set_cookie.contains("idwick_session=;"));
+    assert!(set_cookie.contains("Max-Age=0"));
+    assert!(h.events.snapshot().iter().any(
+        |e| matches!(e, DomainEvent::SessionRevoked { user_id, .. } if *user_id == h.user.id)
+    ));
+}
+
+#[tokio::test]
+async fn open_redirect_attacks_rejected_without_redirecting() {
+    let h = make_harness().await;
+    let app = build_router(h.state.clone());
+    let challenge = compute_pkce_s256_challenge(PKCE_VERIFIER);
+
+    let attacks = [
+        "https://evil.example.com/callback",
+        "https://app.example.com.evil.com/callback",
+        "https://app.example.com/callback/../evil",
+        "https://app.example.com/callback/%2e%2e/evil",
+        "https://app.example.com/callback?extra=1",
+        "https://app.example.com/callback#frag",
+        "javascript:alert(1)",
+        "//evil.com/callback",
+        "/callback",
+    ];
+
+    for bad_uri in attacks {
+        // Test /oauth/authorize
+        let auth_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(authorize_uri(
+                        PUBLIC_CLIENT_ID,
+                        bad_uri,
+                        "openid",
+                        Some("st"),
+                        None,
+                        Some(&challenge),
+                        Some("S256"),
+                    ))
+                    .header(COOKIE, format!("idwick_session={SESSION_TOKEN}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            auth_resp.status(),
+            StatusCode::BAD_REQUEST,
+            "authorize must return 400 for {bad_uri}"
+        );
+        assert!(
+            auth_resp.headers().get(LOCATION).is_none(),
+            "authorize must NEVER redirect for {bad_uri}"
+        );
+        assert_eq!(read_json(auth_resp).await["error"], "invalid_request");
+
+        // Test /oauth/logout
+        let logout_q = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("client_id", PUBLIC_CLIENT_ID)
+            .append_pair("post_logout_redirect_uri", bad_uri)
+            .finish();
+        let logout_resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(format!("/oauth/logout?{logout_q}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            logout_resp.status(),
+            StatusCode::BAD_REQUEST,
+            "logout must return 400 for {bad_uri}"
+        );
+        assert!(
+            logout_resp.headers().get(LOCATION).is_none(),
+            "logout must NEVER redirect for {bad_uri}"
+        );
+        assert_eq!(read_json(logout_resp).await["error"], "invalid_request");
+    }
+}
+
+#[tokio::test]
+async fn pkce_missing_plain_and_wrong_verifier_are_rejected() {
+    let h = make_harness().await;
+    let app = build_router(h.state.clone());
+
+    // 1. Missing code_challenge redirects with invalid_request.
+    let no_pkce = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(authorize_uri(
+                    PUBLIC_CLIENT_ID,
+                    REDIRECT_URI,
+                    "openid",
+                    Some("s1"),
+                    None,
+                    None,
+                    None,
+                ))
+                .header(COOKIE, format!("idwick_session={SESSION_TOKEN}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(no_pkce.status(), StatusCode::FOUND);
+    let loc = no_pkce.headers().get(LOCATION).unwrap().to_str().unwrap();
+    assert_eq!(
+        extract_query_param(loc, "error").as_deref(),
+        Some("invalid_request")
+    );
+    assert_eq!(extract_query_param(loc, "state").as_deref(), Some("s1"));
+
+    // 2. code_challenge_method=plain is rejected.
+    let plain_pkce = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(authorize_uri(
+                    PUBLIC_CLIENT_ID,
+                    REDIRECT_URI,
+                    "openid",
+                    Some("s2"),
+                    None,
+                    Some(PKCE_VERIFIER),
+                    Some("plain"),
+                ))
+                .header(COOKIE, format!("idwick_session={SESSION_TOKEN}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(plain_pkce.status(), StatusCode::FOUND);
+    let loc2 = plain_pkce
+        .headers()
+        .get(LOCATION)
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert_eq!(
+        extract_query_param(loc2, "error").as_deref(),
+        Some("invalid_request")
+    );
+
+    // 3. Wrong code_verifier at /oauth/token is rejected.
+    let code = obtain_auth_code(&app, PUBLIC_CLIENT_ID, "s3", "n3").await;
+    let bad_exchange = app
+        .clone()
+        .oneshot(form_request(
+            "/oauth/token",
+            &[
+                ("grant_type", "authorization_code"),
+                ("client_id", PUBLIC_CLIENT_ID),
+                ("code", &code),
+                ("redirect_uri", REDIRECT_URI),
+                (
+                    "code_verifier",
+                    "wrong-verifier-with-valid-length-43-characters-0000",
+                ),
+            ],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(bad_exchange.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(read_json(bad_exchange).await["error"], "invalid_grant");
+}
+
+#[tokio::test]
+async fn auth_code_concurrent_replay_and_fake_clock_expiration() {
+    let h = make_harness().await;
+    let app = build_router(h.state.clone());
+
+    // 1. Concurrent replay race: strictly 1 of 12 callers wins via atomic GETDEL.
+    let code = obtain_auth_code(&app, PUBLIC_CLIENT_ID, "race", "n-race").await;
+    let mut set = JoinSet::new();
+    for _ in 0..12 {
+        let router = app.clone();
+        let c = code.clone();
+        set.spawn(async move {
+            let resp = router
+                .oneshot(form_request(
+                    "/oauth/token",
+                    &[
+                        ("grant_type", "authorization_code"),
+                        ("client_id", PUBLIC_CLIENT_ID),
+                        ("code", &c),
+                        ("redirect_uri", REDIRECT_URI),
+                        ("code_verifier", PKCE_VERIFIER),
+                    ],
+                ))
+                .await
+                .unwrap();
+            resp.status()
+        });
+    }
+
+    let mut ok_count = 0usize;
+    let mut bad_count = 0usize;
+    while let Some(res) = set.join_next().await {
+        let status = res.unwrap();
+        assert!(
+            status == StatusCode::OK || status == StatusCode::BAD_REQUEST,
+            "unexpected status in auth_code race: {status}"
+        );
+        if status == StatusCode::OK {
+            ok_count += 1;
+        } else {
+            bad_count += 1;
+        }
+    }
+    assert_eq!(
+        ok_count, 1,
+        "strictly one concurrent auth_code exchange must succeed"
+    );
+    assert_eq!(bad_count, 11);
+
+    // 2. Deterministic expiration via FakeClock (60s TTL -> advance 61s).
+    let expiring_code = obtain_auth_code(&app, PUBLIC_CLIENT_ID, "exp", "n-exp").await;
+    h.clock.advance(Duration::seconds(61));
+
+    let exp_resp = app
+        .clone()
+        .oneshot(form_request(
+            "/oauth/token",
+            &[
+                ("grant_type", "authorization_code"),
+                ("client_id", PUBLIC_CLIENT_ID),
+                ("code", &expiring_code),
+                ("redirect_uri", REDIRECT_URI),
+                ("code_verifier", PKCE_VERIFIER),
+            ],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(exp_resp.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(read_json(exp_resp).await["error"], "invalid_grant");
+}
+
+#[tokio::test]
+async fn refresh_token_reuse_revokes_entire_family_audits_and_emits_event() {
+    let h = make_harness().await;
+    let app = build_router(h.state.clone());
+
+    let code = obtain_auth_code(&app, PUBLIC_CLIENT_ID, "rt-st", "rt-nonce").await;
+    let tok_resp = app
+        .clone()
+        .oneshot(form_request(
+            "/oauth/token",
+            &[
+                ("grant_type", "authorization_code"),
+                ("client_id", PUBLIC_CLIENT_ID),
+                ("code", &code),
+                ("redirect_uri", REDIRECT_URI),
+                ("code_verifier", PKCE_VERIFIER),
+            ],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(tok_resp.status(), StatusCode::OK);
+    let rt1 = read_json(tok_resp).await["refresh_token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Legitimate rotation: rt1 -> rt2.
+    let rot_resp = app
+        .clone()
+        .oneshot(form_request(
+            "/oauth/token",
+            &[
+                ("grant_type", "refresh_token"),
+                ("client_id", PUBLIC_CLIENT_ID),
+                ("refresh_token", &rt1),
+            ],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(rot_resp.status(), StatusCode::OK);
+    let rt2 = read_json(rot_resp).await["refresh_token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Attacker replays spent rt1 -> triggers family-wide revocation!
+    let replay_resp = app
+        .clone()
+        .oneshot(form_request(
+            "/oauth/token",
+            &[
+                ("grant_type", "refresh_token"),
+                ("client_id", PUBLIC_CLIENT_ID),
+                ("refresh_token", &rt1),
+            ],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(replay_resp.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(read_json(replay_resp).await["error"], "invalid_grant");
+
+    // Newly rotated rt2 must ALSO be blocked now because the entire family was revoked.
+    let blocked_rt2 = app
+        .clone()
+        .oneshot(form_request(
+            "/oauth/token",
+            &[
+                ("grant_type", "refresh_token"),
+                ("client_id", PUBLIC_CLIENT_ID),
+                ("refresh_token", &rt2),
+            ],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(blocked_rt2.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(read_json(blocked_rt2).await["error"], "invalid_grant");
+
+    // Verify synchronous audit_logs entry and DomainEvent::RefreshTokenReused.
+    let mut tx = h.storage.begin().await.unwrap();
+    let logs = tx.list_audit_logs_for_user(h.user.id, 20).await.unwrap();
+    tx.commit().await.unwrap();
+    assert!(
+        logs.iter()
+            .any(|l| l.event_type == "oidc.refresh_token_reused"),
+        "expected synchronous oidc.refresh_token_reused audit log"
+    );
+    assert!(
+        h.events
+            .snapshot()
+            .iter()
+            .any(|e| matches!(e, DomainEvent::RefreshTokenReused { user_id, .. } if *user_id == h.user.id)),
+        "expected DomainEvent::RefreshTokenReused"
+    );
+}
+
+#[tokio::test]
+async fn rate_limiting_blocks_spoofed_xff_and_falls_back_when_valkey_down() {
+    let mut runtime = RuntimeConfig::for_issuer(TEST_ISSUER).unwrap();
+    runtime.trusted_proxies = vec!["10.0.0.0/8".parse().unwrap()];
+    runtime.rate_limit.token_max_requests = 2;
+    runtime.rate_limit.token_window_secs = 60;
+
+    let h = make_harness_with_hooks(
+        runtime,
+        Arc::new(NoopClaimsEnricher),
+        Arc::new(NoopAuthPolicy),
+    )
+    .await;
+    let app = build_router(h.state.clone());
+
+    // 1. Untrusted peer tries to spoof X-Forwarded-For on every request -> still hits 429 on 3rd.
+    let untrusted_peer: SocketAddr = "203.0.113.50:40000".parse().unwrap();
+    for i in 1..=3 {
+        let mut req = form_request("/oauth/token", &[("grant_type", "unknown")]);
+        req.extensions_mut().insert(ConnectInfo(untrusted_peer));
+        req.headers_mut().insert(
+            "x-forwarded-for",
+            format!("198.51.100.{i}").parse().unwrap(),
+        );
+        let resp = app.clone().oneshot(req).await.unwrap();
+        if i <= 2 {
+            assert_ne!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
+        } else {
+            assert_eq!(resp.status(), StatusCode::TOO_MANY_REQUESTS);
+            assert!(resp.headers().contains_key(RETRY_AFTER));
+            assert_eq!(read_json(resp).await["error"], "temporarily_unavailable");
+        }
+    }
+
+    // 2. Trusted proxy forwarding distinct client IPs gets separate buckets.
+    let trusted_peer: SocketAddr = "10.0.0.2:40001".parse().unwrap();
+    for client_octet in 1..=3 {
+        let mut req = form_request("/oauth/token", &[("grant_type", "unknown")]);
+        req.extensions_mut().insert(ConnectInfo(trusted_peer));
+        req.headers_mut().insert(
+            "x-forwarded-for",
+            format!("198.51.100.{client_octet}").parse().unwrap(),
+        );
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_ne!(
+            resp.status(),
+            StatusCode::TOO_MANY_REQUESTS,
+            "distinct client IPs behind trusted proxy must not share a bucket"
+        );
+    }
+
+    // 3. Valkey unavailable -> automatic fallback to local in-memory governor still enforces 429!
+    h.cache.set_healthy(false);
+    let fallback_peer: SocketAddr = "198.51.100.200:50000".parse().unwrap();
+    let mut hit_429 = false;
+    for _ in 0..5 {
+        let mut req = form_request("/oauth/token", &[("grant_type", "unknown")]);
+        req.extensions_mut().insert(ConnectInfo(fallback_peer));
+        let resp = app.clone().oneshot(req).await.unwrap();
+        if resp.status() == StatusCode::TOO_MANY_REQUESTS {
+            hit_429 = true;
+            break;
+        }
+    }
+    assert!(
+        hit_429,
+        "local in-memory governor fallback must enforce 429 when Valkey is down"
+    );
+}
+
+struct CustomClaimsEnricher;
+
+#[async_trait]
+impl ClaimsEnricher for CustomClaimsEnricher {
+    async fn enrich(&self, _ctx: &ClaimsContext) -> Result<BTreeMap<String, Value>, CoreError> {
+        let mut map = BTreeMap::new();
+        map.insert("org_id".into(), json!("acme-corp"));
+        // Attempt to overwrite reserved claim must be ignored.
+        map.insert("sub".into(), json!("attacker-override"));
+        Ok(map)
+    }
+}
+
+struct DenyPolicy;
+
+#[async_trait]
+impl AuthPolicy for DenyPolicy {
+    async fn evaluate(&self, _ctx: &AuthPolicyContext) -> Result<AuthPolicyDecision, CoreError> {
+        Ok(AuthPolicyDecision::Deny {
+            reason: "blocked by policy".into(),
+        })
+    }
+}
+
+#[tokio::test]
+async fn claims_enricher_and_auth_policy_hooks_are_enforced() {
+    // 1. ClaimsEnricher adds custom claims and cannot overwrite reserved claims.
+    let runtime = RuntimeConfig::for_issuer(TEST_ISSUER).unwrap();
+    let h = make_harness_with_hooks(
+        runtime,
+        Arc::new(CustomClaimsEnricher),
+        Arc::new(NoopAuthPolicy),
+    )
+    .await;
+    let app = build_router(h.state.clone());
+
+    let code = obtain_auth_code(&app, PUBLIC_CLIENT_ID, "hook-st", "hook-n").await;
+    let tok_resp = app
+        .clone()
+        .oneshot(form_request(
+            "/oauth/token",
+            &[
+                ("grant_type", "authorization_code"),
+                ("client_id", PUBLIC_CLIENT_ID),
+                ("code", &code),
+                ("redirect_uri", REDIRECT_URI),
+                ("code_verifier", PKCE_VERIFIER),
+            ],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(tok_resp.status(), StatusCode::OK);
+    let access_token = read_json(tok_resp).await["access_token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let val = JwtValidation {
+        validate_exp: false,
+        validate_aud: false,
+        ..Default::default()
+    };
+    let decoded = h
+        .key_manager
+        .verify_jwt::<AccessTokenClaims>(&access_token, &val)
+        .await
+        .unwrap();
+    assert_eq!(decoded.claims.sub, h.user.id.to_string());
+    assert_eq!(
+        decoded.claims.extra.get("org_id"),
+        Some(&json!("acme-corp"))
+    );
+
+    // 2. AuthPolicy::Deny rejects /oauth/authorize with access_denied redirect.
+    let runtime2 = RuntimeConfig::for_issuer(TEST_ISSUER).unwrap();
+    let h2 =
+        make_harness_with_hooks(runtime2, Arc::new(NoopClaimsEnricher), Arc::new(DenyPolicy)).await;
+    let app2 = build_router(h2.state.clone());
+    let challenge = compute_pkce_s256_challenge(PKCE_VERIFIER);
+    let resp = app2
+        .oneshot(
+            Request::builder()
+                .uri(authorize_uri(
+                    PUBLIC_CLIENT_ID,
+                    REDIRECT_URI,
+                    "openid",
+                    Some("deny-st"),
+                    None,
+                    Some(&challenge),
+                    Some("S256"),
+                ))
+                .header(COOKIE, format!("idwick_session={SESSION_TOKEN}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::FOUND);
+    let loc = resp.headers().get(LOCATION).unwrap().to_str().unwrap();
+    assert_eq!(
+        extract_query_param(loc, "error").as_deref(),
+        Some("access_denied")
+    );
+}
+
+#[derive(Clone, Default)]
+struct LogBuffer(Arc<Mutex<Vec<u8>>>);
+
+struct LogBufferWriter(Arc<Mutex<Vec<u8>>>);
+
+impl io::Write for LogBufferWriter {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl<'a> MakeWriter<'a> for LogBuffer {
+    type Writer = LogBufferWriter;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        LogBufferWriter(Arc::clone(&self.0))
+    }
+}
+
+#[tokio::test]
+async fn zero_tokens_secrets_or_codes_leak_into_logs() {
+    let buffer = LogBuffer::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_max_level(tracing::Level::TRACE)
+        .with_writer(buffer.clone())
+        .with_ansi(false)
+        .finish();
+
+    let (code, access_token, id_token, rt1, rt2) = async {
+        let h = make_harness().await;
+        let app = build_router(h.state.clone());
+
+        let code = obtain_auth_code(&app, CONF_CLIENT_ID, "log-st", "log-nonce").await;
+        let basic = BASE64_STANDARD.encode(format!("{CONF_CLIENT_ID}:{CONF_CLIENT_SECRET}"));
+        let mut tok_req = form_request(
+            "/oauth/token",
+            &[
+                ("grant_type", "authorization_code"),
+                ("code", &code),
+                ("redirect_uri", REDIRECT_URI),
+                ("code_verifier", PKCE_VERIFIER),
+            ],
+        );
+        tok_req
+            .headers_mut()
+            .insert(AUTHORIZATION, format!("Basic {basic}").parse().unwrap());
+        let tok_json = read_json(app.clone().oneshot(tok_req).await.unwrap()).await;
+        let access_token = tok_json["access_token"].as_str().unwrap().to_owned();
+        let id_token = tok_json["id_token"].as_str().unwrap().to_owned();
+        let rt1 = tok_json["refresh_token"].as_str().unwrap().to_owned();
+
+        // UserInfo
+        let _ = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/oauth/userinfo")
+                    .header(AUTHORIZATION, format!("Bearer {access_token}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        // Refresh rotation
+        let mut ref_req = form_request(
+            "/oauth/token",
+            &[("grant_type", "refresh_token"), ("refresh_token", &rt1)],
+        );
+        ref_req
+            .headers_mut()
+            .insert(AUTHORIZATION, format!("Basic {basic}").parse().unwrap());
+        let rt2 = read_json(app.clone().oneshot(ref_req).await.unwrap()).await["refresh_token"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+
+        // Trigger reuse detection log path
+        let mut replay_req = form_request(
+            "/oauth/token",
+            &[("grant_type", "refresh_token"), ("refresh_token", &rt1)],
+        );
+        replay_req
+            .headers_mut()
+            .insert(AUTHORIZATION, format!("Basic {basic}").parse().unwrap());
+        let _ = app.clone().oneshot(replay_req).await.unwrap();
+
+        // Logout
+        let _ = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri("/oauth/logout")
+                    .header(COOKIE, format!("idwick_session={SESSION_TOKEN}"))
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+
+        (code, access_token, id_token, rt1, rt2)
+    }
+    .with_subscriber(subscriber)
+    .await;
+
+    let captured = String::from_utf8(buffer.0.lock().unwrap().clone()).unwrap();
+    let forbidden_secrets = [
+        ("auth_code", code.as_str()),
+        ("code_verifier", PKCE_VERIFIER),
+        ("client_secret", CONF_CLIENT_SECRET),
+        ("access_token", access_token.as_str()),
+        ("id_token", id_token.as_str()),
+        ("refresh_token_1", rt1.as_str()),
+        ("refresh_token_2", rt2.as_str()),
+        ("session_token", SESSION_TOKEN),
+        ("kek_hex", TEST_KEK_HEX),
+    ];
+
+    for (label, secret) in forbidden_secrets {
+        assert!(
+            !captured.contains(secret),
+            "SECURITY REGRESSION: {label} leaked into tracing logs!"
+        );
+    }
+}

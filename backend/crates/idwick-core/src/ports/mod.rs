@@ -1,6 +1,8 @@
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use serde_json::Value;
 use time::OffsetDateTime;
 
 use crate::CoreError;
@@ -191,6 +193,14 @@ pub trait Storage: Send + Sync {
     async fn health_check(&self) -> Result<(), CoreError>;
 }
 
+/// Outcome of a sliding-window rate-limit check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RateLimitOutcome {
+    pub allowed: bool,
+    pub remaining: u64,
+    pub reset_after_secs: u64,
+}
+
 /// Ephemeral key-value cache store port (implemented by Valkey/Redis and in-memory adapters).
 #[async_trait]
 pub trait CacheStore: Send + Sync {
@@ -199,6 +209,14 @@ pub trait CacheStore: Send + Sync {
     /// Atomically fetches and deletes `key` in a single operation (Valkey `GETDEL`).
     async fn get_del(&self, key: &str) -> Result<Option<String>, CoreError>;
     async fn delete(&self, key: &str) -> Result<(), CoreError>;
+    /// Atomically evaluates a sliding-window rate limit for `key` at timestamp `now`.
+    async fn check_rate_limit(
+        &self,
+        key: &str,
+        limit: u64,
+        window: Duration,
+        now: OffsetDateTime,
+    ) -> Result<RateLimitOutcome, CoreError>;
     async fn health_check(&self) -> Result<(), CoreError>;
 }
 
@@ -237,4 +255,77 @@ pub struct EmailMessage {
 #[async_trait]
 pub trait EmailSender: Send + Sync {
     async fn send(&self, message: EmailMessage) -> Result<(), CoreError>;
+}
+
+/// Context passed to `ClaimsEnricher` when minting OIDC tokens.
+#[derive(Debug, Clone)]
+pub struct ClaimsContext {
+    pub user: User,
+    pub client_id: ClientId,
+    pub scopes: Vec<String>,
+}
+
+/// Extensibility hook for adding custom claims (e.g., per-client RBAC roles, orgs, tenant IDs)
+/// to minted access tokens without modifying `idwick-oidc`.
+///
+/// Reserved standard JWT/OIDC claims (`iss`, `sub`, `aud`, `exp`, `iat`, `nbf`, `jti`, `nonce`,
+/// `auth_time`, `scope`, `token_use`, `azp`) are protected and ignored if returned.
+#[async_trait]
+pub trait ClaimsEnricher: Send + Sync {
+    async fn enrich(&self, ctx: &ClaimsContext) -> Result<BTreeMap<String, Value>, CoreError>;
+}
+
+/// Default no-op `ClaimsEnricher` emitting no additional custom claims.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NoopClaimsEnricher;
+
+#[async_trait]
+impl ClaimsEnricher for NoopClaimsEnricher {
+    async fn enrich(&self, _ctx: &ClaimsContext) -> Result<BTreeMap<String, Value>, CoreError> {
+        Ok(BTreeMap::new())
+    }
+}
+
+/// Action being evaluated by `AuthPolicy`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AuthPolicyAction {
+    Authorize,
+    TokenExchange,
+    TokenRefresh,
+}
+
+/// Context passed to `AuthPolicy` for authorization and adaptive policy checks.
+#[derive(Debug, Clone)]
+pub struct AuthPolicyContext {
+    pub user_id: UserId,
+    pub client_id: ClientId,
+    pub scopes: Vec<String>,
+    pub ip_address: Option<String>,
+    pub user_agent: Option<String>,
+    pub action: AuthPolicyAction,
+}
+
+/// Authorization policy evaluation outcome.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AuthPolicyDecision {
+    Allow,
+    Deny { reason: String },
+}
+
+/// Extensibility hook for enforcing custom authorization policies (e.g. allowlists, adaptive MFA,
+/// org membership, future CEL/Lua/Wasm policies) without coupling into `idwick-oidc`.
+#[async_trait]
+pub trait AuthPolicy: Send + Sync {
+    async fn evaluate(&self, ctx: &AuthPolicyContext) -> Result<AuthPolicyDecision, CoreError>;
+}
+
+/// Default no-op `AuthPolicy` that allows all authenticated requests.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NoopAuthPolicy;
+
+#[async_trait]
+impl AuthPolicy for NoopAuthPolicy {
+    async fn evaluate(&self, _ctx: &AuthPolicyContext) -> Result<AuthPolicyDecision, CoreError> {
+        Ok(AuthPolicyDecision::Allow)
+    }
 }

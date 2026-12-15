@@ -3,7 +3,43 @@ use std::time::Duration;
 use async_trait::async_trait;
 use fred::prelude::*;
 use idwick_core::CoreError;
-use idwick_core::ports::CacheStore;
+use idwick_core::ports::{CacheStore, RateLimitOutcome};
+use time::OffsetDateTime;
+use uuid::Uuid;
+
+/// Atomic Valkey sliding-window rate-limit Lua script.
+///
+/// KEYS[1] = rate limit key
+/// ARGV[1] = now_ms (epoch millis)
+/// ARGV[2] = window_ms
+/// ARGV[3] = limit
+/// ARGV[4] = unique request member
+/// Returns `{allowed (1|0), remaining, reset_ms}`.
+const SLIDING_WINDOW_LUA: &str = r#"
+local key = KEYS[1]
+local now_ms = tonumber(ARGV[1])
+local window_ms = tonumber(ARGV[2])
+local limit = tonumber(ARGV[3])
+local member = ARGV[4]
+local cutoff = now_ms - window_ms
+
+redis.call('ZREMRANGEBYSCORE', key, '-inf', cutoff)
+local count = redis.call('ZCARD', key)
+if count >= limit then
+    local oldest = redis.call('ZRANGE', key, 0, 0, 'WITHSCORES')
+    local reset_ms = window_ms
+    if oldest[2] then
+        local oldest_ms = tonumber(oldest[2])
+        reset_ms = math.max(1, (oldest_ms + window_ms) - now_ms)
+    end
+    return {0, 0, reset_ms}
+end
+
+redis.call('ZADD', key, now_ms, member)
+redis.call('PEXPIRE', key, window_ms)
+local remaining = limit - (count + 1)
+return {1, remaining, window_ms}
+"#;
 
 /// RESP-compatible Valkey/Redis cache adapter backed by `fred`.
 #[derive(Clone)]
@@ -104,6 +140,49 @@ impl CacheStore for ValkeyCache {
             .del::<(), _>(key)
             .await
             .map_err(|err| map_fred_error(&err, "DEL"))
+    }
+
+    async fn check_rate_limit(
+        &self,
+        key: &str,
+        limit: u64,
+        window: Duration,
+        now: OffsetDateTime,
+    ) -> Result<RateLimitOutcome, CoreError> {
+        if limit == 0 || window.is_zero() {
+            return Err(CoreError::InvalidInput(
+                "rate limit and window must be greater than zero".into(),
+            ));
+        }
+        let now_ms = i64::try_from(now.unix_timestamp_nanos() / 1_000_000)
+            .map_err(|_| CoreError::InvalidInput("rate limit timestamp out of range".into()))?;
+        let window_ms = i64::try_from(window.as_millis().max(1))
+            .map_err(|_| CoreError::InvalidInput("rate limit window out of range".into()))?;
+        let limit_i64 = i64::try_from(limit)
+            .map_err(|_| CoreError::InvalidInput("rate limit out of range".into()))?;
+        let member = Uuid::now_v7().to_string();
+
+        let (allowed, remaining, reset_ms): (i64, i64, i64) = self
+            .client
+            .eval(
+                SLIDING_WINDOW_LUA,
+                vec![key],
+                vec![
+                    now_ms.to_string(),
+                    window_ms.to_string(),
+                    limit_i64.to_string(),
+                    member,
+                ],
+            )
+            .await
+            .map_err(|err| map_fred_error(&err, "EVAL rate_limit"))?;
+
+        let reset_after_secs = u64::try_from(reset_ms.max(1)).unwrap_or(1).div_ceil(1000);
+        Ok(RateLimitOutcome {
+            allowed: allowed == 1,
+            remaining: u64::try_from(remaining.max(0)).unwrap_or(0),
+            reset_after_secs,
+        })
     }
 
     async fn health_check(&self) -> Result<(), CoreError> {

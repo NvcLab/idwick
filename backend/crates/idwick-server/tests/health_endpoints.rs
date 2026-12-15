@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use arc_swap::ArcSwap;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
@@ -13,6 +14,8 @@ use idwick_crypto::{AesGcmCipher, KeyManager, KeyRotationPolicy};
 use idwick_oidc::OidcService;
 use idwick_providers::ProviderRegistry;
 use idwick_server::build_router;
+use idwick_server::config::RuntimeConfig;
+use idwick_server::http::rate_limit::HybridRateLimiter;
 use idwick_server::state::AppState;
 use idwick_storage::{MemoryCache, MemoryStorage};
 use tower::ServiceExt;
@@ -32,7 +35,16 @@ fn make_test_state() -> (AppState, Arc<MemoryStorage>, Arc<MemoryCache>) {
         Arc::clone(&clock),
         KeyRotationPolicy::default(),
     ));
-    let oidc = Arc::new(OidcService::new(Arc::clone(&clock), Arc::clone(&events)));
+    let runtime_cfg = RuntimeConfig::for_issuer("https://auth.example.com").unwrap();
+    let rate_limiter = Arc::new(HybridRateLimiter::new(&runtime_cfg.rate_limit));
+    let runtime_config = Arc::new(ArcSwap::from_pointee(runtime_cfg));
+    let oidc = Arc::new(OidcService::new(
+        storage.clone(),
+        cache.clone(),
+        Arc::clone(&key_manager),
+        Arc::clone(&clock),
+        Arc::clone(&events),
+    ));
     let providers = Arc::new(ProviderRegistry::new());
 
     let state = AppState {
@@ -43,6 +55,8 @@ fn make_test_state() -> (AppState, Arc<MemoryStorage>, Arc<MemoryCache>) {
         key_manager,
         oidc,
         providers,
+        runtime_config,
+        rate_limiter,
     };
 
     (state, storage, cache)
