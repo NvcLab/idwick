@@ -34,13 +34,14 @@ provider-google = ["idwick-providers/provider-google"]
 provider-telegram = ["idwick-providers/provider-telegram"]
 provider-webauthn = ["idwick-providers/provider-webauthn"]
 provider-password = ["idwick-providers/provider-password"]
-obs-sentry = []
+obs-sentry = ["dep:sentry"]
 obs-otlp = []
 bundled-ui = []
 
 [dependencies]
 anyhow.workspace = true
 arc-swap.workspace = true
+async-trait.workspace = true
 axum.workspace = true
 base64.workspace = true
 clap.workspace = true
@@ -52,6 +53,8 @@ idwick-oidc.workspace = true
 idwick-providers = { workspace = true, default-features = false }
 idwick-storage.workspace = true
 ipnet.workspace = true
+prometheus-client.workspace = true
+sentry = { workspace = true, optional = true }
 serde.workspace = true
 serde-saphyr.workspace = true
 serde_json.workspace = true
@@ -67,6 +70,5 @@ utoipa-scalar.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-async-trait.workspace = true
 aws-lc-rs.workspace = true
 http-body-util = "0.1"

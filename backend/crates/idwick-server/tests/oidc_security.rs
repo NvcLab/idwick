@@ -184,6 +184,7 @@ async fn make_harness_with_hooks(
         providers,
         runtime_config,
         rate_limiter,
+        metrics: Arc::new(idwick_server::observability::Metrics::new()),
     };
 
     TestHarness {

@@ -4,6 +4,7 @@ use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use serde::Serialize;
 
+use crate::observability::DependencyLabel;
 use crate::state::AppState;
 
 #[derive(Serialize)]
@@ -48,6 +49,13 @@ pub async fn ready(State(state): State<AppState>) -> impl IntoResponse {
             false
         }
     };
+
+    state
+        .metrics
+        .set_dependency_health(DependencyLabel::Postgres, pg_ok);
+    state
+        .metrics
+        .set_dependency_health(DependencyLabel::Valkey, valkey_ok);
 
     let status_code = if pg_ok && valkey_ok {
         StatusCode::OK

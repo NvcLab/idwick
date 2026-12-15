@@ -368,10 +368,47 @@ pub struct RetentionConfig {
     pub cleanup_interval_secs: u64,
 }
 
+/// Internal Prometheus `/metrics` listener configuration (disabled by default, loopback-only when enabled).
 #[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MetricsConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_metrics_host")]
+    pub host: String,
+    #[serde(default = "default_metrics_port")]
+    pub port: u16,
+}
+
+fn default_metrics_host() -> String {
+    "127.0.0.1".to_owned()
+}
+
+const fn default_metrics_port() -> u16 {
+    9090
+}
+
+impl Default for MetricsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            host: default_metrics_host(),
+            port: default_metrics_port(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct ObservabilityConfig {
     pub log_level: String,
     pub log_format: String,
+    #[serde(default)]
+    pub metrics: MetricsConfig,
+    #[serde(default)]
+    pub sentry_dsn: Option<SecretString>,
+    #[serde(default)]
+    pub sentry_environment: Option<String>,
+    #[serde(default)]
+    pub sentry_traces_sample_rate: f32,
 }
 
 /// Declarative OAuth2/OIDC client entry synced idempotently to PostgreSQL at startup.
@@ -487,9 +524,19 @@ struct DefaultConfig {
     proxy: ProxyConfig,
     rate_limit: RateLimitConfig,
     retention: RetentionConfig,
-    observability: ObservabilityConfig,
+    observability: DefaultObservabilityConfig,
     branding: BrandingConfig,
     oauth_clients: Vec<()>,
+}
+
+#[derive(Serialize)]
+struct DefaultObservabilityConfig {
+    log_level: String,
+    log_format: String,
+    metrics: MetricsConfig,
+    sentry_dsn: Option<String>,
+    sentry_environment: Option<String>,
+    sentry_traces_sample_rate: f32,
 }
 
 #[derive(Serialize)]
@@ -571,9 +618,13 @@ impl Default for DefaultConfig {
                 audit_retention_days: 90,
                 cleanup_interval_secs: 3600,
             },
-            observability: ObservabilityConfig {
+            observability: DefaultObservabilityConfig {
                 log_level: "info".to_owned(),
                 log_format: "json".to_owned(),
+                metrics: MetricsConfig::default(),
+                sentry_dsn: None,
+                sentry_environment: None,
+                sentry_traces_sample_rate: 0.0,
             },
             branding: BrandingConfig::default(),
             oauth_clients: Vec::new(),
@@ -693,6 +744,31 @@ impl AppConfig {
         if let Some(log_level) = non_empty_env("LOG_LEVEL") {
             figment = figment.merge(("observability.log_level", log_level));
         }
+        if let Some(metrics_enabled) = non_empty_env("METRICS_ENABLED") {
+            let parsed = parse_bool_env("METRICS_ENABLED", &metrics_enabled)?;
+            figment = figment.merge(("observability.metrics.enabled", parsed));
+        }
+        if let Some(metrics_host) = non_empty_env("METRICS_HOST") {
+            figment = figment.merge(("observability.metrics.host", metrics_host));
+        }
+        if let Some(metrics_port) = non_empty_env("METRICS_PORT") {
+            let parsed = metrics_port
+                .parse::<u16>()
+                .with_context(|| format!("invalid METRICS_PORT value: '{metrics_port}'"))?;
+            figment = figment.merge(("observability.metrics.port", parsed));
+        }
+        if let Some(sentry_dsn) = non_empty_env("SENTRY_DSN") {
+            figment = figment.merge(("observability.sentry_dsn", sentry_dsn));
+        }
+        if let Some(sentry_environment) = non_empty_env("SENTRY_ENVIRONMENT") {
+            figment = figment.merge(("observability.sentry_environment", sentry_environment));
+        }
+        if let Some(sentry_sample_rate) = non_empty_env("SENTRY_TRACES_SAMPLE_RATE") {
+            let parsed = sentry_sample_rate.parse::<f32>().with_context(|| {
+                format!("invalid SENTRY_TRACES_SAMPLE_RATE value: '{sentry_sample_rate}'")
+            })?;
+            figment = figment.merge(("observability.sentry_traces_sample_rate", parsed));
+        }
         if let Some(audit_retention_days) = non_empty_env("AUDIT_RETENTION_DAYS") {
             let parsed = audit_retention_days.parse::<u32>().with_context(|| {
                 format!("invalid AUDIT_RETENTION_DAYS value: '{audit_retention_days}'")
@@ -799,6 +875,21 @@ impl AppConfig {
         }
         if self.retention.cleanup_interval_secs == 0 {
             anyhow::bail!("retention.cleanup_interval_secs must be greater than zero");
+        }
+        if self.observability.metrics.enabled {
+            if self.observability.metrics.host.trim().is_empty() {
+                anyhow::bail!("observability.metrics.host (or METRICS_HOST) must not be empty");
+            }
+            if self.observability.metrics.port == 0 {
+                anyhow::bail!("observability.metrics.port (or METRICS_PORT) must be > 0");
+            }
+        }
+        if !(0.0..=1.0).contains(&self.observability.sentry_traces_sample_rate)
+            || self.observability.sentry_traces_sample_rate.is_nan()
+        {
+            anyhow::bail!(
+                "observability.sentry_traces_sample_rate (or SENTRY_TRACES_SAMPLE_RATE) must be between 0.0 and 1.0"
+            );
         }
         if self.providers.google.enabled {
             #[cfg(not(feature = "provider-google"))]
@@ -1161,6 +1252,15 @@ impl AppConfig {
     #[must_use]
     pub fn bind_address(&self) -> String {
         format!("{}:{}", self.server.host, self.server.port)
+    }
+
+    #[must_use]
+    pub fn metrics_bind_address(&self) -> String {
+        format!(
+            "{}:{}",
+            self.observability.metrics.host.trim(),
+            self.observability.metrics.port
+        )
     }
 
     #[must_use]

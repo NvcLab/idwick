@@ -23,6 +23,7 @@ use url::form_urlencoded;
 use crate::http::client_ip::extract_client_ip;
 use crate::http::rate_limit::RateLimitBucket;
 use crate::http::session::{clear_csrf_cookie, clear_session_cookie, extract_cookie};
+use crate::observability::{OidcAuthorizeOutcome, OidcGrantType, OidcTokenOutcome};
 use crate::state::AppState;
 
 const DISCOVERY_CACHE_CONTROL: &str = "public, max-age=3600";
@@ -334,6 +335,9 @@ pub async fn authorize(
     let Query(params) = match query {
         Ok(q) => q,
         Err(_) => {
+            state
+                .metrics
+                .record_oidc_authorize(OidcAuthorizeOutcome::Error);
             return oauth2_error_response(
                 StatusCode::BAD_REQUEST,
                 "invalid_request",
@@ -363,8 +367,16 @@ pub async fn authorize(
         .authorize(&runtime.oidc, req, session_cookie.as_ref(), &ctx)
         .await
     {
-        Ok(AuthorizeOutcome::Redirect(target)) => redirect_response(&target),
+        Ok(AuthorizeOutcome::Redirect(target)) => {
+            state
+                .metrics
+                .record_oidc_authorize(OidcAuthorizeOutcome::CodeIssued);
+            redirect_response(&target)
+        }
         Ok(AuthorizeOutcome::LoginRequired) => {
+            state
+                .metrics
+                .record_oidc_authorize(OidcAuthorizeOutcome::LoginRequired);
             let login_base = runtime.login_url.as_deref().or(if runtime.serve_ui {
                 Some("/login")
             } else {
@@ -386,12 +398,20 @@ pub async fn authorize(
             }
         }
         Ok(AuthorizeOutcome::ConsentRequired { challenge_token }) => {
+            state
+                .metrics
+                .record_oidc_authorize(OidcAuthorizeOutcome::ConsentRequired);
             let encoded: String = form_urlencoded::Serializer::new(String::new())
                 .append_pair("challenge", &challenge_token)
                 .finish();
             redirect_response(&format!("/consent?{encoded}"))
         }
-        Err(err) => map_oidc_error(&err),
+        Err(err) => {
+            state
+                .metrics
+                .record_oidc_authorize(OidcAuthorizeOutcome::Error);
+            map_oidc_error(&err)
+        }
     }
 }
 
@@ -441,10 +461,18 @@ pub async fn token(
 
     let runtime = state.runtime_config.load();
     let grant_type = payload.grant_type.as_deref().unwrap_or("");
+    let grant_label = match grant_type {
+        "authorization_code" => OidcGrantType::AuthorizationCode,
+        "refresh_token" => OidcGrantType::RefreshToken,
+        _ => OidcGrantType::Other,
+    };
 
     let result = match grant_type {
         "authorization_code" => {
             let Some(code) = payload.code.filter(|s| !s.is_empty()) else {
+                state
+                    .metrics
+                    .record_oidc_token(grant_label, OidcTokenOutcome::Error);
                 return oauth2_error_response(
                     StatusCode::BAD_REQUEST,
                     "invalid_request",
@@ -452,6 +480,9 @@ pub async fn token(
                 );
             };
             let Some(redirect_uri) = payload.redirect_uri.filter(|s| !s.is_empty()) else {
+                state
+                    .metrics
+                    .record_oidc_token(grant_label, OidcTokenOutcome::Error);
                 return oauth2_error_response(
                     StatusCode::BAD_REQUEST,
                     "invalid_request",
@@ -459,6 +490,9 @@ pub async fn token(
                 );
             };
             let Some(code_verifier) = payload.code_verifier.filter(|s| !s.is_empty()) else {
+                state
+                    .metrics
+                    .record_oidc_token(grant_label, OidcTokenOutcome::Error);
                 return oauth2_error_response(
                     StatusCode::BAD_REQUEST,
                     "invalid_request",
@@ -481,6 +515,9 @@ pub async fn token(
         }
         "refresh_token" => {
             let Some(refresh_token) = payload.refresh_token.filter(|s| !s.is_empty()) else {
+                state
+                    .metrics
+                    .record_oidc_token(grant_label, OidcTokenOutcome::Error);
                 return oauth2_error_response(
                     StatusCode::BAD_REQUEST,
                     "invalid_request",
@@ -507,6 +544,9 @@ pub async fn token(
 
     match result {
         Ok(token_resp) => {
+            state
+                .metrics
+                .record_oidc_token(grant_label, OidcTokenOutcome::Ok);
             let mut response = (StatusCode::OK, Json(token_resp)).into_response();
             response
                 .headers_mut()
@@ -516,7 +556,18 @@ pub async fn token(
                 .insert(PRAGMA, HeaderValue::from_static("no-cache"));
             response
         }
-        Err(err) => map_oidc_error(&err),
+        Err(err) => {
+            let outcome = match &err {
+                OidcError::InvalidClient(_) => OidcTokenOutcome::InvalidClient,
+                OidcError::InvalidGrant(msg) if msg.to_ascii_lowercase().contains("reuse") => {
+                    OidcTokenOutcome::ReuseDetected
+                }
+                OidcError::InvalidGrant(_) => OidcTokenOutcome::InvalidGrant,
+                _ => OidcTokenOutcome::Error,
+            };
+            state.metrics.record_oidc_token(grant_label, outcome);
+            map_oidc_error(&err)
+        }
     }
 }
 

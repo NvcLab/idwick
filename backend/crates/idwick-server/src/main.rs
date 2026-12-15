@@ -21,7 +21,9 @@ use idwick_server::cli::{
 };
 use idwick_server::config::AppConfig;
 use idwick_server::http::rate_limit::HybridRateLimiter;
-use idwick_server::observability::init_tracing;
+use idwick_server::observability::{
+    Metrics, MetricsEventBus, build_metrics_router, init_sentry, init_tracing,
+};
 use idwick_server::state::AppState;
 use idwick_server::{build_router, shutdown_signal};
 use idwick_storage::{
@@ -223,10 +225,15 @@ async fn run_doctor(config_path: Option<&std::path::Path>) -> anyhow::Result<()>
 
 async fn run_keys_rotate(config_path: Option<&std::path::Path>) -> anyhow::Result<()> {
     let config = AppConfig::load_for_keys_cli(config_path)?;
+    let _sentry_guard = init_sentry(&config.observability);
     init_tracing(
         &config.observability.log_level,
         &config.observability.log_format,
+        _sentry_guard.is_some(),
     )?;
+    if _sentry_guard.is_some() {
+        tracing::info!("Sentry / GlitchTip error reporting enabled (strict PII scrubber active)");
+    }
 
     let pg_storage = Arc::new(
         PostgresStorage::connect(
@@ -317,10 +324,15 @@ async fn run_server(
     } else {
         AppConfig::load(config_path)?
     };
+    let _sentry_guard = init_sentry(&config.observability);
     init_tracing(
         &config.observability.log_level,
         &config.observability.log_format,
+        _sentry_guard.is_some(),
     )?;
+    if _sentry_guard.is_some() {
+        tracing::info!("Sentry / GlitchTip error reporting enabled (strict PII scrubber active)");
+    }
 
     let cipher: Arc<dyn KeyCipher> = if dev_mode
         && config
@@ -402,10 +414,17 @@ async fn run_server(
         };
 
     let runtime_cfg = config.runtime_config()?;
-    let rate_limiter = Arc::new(HybridRateLimiter::new(&runtime_cfg.rate_limit));
+    let metrics = Arc::new(Metrics::new());
+    let rate_limiter = Arc::new(HybridRateLimiter::with_metrics(
+        &runtime_cfg.rate_limit,
+        Arc::clone(&metrics),
+    ));
     let runtime_config = Arc::new(ArcSwap::from_pointee(runtime_cfg));
 
-    let events: Arc<dyn EventBus> = Arc::new(NoopEventBus);
+    let events: Arc<dyn EventBus> = Arc::new(MetricsEventBus::new(
+        Arc::new(NoopEventBus),
+        Arc::clone(&metrics),
+    ));
     let claims_enricher: Arc<dyn ClaimsEnricher> = Arc::new(NoopClaimsEnricher);
     let auth_policy: Arc<dyn AuthPolicy> = Arc::new(NoopAuthPolicy);
     let oidc = Arc::new(OidcService::with_hooks(
@@ -448,7 +467,7 @@ async fn run_server(
     let mut key_retirement_handle = spawn_key_retirement_task(
         Arc::clone(&key_manager),
         config.retention_cleanup_interval(),
-        worker_shutdown_rx,
+        worker_shutdown_rx.clone(),
     );
 
     let state = AppState {
@@ -461,7 +480,35 @@ async fn run_server(
         providers,
         runtime_config,
         rate_limiter,
+        metrics,
     };
+
+    let mut metrics_server_handle: Option<tokio::task::JoinHandle<()>> = None;
+    if config.observability.metrics.enabled {
+        let metrics_addr = config.metrics_bind_address();
+        let metrics_listener = TcpListener::bind(&metrics_addr)
+            .await
+            .with_context(|| format!("failed to bind metrics TCP listener on {metrics_addr}"))?;
+        let metrics_app = build_metrics_router(state.clone());
+        let mut metrics_shutdown_rx = worker_shutdown_rx.clone();
+        tracing::info!(
+            metrics_addr = %metrics_addr,
+            "idwick internal Prometheus /metrics listener started"
+        );
+        metrics_server_handle = Some(tokio::spawn(async move {
+            let server =
+                axum::serve(metrics_listener, metrics_app).with_graceful_shutdown(async move {
+                    while !*metrics_shutdown_rx.borrow() {
+                        if metrics_shutdown_rx.changed().await.is_err() {
+                            break;
+                        }
+                    }
+                });
+            if let Err(err) = server.await {
+                tracing::error!(error = %err, "internal metrics HTTP server exited with error");
+            }
+        }));
+    }
 
     let app = build_router(state);
     let bind_addr = config.bind_address();
@@ -486,6 +533,14 @@ async fn run_server(
     tracing::info!("stopping background workers and draining storage/cache connections");
     let _ = worker_shutdown_tx.send(true);
     let shutdown_timeout = Duration::from_secs(5);
+    if let Some(mut handle) = metrics_server_handle
+        && tokio::time::timeout(shutdown_timeout, &mut handle)
+            .await
+            .is_err()
+    {
+        tracing::warn!("timed out waiting for metrics HTTP server shutdown; aborting task");
+        handle.abort();
+    }
     if tokio::time::timeout(shutdown_timeout, &mut retention_handle)
         .await
         .is_err()

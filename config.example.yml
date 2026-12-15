@@ -84,6 +84,16 @@ observability:
   log_level: "info"
   # Supported values: "json" (recommended for production) or "pretty" (local dev)
   log_format: "json"
+  # Internal pull-only Prometheus /metrics listener (disabled by default; loopback-only when enabled).
+  metrics:
+    enabled: false
+    host: "127.0.0.1"
+    port: 9090
+  # Optional Sentry / GlitchTip error reporting (disabled by default; zero outbound traffic when null).
+  # Prefer passing via SENTRY_DSN environment variable. Strict before_send PII/secret scrubbing is always active.
+  sentry_dsn: null
+  sentry_environment: null
+  sentry_traces_sample_rate: 0.0
 
 # Pluggable identity providers (disabled by default until configured).
 providers:

@@ -1,0 +1,29 @@
+# Example Caddyfile protecting an internal app with idwick ForwardAuth.
+#
+# Required idwick configuration:
+#   OIDC_ISSUER=https://auth.example.com
+#   SERVE_UI=true
+#   TRUSTED_PROXIES=127.0.0.1/32,172.16.0.0/12
+#   FORWARD_AUTH_ALLOWED_ORIGINS=https://app.example.com
+
+auth.example.com {
+	reverse_proxy idwick:8080
+}
+
+app.example.com {
+	# Strip any client-supplied X-Idwick-* headers before ForwardAuth so they can never be spoofed.
+	request_header -X-Idwick-User-Id
+	request_header -X-Idwick-Username
+	request_header -X-Idwick-Email
+	request_header -X-Idwick-Role
+
+	forward_auth idwick:8080 {
+		uri /api/v1/auth/forward?mode=redirect
+		copy_headers X-Idwick-User-Id X-Idwick-Username X-Idwick-Email X-Idwick-Role
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Forwarded-Host {host}
+		header_up X-Forwarded-Uri {uri}
+	}
+
+	reverse_proxy upstream-app:3000
+}

@@ -4,6 +4,7 @@
 
 services:
   idwick:
+    image: ${IDWICK_IMAGE:-ghcr.io/nvclab/idwick:v0.2.0}
     build:
       context: .
       dockerfile: Dockerfile
@@ -40,6 +41,12 @@ services:
       GOOGLE_DISCOVERY_URL: "${GOOGLE_DISCOVERY_URL:-}"
       LOG_LEVEL: "${LOG_LEVEL:-info}"
       IDWICK_OBSERVABILITY__LOG_FORMAT: "${IDWICK_OBSERVABILITY__LOG_FORMAT:-json}"
+      METRICS_ENABLED: "${METRICS_ENABLED:-false}"
+      METRICS_HOST: "${METRICS_HOST:-127.0.0.1}"
+      METRICS_PORT: "${METRICS_PORT:-9090}"
+      SENTRY_DSN: "${SENTRY_DSN:-}"
+      SENTRY_ENVIRONMENT: "${SENTRY_ENVIRONMENT:-}"
+      SENTRY_TRACES_SAMPLE_RATE: "${SENTRY_TRACES_SAMPLE_RATE:-0.0}"
       IDWICK_CONFIG: "${IDWICK_CONFIG:-}"
     depends_on:
       postgres:

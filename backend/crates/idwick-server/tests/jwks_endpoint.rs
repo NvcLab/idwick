@@ -69,6 +69,7 @@ async fn make_jwks_test_state() -> (AppState, Arc<FakeClock>, Arc<KeyManager>) {
         providers,
         runtime_config,
         rate_limiter,
+        metrics: Arc::new(idwick_server::observability::Metrics::new()),
     };
 
     (state, fake_clock, key_manager)
@@ -262,6 +263,10 @@ fn config_fails_fast_when_master_encryption_key_missing_or_invalid() {
         observability: ObservabilityConfig {
             log_level: "info".into(),
             log_format: "json".into(),
+            metrics: Default::default(),
+            sentry_dsn: None,
+            sentry_environment: None,
+            sentry_traces_sample_rate: 0.0,
         },
         providers: Default::default(),
         internal: Default::default(),

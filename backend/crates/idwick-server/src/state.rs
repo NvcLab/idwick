@@ -10,6 +10,7 @@ use idwick_providers::ProviderRegistry;
 
 use crate::config::RuntimeConfig;
 use crate::http::rate_limit::HybridRateLimiter;
+use crate::observability::Metrics;
 
 /// Shared dependency injection container passed to Axum route handlers.
 #[derive(Clone)]
@@ -23,4 +24,5 @@ pub struct AppState {
     pub providers: Arc<ProviderRegistry>,
     pub runtime_config: Arc<ArcSwap<RuntimeConfig>>,
     pub rate_limiter: Arc<HybridRateLimiter>,
+    pub metrics: Arc<Metrics>,
 }
