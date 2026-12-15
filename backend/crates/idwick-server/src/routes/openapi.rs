@@ -2,11 +2,12 @@ use axum::Json;
 use axum::http::header::CACHE_CONTROL;
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use utoipa::openapi::security::{ApiKey, ApiKeyValue, SecurityScheme};
+use utoipa::openapi::security::{ApiKey, ApiKeyValue, HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::{Modify, OpenApi};
 
 use crate::http::problem::ApiProblem;
-use crate::routes::v1::{auth, dto, profile, sessions};
+use crate::routes::internal;
+use crate::routes::v1::{admin, auth, dto, forward, profile, sessions};
 
 struct SecurityAddon;
 
@@ -20,6 +21,17 @@ impl Modify for SecurityAddon {
         components.add_security_scheme(
             "csrf_token",
             SecurityScheme::ApiKey(ApiKey::Header(ApiKeyValue::new("X-CSRF-Token"))),
+        );
+        components.add_security_scheme(
+            "internal_bearer",
+            SecurityScheme::Http(
+                HttpBuilder::new()
+                    .scheme(HttpAuthScheme::Bearer)
+                    .description(Some(
+                        "Pre-shared INTERNAL_API_KEY for /internal/* endpoints",
+                    ))
+                    .build(),
+            ),
         );
     }
 }
@@ -39,11 +51,24 @@ impl Modify for SecurityAddon {
         auth::login_start,
         auth::login_callback,
         auth::logout,
+        forward::forward_auth,
         profile::get_profile,
         profile::patch_profile,
         sessions::list_sessions,
         sessions::revoke_session,
         sessions::revoke_other_sessions,
+        admin::list_clients,
+        admin::get_client,
+        admin::create_client,
+        admin::update_client,
+        admin::rotate_client_secret,
+        admin::delete_client,
+        admin::list_users,
+        admin::get_user_detail,
+        admin::update_user_role,
+        admin::revoke_user_sessions,
+        admin::list_audit_logs,
+        internal::batch_users,
     ),
     components(
         schemas(
@@ -59,12 +84,33 @@ impl Modify for SecurityAddon {
             dto::SessionsListResponse,
             dto::RevokeSessionResponse,
             dto::RevokeOtherSessionsResponse,
+            dto::AdminClientDto,
+            dto::AdminClientsListResponse,
+            dto::CreateAdminClientRequest,
+            dto::CreateAdminClientResponse,
+            dto::UpdateAdminClientRequest,
+            dto::RotateClientSecretResponse,
+            dto::DeleteAdminClientResponse,
+            dto::AdminUserSummaryDto,
+            dto::AdminUsersListResponse,
+            dto::AdminSessionDto,
+            dto::AdminUserDetailResponse,
+            dto::UpdateUserRoleRequest,
+            dto::UpdateUserRoleResponse,
+            dto::AdminRevokeUserSessionsResponse,
+            dto::AuditLogEntryDto,
+            dto::AuditLogsListResponse,
+            dto::InternalUsersBatchRequest,
+            dto::InternalPublicUserDto,
+            dto::InternalUsersBatchResponse,
         )
     ),
     tags(
-        (name = "Auth", description = "Interactive provider login, callback, discovery, and logout"),
+        (name = "Auth", description = "Interactive provider login, callback, discovery, ForwardAuth, and logout"),
         (name = "Profile", description = "Authenticated user profile and preferences management"),
-        (name = "Sessions", description = "Active SSO session listing and revocation")
+        (name = "Sessions", description = "Active SSO session listing and revocation"),
+        (name = "Admin", description = "RBAC-protected administrative management endpoints"),
+        (name = "Internal", description = "Service-to-service internal APIs protected by INTERNAL_API_KEY")
     )
 )]
 pub struct ApiDoc;

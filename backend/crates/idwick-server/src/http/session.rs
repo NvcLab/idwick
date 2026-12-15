@@ -2,7 +2,7 @@ use axum::extract::FromRequestParts;
 use axum::http::header::{COOKIE, HeaderName, ORIGIN};
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue};
-use idwick_core::domain::{Session, User};
+use idwick_core::domain::{Session, User, UserRole};
 use idwick_core::secrets::{ExposeSecret, SecretString};
 use idwick_crypto::{constant_time_eq, sha256_hex};
 use url::Url;
@@ -264,5 +264,36 @@ impl FromRequestParts<AppState> for AuthenticatedSession {
             .map_err(|err| ApiProblem::from_core_error(&err))?;
 
         Ok(Self { session, user })
+    }
+}
+
+/// Axum extractor enforcing `UserRole::Admin` on all `/api/v1/admin/*` endpoints.
+///
+/// Fails closed with `401 Unauthorized` when unauthenticated and `403 Forbidden`
+/// when authenticated as a non-admin user.
+#[derive(Debug, Clone)]
+pub struct AdminSession {
+    pub session: Session,
+    pub user: User,
+}
+
+impl FromRequestParts<AppState> for AdminSession {
+    type Rejection = ApiProblem;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let auth = AuthenticatedSession::from_request_parts(parts, state).await?;
+        if auth.user.role != UserRole::Admin {
+            return Err(ApiProblem::forbidden(
+                "admin_required",
+                "administrator privileges are required for this endpoint",
+            ));
+        }
+        Ok(Self {
+            session: auth.session,
+            user: auth.user,
+        })
     }
 }

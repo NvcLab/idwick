@@ -28,6 +28,9 @@ const OAUTH_CLIENTS_SYNC_ADVISORY_LOCK_KEY: i64 = 0x4944_5749_434B_0002;
 /// Stable advisory lock key guarding signing-key bootstrap and rotation.
 pub(crate) const SIGNING_KEYS_ADVISORY_LOCK_KEY: i64 = 0x4944_5749_434B_0003;
 
+/// Stable advisory lock key serializing admin role promotions/demotions (last-admin invariant).
+pub(crate) const ADMIN_ROLE_ADVISORY_LOCK_KEY: i64 = 0x4944_5749_434B_0004;
+
 /// PostgreSQL storage adapter backed by an `sqlx::PgPool`.
 #[derive(Debug, Clone)]
 pub struct PostgresStorage {

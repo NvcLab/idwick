@@ -8,19 +8,58 @@ use time::OffsetDateTime;
 use crate::CoreError;
 use crate::domain::{
     AuditLogEntry, OAuthClient, RefreshToken, RetentionCleanupReport, Session, SigningKey,
-    SigningKeyStatus, User, UserCredential, UserIdentity,
+    SigningKeyStatus, User, UserCredential, UserIdentity, UserRole,
 };
 use crate::ids::{
     ClientId, CredentialId, IdentityId, KeyId, RefreshTokenId, SessionId, TokenFamilyId, UserId,
 };
 use crate::secrets::{SecretBox, SecretString};
 
+/// Generic paginated query result returned by storage repositories.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Paginated<T> {
+    pub items: Vec<T>,
+    pub total: u64,
+}
+
+/// Filter and pagination parameters for listing users.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UserListFilter {
+    /// Optional case-insensitive substring search against `username`, `email`, and `display_name`.
+    pub query: Option<String>,
+    /// Optional exact role filter.
+    pub role: Option<UserRole>,
+    /// Maximum number of users to return.
+    pub limit: u32,
+    /// Zero-based offset into the ordered result set.
+    pub offset: u64,
+}
+
+/// Filter and pagination parameters for listing audit log entries.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AuditLogFilter {
+    pub user_id: Option<UserId>,
+    pub event_type: Option<String>,
+    pub from: Option<OffsetDateTime>,
+    pub to: Option<OffsetDateTime>,
+    pub limit: u32,
+    pub offset: u64,
+}
+
 /// Transactional repository for `users`.
 #[async_trait]
 pub trait UserRepo: Send {
     async fn create_user(&mut self, user: &User) -> Result<User, CoreError>;
     async fn find_user_by_id(&mut self, id: UserId) -> Result<Option<User>, CoreError>;
+    async fn find_users_by_ids(&mut self, ids: &[UserId]) -> Result<Vec<User>, CoreError>;
     async fn find_user_by_username(&mut self, username: &str) -> Result<Option<User>, CoreError>;
+    /// Finds all users matching `email` case-insensitively (multiple accounts may share an email).
+    async fn find_users_by_email(&mut self, email: &str) -> Result<Vec<User>, CoreError>;
+    async fn list_users(&mut self, filter: &UserListFilter) -> Result<Paginated<User>, CoreError>;
+    async fn count_admins(&mut self) -> Result<u64, CoreError>;
+    /// Acquires a transaction-scoped exclusive lock serializing admin role promotions/demotions
+    /// so concurrent requests cannot violate the last-admin invariant.
+    async fn lock_admin_role_changes(&mut self) -> Result<(), CoreError>;
     async fn update_user(&mut self, user: &User) -> Result<User, CoreError>;
     async fn delete_user(&mut self, id: UserId) -> Result<bool, CoreError>;
 }
@@ -64,9 +103,19 @@ pub trait CredentialRepo: Send {
 /// Transactional repository for `oauth_clients`.
 #[async_trait]
 pub trait OAuthClientRepo: Send {
+    async fn create_oauth_client(&mut self, client: &OAuthClient)
+    -> Result<OAuthClient, CoreError>;
     async fn upsert_oauth_client(&mut self, client: &OAuthClient)
     -> Result<OAuthClient, CoreError>;
+    async fn update_oauth_client(&mut self, client: &OAuthClient)
+    -> Result<OAuthClient, CoreError>;
     async fn find_oauth_client(
+        &mut self,
+        client_id: &ClientId,
+    ) -> Result<Option<OAuthClient>, CoreError>;
+    /// Fetches an OAuth client with an exclusive row lock (`SELECT ... FOR UPDATE`) for safe
+    /// read-modify-write transitions (e.g. admin PATCH and secret rotation).
+    async fn find_oauth_client_for_update(
         &mut self,
         client_id: &ClientId,
     ) -> Result<Option<OAuthClient>, CoreError>;
@@ -161,6 +210,10 @@ pub trait AuditLogRepo: Send {
         user_id: UserId,
         limit: u32,
     ) -> Result<Vec<AuditLogEntry>, CoreError>;
+    async fn list_audit_logs(
+        &mut self,
+        filter: &AuditLogFilter,
+    ) -> Result<Paginated<AuditLogEntry>, CoreError>;
 }
 
 /// Transactional unit of work ensuring multi-table mutations commit atomically.
@@ -244,6 +297,7 @@ pub enum ProviderKind {
     Telegram,
     WebAuthn,
     Password,
+    Dev,
 }
 
 impl ProviderKind {
@@ -254,6 +308,7 @@ impl ProviderKind {
             Self::Telegram => "telegram",
             Self::WebAuthn => "webauthn",
             Self::Password => "password",
+            Self::Dev => "dev",
         }
     }
 }

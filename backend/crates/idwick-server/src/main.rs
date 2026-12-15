@@ -8,19 +8,25 @@ use arc_swap::ArcSwap;
 use clap::{Parser, Subcommand, ValueEnum};
 use idwick_core::ExposeSecret;
 use idwick_core::clock::{Clock, SystemClock};
+use idwick_core::domain::UserRole;
 use idwick_core::events::{EventBus, NoopEventBus};
 use idwick_core::ports::{
     AuthPolicy, CacheStore, ClaimsEnricher, KeyCipher, NoopAuthPolicy, NoopClaimsEnricher, Storage,
 };
-use idwick_crypto::{KekFormat, KeyManager, generate_master_key};
+use idwick_crypto::{AesGcmCipher, KekFormat, KeyManager, generate_master_key};
 use idwick_oidc::OidcService;
+use idwick_providers::DevMockProvider;
+use idwick_server::cli::{
+    DEV_SANDBOX_CLIENT_ID, change_user_role_cli, seed_dev_sandbox, validate_dev_mode_safety,
+};
 use idwick_server::config::AppConfig;
 use idwick_server::http::rate_limit::HybridRateLimiter;
 use idwick_server::observability::init_tracing;
 use idwick_server::state::AppState;
 use idwick_server::{build_router, shutdown_signal};
 use idwick_storage::{
-    PostgresStorage, RetentionCleanupConfig, ValkeyCache, spawn_retention_cleanup_task,
+    MemoryCache, MemoryStorage, PostgresStorage, RetentionCleanupConfig, ValkeyCache,
+    spawn_retention_cleanup_task,
 };
 use tokio::net::TcpListener;
 use tokio::sync::watch;
@@ -40,13 +46,39 @@ struct Cli {
 #[derive(Debug, Subcommand)]
 enum Command {
     /// Run the HTTP/OIDC server (default when no subcommand is given).
-    Serve,
+    Serve {
+        /// Enable local-only developer sandbox mode (mock login provider, pre-seeded dev client, ephemeral defaults).
+        #[arg(long)]
+        dev: bool,
+        /// Explicitly bypass the --dev loopback/production-issuer safety guard (NOT for production).
+        #[arg(long)]
+        allow_unsafe_dev_bind: bool,
+    },
     /// Run pre-flight diagnostics (config, KEK, PostgreSQL, Valkey).
     Doctor,
     /// Manage asymmetric OIDC signing keys and Key Encryption Keys (KEK).
     Keys {
         #[command(subcommand)]
         action: KeysCommand,
+    },
+    /// Manage RBAC administrator roles directly against storage.
+    Admin {
+        #[command(subcommand)]
+        action: AdminCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum AdminCommand {
+    /// Promote a user (by UUID or email) to the `admin` role with transactional audit logging.
+    Promote {
+        /// User UUID or exact email address.
+        identifier: String,
+    },
+    /// Demote a user (by UUID or email) from `admin` to `user` (protected against removing the last admin).
+    Demote {
+        /// User UUID or exact email address.
+        identifier: String,
     },
 }
 
@@ -74,8 +106,14 @@ enum KeysCommand {
 async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
 
-    match cli.command.unwrap_or(Command::Serve) {
-        Command::Serve => run_server(cli.config.as_deref()).await,
+    match cli.command.unwrap_or(Command::Serve {
+        dev: false,
+        allow_unsafe_dev_bind: false,
+    }) {
+        Command::Serve {
+            dev,
+            allow_unsafe_dev_bind,
+        } => run_server(cli.config.as_deref(), dev, allow_unsafe_dev_bind).await,
         Command::Doctor => run_doctor(cli.config.as_deref()).await,
         Command::Keys {
             action: KeysCommand::GenerateKek { format },
@@ -83,6 +121,12 @@ async fn main() -> anyhow::Result<()> {
         Command::Keys {
             action: KeysCommand::Rotate,
         } => run_keys_rotate(cli.config.as_deref()).await,
+        Command::Admin {
+            action: AdminCommand::Promote { identifier },
+        } => run_admin_role_change(cli.config.as_deref(), &identifier, UserRole::Admin).await,
+        Command::Admin {
+            action: AdminCommand::Demote { identifier },
+        } => run_admin_role_change(cli.config.as_deref(), &identifier, UserRole::User).await,
     }
 }
 
@@ -215,24 +259,19 @@ async fn run_keys_rotate(config_path: Option<&std::path::Path>) -> anyhow::Resul
     Ok(())
 }
 
-async fn run_server(config_path: Option<&std::path::Path>) -> anyhow::Result<()> {
-    let config = AppConfig::load(config_path)?;
-    init_tracing(
-        &config.observability.log_level,
-        &config.observability.log_format,
-    )?;
-
-    let cipher: Arc<dyn KeyCipher> = Arc::new(config.build_key_cipher()?);
-    let rotation_policy = config.key_rotation_policy()?;
-
-    let pg_storage = Arc::new(
-        PostgresStorage::connect_lazy(
-            config.database.url.expose_secret(),
-            config.database.max_connections,
-            config.db_connect_timeout(),
-        )
-        .context("failed to initialize postgres pool")?,
-    );
+async fn run_admin_role_change(
+    config_path: Option<&std::path::Path>,
+    identifier: &str,
+    target_role: UserRole,
+) -> anyhow::Result<()> {
+    let config = AppConfig::load_for_admin_cli(config_path)?;
+    let pg_storage = PostgresStorage::connect(
+        config.database.url.expose_secret(),
+        config.database.max_connections.min(2),
+        config.db_connect_timeout(),
+    )
+    .await
+    .context("failed to connect to postgres for admin command")?;
 
     if config.database.run_migrations {
         pg_storage
@@ -241,10 +280,84 @@ async fn run_server(config_path: Option<&std::path::Path>) -> anyhow::Result<()>
             .context("failed to apply database migrations")?;
     }
 
+    let clock = SystemClock;
+    let result = change_user_role_cli(&pg_storage, &clock, identifier, target_role).await;
+    pg_storage.close().await;
+    let result = result?;
+
+    println!(
+        "Updated user {} ({}) role: {} -> {}",
+        result.user_id,
+        result.email.as_deref().unwrap_or("no-email"),
+        result.old_role,
+        result.new_role,
+    );
+    Ok(())
+}
+
+async fn run_server(
+    config_path: Option<&std::path::Path>,
+    dev_mode: bool,
+    allow_unsafe_dev_bind: bool,
+) -> anyhow::Result<()> {
+    let config = if dev_mode {
+        let cfg = AppConfig::load_for_dev(config_path)?;
+        validate_dev_mode_safety(&cfg.server.host, &cfg.oidc.issuer, allow_unsafe_dev_bind)?;
+        cfg
+    } else {
+        AppConfig::load(config_path)?
+    };
+    init_tracing(
+        &config.observability.log_level,
+        &config.observability.log_format,
+    )?;
+
+    let cipher: Arc<dyn KeyCipher> = if dev_mode
+        && config
+            .crypto
+            .master_encryption_key
+            .expose_secret()
+            .trim()
+            .is_empty()
+    {
+        let ephemeral_kek =
+            generate_master_key(KekFormat::Hex).map_err(|err| anyhow::anyhow!("{err}"))?;
+        Arc::new(
+            AesGcmCipher::from_single_key(config.crypto.kek_version, &ephemeral_kek)
+                .map_err(|err| anyhow::anyhow!("{err}"))?,
+        )
+    } else {
+        Arc::new(config.build_key_cipher()?)
+    };
+    let rotation_policy = config.key_rotation_policy()?;
+
+    let mut pg_shutdown_handle: Option<Arc<PostgresStorage>> = None;
+    let storage: Arc<dyn Storage> =
+        if dev_mode && config.database.url.expose_secret().trim().is_empty() {
+            Arc::new(MemoryStorage::new())
+        } else {
+            let pg_storage = Arc::new(
+                PostgresStorage::connect_lazy(
+                    config.database.url.expose_secret(),
+                    config.database.max_connections,
+                    config.db_connect_timeout(),
+                )
+                .context("failed to initialize postgres pool")?,
+            );
+            if config.database.run_migrations {
+                pg_storage
+                    .migrate()
+                    .await
+                    .context("failed to apply database migrations")?;
+            }
+            pg_shutdown_handle = Some(Arc::clone(&pg_storage));
+            pg_storage
+        };
+
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
 
     let key_manager = Arc::new(KeyManager::new(
-        pg_storage.clone(),
+        Arc::clone(&storage),
         cipher,
         Arc::clone(&clock),
         rotation_policy,
@@ -256,19 +369,27 @@ async fn run_server(config_path: Option<&std::path::Path>) -> anyhow::Result<()>
 
     let declarative_clients = config.declarative_oauth_clients(clock.now())?;
     if !declarative_clients.is_empty() {
-        pg_storage
+        storage
             .sync_oauth_clients(&declarative_clients)
             .await
             .context("failed to synchronize declarative oauth_clients")?;
     }
 
-    let valkey_cache = Arc::new(
-        ValkeyCache::connect(
-            config.valkey.url.expose_secret(),
-            config.valkey_command_timeout(),
-        )
-        .context("failed to initialize valkey client")?,
-    );
+    let mut valkey_shutdown_handle: Option<Arc<ValkeyCache>> = None;
+    let cache: Arc<dyn CacheStore> =
+        if dev_mode && config.valkey.url.expose_secret().trim().is_empty() {
+            Arc::new(MemoryCache::new())
+        } else {
+            let valkey_cache = Arc::new(
+                ValkeyCache::connect(
+                    config.valkey.url.expose_secret(),
+                    config.valkey_command_timeout(),
+                )
+                .context("failed to initialize valkey client")?,
+            );
+            valkey_shutdown_handle = Some(Arc::clone(&valkey_cache));
+            valkey_cache
+        };
 
     let runtime_cfg = config.runtime_config()?;
     let rate_limiter = Arc::new(HybridRateLimiter::new(&runtime_cfg.rate_limit));
@@ -278,19 +399,30 @@ async fn run_server(config_path: Option<&std::path::Path>) -> anyhow::Result<()>
     let claims_enricher: Arc<dyn ClaimsEnricher> = Arc::new(NoopClaimsEnricher);
     let auth_policy: Arc<dyn AuthPolicy> = Arc::new(NoopAuthPolicy);
     let oidc = Arc::new(OidcService::with_hooks(
-        pg_storage.clone(),
-        valkey_cache.clone(),
+        Arc::clone(&storage),
+        Arc::clone(&cache),
         Arc::clone(&key_manager),
         Arc::clone(&clock),
         Arc::clone(&events),
         claims_enricher,
         auth_policy,
     ));
-    let providers = Arc::new(
-        config
-            .build_provider_registry(Arc::clone(&clock))
-            .context("failed to initialize identity providers")?,
-    );
+    let mut provider_registry = config
+        .build_provider_registry(Arc::clone(&clock))
+        .context("failed to initialize identity providers")?;
+    if dev_mode {
+        provider_registry.register(Arc::new(DevMockProvider::new()));
+        let dev_admin_id = seed_dev_sandbox(storage.as_ref(), clock.as_ref())
+            .await
+            .context("failed to seed --dev sandbox fixtures")?;
+        tracing::warn!(
+            dev_client_id = DEV_SANDBOX_CLIENT_ID,
+            dev_admin_id = %dev_admin_id,
+            mock_login_path = "/api/v1/auth/dev/login",
+            "idwick started in --dev sandbox mode (NEVER use --dev in production)"
+        );
+    }
+    let providers = Arc::new(provider_registry);
 
     let (worker_shutdown_tx, worker_shutdown_rx) = watch::channel(false);
     let retention_config = RetentionCleanupConfig::from_days_and_interval(
@@ -298,7 +430,7 @@ async fn run_server(config_path: Option<&std::path::Path>) -> anyhow::Result<()>
         config.retention_cleanup_interval(),
     );
     let mut retention_handle = spawn_retention_cleanup_task(
-        pg_storage.clone(),
+        Arc::clone(&storage),
         Arc::clone(&clock),
         retention_config,
         worker_shutdown_rx.clone(),
@@ -310,8 +442,8 @@ async fn run_server(config_path: Option<&std::path::Path>) -> anyhow::Result<()>
     );
 
     let state = AppState {
-        storage: pg_storage.clone(),
-        cache: valkey_cache.clone(),
+        storage,
+        cache,
         clock,
         events,
         key_manager,
@@ -358,15 +490,17 @@ async fn run_server(config_path: Option<&std::path::Path>) -> anyhow::Result<()>
         tracing::warn!("timed out waiting for key retirement worker shutdown; aborting task");
         key_retirement_handle.abort();
     }
-    if tokio::time::timeout(shutdown_timeout, valkey_cache.quit())
-        .await
-        .is_err()
+    if let Some(valkey_cache) = valkey_shutdown_handle
+        && tokio::time::timeout(shutdown_timeout, valkey_cache.quit())
+            .await
+            .is_err()
     {
         tracing::warn!("timed out waiting for valkey client shutdown");
     }
-    if tokio::time::timeout(shutdown_timeout, pg_storage.close())
-        .await
-        .is_err()
+    if let Some(pg_storage) = pg_shutdown_handle
+        && tokio::time::timeout(shutdown_timeout, pg_storage.close())
+            .await
+            .is_err()
     {
         tracing::warn!("timed out waiting for postgres pool shutdown");
     }

@@ -39,6 +39,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub providers: ProvidersConfig,
     #[serde(default)]
+    pub internal: InternalConfig,
+    #[serde(default)]
     pub oauth_clients: Vec<DeclarativeOAuthClientConfig>,
 }
 
@@ -175,11 +177,20 @@ impl Default for GoogleProviderServerConfig {
     }
 }
 
+/// Internal service-to-service API configuration (e.g., `POST /internal/users/batch`).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct InternalConfig {
+    #[serde(default)]
+    pub api_key: Option<SecretString>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProxyConfig {
     #[serde(default)]
     pub trusted_proxies: Vec<String>,
     pub client_ip_header: String,
+    #[serde(default)]
+    pub forward_auth_allowed_origins: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -202,6 +213,8 @@ pub struct RuntimeConfig {
     pub login_url: Option<String>,
     pub trusted_proxies: Vec<IpNet>,
     pub client_ip_header: String,
+    pub forward_auth_allowed_origins: Vec<String>,
+    pub internal_api_key: Option<SecretString>,
     pub rate_limit: RateLimitConfig,
 }
 
@@ -221,6 +234,8 @@ impl RuntimeConfig {
             login_url: None,
             trusted_proxies: Vec::new(),
             client_ip_header: "X-Forwarded-For".to_owned(),
+            forward_auth_allowed_origins: Vec::new(),
+            internal_api_key: None,
             rate_limit: RateLimitConfig {
                 token_max_requests: 30,
                 token_window_secs: 60,
@@ -426,6 +441,7 @@ impl Default for DefaultConfig {
             proxy: ProxyConfig {
                 trusted_proxies: Vec::new(),
                 client_ip_header: "X-Forwarded-For".to_owned(),
+                forward_auth_allowed_origins: Vec::new(),
             },
             rate_limit: RateLimitConfig {
                 token_max_requests: 30,
@@ -471,16 +487,39 @@ fn load_yaml_value(path: &Path) -> anyhow::Result<serde_json::Value> {
 impl AppConfig {
     /// Loads full server configuration with precedence: defaults < YAML < `IDWICK_*` env < standard env vars.
     pub fn load(config_path: Option<&Path>) -> anyhow::Result<Self> {
-        Self::load_with_options(config_path, true)
+        Self::load_with_options(config_path, true, true, true, false)
     }
 
     /// Loads configuration for key management CLI subcommands (Valkey is not required).
     pub fn load_for_keys_cli(config_path: Option<&Path>) -> anyhow::Result<Self> {
-        Self::load_with_options(config_path, false)
+        Self::load_with_options(config_path, true, false, true, false)
     }
 
-    fn load_with_options(config_path: Option<&Path>, require_valkey: bool) -> anyhow::Result<Self> {
-        let mut figment = Figment::from(Serialized::defaults(DefaultConfig::default()));
+    /// Loads configuration for admin CLI subcommands (only PostgreSQL is required).
+    pub fn load_for_admin_cli(config_path: Option<&Path>) -> anyhow::Result<Self> {
+        Self::load_with_options(config_path, true, false, false, false)
+    }
+
+    /// Loads configuration for `idwick serve --dev` with local-loopback defaults and optional
+    /// ephemeral storage/cache/KEK when infrastructure env vars are omitted.
+    pub fn load_for_dev(config_path: Option<&Path>) -> anyhow::Result<Self> {
+        Self::load_with_options(config_path, false, false, false, true)
+    }
+
+    fn load_with_options(
+        config_path: Option<&Path>,
+        require_database: bool,
+        require_valkey: bool,
+        require_crypto: bool,
+        dev_defaults: bool,
+    ) -> anyhow::Result<Self> {
+        let mut defaults = DefaultConfig::default();
+        if dev_defaults {
+            defaults.server.host = "127.0.0.1".to_owned();
+            defaults.oidc.issuer = "http://127.0.0.1:8080".to_owned();
+            defaults.observability.log_format = "pretty".to_owned();
+        }
+        let mut figment = Figment::from(Serialized::defaults(defaults));
 
         let yaml_path: Option<PathBuf> = config_path
             .map(Path::to_path_buf)
@@ -541,6 +580,18 @@ impl AppConfig {
         if let Some(client_ip_header) = non_empty_env("CLIENT_IP_HEADER") {
             figment = figment.merge(("proxy.client_ip_header", client_ip_header));
         }
+        if let Some(allowed_origins) = non_empty_env("FORWARD_AUTH_ALLOWED_ORIGINS") {
+            let origins: Vec<String> = allowed_origins
+                .split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .collect();
+            figment = figment.merge(("proxy.forward_auth_allowed_origins", origins));
+        }
+        if let Some(internal_api_key) = non_empty_env("INTERNAL_API_KEY") {
+            figment = figment.merge(("internal.api_key", internal_api_key));
+        }
         if let Some(google_enabled) = non_empty_env("GOOGLE_ENABLED") {
             let parsed = parse_bool_env("GOOGLE_ENABLED", &google_enabled)?;
             figment = figment.merge(("providers.google.enabled", parsed));
@@ -562,17 +613,22 @@ impl AppConfig {
             .extract()
             .context("failed to load idwick configuration")?;
 
-        config.validate_with_options(require_valkey)?;
+        config.validate_with_options(require_database, require_valkey, require_crypto)?;
         Ok(config)
     }
 
     /// Validates configuration invariants (fail-fast on missing/invalid `MASTER_ENCRYPTION_KEY`, etc.).
     pub fn validate(&self) -> anyhow::Result<()> {
-        self.validate_with_options(true)
+        self.validate_with_options(true, true, true)
     }
 
-    fn validate_with_options(&self, require_valkey: bool) -> anyhow::Result<()> {
-        if self.database.url.expose_secret().trim().is_empty() {
+    fn validate_with_options(
+        &self,
+        require_database: bool,
+        require_valkey: bool,
+        require_crypto: bool,
+    ) -> anyhow::Result<()> {
+        if require_database && self.database.url.expose_secret().trim().is_empty() {
             anyhow::bail!("database.url (or DATABASE_URL) must be configured");
         }
         if self.database.max_connections == 0 {
@@ -588,8 +644,17 @@ impl AppConfig {
             anyhow::bail!("valkey.command_timeout_secs must be greater than zero");
         }
         // Fail fast if MASTER_ENCRYPTION_KEY or rotation policy is missing/invalid.
-        self.build_key_cipher()
-            .context("invalid crypto configuration (check MASTER_ENCRYPTION_KEY)")?;
+        if require_crypto
+            || !self
+                .crypto
+                .master_encryption_key
+                .expose_secret()
+                .trim()
+                .is_empty()
+        {
+            self.build_key_cipher()
+                .context("invalid crypto configuration (check MASTER_ENCRYPTION_KEY)")?;
+        }
         self.key_rotation_policy()
             .context("invalid key rotation policy configuration")?;
         self.runtime_config()
@@ -832,6 +897,54 @@ impl AppConfig {
             );
         }
 
+        let mut forward_auth_allowed_origins =
+            Vec::with_capacity(self.proxy.forward_auth_allowed_origins.len());
+        for raw_origin in &self.proxy.forward_auth_allowed_origins {
+            let trimmed = raw_origin.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let parsed = url::Url::parse(trimmed).with_context(|| {
+                format!(
+                    "invalid origin '{trimmed}' in proxy.forward_auth_allowed_origins / FORWARD_AUTH_ALLOWED_ORIGINS"
+                )
+            })?;
+            if !matches!(parsed.scheme(), "https" | "http")
+                || parsed.host_str().is_none()
+                || !parsed.username().is_empty()
+                || parsed.password().is_some()
+                || parsed.query().is_some()
+                || parsed.fragment().is_some()
+                || (parsed.path() != "/" && !parsed.path().is_empty())
+            {
+                anyhow::bail!(
+                    "forward_auth_allowed_origins entry '{trimmed}' must be a bare http(s)://host[:port] origin"
+                );
+            }
+            let canonical = parsed.origin().ascii_serialization();
+            if canonical == "null" {
+                anyhow::bail!("forward_auth_allowed_origins entry '{trimmed}' has opaque origin");
+            }
+            if !forward_auth_allowed_origins.contains(&canonical) {
+                forward_auth_allowed_origins.push(canonical);
+            }
+        }
+
+        let internal_api_key = self
+            .internal
+            .api_key
+            .as_ref()
+            .map(|s| s.expose_secret().trim().to_owned())
+            .filter(|s| !s.is_empty())
+            .map(SecretString::from);
+        if let Some(ref key) = internal_api_key
+            && key.expose_secret().len() < 16
+        {
+            anyhow::bail!(
+                "internal.api_key (or INTERNAL_API_KEY) must be at least 16 characters when configured"
+            );
+        }
+
         Ok(RuntimeConfig {
             oidc,
             serve_ui: self.server.serve_ui,
@@ -842,6 +955,8 @@ impl AppConfig {
             login_url: validated_login_url,
             trusted_proxies,
             client_ip_header: client_ip_header.to_owned(),
+            forward_auth_allowed_origins,
+            internal_api_key,
             rate_limit: self.rate_limit.clone(),
         })
     }

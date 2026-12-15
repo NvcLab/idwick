@@ -1,5 +1,6 @@
 //! Pluggable identity providers and runtime `ProviderRegistry` for idwick.
 
+pub mod dev;
 pub mod registry;
 
 #[cfg(feature = "provider-google")]
@@ -11,6 +12,9 @@ pub mod telegram;
 #[cfg(feature = "provider-webauthn")]
 pub mod webauthn;
 
+pub use dev::{
+    DEV_MOCK_ADMIN_EMAIL, DEV_MOCK_ADMIN_SUBJECT, DEV_MOCK_PROVIDER_ID, DevMockProvider,
+};
 #[cfg(feature = "provider-google")]
 pub use google::{GOOGLE_DEFAULT_DISCOVERY_URL, GoogleOidcConfig, GoogleOidcProvider};
 pub use registry::ProviderRegistry;

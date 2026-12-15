@@ -8,18 +8,18 @@ use idwick_core::ids::{
     ClientId, CredentialId, IdentityId, KeyId, RefreshTokenId, SessionId, TokenFamilyId, UserId,
 };
 use idwick_core::ports::{
-    AuditLogRepo, CredentialRepo, IdentityRepo, OAuthClientRepo, RefreshTokenRepo, SessionRepo,
-    SigningKeyRepo, UserRepo,
+    AuditLogFilter, AuditLogRepo, CredentialRepo, IdentityRepo, OAuthClientRepo, Paginated,
+    RefreshTokenRepo, SessionRepo, SigningKeyRepo, UserListFilter, UserRepo,
 };
 use idwick_core::secrets::ExposeSecret;
 use sqlx::types::Json;
 use time::OffsetDateTime;
 
-use crate::postgres::PostgresUnitOfWork;
 use crate::postgres::rows::{
     AuditLogRow, OAuthClientRow, RefreshTokenRow, SessionRow, SigningKeyRow, UserCredentialRow,
     UserIdentityRow, UserRow, map_sqlx_error,
 };
+use crate::postgres::{ADMIN_ROLE_ADVISORY_LOCK_KEY, PostgresUnitOfWork};
 
 pub(crate) const UPSERT_OAUTH_CLIENT_SQL: &str = r#"
 INSERT INTO oauth_clients (
@@ -40,6 +40,22 @@ RETURNING
     client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris, allowed_scopes,
     is_public, backchannel_logout_uri, created_at, updated_at
 "#;
+
+fn escape_like_pattern(input: &str) -> String {
+    let mut out = String::with_capacity(input.len() + 2);
+    out.push('%');
+    for ch in input.chars() {
+        match ch {
+            '\\' | '%' | '_' => {
+                out.push('\\');
+                out.push(ch);
+            }
+            other => out.push(other),
+        }
+    }
+    out.push('%');
+    out
+}
 
 fn validate_username(username: Option<&str>) -> Result<(), CoreError> {
     if let Some(name) = username
@@ -107,6 +123,29 @@ impl UserRepo for PostgresUnitOfWork {
         row.map(User::try_from).transpose()
     }
 
+    async fn find_users_by_ids(&mut self, ids: &[UserId]) -> Result<Vec<User>, CoreError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let raw_ids: Vec<uuid::Uuid> = ids.iter().map(|id| id.as_uuid()).collect();
+        let rows = sqlx::query_as::<_, UserRow>(
+            r#"
+            SELECT
+                id, username, display_name, avatar_url, email, email_verified_at,
+                role, locale, zoneinfo, preferences, created_at, updated_at
+            FROM users
+            WHERE id = ANY($1)
+            ORDER BY created_at DESC, id DESC
+            "#,
+        )
+        .bind(&raw_ids)
+        .fetch_all(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "find_users_by_ids"))?;
+
+        rows.into_iter().map(User::try_from).collect()
+    }
+
     async fn find_user_by_username(&mut self, username: &str) -> Result<Option<User>, CoreError> {
         let row = sqlx::query_as::<_, UserRow>(
             r#"
@@ -123,6 +162,108 @@ impl UserRepo for PostgresUnitOfWork {
         .map_err(|err| map_sqlx_error(&err, "find_user_by_username"))?;
 
         row.map(User::try_from).transpose()
+    }
+
+    async fn find_users_by_email(&mut self, email: &str) -> Result<Vec<User>, CoreError> {
+        let rows = sqlx::query_as::<_, UserRow>(
+            r#"
+            SELECT
+                id, username, display_name, avatar_url, email, email_verified_at,
+                role, locale, zoneinfo, preferences, created_at, updated_at
+            FROM users
+            WHERE LOWER(email) = LOWER($1)
+            ORDER BY created_at ASC, id ASC
+            "#,
+        )
+        .bind(email)
+        .fetch_all(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "find_users_by_email"))?;
+
+        rows.into_iter().map(User::try_from).collect()
+    }
+
+    async fn list_users(&mut self, filter: &UserListFilter) -> Result<Paginated<User>, CoreError> {
+        let search_pattern = filter
+            .query
+            .as_deref()
+            .map(str::trim)
+            .filter(|q| !q.is_empty())
+            .map(escape_like_pattern);
+        let role_str = filter.role.map(|r| r.as_str());
+        let limit = i64::from(filter.limit);
+        let offset = i64::try_from(filter.offset)
+            .map_err(|_| CoreError::InvalidInput("offset out of range".into()))?;
+
+        let total: i64 = sqlx::query_scalar(
+            r#"
+            SELECT COUNT(*)
+            FROM users
+            WHERE ($1::text IS NULL OR role = $1)
+              AND (
+                    $2::text IS NULL
+                    OR username ILIKE $2 ESCAPE '\'
+                    OR email ILIKE $2 ESCAPE '\'
+                    OR display_name ILIKE $2 ESCAPE '\'
+                  )
+            "#,
+        )
+        .bind(role_str)
+        .bind(&search_pattern)
+        .fetch_one(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "list_users_count"))?;
+
+        let rows = sqlx::query_as::<_, UserRow>(
+            r#"
+            SELECT
+                id, username, display_name, avatar_url, email, email_verified_at,
+                role, locale, zoneinfo, preferences, created_at, updated_at
+            FROM users
+            WHERE ($1::text IS NULL OR role = $1)
+              AND (
+                    $2::text IS NULL
+                    OR username ILIKE $2 ESCAPE '\'
+                    OR email ILIKE $2 ESCAPE '\'
+                    OR display_name ILIKE $2 ESCAPE '\'
+                  )
+            ORDER BY created_at DESC, id DESC
+            LIMIT $3 OFFSET $4
+            "#,
+        )
+        .bind(role_str)
+        .bind(&search_pattern)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "list_users"))?;
+
+        let items = rows
+            .into_iter()
+            .map(User::try_from)
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(Paginated {
+            items,
+            total: u64::try_from(total).unwrap_or(0),
+        })
+    }
+
+    async fn count_admins(&mut self) -> Result<u64, CoreError> {
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users WHERE role = 'admin'")
+            .fetch_one(self.conn())
+            .await
+            .map_err(|err| map_sqlx_error(&err, "count_admins"))?;
+        Ok(u64::try_from(count).unwrap_or(0))
+    }
+
+    async fn lock_admin_role_changes(&mut self) -> Result<(), CoreError> {
+        sqlx::query("SELECT pg_advisory_xact_lock($1)")
+            .bind(ADMIN_ROLE_ADVISORY_LOCK_KEY)
+            .execute(self.conn())
+            .await
+            .map_err(|err| map_sqlx_error(&err, "lock_admin_role_changes"))?;
+        Ok(())
     }
 
     async fn update_user(&mut self, user: &User) -> Result<User, CoreError> {
@@ -331,6 +472,44 @@ impl CredentialRepo for PostgresUnitOfWork {
 
 #[async_trait]
 impl OAuthClientRepo for PostgresUnitOfWork {
+    async fn create_oauth_client(
+        &mut self,
+        client: &OAuthClient,
+    ) -> Result<OAuthClient, CoreError> {
+        let secret_hash = client
+            .client_secret_hash
+            .as_ref()
+            .map(ExposeSecret::expose_secret);
+
+        let row = sqlx::query_as::<_, OAuthClientRow>(
+            r#"
+            INSERT INTO oauth_clients (
+                client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris,
+                allowed_scopes, is_public, backchannel_logout_uri, created_at, updated_at
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            RETURNING
+                client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris,
+                allowed_scopes, is_public, backchannel_logout_uri, created_at, updated_at
+            "#,
+        )
+        .bind(client.client_id.as_str())
+        .bind(&client.name)
+        .bind(secret_hash)
+        .bind(&client.redirect_uris)
+        .bind(&client.post_logout_redirect_uris)
+        .bind(&client.allowed_scopes)
+        .bind(client.is_public)
+        .bind(&client.backchannel_logout_uri)
+        .bind(client.created_at)
+        .bind(client.updated_at)
+        .fetch_one(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "create_oauth_client"))?;
+
+        OAuthClient::try_from(row)
+    }
+
     async fn upsert_oauth_client(
         &mut self,
         client: &OAuthClient,
@@ -358,6 +537,50 @@ impl OAuthClientRepo for PostgresUnitOfWork {
         OAuthClient::try_from(row)
     }
 
+    async fn update_oauth_client(
+        &mut self,
+        client: &OAuthClient,
+    ) -> Result<OAuthClient, CoreError> {
+        let secret_hash = client
+            .client_secret_hash
+            .as_ref()
+            .map(ExposeSecret::expose_secret);
+
+        let row = sqlx::query_as::<_, OAuthClientRow>(
+            r#"
+            UPDATE oauth_clients
+            SET
+                name = $2,
+                client_secret_hash = $3,
+                redirect_uris = $4,
+                post_logout_redirect_uris = $5,
+                allowed_scopes = $6,
+                is_public = $7,
+                backchannel_logout_uri = $8,
+                updated_at = $9
+            WHERE client_id = $1
+            RETURNING
+                client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris,
+                allowed_scopes, is_public, backchannel_logout_uri, created_at, updated_at
+            "#,
+        )
+        .bind(client.client_id.as_str())
+        .bind(&client.name)
+        .bind(secret_hash)
+        .bind(&client.redirect_uris)
+        .bind(&client.post_logout_redirect_uris)
+        .bind(&client.allowed_scopes)
+        .bind(client.is_public)
+        .bind(&client.backchannel_logout_uri)
+        .bind(client.updated_at)
+        .fetch_optional(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "update_oauth_client"))?
+        .ok_or_else(|| CoreError::NotFound(format!("oauth client {}", client.client_id)))?;
+
+        OAuthClient::try_from(row)
+    }
+
     async fn find_oauth_client(
         &mut self,
         client_id: &ClientId,
@@ -375,6 +598,28 @@ impl OAuthClientRepo for PostgresUnitOfWork {
         .fetch_optional(self.conn())
         .await
         .map_err(|err| map_sqlx_error(&err, "find_oauth_client"))?;
+
+        row.map(OAuthClient::try_from).transpose()
+    }
+
+    async fn find_oauth_client_for_update(
+        &mut self,
+        client_id: &ClientId,
+    ) -> Result<Option<OAuthClient>, CoreError> {
+        let row = sqlx::query_as::<_, OAuthClientRow>(
+            r#"
+            SELECT
+                client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris,
+                allowed_scopes, is_public, backchannel_logout_uri, created_at, updated_at
+            FROM oauth_clients
+            WHERE client_id = $1
+            FOR UPDATE
+            "#,
+        )
+        .bind(client_id.as_str())
+        .fetch_optional(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "find_oauth_client_for_update"))?;
 
         row.map(OAuthClient::try_from).transpose()
     }
@@ -815,5 +1060,65 @@ impl AuditLogRepo for PostgresUnitOfWork {
         .map_err(|err| map_sqlx_error(&err, "list_audit_logs_for_user"))?;
 
         Ok(rows.into_iter().map(AuditLogEntry::from).collect())
+    }
+
+    async fn list_audit_logs(
+        &mut self,
+        filter: &AuditLogFilter,
+    ) -> Result<Paginated<AuditLogEntry>, CoreError> {
+        let user_uuid = filter.user_id.map(|id| id.as_uuid());
+        let event_type = filter
+            .event_type
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let limit = i64::from(filter.limit);
+        let offset = i64::try_from(filter.offset)
+            .map_err(|_| CoreError::InvalidInput("offset out of range".into()))?;
+
+        let total: i64 = sqlx::query_scalar(
+            r#"
+            SELECT COUNT(*)
+            FROM audit_logs
+            WHERE ($1::uuid IS NULL OR user_id = $1)
+              AND ($2::text IS NULL OR event_type = $2)
+              AND ($3::timestamptz IS NULL OR created_at >= $3)
+              AND ($4::timestamptz IS NULL OR created_at <= $4)
+            "#,
+        )
+        .bind(user_uuid)
+        .bind(event_type)
+        .bind(filter.from)
+        .bind(filter.to)
+        .fetch_one(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "list_audit_logs_count"))?;
+
+        let rows = sqlx::query_as::<_, AuditLogRow>(
+            r#"
+            SELECT id, user_id, event_type, ip_address, user_agent, metadata, created_at
+            FROM audit_logs
+            WHERE ($1::uuid IS NULL OR user_id = $1)
+              AND ($2::text IS NULL OR event_type = $2)
+              AND ($3::timestamptz IS NULL OR created_at >= $3)
+              AND ($4::timestamptz IS NULL OR created_at <= $4)
+            ORDER BY created_at DESC, id DESC
+            LIMIT $5 OFFSET $6
+            "#,
+        )
+        .bind(user_uuid)
+        .bind(event_type)
+        .bind(filter.from)
+        .bind(filter.to)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "list_audit_logs"))?;
+
+        Ok(Paginated {
+            items: rows.into_iter().map(AuditLogEntry::from).collect(),
+            total: u64::try_from(total).unwrap_or(0),
+        })
     }
 }

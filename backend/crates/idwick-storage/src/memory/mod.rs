@@ -8,15 +8,16 @@ use idwick_core::CoreError;
 use idwick_core::clock::{Clock, SystemClock};
 use idwick_core::domain::{
     AuditLogEntry, OAuthClient, RefreshToken, RetentionCleanupReport, Session, SigningKey,
-    SigningKeyStatus, User, UserCredential, UserIdentity, validate_user_preferences,
+    SigningKeyStatus, User, UserCredential, UserIdentity, UserRole, validate_user_preferences,
 };
 use idwick_core::ids::{
     AuditLogId, ClientId, CredentialId, IdentityId, KeyId, RefreshTokenId, SessionId,
     TokenFamilyId, UserId,
 };
 use idwick_core::ports::{
-    AuditLogRepo, CacheStore, CredentialRepo, IdentityRepo, OAuthClientRepo, RateLimitOutcome,
-    RefreshTokenRepo, SessionRepo, SigningKeyRepo, Storage, UnitOfWork, UserRepo,
+    AuditLogFilter, AuditLogRepo, CacheStore, CredentialRepo, IdentityRepo, OAuthClientRepo,
+    Paginated, RateLimitOutcome, RefreshTokenRepo, SessionRepo, SigningKeyRepo, Storage,
+    UnitOfWork, UserListFilter, UserRepo,
 };
 use idwick_core::secrets::ExposeSecret;
 use time::OffsetDateTime;
@@ -127,6 +128,17 @@ impl UserRepo for MemoryUnitOfWork {
         Ok(self.staging.users.get(&id).cloned())
     }
 
+    async fn find_users_by_ids(&mut self, ids: &[UserId]) -> Result<Vec<User>, CoreError> {
+        let mut seen = std::collections::HashSet::with_capacity(ids.len());
+        let mut items: Vec<User> = ids
+            .iter()
+            .filter(|id| seen.insert(**id))
+            .filter_map(|id| self.staging.users.get(id).cloned())
+            .collect();
+        items.sort_by_key(|u| std::cmp::Reverse((u.created_at, u.id)));
+        Ok(items)
+    }
+
     async fn find_user_by_username(&mut self, username: &str) -> Result<Option<User>, CoreError> {
         Ok(self
             .staging
@@ -134,6 +146,76 @@ impl UserRepo for MemoryUnitOfWork {
             .values()
             .find(|u| u.username.as_deref() == Some(username))
             .cloned())
+    }
+
+    async fn find_users_by_email(&mut self, email: &str) -> Result<Vec<User>, CoreError> {
+        let needle = email.to_lowercase();
+        let mut items: Vec<User> = self
+            .staging
+            .users
+            .values()
+            .filter(|u| {
+                u.email
+                    .as_deref()
+                    .is_some_and(|e| e.to_lowercase() == needle)
+            })
+            .cloned()
+            .collect();
+        items.sort_by_key(|u| (u.created_at, u.id));
+        Ok(items)
+    }
+
+    async fn list_users(&mut self, filter: &UserListFilter) -> Result<Paginated<User>, CoreError> {
+        let needle = filter
+            .query
+            .as_deref()
+            .map(str::trim)
+            .filter(|q| !q.is_empty())
+            .map(str::to_lowercase);
+        let mut items: Vec<User> = self
+            .staging
+            .users
+            .values()
+            .filter(|u| filter.role.is_none_or(|r| u.role == r))
+            .filter(|u| {
+                needle.as_ref().is_none_or(|q| {
+                    u.username
+                        .as_deref()
+                        .is_some_and(|v| v.to_lowercase().contains(q))
+                        || u.email
+                            .as_deref()
+                            .is_some_and(|v| v.to_lowercase().contains(q))
+                        || u.display_name
+                            .as_deref()
+                            .is_some_and(|v| v.to_lowercase().contains(q))
+                })
+            })
+            .cloned()
+            .collect();
+        items.sort_by_key(|u| std::cmp::Reverse((u.created_at, u.id)));
+        let total = u64::try_from(items.len()).unwrap_or(u64::MAX);
+        if i64::try_from(filter.offset).is_err() {
+            return Err(CoreError::InvalidInput("offset out of range".into()));
+        }
+        let offset = usize::try_from(filter.offset).unwrap_or(usize::MAX);
+        let limit = usize::try_from(filter.limit).unwrap_or(usize::MAX);
+        let page = items.into_iter().skip(offset).take(limit).collect();
+        Ok(Paginated { items: page, total })
+    }
+
+    async fn count_admins(&mut self) -> Result<u64, CoreError> {
+        let count = self
+            .staging
+            .users
+            .values()
+            .filter(|u| u.role == UserRole::Admin)
+            .count();
+        Ok(u64::try_from(count).unwrap_or(u64::MAX))
+    }
+
+    async fn lock_admin_role_changes(&mut self) -> Result<(), CoreError> {
+        // MemoryUnitOfWork already holds the exclusive Mutex guard for the full transaction.
+        Ok(())
     }
 
     async fn update_user(&mut self, user: &User) -> Result<User, CoreError> {
@@ -297,6 +379,24 @@ impl CredentialRepo for MemoryUnitOfWork {
 
 #[async_trait]
 impl OAuthClientRepo for MemoryUnitOfWork {
+    async fn create_oauth_client(
+        &mut self,
+        client: &OAuthClient,
+    ) -> Result<OAuthClient, CoreError> {
+        if client.is_public && client.client_secret_hash.is_some() {
+            return Err(CoreError::InvalidInput(
+                "public oauth client must not have client_secret_hash".into(),
+            ));
+        }
+        if self.staging.oauth_clients.contains_key(&client.client_id) {
+            return Err(CoreError::Conflict("oauth_clients_pkey violated".into()));
+        }
+        self.staging
+            .oauth_clients
+            .insert(client.client_id.clone(), client.clone());
+        Ok(client.clone())
+    }
+
     async fn upsert_oauth_client(
         &mut self,
         client: &OAuthClient,
@@ -304,7 +404,37 @@ impl OAuthClientRepo for MemoryUnitOfWork {
         upsert_client_in_db(&mut self.staging, client)
     }
 
+    async fn update_oauth_client(
+        &mut self,
+        client: &OAuthClient,
+    ) -> Result<OAuthClient, CoreError> {
+        if client.is_public && client.client_secret_hash.is_some() {
+            return Err(CoreError::InvalidInput(
+                "public oauth client must not have client_secret_hash".into(),
+            ));
+        }
+        let existing_created_at = self
+            .staging
+            .oauth_clients
+            .get(&client.client_id)
+            .map(|c| c.created_at)
+            .ok_or_else(|| CoreError::NotFound(format!("oauth client {}", client.client_id)))?;
+        let mut updated = client.clone();
+        updated.created_at = existing_created_at;
+        self.staging
+            .oauth_clients
+            .insert(updated.client_id.clone(), updated.clone());
+        Ok(updated)
+    }
+
     async fn find_oauth_client(
+        &mut self,
+        client_id: &ClientId,
+    ) -> Result<Option<OAuthClient>, CoreError> {
+        Ok(self.staging.oauth_clients.get(client_id).cloned())
+    }
+
+    async fn find_oauth_client_for_update(
         &mut self,
         client_id: &ClientId,
     ) -> Result<Option<OAuthClient>, CoreError> {
@@ -635,6 +765,36 @@ impl AuditLogRepo for MemoryUnitOfWork {
         items.sort_by_key(|a| std::cmp::Reverse((a.created_at, a.id)));
         items.truncate(usize::try_from(limit).unwrap_or(usize::MAX));
         Ok(items)
+    }
+
+    async fn list_audit_logs(
+        &mut self,
+        filter: &AuditLogFilter,
+    ) -> Result<Paginated<AuditLogEntry>, CoreError> {
+        let event_type = filter
+            .event_type
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let mut items: Vec<AuditLogEntry> = self
+            .staging
+            .audit_logs
+            .values()
+            .filter(|e| filter.user_id.is_none_or(|uid| e.user_id == Some(uid)))
+            .filter(|e| event_type.is_none_or(|et| e.event_type == et))
+            .filter(|e| filter.from.is_none_or(|from| e.created_at >= from))
+            .filter(|e| filter.to.is_none_or(|to| e.created_at <= to))
+            .cloned()
+            .collect();
+        items.sort_by_key(|a| std::cmp::Reverse((a.created_at, a.id)));
+        let total = u64::try_from(items.len()).unwrap_or(u64::MAX);
+        if i64::try_from(filter.offset).is_err() {
+            return Err(CoreError::InvalidInput("offset out of range".into()));
+        }
+        let offset = usize::try_from(filter.offset).unwrap_or(usize::MAX);
+        let limit = usize::try_from(filter.limit).unwrap_or(usize::MAX);
+        let page = items.into_iter().skip(offset).take(limit).collect();
+        Ok(Paginated { items: page, total })
     }
 }
 

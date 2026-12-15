@@ -75,7 +75,8 @@ pub fn extract_client_ip(
         .unwrap_or(peer)
 }
 
-fn is_trusted_proxy(ip: IpAddr, trusted_proxies: &[IpNet]) -> bool {
+#[must_use]
+pub fn is_trusted_proxy(ip: IpAddr, trusted_proxies: &[IpNet]) -> bool {
     let canonical = ip.to_canonical();
     trusted_proxies
         .iter()
