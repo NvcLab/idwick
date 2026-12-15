@@ -35,8 +35,13 @@ impl MakeRequestId for MakeRequestUuidV7 {
 /// Builds the complete HTTP application with security defaults, request IDs, timeouts, and tracing.
 pub fn build_router(state: AppState) -> Router {
     let x_request_id = HeaderName::from_static("x-request-id");
+    let metrics_state = state.clone();
 
     routes::router(state)
+        .layer(axum::middleware::from_fn_with_state(
+            metrics_state,
+            observability::http_metrics_middleware,
+        ))
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES))
         .layer(TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,

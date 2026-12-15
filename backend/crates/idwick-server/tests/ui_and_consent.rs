@@ -91,6 +91,7 @@ async fn setup_harness(
         providers: Arc::new(ProviderRegistry::new()),
         runtime_config: Arc::new(ArcSwap::from_pointee(runtime_cfg)),
         rate_limiter,
+        metrics: Arc::new(idwick_server::observability::Metrics::new()),
     };
 
     TestHarness {

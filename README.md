@@ -56,12 +56,23 @@ cargo run --manifest-path backend/Cargo.toml -- keys generate-kek
 # Put the generated key into MASTER_ENCRYPTION_KEY in .env (and set POSTGRES_PASSWORD + OIDC_ISSUER)
 
 # Start the isolated PostgreSQL 18 + Valkey 9 + idwick stack
+# Option A: Pull signed multi-arch distroless image from GHCR (linux/amd64, linux/arm64)
+docker compose pull && docker compose up -d
+
+# Option B: Build locally from source
 docker compose up -d --build
 
 # Run pre-flight diagnostics or rotate OIDC signing keys without downtime
 docker compose exec idwick idwick doctor
 docker compose exec idwick idwick keys rotate
 ```
+
+### Observability & Integration Examples
+
+- **Prometheus `/metrics`**: Pull-only internal listener, disabled by default (`METRICS_ENABLED=true`, default `127.0.0.1:9090`) with strictly zero-PII, bounded-cardinality labels.
+- **Optional Sentry / GlitchTip**: Disabled by default (`SENTRY_DSN` unset = zero outbound network traffic). When enabled, a strict `before_send` scrubber strips cookies, `Authorization` headers, query strings, KEKs, JWTs, and PII.
+- **Copy-paste examples**: See [`examples/`](examples/README.md) for runnable **FastAPI OIDC + PKCE**, **Browser SPA PKCE (`S256`)**, and **Caddy `forward_auth`** setups.
+- **Signed GHCR Images**: Published to `ghcr.io/nvclab/idwick` (`linux/amd64` + `linux/arm64`) with SPDX SBOM and SLSA build provenance attestations (`gh attestation verify oci://ghcr.io/nvclab/idwick:<tag> --owner NvcLab`).
 
 ---
 

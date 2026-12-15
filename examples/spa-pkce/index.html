@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>idwick SPA PKCE (S256) Example</title>
+    <style>
+      body { font-family: system-ui, sans-serif; max-width: 720px; margin: 2rem auto; padding: 0 1rem; line-height: 1.5; }
+      button { padding: 0.5rem 1rem; font-size: 1rem; cursor: pointer; margin-right: 0.5rem; }
+      pre { background: #f4f4f5; padding: 1rem; border-radius: 6px; overflow-x: auto; }
+    </style>
+  </head>
+  <body>
+    <h1>idwick Browser SPA PKCE (S256) Demo</h1>
+    <p>
+      Zero-build browser client demonstrating OAuth2 Authorization Code + PKCE
+      <code>S256</code> against <strong>idwick</strong> using the Web Crypto API.
+    </p>
+    <div>
+      <button id="login-btn" type="button">Sign in with idwick</button>
+      <button id="logout-btn" type="button" hidden>Clear local session</button>
+    </div>
+    <h2>Status</h2>
+    <pre id="output">Not signed in.</pre>
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

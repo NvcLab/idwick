@@ -318,6 +318,7 @@ async fn setup_harness(
         providers: Arc::new(registry),
         runtime_config: Arc::new(ArcSwap::from_pointee(runtime)),
         rate_limiter,
+        metrics: Arc::new(idwick_server::observability::Metrics::new()),
     };
 
     let app = build_router(state);

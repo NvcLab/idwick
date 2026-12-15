@@ -2,8 +2,8 @@
 
 use std::net::IpAddr;
 use std::num::NonZeroU32;
-use std::sync::RwLock;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
 use governor::clock::DefaultClock;
@@ -14,6 +14,7 @@ use idwick_core::clock::Clock;
 use idwick_core::ports::{CacheStore, RateLimitOutcome};
 
 use crate::config::RateLimitConfig;
+use crate::observability::{Metrics, RateLimitBackendLabel, RateLimitBucketLabel};
 
 /// Evict stale IP entries from the local `governor` table every N fallback checks.
 const LOCAL_RETENTION_STRIDE: u64 = 256;
@@ -78,11 +79,21 @@ pub struct HybridRateLimiter {
     token_fallback: RwLock<LocalBucketState>,
     auth_fallback: RwLock<LocalBucketState>,
     fallback_checks: AtomicU64,
+    metrics: Option<Arc<Metrics>>,
 }
 
 impl HybridRateLimiter {
     #[must_use]
     pub fn new(cfg: &RateLimitConfig) -> Self {
+        Self::build(cfg, None)
+    }
+
+    #[must_use]
+    pub fn with_metrics(cfg: &RateLimitConfig, metrics: Arc<Metrics>) -> Self {
+        Self::build(cfg, Some(metrics))
+    }
+
+    fn build(cfg: &RateLimitConfig, metrics: Option<Arc<Metrics>>) -> Self {
         Self {
             token_fallback: RwLock::new(LocalBucketState::new(
                 cfg.token_max_requests,
@@ -93,6 +104,7 @@ impl HybridRateLimiter {
                 cfg.auth_window_secs,
             )),
             fallback_checks: AtomicU64::new(0),
+            metrics,
         }
     }
 
@@ -111,18 +123,21 @@ impl HybridRateLimiter {
         let key = format!("{}{}", bucket.key_prefix(), client_ip);
         let window = Duration::from_secs(window_secs.max(1));
 
-        match cache
+        let (outcome, backend) = match cache
             .check_rate_limit(&key, limit, window, clock.now())
             .await
         {
-            Ok(outcome) => outcome,
+            Ok(outcome) => (outcome, RateLimitBackendLabel::Valkey),
             Err(CoreError::Cache(msg)) => {
                 tracing::warn!(
                     error = %msg,
                     bucket = ?bucket,
                     "valkey rate limiter unavailable; falling back to local in-memory governor"
                 );
-                self.check_local_fallback(bucket, limit, window_secs, client_ip)
+                (
+                    self.check_local_fallback(bucket, limit, window_secs, client_ip),
+                    RateLimitBackendLabel::LocalFallback,
+                )
             }
             Err(err) => {
                 tracing::error!(
@@ -130,9 +145,24 @@ impl HybridRateLimiter {
                     bucket = ?bucket,
                     "unexpected rate limiter error; falling back to local in-memory governor"
                 );
-                self.check_local_fallback(bucket, limit, window_secs, client_ip)
+                (
+                    self.check_local_fallback(bucket, limit, window_secs, client_ip),
+                    RateLimitBackendLabel::LocalFallback,
+                )
             }
+        };
+
+        if !outcome.allowed
+            && let Some(ref metrics) = self.metrics
+        {
+            let bucket_label = match bucket {
+                RateLimitBucket::Token => RateLimitBucketLabel::Token,
+                RateLimitBucket::Auth => RateLimitBucketLabel::Auth,
+            };
+            metrics.record_rate_limit_hit(bucket_label, backend);
         }
+
+        outcome
     }
 
     fn check_local_fallback(

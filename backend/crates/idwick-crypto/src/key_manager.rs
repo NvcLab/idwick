@@ -1,5 +1,6 @@
 //! Asymmetric signing key lifecycle manager, zero-downtime rotation, and in-process JWKS cache.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
 use idwick_core::CoreError;
@@ -117,6 +118,13 @@ pub struct KeyRotationResult {
     pub retired_kids: Vec<KeyId>,
 }
 
+/// Lock-free snapshot of in-process JWKS cache telemetry.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct JwksCacheStats {
+    pub hits: u64,
+    pub reloads: u64,
+}
+
 /// Orchestrates signing key bootstrap, zero-downtime rotation, JWT signing/verification,
 /// and in-process JWKS caching with singleflight reload coalescing.
 pub struct KeyManager {
@@ -127,6 +135,8 @@ pub struct KeyManager {
     jwks_cache: Arc<RwLock<Option<CachedJwks>>>,
     active_key_cache: Arc<RwLock<Option<CachedActiveKey>>>,
     reload_lock: Arc<Mutex<()>>,
+    jwks_cache_hits: AtomicU64,
+    jwks_reloads: AtomicU64,
 }
 
 impl KeyManager {
@@ -145,6 +155,17 @@ impl KeyManager {
             jwks_cache: Arc::new(RwLock::new(None)),
             active_key_cache: Arc::new(RwLock::new(None)),
             reload_lock: Arc::new(Mutex::new(())),
+            jwks_cache_hits: AtomicU64::new(0),
+            jwks_reloads: AtomicU64::new(0),
+        }
+    }
+
+    /// Returns cumulative counts of in-process JWKS cache hits and storage reloads.
+    #[must_use]
+    pub fn jwks_cache_stats(&self) -> JwksCacheStats {
+        JwksCacheStats {
+            hits: self.jwks_cache_hits.load(Ordering::Relaxed),
+            reloads: self.jwks_reloads.load(Ordering::Relaxed),
         }
     }
 
@@ -256,6 +277,7 @@ impl KeyManager {
     pub async fn jwks(&self) -> Result<CachedJwks, CoreError> {
         let now = self.clock.now();
         if let Some(cached) = self.read_fresh_jwks_cache(now) {
+            self.jwks_cache_hits.fetch_add(1, Ordering::Relaxed);
             return Ok(cached);
         }
         self.reload_jwks_coalesced(ReloadMode::IfExpired).await
@@ -435,6 +457,7 @@ impl KeyManager {
         match mode {
             ReloadMode::IfExpired => {
                 if let Some(cached) = self.read_fresh_jwks_cache(now) {
+                    self.jwks_cache_hits.fetch_add(1, Ordering::Relaxed);
                     return Ok(cached);
                 }
             }
@@ -442,6 +465,7 @@ impl KeyManager {
                 if let Some(cached) = self.read_fresh_jwks_cache(now)
                     && now - cached.cached_at < self.unknown_kid_reload_cooldown()
                 {
+                    self.jwks_cache_hits.fetch_add(1, Ordering::Relaxed);
                     return Ok(cached);
                 }
             }
@@ -451,6 +475,7 @@ impl KeyManager {
         let mut tx = self.storage.begin().await?;
         let all_keys = tx.list_signing_keys().await?;
         tx.commit().await?;
+        self.jwks_reloads.fetch_add(1, Ordering::Relaxed);
 
         let mut public_keys = Vec::new();
         let mut valid_until = now + self.policy.jwks_cache_ttl;
