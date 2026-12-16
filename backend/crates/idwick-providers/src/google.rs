@@ -206,6 +206,8 @@ pub struct GoogleOidcProvider {
     clock: Arc<dyn Clock>,
     discovery_cache: RwLock<Option<CachedDiscovery>>,
     jwks_cache: RwLock<Option<CachedJwks>>,
+    discovery_reload_lock: tokio::sync::Mutex<()>,
+    jwks_reload_lock: tokio::sync::Mutex<()>,
 }
 
 impl fmt::Debug for GoogleOidcProvider {
@@ -254,10 +256,24 @@ impl GoogleOidcProvider {
             clock,
             discovery_cache: RwLock::new(None),
             jwks_cache: RwLock::new(None),
+            discovery_reload_lock: tokio::sync::Mutex::new(()),
+            jwks_reload_lock: tokio::sync::Mutex::new(()),
         })
     }
 
     async fn get_discovery(&self) -> Result<UpstreamDiscoveryDocument, CoreError> {
+        let now = self.clock.now();
+        {
+            let guard = self.discovery_cache.read().await;
+            if let Some(cached) = guard.as_ref()
+                && cached.expires_at > now
+            {
+                return Ok(cached.document.clone());
+            }
+        }
+
+        // Singleflight reload to prevent cache stampede on cold start or TTL expiry.
+        let _reload_guard = self.discovery_reload_lock.lock().await;
         let now = self.clock.now();
         {
             let guard = self.discovery_cache.read().await;
@@ -366,6 +382,34 @@ impl GoogleOidcProvider {
             return Err(CoreError::Unauthorized(
                 "upstream ID token signing key not found".into(),
             ));
+        }
+
+        // Singleflight JWKS refresh with double-check under mutex to prevent stampede.
+        let _reload_guard = self.jwks_reload_lock.lock().await;
+        let now = self.clock.now();
+        {
+            let guard = self.jwks_cache.read().await;
+            if let Some(cached) = guard.as_ref()
+                && cached.expires_at > now
+            {
+                if let Some(found) = cached
+                    .jwks
+                    .keys
+                    .iter()
+                    .find(|k| {
+                        k.kid.as_deref() == Some(kid)
+                            && k.key_use.as_deref().is_none_or(|u| u == "sig")
+                    })
+                    .cloned()
+                {
+                    return Ok(found);
+                }
+                if (now - cached.fetched_at).whole_seconds() < MIN_JWKS_REFRESH_COOLDOWN_SECS {
+                    return Err(CoreError::Unauthorized(
+                        "upstream ID token signing key not found".into(),
+                    ));
+                }
+            }
         }
 
         let refreshed = self.fetch_and_cache_jwks(jwks_uri).await?;

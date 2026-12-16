@@ -38,14 +38,14 @@ pub fn build_router(state: AppState) -> Router {
     let metrics_state = state.clone();
 
     routes::router(state)
-        .layer(axum::middleware::from_fn_with_state(
-            metrics_state,
-            observability::http_metrics_middleware,
-        ))
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES))
         .layer(TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,
             REQUEST_TIMEOUT,
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            metrics_state,
+            observability::http_metrics_middleware,
         ))
         .layer(
             // Log only method + path (NEVER query string, which may carry `id_token_hint`, `code`, or `state`).

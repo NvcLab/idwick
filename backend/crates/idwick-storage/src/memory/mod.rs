@@ -1035,6 +1035,14 @@ impl CacheStore for MemoryCache {
             .rate_limits
             .write()
             .map_err(|_| CoreError::Cache("rate limit lock poisoned".into()))?;
+        // Periodically prune expired buckets to avoid unbounded memory growth in --dev mode.
+        if guard.len() >= 1_024 {
+            guard.retain(|_, b| {
+                b.retain(|&ts| ts > cutoff);
+                !b.is_empty()
+            });
+            guard.shrink_to_fit();
+        }
         let bucket = guard.entry(key.to_owned()).or_default();
         bucket.retain(|&ts| ts > cutoff);
 
@@ -1057,7 +1065,10 @@ impl CacheStore for MemoryCache {
         }
 
         bucket.push_back(now);
-        let reset_after_secs = window.as_secs().max(1);
+        let reset_after_secs = u64::try_from(window.as_millis().max(1))
+            .unwrap_or(1)
+            .div_ceil(1000)
+            .max(1);
         Ok(RateLimitOutcome {
             allowed: true,
             remaining: limit.saturating_sub(current + 1),
