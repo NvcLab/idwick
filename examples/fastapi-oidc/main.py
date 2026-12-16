@@ -11,8 +11,10 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import html
 import os
 import secrets
+import time
 from typing import Any
 from urllib.parse import urlencode
 
@@ -31,7 +33,9 @@ SCOPES = os.environ.get("IDWICK_SCOPES", "openid profile email")
 app = FastAPI(title="idwick FastAPI OIDC Example")
 
 # Demo-only in-memory stores (replace with Redis/Valkey in production).
-PENDING_AUTH: dict[str, dict[str, str]] = {}
+PENDING_AUTH: dict[str, dict[str, Any]] = {}
+PENDING_AUTH_TTL_SECS = 600
+MAX_PENDING_AUTH = 1000
 SESSIONS: dict[str, dict[str, Any]] = {}
 _DISCOVERY_CACHE: dict[str, Any] | None = None
 _JWKS_CLIENT: PyJWKClient | None = None
@@ -67,21 +71,31 @@ async def index(request: Request) -> str:
     user = SESSIONS.get(session_id) if session_id else None
     if not user:
         return '<h1>idwick FastAPI OIDC Demo</h1><p><a href="/login">Sign in with idwick</a></p>'
+    safe_sub = html.escape(str(user.get("sub", "")), quote=True)
+    safe_email = html.escape(str(user.get("email", "n/a")), quote=True)
     return (
         "<h1>Signed in</h1>"
-        f"<p><strong>sub:</strong> {user.get('sub')}</p>"
-        f"<p><strong>email:</strong> {user.get('email', 'n/a')}</p>"
-        '<p><a href="/logout">Sign out</a></p>'
+        f"<p><strong>sub:</strong> {safe_sub}</p>"
+        f"<p><strong>email:</strong> {safe_email}</p>"
+        '<form method="post" action="/logout"><button type="submit">Sign out</button></form>'
     )
 
 
 @app.get("/login")
 async def login() -> RedirectResponse:
     discovery = await _get_discovery()
+    if discovery.get("issuer", "").rstrip("/") != IDWICK_ISSUER:
+        raise HTTPException(status_code=502, detail="Discovery issuer mismatch")
     verifier, challenge = _pkce_pair()
     state = secrets.token_urlsafe(32)
     nonce = secrets.token_urlsafe(32)
-    PENDING_AUTH[state] = {"verifier": verifier, "nonce": nonce}
+    now = time.monotonic()
+    expired = [k for k, v in PENDING_AUTH.items() if now - v["created_at"] > PENDING_AUTH_TTL_SECS]
+    for k in expired:
+        PENDING_AUTH.pop(k, None)
+    if len(PENDING_AUTH) >= MAX_PENDING_AUTH:
+        PENDING_AUTH.pop(next(iter(PENDING_AUTH)), None)
+    PENDING_AUTH[state] = {"verifier": verifier, "nonce": nonce, "created_at": now}
 
     params = urlencode(
         {
@@ -95,16 +109,39 @@ async def login() -> RedirectResponse:
             "code_challenge_method": "S256",
         }
     )
-    return RedirectResponse(url=f"{discovery['authorization_endpoint']}?{params}")
+    response = RedirectResponse(url=f"{discovery['authorization_endpoint']}?{params}")
+    response.set_cookie(
+        key="demo_oidc_state",
+        value=state,
+        httponly=True,
+        samesite="lax",
+        secure=REDIRECT_URI.startswith("https://"),
+        max_age=PENDING_AUTH_TTL_SECS,
+    )
+    return response
 
 
 @app.get("/callback")
-async def callback(code: str, state: str) -> RedirectResponse:
+async def callback(
+    request: Request,
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+) -> RedirectResponse:
+    if error:
+        if state:
+            PENDING_AUTH.pop(state, None)
+        raise HTTPException(status_code=400, detail=f"OIDC authorization failed: {error}")
+    cookie_state = request.cookies.get("demo_oidc_state")
+    if not code or not state or not cookie_state or not secrets.compare_digest(state, cookie_state):
+        raise HTTPException(status_code=400, detail="Invalid or missing OAuth state")
     pending = PENDING_AUTH.pop(state, None)
-    if pending is None:
+    if pending is None or time.monotonic() - pending["created_at"] > PENDING_AUTH_TTL_SECS:
         raise HTTPException(status_code=400, detail="Invalid or expired OAuth state")
 
     discovery = await _get_discovery()
+    if discovery.get("issuer", "").rstrip("/") != IDWICK_ISSUER:
+        raise HTTPException(status_code=502, detail="Discovery issuer mismatch")
     form_data: dict[str, str] = {
         "grant_type": "authorization_code",
         "code": code,
@@ -141,6 +178,7 @@ async def callback(code: str, state: str) -> RedirectResponse:
     SESSIONS[session_id] = claims
 
     response = RedirectResponse(url="/", status_code=302)
+    response.delete_cookie("demo_oidc_state")
     response.set_cookie(
         key="demo_session",
         value=session_id,
@@ -151,7 +189,7 @@ async def callback(code: str, state: str) -> RedirectResponse:
     return response
 
 
-@app.get("/logout")
+@app.post("/logout")
 async def logout(request: Request) -> RedirectResponse:
     session_id = request.cookies.get("demo_session")
     if session_id:

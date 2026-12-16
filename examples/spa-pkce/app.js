@@ -101,6 +101,10 @@ async function handleCallback(code, returnedState) {
   const userInfoResp = await fetch(`${CONFIG.issuer}/oauth/userinfo`, {
     headers: { Authorization: `Bearer ${tokens.access_token}` },
   });
+  if (!userInfoResp.ok) {
+    setOutput({ error: "userinfo_failed", status: userInfoResp.status });
+    return;
+  }
   const userInfo = await userInfoResp.json();
 
   logoutBtn.hidden = false;
@@ -117,9 +121,10 @@ loginBtn.addEventListener("click", () => {
 });
 
 logoutBtn.addEventListener("click", () => {
-  sessionStorage.clear();
+  Object.values(STORAGE_KEYS).forEach((key) => sessionStorage.removeItem(key));
   logoutBtn.hidden = true;
   setOutput("Local session cleared.");
+  window.location.assign(`${CONFIG.issuer}/oauth/logout`);
 });
 
 const params = new URLSearchParams(window.location.search);
@@ -132,4 +137,7 @@ if (oauthError) {
   setOutput({ error: oauthError, description: params.get("error_description") });
 } else if (code && state) {
   handleCallback(code, state).catch((err) => setOutput(`Callback failed: ${err.message}`));
+} else if (code) {
+  window.history.replaceState({}, document.title, CONFIG.redirectUri);
+  setOutput({ error: "missing_state", description: "Callback missing required state parameter." });
 }

@@ -1,7 +1,14 @@
 .git
 .github
-.env
-.env.*
+**/.env
+**/.env.*
+!**/.env.example
+**/*.pem
+**/*.key
+**/*.p12
+**/*.jwk
+**/config.local.yml
+**/config.local.yaml
 config.example.yml
 backend/target
 frontend/node_modules

@@ -12,6 +12,8 @@ services:
     stop_grace_period: 15s
     user: "10001:10001"
     read_only: true
+    pids_limit: 128
+    mem_limit: 256m
     cap_drop:
       - ALL
     security_opt:
@@ -21,12 +23,14 @@ services:
     ports:
       - "${IDWICK_BIND_ADDR:-127.0.0.1}:${IDWICK_BIND_PORT:-8080}:8080"
     environment:
-      DATABASE_URL: "postgres://${POSTGRES_USER:-idwick}:${POSTGRES_PASSWORD:-change_me_before_production}@postgres:5432/${POSTGRES_DB:-idwick}"
+      DATABASE_URL: "postgres://${POSTGRES_USER:-idwick}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@postgres:5432/${POSTGRES_DB:-idwick}"
       VALKEY_URL: "redis://valkey:6379"
       MASTER_ENCRYPTION_KEY: "${MASTER_ENCRYPTION_KEY:-}"
       OIDC_ISSUER: "${OIDC_ISSUER:-}"
       TRUSTED_PROXIES: "${TRUSTED_PROXIES:-}"
       CLIENT_IP_HEADER: "${CLIENT_IP_HEADER:-}"
+      FORWARD_AUTH_ALLOWED_ORIGINS: "${FORWARD_AUTH_ALLOWED_ORIGINS:-}"
+      INTERNAL_API_KEY: "${INTERNAL_API_KEY:-}"
       AUDIT_RETENTION_DAYS: "${AUDIT_RETENTION_DAYS:-}"
       SERVE_UI: "${SERVE_UI:-false}"
       ENABLE_DOCS: "${ENABLE_DOCS:-true}"
@@ -60,11 +64,13 @@ services:
   postgres:
     image: postgres:18-alpine
     restart: unless-stopped
+    pids_limit: 256
+    mem_limit: 512m
     security_opt:
       - no-new-privileges:true
     environment:
       POSTGRES_USER: "${POSTGRES_USER:-idwick}"
-      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:-change_me_before_production}"
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}"
       POSTGRES_DB: "${POSTGRES_DB:-idwick}"
     volumes:
       - idwick_pgdata:/var/lib/postgresql
@@ -83,6 +89,8 @@ services:
     user: "999:1000"
     command: ["valkey-server", "--save", "", "--appendonly", "no"]
     read_only: true
+    pids_limit: 64
+    mem_limit: 128m
     cap_drop:
       - ALL
     security_opt:
