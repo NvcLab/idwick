@@ -854,7 +854,7 @@ pub async fn update_user_role(
     }
 
     let mut target = tx
-        .find_user_by_id(target_id)
+        .find_user_by_id_for_update(target_id)
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?
         .ok_or_else(|| ApiProblem::not_found("user_not_found", "user not found"))?;

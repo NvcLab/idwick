@@ -310,13 +310,11 @@ mod tests {
         let v4 = IpAddr::V4(Ipv4Addr::new(203, 0, 113, 42));
         assert_eq!(normalize_rate_limit_ip(v4), v4);
 
-        let v6_a = IpAddr::V6("2001:db8:abcd:0012::1".parse::<Ipv6Addr>().unwrap());
-        let v6_b = IpAddr::V6(
-            "2001:db8:abcd:0012:ffff:ffff:ffff:ffff"
-                .parse::<Ipv6Addr>()
-                .unwrap(),
-        );
-        let expected = IpAddr::V6("2001:db8:abcd:0012::".parse::<Ipv6Addr>().unwrap());
+        let v6_a = IpAddr::V6(Ipv6Addr::new(0x2001, 0x0db8, 0xabcd, 0x0012, 0, 0, 0, 1));
+        let v6_b = IpAddr::V6(Ipv6Addr::new(
+            0x2001, 0x0db8, 0xabcd, 0x0012, 0xffff, 0xffff, 0xffff, 0xffff,
+        ));
+        let expected = IpAddr::V6(Ipv6Addr::new(0x2001, 0x0db8, 0xabcd, 0x0012, 0, 0, 0, 0));
         assert_eq!(normalize_rate_limit_ip(v6_a), expected);
         assert_eq!(normalize_rate_limit_ip(v6_b), expected);
     }

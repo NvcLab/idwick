@@ -19,7 +19,7 @@ impl RetentionCleanupConfig {
     pub fn from_days_and_interval(audit_retention_days: u32, interval: Duration) -> Self {
         Self {
             interval: interval.max(Duration::from_secs(1)),
-            audit_retention: time::Duration::days(i64::from(audit_retention_days)),
+            audit_retention: time::Duration::days(i64::from(audit_retention_days.max(1))),
         }
     }
 }

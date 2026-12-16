@@ -128,6 +128,10 @@ impl UserRepo for MemoryUnitOfWork {
         Ok(self.staging.users.get(&id).cloned())
     }
 
+    async fn find_user_by_id_for_update(&mut self, id: UserId) -> Result<Option<User>, CoreError> {
+        Ok(self.staging.users.get(&id).cloned())
+    }
+
     async fn find_users_by_ids(&mut self, ids: &[UserId]) -> Result<Vec<User>, CoreError> {
         let mut seen = std::collections::HashSet::with_capacity(ids.len());
         let mut items: Vec<User> = ids

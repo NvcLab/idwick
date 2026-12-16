@@ -1,6 +1,7 @@
 mod repos;
 mod rows;
 
+use std::str::FromStr;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -9,9 +10,28 @@ use idwick_core::domain::{OAuthClient, RetentionCleanupReport};
 use idwick_core::ports::{Storage, UnitOfWork};
 use idwick_core::secrets::ExposeSecret;
 use sqlx::migrate::Migrator;
-use sqlx::postgres::PgPoolOptions;
+use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use sqlx::{Connection, PgPool, Postgres, Transaction};
 use time::OffsetDateTime;
+
+/// Maximum rows deleted per batch transaction during retention cleanup to avoid long table locks and WAL spikes.
+const RETENTION_DELETE_BATCH_SIZE: i64 = 5_000;
+/// Maximum batch iterations per table in a single cleanup pass.
+const RETENTION_MAX_BATCHES_PER_PASS: usize = 200;
+
+fn build_connect_options(database_url: &str) -> Result<PgConnectOptions, CoreError> {
+    let opts = PgConnectOptions::from_str(database_url).map_err(|_| {
+        CoreError::Storage(
+            "invalid postgres connection URL (check scheme, host, and percent-encoded credentials)"
+                .into(),
+        )
+    })?;
+    Ok(opts.options([
+        ("statement_timeout", "15000"),
+        ("lock_timeout", "5000"),
+        ("idle_in_transaction_session_timeout", "30000"),
+    ]))
+}
 
 use crate::postgres::repos::UPSERT_OAUTH_CLIENT_SQL;
 use crate::postgres::rows::{OAuthClientRow, map_sqlx_error};
@@ -50,10 +70,11 @@ impl PostgresStorage {
                 "postgres max_connections must be greater than zero".into(),
             ));
         }
+        let connect_options = build_connect_options(database_url)?;
         let pool = PgPoolOptions::new()
             .max_connections(max_connections)
             .acquire_timeout(acquire_timeout)
-            .connect(database_url)
+            .connect_with(connect_options)
             .await
             .map_err(|_| {
                 CoreError::Storage(
@@ -79,16 +100,11 @@ impl PostgresStorage {
                 "postgres max_connections must be greater than zero".into(),
             ));
         }
+        let connect_options = build_connect_options(database_url)?;
         let pool = PgPoolOptions::new()
             .max_connections(max_connections)
             .acquire_timeout(acquire_timeout)
-            .connect_lazy(database_url)
-            .map_err(|_| {
-                CoreError::Storage(
-                    "invalid postgres connection URL (check scheme, host, and percent-encoded credentials)"
-                        .into(),
-                )
-            })?;
+            .connect_lazy_with(connect_options);
 
         Ok(Self {
             pool,
@@ -245,37 +261,91 @@ impl Storage for PostgresStorage {
         let audit_cutoff = now
             .checked_sub(audit_retention)
             .ok_or_else(|| CoreError::InvalidInput("audit_retention out of range".into()))?;
-        let mut tx = self
-            .pool
-            .begin()
-            .await
-            .map_err(|err| map_sqlx_error(&err, "begin retention cleanup transaction"))?;
 
-        let expired_sessions = sqlx::query("DELETE FROM sessions WHERE expires_at < $1")
+        let batch_limit = u64::try_from(RETENTION_DELETE_BATCH_SIZE).unwrap_or(5_000);
+        let mut expired_sessions = 0_u64;
+        for _ in 0..RETENTION_MAX_BATCHES_PER_PASS {
+            let deleted = sqlx::query(
+                r#"
+                DELETE FROM sessions
+                WHERE ctid = ANY (
+                    ARRAY(
+                        SELECT ctid FROM sessions
+                        WHERE expires_at < $1
+                        ORDER BY expires_at
+                        LIMIT $2
+                        FOR UPDATE SKIP LOCKED
+                    )
+                )
+                "#,
+            )
             .bind(now)
-            .execute(&mut *tx)
+            .bind(RETENTION_DELETE_BATCH_SIZE)
+            .execute(&self.pool)
             .await
             .map_err(|err| map_sqlx_error(&err, "cleanup expired sessions"))?
             .rows_affected();
+            expired_sessions = expired_sessions.saturating_add(deleted);
+            if deleted < batch_limit {
+                break;
+            }
+        }
 
-        let expired_refresh_tokens =
-            sqlx::query("DELETE FROM refresh_tokens WHERE expires_at < $1")
-                .bind(now)
-                .execute(&mut *tx)
-                .await
-                .map_err(|err| map_sqlx_error(&err, "cleanup expired refresh_tokens"))?
-                .rows_affected();
+        let mut expired_refresh_tokens = 0_u64;
+        for _ in 0..RETENTION_MAX_BATCHES_PER_PASS {
+            let deleted = sqlx::query(
+                r#"
+                DELETE FROM refresh_tokens
+                WHERE ctid = ANY (
+                    ARRAY(
+                        SELECT ctid FROM refresh_tokens
+                        WHERE expires_at < $1
+                        ORDER BY expires_at
+                        LIMIT $2
+                        FOR UPDATE SKIP LOCKED
+                    )
+                )
+                "#,
+            )
+            .bind(now)
+            .bind(RETENTION_DELETE_BATCH_SIZE)
+            .execute(&self.pool)
+            .await
+            .map_err(|err| map_sqlx_error(&err, "cleanup expired refresh_tokens"))?
+            .rows_affected();
+            expired_refresh_tokens = expired_refresh_tokens.saturating_add(deleted);
+            if deleted < batch_limit {
+                break;
+            }
+        }
 
-        let expired_audit_logs = sqlx::query("DELETE FROM audit_logs WHERE created_at < $1")
+        let mut expired_audit_logs = 0_u64;
+        for _ in 0..RETENTION_MAX_BATCHES_PER_PASS {
+            let deleted = sqlx::query(
+                r#"
+                DELETE FROM audit_logs
+                WHERE ctid = ANY (
+                    ARRAY(
+                        SELECT ctid FROM audit_logs
+                        WHERE created_at < $1
+                        ORDER BY created_at
+                        LIMIT $2
+                        FOR UPDATE SKIP LOCKED
+                    )
+                )
+                "#,
+            )
             .bind(audit_cutoff)
-            .execute(&mut *tx)
+            .bind(RETENTION_DELETE_BATCH_SIZE)
+            .execute(&self.pool)
             .await
             .map_err(|err| map_sqlx_error(&err, "cleanup expired audit_logs"))?
             .rows_affected();
-
-        tx.commit()
-            .await
-            .map_err(|err| map_sqlx_error(&err, "commit retention cleanup transaction"))?;
+            expired_audit_logs = expired_audit_logs.saturating_add(deleted);
+            if deleted < batch_limit {
+                break;
+            }
+        }
 
         Ok(RetentionCleanupReport {
             expired_sessions,

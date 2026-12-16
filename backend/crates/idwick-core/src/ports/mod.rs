@@ -51,6 +51,9 @@ pub struct AuditLogFilter {
 pub trait UserRepo: Send {
     async fn create_user(&mut self, user: &User) -> Result<User, CoreError>;
     async fn find_user_by_id(&mut self, id: UserId) -> Result<Option<User>, CoreError>;
+    /// Finds a user by ID while locking the row (`SELECT ... FOR UPDATE`) inside the active
+    /// transaction to prevent lost updates during concurrent profile/role mutations.
+    async fn find_user_by_id_for_update(&mut self, id: UserId) -> Result<Option<User>, CoreError>;
     async fn find_users_by_ids(&mut self, ids: &[UserId]) -> Result<Vec<User>, CoreError>;
     async fn find_user_by_username(&mut self, username: &str) -> Result<Option<User>, CoreError>;
     /// Finds all users matching `email` case-insensitively (multiple accounts may share an email).
