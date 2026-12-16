@@ -796,6 +796,12 @@ fn strip_prompt_login_from_uri(uri: &str) -> String {
     let Some((path, query)) = uri.split_once('?') else {
         return uri.to_owned();
     };
+    let has_prompt_login = form_urlencoded::parse(query.as_bytes()).any(|(key, value)| {
+        key == "prompt" && value.split_whitespace().any(|token| token == "login")
+    });
+    if !has_prompt_login {
+        return uri.to_owned();
+    }
     let mut serializer = form_urlencoded::Serializer::new(String::new());
     let mut has_params = false;
     for (key, value) in form_urlencoded::parse(query.as_bytes()) {
