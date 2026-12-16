@@ -14,7 +14,16 @@ const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
       refetchOnWindowFocus: false,
-      retry: 1,
+      retry: (failureCount, error) => {
+        const status =
+          typeof error === 'object' && error !== null && 'status' in error
+            ? Number((error as { status?: unknown }).status)
+            : 0
+        if (status >= 400 && status < 500) {
+          return false
+        }
+        return failureCount < 1
+      },
     },
   },
 })

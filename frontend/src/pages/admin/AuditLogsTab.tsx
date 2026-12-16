@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   createColumnHelper,
@@ -12,7 +12,6 @@ import {
   api,
   normalizeApiError,
   type AuditLogEntryDto,
-  type NormalizedApiError,
 } from '@/api/client'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { Badge } from '@/components/ui/badge'
@@ -138,11 +137,23 @@ export function AuditLogsTab() {
     setSelectedEntry(entry)
   }
 
+  const copyTimerRef = useRef<number | null>(null)
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+      }
+    }
+  }, [])
+
   const copyMetadata = async (entry: AuditLogEntryDto) => {
     try {
       await navigator.clipboard.writeText(JSON.stringify(entry.metadata, null, 2))
       setCopiedMeta(true)
-      setTimeout(() => setCopiedMeta(false), 1800)
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+      }
+      copyTimerRef.current = window.setTimeout(() => setCopiedMeta(false), 1800)
     } catch {
       // Ignore clipboard failures
     }
@@ -150,7 +161,7 @@ export function AuditLogsTab() {
 
   return (
     <div className="flex flex-col gap-4">
-      <ProblemAlert error={auditQuery.error as NormalizedApiError | null} />
+      <ProblemAlert error={auditQuery.error ? normalizeApiError(auditQuery.error) : null} />
 
       <Card>
         <CardHeader className="flex flex-col gap-3">

@@ -24,19 +24,31 @@ pub(crate) fn map_sqlx_error(err: &sqlx::Error, context: &str) -> CoreError {
         let code = db_err.code();
         match code.as_deref() {
             Some("23505") => {
-                let constraint = db_err.constraint().unwrap_or("unique constraint");
-                return CoreError::Conflict(format!("{context}: {constraint} violated"));
+                tracing::warn!(
+                    context = context,
+                    constraint = db_err.constraint().unwrap_or("unique"),
+                    "postgres unique constraint violated"
+                );
+                return CoreError::Conflict("resource already exists".into());
             }
             Some("23514") => {
-                let constraint = db_err.constraint().unwrap_or("check constraint");
-                return CoreError::InvalidInput(format!("{context}: {constraint} violated"));
+                tracing::warn!(
+                    context = context,
+                    constraint = db_err.constraint().unwrap_or("check"),
+                    "postgres check constraint violated"
+                );
+                return CoreError::InvalidInput("input violates data constraints".into());
             }
             Some("23503") => {
-                let constraint = db_err.constraint().unwrap_or("foreign key constraint");
-                return CoreError::InvalidInput(format!("{context}: {constraint} violated"));
+                tracing::warn!(
+                    context = context,
+                    constraint = db_err.constraint().unwrap_or("foreign_key"),
+                    "postgres foreign key constraint violated"
+                );
+                return CoreError::InvalidInput("referenced resource does not exist".into());
             }
-            Some("22001" | "22P02") => {
-                return CoreError::InvalidInput(format!("{context}: invalid data format"));
+            Some("22001" | "22P02" | "22021" | "22003" | "22007") => {
+                return CoreError::InvalidInput("invalid data format".into());
             }
             other => {
                 tracing::error!(

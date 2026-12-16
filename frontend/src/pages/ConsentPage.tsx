@@ -2,7 +2,7 @@ import { CheckCircle2, ExternalLink, ShieldAlert, XCircle } from 'lucide-react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router'
-import { api, normalizeApiError, type NormalizedApiError } from '@/api/client'
+import { api, normalizeApiError } from '@/api/client'
 import { AuthCardShell } from '@/components/AuthCardShell'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { Badge } from '@/components/ui/badge'
@@ -61,9 +61,11 @@ export function ConsentPage() {
     return i18n.exists(key) ? t(key) : t('consent.unknownScope', { scope })
   }
 
-  const activeError =
-    (decisionMutation.error as NormalizedApiError | null) ??
-    (challengeQuery.error as NormalizedApiError | null)
+  const activeError = decisionMutation.error
+    ? normalizeApiError(decisionMutation.error)
+    : challengeQuery.error
+      ? normalizeApiError(challengeQuery.error)
+      : null
 
   return (
     <AuthCardShell>

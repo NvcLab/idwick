@@ -277,7 +277,7 @@ pub async fn get_client(
     post,
     path = "/api/v1/admin/clients",
     tag = "Admin",
-    security(("cookie_auth" = []), ("csrf_token" = [])),
+    security(("cookie_auth" = [], "csrf_token" = [])),
     request_body = CreateAdminClientRequest,
     responses(
         (status = 201, description = "Created OAuth2/OIDC client", body = CreateAdminClientResponse),
@@ -400,7 +400,7 @@ pub async fn create_client(
     patch,
     path = "/api/v1/admin/clients/{client_id}",
     tag = "Admin",
-    security(("cookie_auth" = []), ("csrf_token" = [])),
+    security(("cookie_auth" = [], "csrf_token" = [])),
     params(("client_id" = String, Path, description = "OAuth2 client identifier")),
     request_body = UpdateAdminClientRequest,
     responses(
@@ -498,7 +498,7 @@ pub async fn update_client(
     post,
     path = "/api/v1/admin/clients/{client_id}/rotate-secret",
     tag = "Admin",
-    security(("cookie_auth" = []), ("csrf_token" = [])),
+    security(("cookie_auth" = [], "csrf_token" = [])),
     params(("client_id" = String, Path, description = "OAuth2 client identifier")),
     responses(
         (status = 200, description = "New plaintext client secret (returned once)", body = RotateClientSecretResponse),
@@ -588,7 +588,7 @@ pub async fn rotate_client_secret(
     delete,
     path = "/api/v1/admin/clients/{client_id}",
     tag = "Admin",
-    security(("cookie_auth" = []), ("csrf_token" = [])),
+    security(("cookie_auth" = [], "csrf_token" = [])),
     params(("client_id" = String, Path, description = "OAuth2 client identifier")),
     responses(
         (status = 200, description = "Client deleted", body = DeleteAdminClientResponse),
@@ -791,7 +791,7 @@ pub async fn get_user_detail(
     patch,
     path = "/api/v1/admin/users/{id}/role",
     tag = "Admin",
-    security(("cookie_auth" = []), ("csrf_token" = [])),
+    security(("cookie_auth" = [], "csrf_token" = [])),
     params(("id" = Uuid, Path, description = "User UUID")),
     request_body = UpdateUserRoleRequest,
     responses(
@@ -854,7 +854,7 @@ pub async fn update_user_role(
     }
 
     let mut target = tx
-        .find_user_by_id(target_id)
+        .find_user_by_id_for_update(target_id)
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?
         .ok_or_else(|| ApiProblem::not_found("user_not_found", "user not found"))?;
@@ -912,7 +912,7 @@ pub async fn update_user_role(
     post,
     path = "/api/v1/admin/users/{id}/revoke-sessions",
     tag = "Admin",
-    security(("cookie_auth" = []), ("csrf_token" = [])),
+    security(("cookie_auth" = [], "csrf_token" = [])),
     params(("id" = Uuid, Path, description = "User UUID")),
     responses(
         (status = 200, description = "User sessions revoked", body = AdminRevokeUserSessionsResponse),

@@ -88,7 +88,7 @@ fn content_type_for_path(path: &Path) -> &'static str {
 }
 
 /// Safely resolves a relative URI path inside `ui_dir`, blocking traversal (`..`, symlinks escaping root).
-fn resolve_safe_asset_path(ui_dir: &Path, uri_path: &str) -> Option<PathBuf> {
+async fn resolve_safe_asset_path(ui_dir: &Path, uri_path: &str) -> Option<PathBuf> {
     let trimmed = uri_path.trim_start_matches('/');
     if trimmed.is_empty() || trimmed.contains('\0') || trimmed.contains('\\') {
         return None;
@@ -105,9 +105,15 @@ fn resolve_safe_asset_path(ui_dir: &Path, uri_path: &str) -> Option<PathBuf> {
         }
     }
 
-    let canonical_root = std::fs::canonicalize(ui_dir).ok()?;
-    let candidate = std::fs::canonicalize(canonical_root.join(rel)).ok()?;
-    if !candidate.starts_with(&canonical_root) || !candidate.is_file() {
+    let canonical_root = tokio::fs::canonicalize(ui_dir).await.ok()?;
+    let candidate = tokio::fs::canonicalize(canonical_root.join(rel))
+        .await
+        .ok()?;
+    if !candidate.starts_with(&canonical_root) {
+        return None;
+    }
+    let meta = tokio::fs::metadata(&candidate).await.ok()?;
+    if !meta.is_file() {
         return None;
     }
     Some(candidate)
@@ -134,7 +140,7 @@ async fn serve_file(path: PathBuf, cache_control: &'static str) -> Response {
 
 async fn serve_spa_index(State(state): State<AppState>) -> Response {
     let ui_dir = state.runtime_config.load().ui_dir.clone();
-    let Some(index_path) = resolve_safe_asset_path(&ui_dir, "index.html") else {
+    let Some(index_path) = resolve_safe_asset_path(&ui_dir, "index.html").await else {
         tracing::warn!(
             ui_dir = %ui_dir.display(),
             "SERVE_UI=true but index.html was not found in UI directory"
@@ -153,7 +159,7 @@ async fn serve_spa_index(State(state): State<AppState>) -> Response {
 async fn serve_static_asset(State(state): State<AppState>, uri: Uri) -> Response {
     let ui_dir = state.runtime_config.load().ui_dir.clone();
     let req_path = uri.path();
-    let Some(asset_path) = resolve_safe_asset_path(&ui_dir, req_path) else {
+    let Some(asset_path) = resolve_safe_asset_path(&ui_dir, req_path).await else {
         let mut resp = StatusCode::NOT_FOUND.into_response();
         attach_security_headers(&mut resp, "no-store");
         return resp;

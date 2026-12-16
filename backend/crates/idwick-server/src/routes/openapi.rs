@@ -1,4 +1,3 @@
-use axum::Json;
 use axum::http::header::CACHE_CONTROL;
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -123,9 +122,20 @@ impl Modify for SecurityAddon {
 )]
 pub struct ApiDoc;
 
-/// `GET /openapi.json` — serves the OpenAPI 3.1 schema document.
+/// `GET /openapi.json` — serves the OpenAPI 3.1 schema document (cached in-process).
 pub async fn openapi_json() -> Response {
-    let mut response = (StatusCode::OK, Json(ApiDoc::openapi())).into_response();
+    static CACHED_OPENAPI_JSON: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+    let body = CACHED_OPENAPI_JSON
+        .get_or_init(|| {
+            serde_json::to_string(&ApiDoc::openapi()).unwrap_or_else(|_| "{}".to_owned())
+        })
+        .clone();
+    let mut response = (StatusCode::OK, body).into_response();
+    response.headers_mut().insert(
+        axum::http::header::CONTENT_TYPE,
+        HeaderValue::from_static("application/json"),
+    );
     response.headers_mut().insert(
         CACHE_CONTROL,
         HeaderValue::from_static("public, max-age=300"),

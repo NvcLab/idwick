@@ -162,9 +162,21 @@ export function ProfilePage() {
     )
   }
 
-  const profileErr = profileQuery.error as NormalizedApiError | null
-  if (profileErr?.status === 401 || !profileQuery.data) {
+  const profileErr = profileQuery.error ? normalizeApiError(profileQuery.error) : null
+  if (profileErr?.status === 401) {
     return <Navigate to="/login?return_to=%2Fprofile" replace />
+  }
+  if (profileErr || !profileQuery.data) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center gap-4 px-4">
+        <div className="w-full max-w-md">
+          <ProblemAlert error={profileErr} />
+        </div>
+        <Button type="button" variant="outline" onClick={() => void profileQuery.refetch()}>
+          {t('common.retry', { defaultValue: 'Retry' })}
+        </Button>
+      </div>
+    )
   }
 
   const profile = profileQuery.data

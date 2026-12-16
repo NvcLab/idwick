@@ -43,7 +43,7 @@ pub async fn change_user_role_cli(
         .map_err(|err| anyhow::anyhow!("failed to acquire admin role lock: {err}"))?;
 
     let mut target = if let Ok(uuid) = Uuid::parse_str(trimmed) {
-        tx.find_user_by_id(UserId::from_uuid(uuid))
+        tx.find_user_by_id_for_update(UserId::from_uuid(uuid))
             .await
             .map_err(|err| anyhow::anyhow!("{err}"))?
             .ok_or_else(|| anyhow::anyhow!("user '{uuid}' not found"))?
@@ -54,7 +54,11 @@ pub async fn change_user_role_cli(
             .map_err(|err| anyhow::anyhow!("{err}"))?;
         match matches.as_slice() {
             [] => anyhow::bail!("no user found with email '{trimmed}'"),
-            [only] => only.clone(),
+            [only] => tx
+                .find_user_by_id_for_update(only.id)
+                .await
+                .map_err(|err| anyhow::anyhow!("{err}"))?
+                .ok_or_else(|| anyhow::anyhow!("user '{}' not found", only.id))?,
             many => {
                 let ids: Vec<String> = many.iter().map(|u| u.id.as_uuid().to_string()).collect();
                 anyhow::bail!(
@@ -72,7 +76,9 @@ pub async fn change_user_role_cli(
             .await
             .map_err(|err| anyhow::anyhow!("{err}"))?;
         if admin_count <= 1 {
-            let _ = tx.rollback().await;
+            if let Err(err) = tx.rollback().await {
+                tracing::warn!(error = %err, "failed to rollback role change transaction");
+            }
             anyhow::bail!("cannot demote the last remaining administrator");
         }
     }

@@ -7,8 +7,10 @@ pub mod openapi;
 pub mod ui;
 pub mod v1;
 
-use axum::Router;
+use std::sync::Arc;
+
 use axum::routing::{get, post};
+use axum::{Extension, Router};
 use utoipa::OpenApi;
 use utoipa_scalar::{Scalar, Servable};
 
@@ -20,9 +22,14 @@ pub fn router(state: AppState) -> Router {
     let enable_docs = runtime.enable_docs;
     let serve_ui = runtime.serve_ui;
 
+    let readiness_cache = Arc::new(health::ReadinessCache::new());
+
     let mut router = Router::new()
         .route("/health", get(health::health))
-        .route("/ready", get(health::ready))
+        .route(
+            "/ready",
+            get(health::ready).layer(Extension(readiness_cache)),
+        )
         .route("/.well-known/jwks.json", get(jwks::jwks))
         .route("/.well-known/openid-configuration", get(oidc::discovery))
         .route("/oauth/authorize", get(oidc::authorize))

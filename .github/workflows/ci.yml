@@ -192,6 +192,8 @@ jobs:
         uses: actions/checkout@v7
 
       - name: Validate docker-compose.yml
+        env:
+          POSTGRES_PASSWORD: "placeholder"
         run: docker compose -f docker-compose.yml config --quiet
 
       - name: Validate docker-compose.external.yml

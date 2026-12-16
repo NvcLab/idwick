@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Check, Copy, Play, ShieldCheck, Terminal } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -50,6 +50,10 @@ interface CallbackState {
   tx: TesterTx | null
 }
 
+function shellSingleQuote(value: string): string {
+  return `'${value.replace(/'/g, "'\\''")}'`
+}
+
 function parseInitialCallback(searchParams: URLSearchParams): CallbackState {
   const code = searchParams.get('code')
   const state = searchParams.get('state')
@@ -63,16 +67,36 @@ function parseInitialCallback(searchParams: URLSearchParams): CallbackState {
   let storedTx: TesterTx | null = null
   try {
     const raw = window.sessionStorage.getItem(TESTER_TX_KEY)
-    if (raw) storedTx = JSON.parse(raw) as TesterTx
+    if (raw) {
+      const parsed: unknown = JSON.parse(raw)
+      if (
+        typeof parsed === 'object' &&
+        parsed !== null &&
+        typeof (parsed as TesterTx).clientId === 'string' &&
+        typeof (parsed as TesterTx).isPublic === 'boolean' &&
+        typeof (parsed as TesterTx).codeVerifier === 'string' &&
+        typeof (parsed as TesterTx).state === 'string' &&
+        typeof (parsed as TesterTx).redirectUri === 'string'
+      ) {
+        storedTx = parsed as TesterTx
+      }
+    }
   } catch {
     storedTx = null
+  }
+
+  // Always clear stored PKCE transaction once consumed or errored so verifier/state do not linger.
+  try {
+    window.sessionStorage.removeItem(TESTER_TX_KEY)
+  } catch {
+    // Ignore storage errors
   }
 
   if (err) {
     return { code: null, error: `${err}${errDesc ? `: ${errDesc}` : ''}`, tx: null }
   }
-  if (storedTx && state && storedTx.state !== state) {
-    return { code: null, error: 'State parameter mismatch — possible CSRF.', tx: null }
+  if (!storedTx || !state || storedTx.state !== state) {
+    return { code: null, error: 'State parameter missing or mismatch — possible CSRF.', tx: null }
   }
   return { code, error: null, tx: storedTx }
 }
@@ -98,10 +122,19 @@ export function OidcTesterTab() {
   const [selectedClientId, setSelectedClientId] = useState('')
   const [scopes, setScopes] = useState('openid profile email')
   const [copiedCb, setCopiedCb] = useState(false)
+  const copyTimerRef = useRef<number | null>(null)
   const [callbackState] = useState<CallbackState>(() => parseInitialCallback(searchParams))
   const [exchangeResult, setExchangeResult] = useState<TokenExchangeResult | null>(null)
   const [exchanging, setExchanging] = useState(false)
   const [jwtInput, setJwtInput] = useState('')
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+      }
+    }
+  }, [])
 
   const effectiveClientId =
     selectedClientId || clientsQuery.data?.[0]?.client_id || ''
@@ -169,14 +202,21 @@ export function OidcTesterTab() {
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body,
       })
-      const data = (await resp.json()) as TokenExchangeResult
+      let data: TokenExchangeResult
+      try {
+        data = (await resp.json()) as TokenExchangeResult
+      } catch {
+        data = {
+          error: resp.ok ? 'invalid_response' : `http_${resp.status}`,
+          error_description: resp.statusText || 'Unexpected non-JSON token response',
+        }
+      }
       setExchangeResult(data)
       if (data.id_token) {
         setJwtInput(data.id_token)
       } else if (data.access_token) {
         setJwtInput(data.access_token)
       }
-      window.sessionStorage.removeItem(TESTER_TX_KEY)
     } catch (e) {
       setExchangeResult({
         error: 'network_error',
@@ -192,13 +232,13 @@ export function OidcTesterTab() {
   const confidentialCurl =
     receivedCode && pendingTx && !pendingTx.isPublic
       ? [
-          `curl -X POST '${config.issuer}/oauth/token' \\`,
+          `curl -X POST ${shellSingleQuote(`${config.issuer}/oauth/token`)} \\`,
           `  -d 'grant_type=authorization_code' \\`,
-          `  -d 'client_id=${pendingTx.clientId}' \\`,
+          `  -d ${shellSingleQuote(`client_id=${pendingTx.clientId}`)} \\`,
           `  -d 'client_secret=YOUR_CLIENT_SECRET' \\`,
-          `  -d 'code=${receivedCode}' \\`,
-          `  -d 'redirect_uri=${pendingTx.redirectUri}' \\`,
-          `  -d 'code_verifier=${pendingTx.codeVerifier}'`,
+          `  -d ${shellSingleQuote(`code=${receivedCode}`)} \\`,
+          `  -d ${shellSingleQuote(`redirect_uri=${pendingTx.redirectUri}`)} \\`,
+          `  -d ${shellSingleQuote(`code_verifier=${pendingTx.codeVerifier}`)}`,
         ].join('\n')
       : null
 
@@ -229,9 +269,16 @@ export function OidcTesterTab() {
                 size="icon"
                 aria-label={t('common.copy')}
                 onClick={async () => {
-                  await navigator.clipboard.writeText(callbackUrl)
-                  setCopiedCb(true)
-                  setTimeout(() => setCopiedCb(false), 1800)
+                  try {
+                    await navigator.clipboard.writeText(callbackUrl)
+                    setCopiedCb(true)
+                    if (copyTimerRef.current !== null) {
+                      window.clearTimeout(copyTimerRef.current)
+                    }
+                    copyTimerRef.current = window.setTimeout(() => setCopiedCb(false), 1800)
+                  } catch {
+                    // Clipboard permission denied or unavailable
+                  }
                 }}
               >
                 {copiedCb ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}

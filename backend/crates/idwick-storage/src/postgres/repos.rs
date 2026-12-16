@@ -123,6 +123,25 @@ impl UserRepo for PostgresUnitOfWork {
         row.map(User::try_from).transpose()
     }
 
+    async fn find_user_by_id_for_update(&mut self, id: UserId) -> Result<Option<User>, CoreError> {
+        let row = sqlx::query_as::<_, UserRow>(
+            r#"
+            SELECT
+                id, username, display_name, avatar_url, email, email_verified_at,
+                role, locale, zoneinfo, preferences, created_at, updated_at
+            FROM users
+            WHERE id = $1
+            FOR UPDATE
+            "#,
+        )
+        .bind(id.as_uuid())
+        .fetch_optional(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "find_user_by_id_for_update"))?;
+
+        row.map(User::try_from).transpose()
+    }
+
     async fn find_users_by_ids(&mut self, ids: &[UserId]) -> Result<Vec<User>, CoreError> {
         if ids.is_empty() {
             return Ok(Vec::new());
@@ -191,7 +210,7 @@ impl UserRepo for PostgresUnitOfWork {
             .filter(|q| !q.is_empty())
             .map(escape_like_pattern);
         let role_str = filter.role.map(|r| r.as_str());
-        let limit = i64::from(filter.limit);
+        let limit = i64::from(filter.limit.min(500));
         let offset = i64::try_from(filter.offset)
             .map_err(|_| CoreError::InvalidInput("offset out of range".into()))?;
 
@@ -725,6 +744,7 @@ impl SessionRepo for PostgresUnitOfWork {
             FROM sessions
             WHERE user_id = $1
             ORDER BY created_at DESC, id DESC
+            LIMIT 500
             "#,
         )
         .bind(user_id.as_uuid())
@@ -1043,7 +1063,7 @@ impl AuditLogRepo for PostgresUnitOfWork {
         user_id: UserId,
         limit: u32,
     ) -> Result<Vec<AuditLogEntry>, CoreError> {
-        let limit = i64::from(limit);
+        let limit = i64::from(limit.min(500));
         let rows = sqlx::query_as::<_, AuditLogRow>(
             r#"
             SELECT id, user_id, event_type, ip_address, user_agent, metadata, created_at
@@ -1072,7 +1092,7 @@ impl AuditLogRepo for PostgresUnitOfWork {
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty());
-        let limit = i64::from(filter.limit);
+        let limit = i64::from(filter.limit.min(500));
         let offset = i64::try_from(filter.offset)
             .map_err(|_| CoreError::InvalidInput("offset out of range".into()))?;
 

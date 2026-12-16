@@ -410,6 +410,10 @@ pub async fn http_metrics_middleware(
 pub fn build_metrics_router(state: AppState) -> Router {
     Router::new()
         .route("/metrics", get(metrics_handler))
+        .layer(tower_http::timeout::TimeoutLayer::with_status_code(
+            StatusCode::REQUEST_TIMEOUT,
+            std::time::Duration::from_secs(10),
+        ))
         .with_state(state)
 }
 

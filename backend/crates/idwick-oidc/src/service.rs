@@ -493,7 +493,12 @@ impl OidcService {
             return Ok(error_redirect(&OidcError::AccessDenied(reason)));
         }
 
-        if (req.require_consent || prompt_consent) && !prompt_none {
+        if req.require_consent || prompt_consent {
+            if prompt_none {
+                return Ok(error_redirect(&OidcError::ConsentRequired(
+                    "user consent is required".into(),
+                )));
+            }
             let raw_challenge = generate_opaque_token(32)?;
             let challenge_key = format!(
                 "{CONSENT_CHALLENGE_KEY_PREFIX}{}",
@@ -993,14 +998,17 @@ impl OidcService {
         .await?;
         tx.commit().await?;
 
-        let _ = self
+        if let Err(err) = self
             .events
             .publish(DomainEvent::RefreshTokenReused {
                 user_id: stored.user_id,
                 family_id: stored.family_id,
                 occurred_at: now,
             })
-            .await;
+            .await
+        {
+            tracing::warn!(error = %err, "failed to publish RefreshTokenReused domain event");
+        }
 
         tracing::warn!(
             client_id = %client.client_id,
@@ -1214,14 +1222,17 @@ impl OidcService {
         tx.commit().await?;
 
         if let Some((session_id, user_id)) = revoked_event {
-            let _ = self
+            if let Err(err) = self
                 .events
                 .publish(DomainEvent::SessionRevoked {
                     session_id,
                     user_id,
                     occurred_at: now,
                 })
-                .await;
+                .await
+            {
+                tracing::warn!(error = %err, "failed to publish SessionRevoked domain event");
+            }
             tracing::info!(session_id = %session_id, user_id = %user_id, "revoked session on OIDC logout");
         }
 

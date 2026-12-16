@@ -1,3 +1,4 @@
+use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
@@ -5,7 +6,11 @@ use fred::prelude::*;
 use idwick_core::CoreError;
 use idwick_core::ports::{CacheStore, RateLimitOutcome};
 use time::OffsetDateTime;
+use tokio::task::JoinHandle;
 use uuid::Uuid;
+
+/// Hard cap on queued Valkey commands during an outage to prevent unbounded memory growth.
+const MAX_VALKEY_COMMAND_BUFFER: usize = 1_024;
 
 /// Atomic Valkey sliding-window rate-limit Lua script.
 ///
@@ -41,28 +46,43 @@ local remaining = limit - (count + 1)
 return {1, remaining, window_ms}
 "#;
 
+struct ConnectionTaskGuard(JoinHandle<()>);
+
+impl Drop for ConnectionTaskGuard {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 /// RESP-compatible Valkey/Redis cache adapter backed by `fred`.
 #[derive(Clone)]
 pub struct ValkeyCache {
     client: Client,
     health_timeout: Duration,
+    _connection_guard: Arc<ConnectionTaskGuard>,
 }
 
 impl ValkeyCache {
     /// Builds a `fred` client from a `redis://` or `rediss://` URL and starts background connection management.
     pub fn connect(valkey_url: &str, command_timeout: Duration) -> Result<Self, CoreError> {
-        let config = Config::from_url(valkey_url).map_err(|_| {
+        let mut config = Config::from_url(valkey_url).map_err(|_| {
             CoreError::Cache(
                 "invalid valkey connection URL (check scheme, host, and percent-encoded credentials)"
                     .into(),
             )
         })?;
+        // Allow ReconnectPolicy to recover from initial boot races or transient network glitches
+        // instead of permanently killing the router task.
+        config.fail_fast = false;
 
         let mut builder = Builder::from_config(config);
         builder.with_connection_config(|cfg| {
             cfg.connection_timeout = command_timeout;
             cfg.internal_command_timeout = command_timeout;
             cfg.max_command_attempts = 2;
+            cfg.max_command_buffer_len = MAX_VALKEY_COMMAND_BUFFER;
+            cfg.unresponsive.max_timeout = Some(command_timeout.saturating_mul(2));
+            cfg.unresponsive.interval = Duration::from_secs(1);
         });
         builder.with_performance_config(|cfg| {
             cfg.default_command_timeout = command_timeout;
@@ -74,7 +94,7 @@ impl ValkeyCache {
             .map_err(|_| CoreError::Cache("failed to build valkey client".into()))?;
 
         let connection_task = client.connect();
-        tokio::spawn(async move {
+        let handle = tokio::spawn(async move {
             match connection_task.await {
                 Ok(Ok(())) => tracing::debug!("valkey background connection task stopped cleanly"),
                 Ok(Err(err)) => {
@@ -89,6 +109,7 @@ impl ValkeyCache {
         Ok(Self {
             client,
             health_timeout: command_timeout,
+            _connection_guard: Arc::new(ConnectionTaskGuard(handle)),
         })
     }
 

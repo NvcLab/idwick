@@ -7,7 +7,7 @@ use idwick_crypto::{JwtValidation, KeyManager, compute_at_hash_sha512};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use time::{Duration, OffsetDateTime};
-use uuid::Uuid;
+use uuid::{NoContext, Timestamp, Uuid};
 
 use crate::error::OidcError;
 
@@ -87,11 +87,14 @@ pub fn build_access_token_claims(
     enriched_claims: BTreeMap<String, Value>,
 ) -> AccessTokenClaims {
     let iat = now.unix_timestamp();
-    let exp = (now + ttl).unix_timestamp();
+    let exp = iat.saturating_add(ttl.whole_seconds());
     let extra = enriched_claims
         .into_iter()
         .filter(|(k, _)| !RESERVED_CLAIMS.contains(&k.as_str()))
         .collect();
+
+    let secs = u64::try_from(now.unix_timestamp()).unwrap_or(0);
+    let jti = Uuid::new_v7(Timestamp::from_unix(NoContext, secs, now.nanosecond())).to_string();
 
     AccessTokenClaims {
         iss: issuer.to_owned(),
@@ -99,7 +102,7 @@ pub fn build_access_token_claims(
         aud: client_id.as_str().to_owned(),
         exp,
         iat,
-        jti: Uuid::now_v7().to_string(),
+        jti,
         scope: scopes.join(" "),
         token_use: "access".to_owned(),
         extra,
@@ -127,7 +130,7 @@ pub fn build_id_token_claims(
         iss: issuer.to_owned(),
         sub: user.id.to_string(),
         aud: client_id.as_str().to_owned(),
-        exp: (now + ttl).unix_timestamp(),
+        exp: now.unix_timestamp().saturating_add(ttl.whole_seconds()),
         iat: now.unix_timestamp(),
         auth_time: auth_time.map(OffsetDateTime::unix_timestamp),
         nonce,

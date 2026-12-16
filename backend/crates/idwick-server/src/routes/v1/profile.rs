@@ -207,10 +207,10 @@ pub async fn patch_profile(
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
 
-    // Re-fetch the user inside the write transaction to avoid overwriting concurrent updates
-    // (e.g., admin role changes or parallel profile patches).
+    // Lock the user row inside the write transaction (SELECT ... FOR UPDATE) to prevent
+    // lost updates during concurrent admin role changes or parallel profile patches.
     let Some(mut updated_user) = tx
-        .find_user_by_id(auth.user.id)
+        .find_user_by_id_for_update(auth.user.id)
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?
     else {
