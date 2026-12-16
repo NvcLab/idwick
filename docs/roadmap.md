@@ -1,6 +1,6 @@
 # idwick Roadmap
 
-> **Status:** `v0.2.0` released (`v0.x WIP`) — incremental milestones toward a stable `v1.0.0` release.
+> **Status:** `v0.2.1` released (`v0.x WIP`) — incremental milestones toward a stable `v1.0.0` release.
 > Scope may evolve during early dogfooding while keeping the core minimal (~25–35 MB RAM) and auditable.
 
 ---
@@ -13,7 +13,7 @@
 - [x] **Cryptography & JWKS:** `EdDSA` (`Ed25519`), `AES-256-GCM` KEK encryption (`kek_version`), zero-downtime key rotation (`active` → `verify_only` → `retired`), in-process JWKS cache, `Cache-Control` + `ETag`.
 - [x] **OIDC Core:** Discovery, `/oauth/authorize` (exact `redirect_uri`, mandatory PKCE `S256`, `state`/`nonce`, atomic `GETDEL` `auth_code`), `/oauth/token` (15m JWT + 30d rotating refresh tokens with family reuse detection), `/oauth/userinfo`, `/oauth/revoke`, `/oauth/logout` (RP-Initiated Logout), `TRUSTED_PROXIES`, Valkey/local-fallback rate limiting, and mandatory Day-1 security test suite.
 
-## `v0.2` — Google Auth, Headless API, Admin & SPA UI ✅ *(Released as `v0.2.0`)*
+## `v0.2` — Google Auth, Headless API, Admin & SPA UI ✅ *(Released as `v0.2.1`)*
 
 - [x] **Authentication & Sessions:** Modular `IdentityProvider` trait + Google OAuth2/OIDC (strict `provider_user_id` matching, JIT provisioning, cached upstream Discovery/JWKS, strict `reqwest` timeouts), `HttpOnly; Secure; SameSite=Lax` SSO sessions.
 - [x] **Headless API:** OpenAPI 3.1 (`utoipa` + `/docs`), RFC 9457 Problem Details errors, auto-generated TypeScript types (`openapi-typescript`), private `/api/v1/profile` & `/api/v1/sessions`.

@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="https://idwick.nvclab.com"><img src="https://img.shields.io/badge/website-idwick.nvclab.com-EB550C.svg" alt="Website" /></a>
-  <a href="docs/roadmap.md"><img src="https://img.shields.io/badge/release-v0.2.0%20WIP-orange.svg" alt="Release: v0.2.0 WIP" /></a>
+  <a href="docs/roadmap.md"><img src="https://img.shields.io/badge/release-v0.2.1%20WIP-orange.svg" alt="Release: v0.2.1 WIP" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MPL_2.0-brightgreen.svg" alt="License: MPL 2.0" /></a>
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/backend-Rust%20%28Axum%29-000000.svg?logo=rust" alt="Rust (Axum)" /></a>
 </p>
@@ -14,8 +14,8 @@
 **idwick** is a lightweight, modular, headless-first **OpenID Connect (OIDC) Identity Provider** and user account portal written in **Rust**, designed for self-hosting with a minimal memory footprint (~25–35 MB RAM), zero Node.js runtime in production, and zero phone-home telemetry.
 
 > [!WARNING]
-> ### Status: `v0.2.0` (`v0.x` Work in Progress)
-> **idwick** is under active development and **not yet ready for production use**. `v0.2.0` ships the first usable dogfooding release (Google OAuth2/OIDC, SSO sessions, OpenAPI 3.1, RBAC Admin API, optional React SPA, ForwardAuth, Prometheus `/metrics`, Sentry scrubbing, and signed multi-arch GHCR images); Telegram Auth & multi-provider linking arrive in `v0.3`.
+> ### Status: `v0.2.1` (`v0.x` Work in Progress)
+> **idwick** is under active development and **not yet ready for production use**. `v0.2.1` ships the hardened first usable dogfooding release (Google OAuth2/OIDC, SSO sessions, OpenAPI 3.1, RBAC Admin API, optional React SPA, ForwardAuth, Prometheus `/metrics`, Sentry scrubbing, and signed multi-arch GHCR images); Telegram Auth & multi-provider linking arrive in `v0.3`.
 
 ---
 
@@ -41,7 +41,7 @@
 - **`idwick-crypto`** — `EdDSA` (`Ed25519`) JWT/JWKS, versioned `AES-256-GCM` KEK cipher, zero-downtime key rotation (`active` → `verify_only` → `retired`).
 - **`idwick-storage`** — PostgreSQL 16+ (`sqlx`) + Valkey 9 (`fred`) + in-memory test adapters, `pg_advisory_lock` client sync, retention cleanup.
 - **`idwick-oidc`** — OIDC Discovery, `/oauth/authorize`, `/oauth/token`, `/oauth/userinfo`, `/oauth/revoke`, `/oauth/logout` (RP-Initiated Logout).
-- **`idwick-providers`** — pluggable `IdentityProvider` registry (Google OAuth2 in `v0.2`, Telegram / GitHub / Discord / custom OIDC in `v0.3`).
+- **`idwick-providers`** — pluggable `IdentityProvider` registry (Google OAuth2; Telegram / GitHub / Discord / custom OIDC in `v0.3`).
 - **`idwick-server`** — `axum` HTTP server, `ArcSwap<RuntimeConfig>`, hybrid Valkey + local `governor` rate limiter, and `clap` CLI (`serve`, `doctor`, `keys generate-kek`, `keys rotate`).
 
 ---
@@ -83,7 +83,7 @@ See the complete milestone breakdown in [`docs/roadmap.md`](docs/roadmap.md) and
 | Milestone | Scope | Status |
 | :--- | :--- | :--- |
 | **`v0.1`** | 6-crate workspace, PG 16+ / Valkey 9, EdDSA JWKS + KEK rotation, OIDC Core, rate limiting, Day-1 security suite, CLI | ✅ Released (`v0.1.0`) |
-| **`v0.2`** | Google OAuth2/OIDC, SSO sessions, OpenAPI 3.1, `/profile`, RBAC Admin API & optional React SPA, ForwardAuth, GHCR | ✅ Released (`v0.2.0`) |
+| **`v0.2`** | Google OAuth2/OIDC, SSO sessions, OpenAPI 3.1, `/profile`, RBAC Admin API & optional React SPA, ForwardAuth, GHCR | ✅ Released (`v0.2.1`) |
 | **`v0.3`** | Multi-bot Telegram Mini App / Widget / OTP, explicit account linking, GitHub/Discord/Apple/custom OIDC, Python & TS SDKs | 🔄 Up Next |
 | **`v0.4`** | Passkeys / WebAuthn (`webauthn-rs`), Conditional UI passwordless sign-in | Planned |
 | **`v0.5`** | Optional Email + Password (`Argon2id` + HIBP), Magic Links, Email OTP, anti-abuse, 2FA (TOTP / WebAuthn / Backup Codes) | Planned |
