@@ -9,6 +9,11 @@ pub const DEFAULT_ID_TOKEN_TTL_SECS: i64 = 900; // 15 minutes
 pub const DEFAULT_REFRESH_TOKEN_TTL_SECS: i64 = 30 * 24 * 60 * 60; // 30 days
 pub const DEFAULT_AUTH_CODE_TTL_SECS: i64 = 60; // 60 seconds
 
+/// Safe upper bounds on OIDC lifetimes to prevent `OffsetDateTime` overflow panics.
+pub const MAX_ACCESS_OR_ID_TOKEN_TTL_SECS: i64 = 365 * 24 * 60 * 60; // 1 year
+pub const MAX_REFRESH_TOKEN_TTL_SECS: i64 = 10 * 365 * 24 * 60 * 60; // 10 years
+pub const MAX_AUTH_CODE_TTL_SECS: i64 = 3_600; // 1 hour
+
 /// Runtime OIDC provider configuration (hot-reloadable via `ArcSwap<RuntimeConfig>`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OidcConfig {
@@ -37,6 +42,15 @@ impl OidcConfig {
         {
             return Err(OidcError::InvalidRequest(
                 "OIDC token and authorization code TTLs must be positive".into(),
+            ));
+        }
+        if access_token_ttl > Duration::seconds(MAX_ACCESS_OR_ID_TOKEN_TTL_SECS)
+            || id_token_ttl > Duration::seconds(MAX_ACCESS_OR_ID_TOKEN_TTL_SECS)
+            || refresh_token_ttl > Duration::seconds(MAX_REFRESH_TOKEN_TTL_SECS)
+            || auth_code_ttl > Duration::seconds(MAX_AUTH_CODE_TTL_SECS)
+        {
+            return Err(OidcError::InvalidRequest(
+                "OIDC token or authorization code TTL exceeds maximum allowed lifetime".into(),
             ));
         }
 
@@ -70,9 +84,13 @@ impl OidcConfig {
 /// Validates and normalizes an OIDC issuer identifier per OIDC Discovery 1.0 §3.
 pub fn normalize_issuer(raw: &str) -> Result<String, OidcError> {
     let trimmed = raw.trim().trim_end_matches('/');
-    if trimmed.is_empty() {
+    if trimmed.is_empty()
+        || trimmed
+            .bytes()
+            .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+    {
         return Err(OidcError::InvalidRequest(
-            "OIDC issuer must not be empty".into(),
+            "OIDC issuer must not be empty or contain whitespace/control characters".into(),
         ));
     }
     let parsed = Url::parse(trimmed).map_err(|_| {

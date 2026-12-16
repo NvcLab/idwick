@@ -94,12 +94,16 @@ define_uuid_v7_id!(
 pub struct ClientId(String);
 
 impl ClientId {
-    /// Creates a validated non-empty `ClientId`.
+    /// Creates a validated non-empty `ClientId` without surrounding whitespace or control characters.
     pub fn new(value: impl Into<String>) -> Result<Self, CoreError> {
         let value = value.into();
-        if value.trim().is_empty() {
+        if value.trim().is_empty()
+            || value != value.trim()
+            || value.bytes().any(|b| b.is_ascii_control())
+        {
             return Err(CoreError::InvalidInput(
-                "client_id must not be empty".into(),
+                "client_id must not be empty or contain surrounding whitespace/control characters"
+                    .into(),
             ));
         }
         Ok(Self(value))

@@ -1031,10 +1031,14 @@ impl AppConfig {
                     anyhow::bail!("oidc.login_url must not be empty or contain control characters");
                 }
                 if trimmed.starts_with('/') {
-                    if trimmed.starts_with("//") || trimmed.contains('\\') || trimmed.contains('#')
+                    if trimmed.starts_with("//")
+                        || trimmed.contains('\\')
+                        || trimmed.contains('#')
+                        || trimmed.bytes().any(|b| b.is_ascii_whitespace())
+                        || axum::http::HeaderValue::from_str(trimmed).is_err()
                     {
                         anyhow::bail!(
-                            "relative oidc.login_url must not start with '//' or contain '\\' or '#'"
+                            "relative oidc.login_url must be a valid HTTP header value without '//', '\\', '#', or whitespace"
                         );
                     }
                 } else {
@@ -1078,8 +1082,11 @@ impl AppConfig {
             anyhow::bail!("rate_limit auth_max_requests and auth_window_secs must be > 0");
         }
 
-        if self.oidc.session_ttl_secs == 0 {
-            anyhow::bail!("oidc.session_ttl_secs must be greater than zero");
+        const MAX_SESSION_TTL_SECS: u64 = 365 * 24 * 60 * 60;
+        if self.oidc.session_ttl_secs == 0 || self.oidc.session_ttl_secs > MAX_SESSION_TTL_SECS {
+            anyhow::bail!(
+                "oidc.session_ttl_secs must be between 1 and {MAX_SESSION_TTL_SECS} seconds"
+            );
         }
         let session_ttl = i64::try_from(self.oidc.session_ttl_secs)
             .context("oidc.session_ttl_secs out of range")?;
@@ -1251,15 +1258,14 @@ impl AppConfig {
 
     #[must_use]
     pub fn bind_address(&self) -> String {
-        format!("{}:{}", self.server.host, self.server.port)
+        format_host_port(&self.server.host, self.server.port)
     }
 
     #[must_use]
     pub fn metrics_bind_address(&self) -> String {
-        format!(
-            "{}:{}",
-            self.observability.metrics.host.trim(),
-            self.observability.metrics.port
+        format_host_port(
+            &self.observability.metrics.host,
+            self.observability.metrics.port,
         )
     }
 
@@ -1276,6 +1282,15 @@ impl AppConfig {
     #[must_use]
     pub fn retention_cleanup_interval(&self) -> Duration {
         Duration::from_secs(self.retention.cleanup_interval_secs.max(1))
+    }
+}
+
+fn format_host_port(host: &str, port: u16) -> String {
+    let trimmed = host.trim();
+    if trimmed.contains(':') && !trimmed.starts_with('[') {
+        format!("[{trimmed}]:{port}")
+    } else {
+        format!("{trimmed}:{port}")
     }
 }
 
@@ -1343,5 +1358,29 @@ mod tests {
                 .to_domain(OffsetDateTime::UNIX_EPOCH)
                 .is_err()
         );
+    }
+
+    #[test]
+    fn format_host_port_brackets_ipv6_and_trims_whitespace() {
+        assert_eq!(format_host_port(" 127.0.0.1 ", 8080), "127.0.0.1:8080");
+        assert_eq!(format_host_port("::1", 8080), "[::1]:8080");
+        assert_eq!(format_host_port("[::1]", 9090), "[::1]:9090");
+    }
+
+    #[test]
+    fn oidc_config_rejects_overflowing_ttls_and_control_char_issuer() {
+        assert!(
+            OidcConfig::new(
+                "https://auth.example.com",
+                time::Duration::seconds(i64::MAX / 2),
+                time::Duration::seconds(900),
+                time::Duration::seconds(3600),
+                time::Duration::seconds(60),
+            )
+            .is_err()
+        );
+        assert!(OidcConfig::with_defaults("https://auth.example.com\t/path").is_err());
+        assert!(idwick_core::ids::ClientId::new(" leading-space").is_err());
+        assert!(idwick_core::ids::ClientId::new("bad\nid").is_err());
     }
 }

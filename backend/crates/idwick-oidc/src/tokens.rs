@@ -87,7 +87,7 @@ pub fn build_access_token_claims(
     enriched_claims: BTreeMap<String, Value>,
 ) -> AccessTokenClaims {
     let iat = now.unix_timestamp();
-    let exp = (now + ttl).unix_timestamp();
+    let exp = iat.saturating_add(ttl.whole_seconds());
     let extra = enriched_claims
         .into_iter()
         .filter(|(k, _)| !RESERVED_CLAIMS.contains(&k.as_str()))
@@ -130,7 +130,7 @@ pub fn build_id_token_claims(
         iss: issuer.to_owned(),
         sub: user.id.to_string(),
         aud: client_id.as_str().to_owned(),
-        exp: (now + ttl).unix_timestamp(),
+        exp: now.unix_timestamp().saturating_add(ttl.whole_seconds()),
         iat: now.unix_timestamp(),
         auth_time: auth_time.map(OffsetDateTime::unix_timestamp),
         nonce,
