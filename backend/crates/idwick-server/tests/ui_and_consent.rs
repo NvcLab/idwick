@@ -593,3 +593,89 @@ async fn consent_flow_enforces_user_binding_csrf_single_use_and_approve_deny() {
     );
     assert_eq!(deny_params.get("state").map(String::as_str), Some("xyz123"));
 }
+
+#[tokio::test]
+async fn prompt_none_cannot_bypass_consent_when_serve_ui_true() {
+    let harness = setup_harness(true, None, None).await;
+    seed_public_client(&harness).await;
+    let _alice = seed_user_and_session(
+        &harness,
+        "alice",
+        "alice@example.com",
+        "alice-session-token",
+    )
+    .await;
+
+    let challenge = compute_pkce_s256_challenge("prompt-none-consent-bypass-verifier-1234567890");
+    let authz_uri = format!(
+        "/oauth/authorize?response_type=code&client_id=demo-spa&redirect_uri=https%3A%2F%2Fapp.example.com%2Fcallback&scope=openid%20profile&state=st42&code_challenge={challenge}&code_challenge_method=S256&prompt=none"
+    );
+
+    let resp = harness
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(&authz_uri)
+                .header(COOKIE, "idwick_session=alice-session-token")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::FOUND);
+    let location = resp.headers().get(LOCATION).unwrap().to_str().unwrap();
+    let parsed = Url::parse(location).unwrap();
+    let params: std::collections::HashMap<_, _> = parsed.query_pairs().into_owned().collect();
+    assert_eq!(
+        params.get("error").map(String::as_str),
+        Some("consent_required")
+    );
+    assert_eq!(params.get("state").map(String::as_str), Some("st42"));
+    assert!(!params.contains_key("code"));
+}
+
+#[tokio::test]
+async fn prompt_login_strips_login_token_from_return_to_preventing_loop() {
+    let harness = setup_harness(true, None, None).await;
+    seed_public_client(&harness).await;
+    let _alice = seed_user_and_session(
+        &harness,
+        "alice",
+        "alice@example.com",
+        "alice-session-token",
+    )
+    .await;
+
+    let challenge = compute_pkce_s256_challenge("prompt-login-loop-regression-verifier-1234567890");
+    let authz_uri = format!(
+        "/oauth/authorize?response_type=code&client_id=demo-spa&redirect_uri=https%3A%2F%2Fapp.example.com%2Fcallback&scope=openid&state=st99&code_challenge={challenge}&code_challenge_method=S256&prompt=login%20consent"
+    );
+
+    let resp = harness
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(&authz_uri)
+                .header(COOKIE, "idwick_session=alice-session-token")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::FOUND);
+    let location = resp.headers().get(LOCATION).unwrap().to_str().unwrap();
+    assert!(location.starts_with("/login?return_to="));
+    let login_url = Url::parse(&format!("https://auth.example.com{location}")).unwrap();
+    let login_params: std::collections::HashMap<_, _> =
+        login_url.query_pairs().into_owned().collect();
+    let return_to = login_params.get("return_to").unwrap();
+    let return_url = Url::parse(&format!("https://auth.example.com{return_to}")).unwrap();
+    let return_params: std::collections::HashMap<_, _> =
+        return_url.query_pairs().into_owned().collect();
+    assert_eq!(
+        return_params.get("prompt").map(String::as_str),
+        Some("consent")
+    );
+}

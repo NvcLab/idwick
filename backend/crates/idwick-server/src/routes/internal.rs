@@ -11,7 +11,7 @@ use axum::routing::post;
 use axum::{Json, Router};
 use idwick_core::ids::UserId;
 use idwick_core::secrets::ExposeSecret;
-use idwick_crypto::constant_time_eq;
+use idwick_crypto::{constant_time_eq, sha256_hex};
 
 use crate::http::client_ip::extract_client_ip;
 use crate::http::problem::ApiProblem;
@@ -87,7 +87,10 @@ fn verify_internal_api_key(state: &AppState, headers: &HeaderMap) -> Result<(), 
             )
         })?;
 
-    if !constant_time_eq(provided.as_bytes(), expected.expose_secret().as_bytes()) {
+    // Hash both inputs to fixed 32-byte (64-hex) digests so comparison does not leak key length.
+    let provided_digest = sha256_hex(provided);
+    let expected_digest = sha256_hex(expected.expose_secret());
+    if !constant_time_eq(provided_digest.as_bytes(), expected_digest.as_bytes()) {
         return Err(ApiProblem::unauthorized(
             "internal_auth_invalid",
             "invalid internal API key",

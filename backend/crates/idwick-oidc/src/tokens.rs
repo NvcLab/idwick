@@ -7,7 +7,7 @@ use idwick_crypto::{JwtValidation, KeyManager, compute_at_hash_sha512};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use time::{Duration, OffsetDateTime};
-use uuid::Uuid;
+use uuid::{NoContext, Timestamp, Uuid};
 
 use crate::error::OidcError;
 
@@ -93,13 +93,16 @@ pub fn build_access_token_claims(
         .filter(|(k, _)| !RESERVED_CLAIMS.contains(&k.as_str()))
         .collect();
 
+    let secs = u64::try_from(now.unix_timestamp()).unwrap_or(0);
+    let jti = Uuid::new_v7(Timestamp::from_unix(NoContext, secs, now.nanosecond())).to_string();
+
     AccessTokenClaims {
         iss: issuer.to_owned(),
         sub: user_id.to_string(),
         aud: client_id.as_str().to_owned(),
         exp,
         iat,
-        jti: Uuid::now_v7().to_string(),
+        jti,
         scope: scopes.join(" "),
         token_use: "access".to_owned(),
         extra,

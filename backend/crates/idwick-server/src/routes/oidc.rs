@@ -69,11 +69,15 @@ fn oauth2_error_response(status: StatusCode, error: &str, description: &str) -> 
 }
 
 fn map_oidc_error(err: &OidcError) -> Response {
+    if let OidcError::ServerError(msg) = err {
+        tracing::error!(error = %msg, "OIDC internal server error");
+    }
+
     let status = match err {
         OidcError::InvalidClient(_) | OidcError::InvalidToken(_) | OidcError::LoginRequired(_) => {
             StatusCode::UNAUTHORIZED
         }
-        OidcError::AccessDenied(_) => StatusCode::FORBIDDEN,
+        OidcError::AccessDenied(_) | OidcError::ConsentRequired(_) => StatusCode::FORBIDDEN,
         OidcError::ServerError(_) => StatusCode::INTERNAL_SERVER_ERROR,
         OidcError::InvalidRequest(_)
         | OidcError::UnauthorizedClient(_)
@@ -384,8 +388,9 @@ pub async fn authorize(
             });
 
             if let Some(base) = login_base {
+                let sanitized_return = strip_prompt_login_from_uri(&original_uri.to_string());
                 let encoded_return: String = form_urlencoded::Serializer::new(String::new())
-                    .append_pair("return_to", &original_uri.to_string())
+                    .append_pair("return_to", &sanitized_return)
                     .finish();
                 let sep = if base.contains('?') { '&' } else { '?' };
                 redirect_response(&format!("{base}{sep}{encoded_return}"))
@@ -784,6 +789,35 @@ async fn handle_logout(
             response
         }
         Err(err) => map_oidc_error(&err),
+    }
+}
+
+fn strip_prompt_login_from_uri(uri: &str) -> String {
+    let Some((path, query)) = uri.split_once('?') else {
+        return uri.to_owned();
+    };
+    let mut serializer = form_urlencoded::Serializer::new(String::new());
+    let mut has_params = false;
+    for (key, value) in form_urlencoded::parse(query.as_bytes()) {
+        if key == "prompt" {
+            let remaining: Vec<&str> = value
+                .split_whitespace()
+                .filter(|token| *token != "login")
+                .collect();
+            if !remaining.is_empty() {
+                serializer.append_pair(&key, &remaining.join(" "));
+                has_params = true;
+            }
+        } else {
+            serializer.append_pair(&key, &value);
+            has_params = true;
+        }
+    }
+    let rebuilt_query = serializer.finish();
+    if has_params {
+        format!("{path}?{rebuilt_query}")
+    } else {
+        path.to_owned()
     }
 }
 

@@ -34,6 +34,9 @@ pub enum OidcError {
     #[error("login_required: {0}")]
     LoginRequired(String),
 
+    #[error("consent_required: {0}")]
+    ConsentRequired(String),
+
     #[error("server_error: {0}")]
     ServerError(String),
 }
@@ -53,6 +56,7 @@ impl OidcError {
             Self::UnsupportedGrantType(_) => "unsupported_grant_type",
             Self::InvalidToken(_) => "invalid_token",
             Self::LoginRequired(_) => "login_required",
+            Self::ConsentRequired(_) => "consent_required",
             Self::ServerError(_) => "server_error",
         }
     }
@@ -70,7 +74,8 @@ impl OidcError {
             | Self::InvalidGrant(msg)
             | Self::UnsupportedGrantType(msg)
             | Self::InvalidToken(msg)
-            | Self::LoginRequired(msg) => msg.as_str(),
+            | Self::LoginRequired(msg)
+            | Self::ConsentRequired(msg) => msg.as_str(),
             Self::ServerError(_) => "internal server error",
         }
     }
