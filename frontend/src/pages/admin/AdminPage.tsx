@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { ShieldAlert } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Link, Navigate, useLocation, useNavigate } from 'react-router'
-import { api, normalizeApiError, type NormalizedApiError } from '@/api/client'
+import { api, normalizeApiError } from '@/api/client'
 import { AppHeader } from '@/components/AppHeader'
 import { buttonVariants } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -44,13 +44,29 @@ export function AdminPage() {
     )
   }
 
-  const profileErr = profileQuery.error as NormalizedApiError | null
-  if (profileErr?.status === 401 || !profileQuery.data) {
+  const profileErr = profileQuery.error ? normalizeApiError(profileQuery.error) : null
+  if (profileErr?.status === 401) {
     return (
       <Navigate
         to={`/login?return_to=${encodeURIComponent(location.pathname + location.search)}`}
         replace
       />
+    )
+  }
+  if (profileErr || !profileQuery.data) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center gap-4 px-4">
+        <div className="w-full max-w-md text-center text-sm text-destructive">
+          {profileErr?.detail ?? t('errors.unknown_error')}
+        </div>
+        <button
+          type="button"
+          className={buttonVariants({ variant: 'outline' })}
+          onClick={() => void profileQuery.refetch()}
+        >
+          {t('common.retry', { defaultValue: 'Retry' })}
+        </button>
+      </div>
     )
   }
 

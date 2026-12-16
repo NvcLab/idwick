@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -92,12 +92,27 @@ export function ClientsTab() {
     secret: string
   } | null>(null)
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
+  const copyTimerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+      }
+    }
+  }, [])
 
   const copyText = async (key: string, value: string) => {
     try {
       await navigator.clipboard.writeText(value)
       setCopiedKey(key)
-      setTimeout(() => setCopiedKey((prev) => (prev === key ? null : prev)), 2000)
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current)
+      }
+      copyTimerRef.current = window.setTimeout(
+        () => setCopiedKey((prev) => (prev === key ? null : prev)),
+        2000,
+      )
     } catch {
       // Ignore clipboard failures in restricted environments
     }
@@ -284,7 +299,7 @@ export function ClientsTab() {
   return (
     <div className="flex flex-col gap-4">
       <ProblemAlert
-        error={error ?? (clientsQuery.error as NormalizedApiError | null)}
+        error={error ?? (clientsQuery.error ? normalizeApiError(clientsQuery.error) : null)}
       />
 
       <Card>

@@ -35,8 +35,20 @@ export function decodeJwt(rawToken: string): DecodedJwt | { error: string } {
   }
 
   try {
-    const header = JSON.parse(base64UrlDecode(rawHeader)) as Record<string, unknown>
-    const payload = JSON.parse(base64UrlDecode(rawPayload)) as Record<string, unknown>
+    const rawParsedHeader: unknown = JSON.parse(base64UrlDecode(rawHeader))
+    const rawParsedPayload: unknown = JSON.parse(base64UrlDecode(rawPayload))
+    if (
+      typeof rawParsedHeader !== 'object' ||
+      rawParsedHeader === null ||
+      Array.isArray(rawParsedHeader) ||
+      typeof rawParsedPayload !== 'object' ||
+      rawParsedPayload === null ||
+      Array.isArray(rawParsedPayload)
+    ) {
+      return { error: 'invalid_format' }
+    }
+    const header = rawParsedHeader as Record<string, unknown>
+    const payload = rawParsedPayload as Record<string, unknown>
     const iat = typeof payload.iat === 'number' ? new Date(payload.iat * 1000) : null
     const exp = typeof payload.exp === 'number' ? new Date(payload.exp * 1000) : null
     const isExpired = exp ? exp.getTime() < Date.now() : null

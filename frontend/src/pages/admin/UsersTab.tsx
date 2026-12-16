@@ -204,7 +204,9 @@ export function UsersTab() {
 
   return (
     <div className="flex flex-col gap-4">
-      <ProblemAlert error={error ?? (usersQuery.error as NormalizedApiError | null)} />
+      <ProblemAlert
+        error={error ?? (usersQuery.error ? normalizeApiError(usersQuery.error) : null)}
+      />
 
       <Card>
         <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

@@ -31,13 +31,23 @@ function applyThemeClass(mode: ThemeMode): void {
   root.style.colorScheme = useDark ? 'dark' : 'light'
 }
 
+function contrastingForeground(hex: string): string {
+  const r = Number.parseInt(hex.slice(1, 3), 16) / 255
+  const g = Number.parseInt(hex.slice(3, 5), 16) / 255
+  const b = Number.parseInt(hex.slice(5, 7), 16) / 255
+  const toLinear = (c: number) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+  const luminance = 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b)
+  return luminance > 0.36 ? '#0a0a0a' : '#ffffff'
+}
+
 export function BrandingProvider({ children }: { children: ReactNode }) {
   const { i18n } = useTranslation()
   const { data, isLoading } = useQuery({
     queryKey: ['ui-config'],
-    queryFn: async () => {
-      const res = await api.GET('/api/v1/ui/config')
+    queryFn: async ({ signal }) => {
+      const res = await api.GET('/api/v1/ui/config', { signal })
       if (res.error || !res.data) return DEFAULT_UI_CONFIG
+      setCsrfCookieName(res.data.csrf_cookie_name)
       return res.data
     },
     staleTime: 5 * 60 * 1000,
@@ -70,7 +80,10 @@ export function BrandingProvider({ children }: { children: ReactNode }) {
     if (/^#[0-9a-fA-F]{6}$/.test(config.primary_color)) {
       document.documentElement.style.setProperty('--primary', config.primary_color)
       document.documentElement.style.setProperty('--ring', config.primary_color)
-      document.documentElement.style.setProperty('--primary-foreground', '#ffffff')
+      document.documentElement.style.setProperty(
+        '--primary-foreground',
+        contrastingForeground(config.primary_color),
+      )
     }
   }, [config])
 

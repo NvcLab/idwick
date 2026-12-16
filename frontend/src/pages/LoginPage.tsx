@@ -52,7 +52,7 @@ export function LoginPage() {
     : null
 
   const activeError =
-    urlProblem ?? (providersQuery.error as NormalizedApiError | null)
+    urlProblem ?? (providersQuery.error ? normalizeApiError(providersQuery.error) : null)
 
   const buildLoginHref = (baseLoginUrl: string) => {
     if (!returnTo) return baseLoginUrl
@@ -100,13 +100,23 @@ export function LoginPage() {
                     profileQuery.data.id,
                 })}
               </span>
-              <Link
-                to={returnTo ?? '/profile'}
-                className={buttonVariants({ size: 'sm', variant: 'secondary' })}
-              >
-                {t('login.goToProfile')}
-                <ArrowRight data-icon="inline-end" aria-hidden="true" />
-              </Link>
+              {returnTo ? (
+                <a
+                  href={returnTo}
+                  className={buttonVariants({ size: 'sm', variant: 'secondary' })}
+                >
+                  {t('common.continue', { defaultValue: t('login.goToProfile') })}
+                  <ArrowRight data-icon="inline-end" aria-hidden="true" />
+                </a>
+              ) : (
+                <Link
+                  to="/profile"
+                  className={buttonVariants({ size: 'sm', variant: 'secondary' })}
+                >
+                  {t('login.goToProfile')}
+                  <ArrowRight data-icon="inline-end" aria-hidden="true" />
+                </Link>
+              )}
             </div>
           ) : null}
 

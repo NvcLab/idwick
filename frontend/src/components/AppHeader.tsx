@@ -58,6 +58,7 @@ export function AppHeader({ profile }: AppHeaderProps) {
           <nav aria-label="Main navigation" className="flex items-center gap-1">
             <Link
               to="/profile"
+              aria-current={onProfile ? 'page' : undefined}
               className={cn(
                 buttonVariants({ variant: onProfile ? 'secondary' : 'ghost', size: 'sm' }),
                 'h-8',
@@ -69,6 +70,7 @@ export function AppHeader({ profile }: AppHeaderProps) {
             {isAdmin ? (
               <Link
                 to="/admin"
+                aria-current={onAdmin ? 'page' : undefined}
                 className={cn(
                   buttonVariants({ variant: onAdmin ? 'secondary' : 'ghost', size: 'sm' }),
                   'h-8',
