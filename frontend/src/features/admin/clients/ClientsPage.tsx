@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ColumnDef } from '@tanstack/react-table'
 import {
@@ -12,6 +12,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import { api, normalizeApiError, type AdminClientDto, type NormalizedApiError } from '@/api/client'
 import { DataTable } from '@/components/data-table/DataTable'
@@ -22,30 +23,41 @@ import { ProblemAlert } from '@/components/ProblemAlert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { parseLines, parseScopes } from '@/features/admin/clients/client-utils'
 import {
   ClientFormDialog,
-  parseLines,
-  parseScopes,
   type ClientFormValues,
 } from '@/features/admin/clients/ClientFormDialog'
+import { ClientQuickstartSheet } from '@/features/admin/clients/ClientQuickstartSheet'
 import { ClientSecretDialog } from '@/features/admin/clients/ClientSecretDialog'
-import { ClientSnippetsDialog } from '@/features/admin/clients/ClientSnippetsDialog'
 
 export function ClientsPage() {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
+  const [searchParams, setSearchParams] = useSearchParams()
 
   const [search, setSearch] = useState('')
-  const [formOpen, setFormOpen] = useState(false)
+  const [formOpen, setFormOpen] = useState(() => searchParams.get('new') === '1')
   const [editingClient, setEditingClient] = useState<AdminClientDto | null>(null)
   const [formError, setFormError] = useState<NormalizedApiError | null>(null)
   const [pageError, setPageError] = useState<NormalizedApiError | null>(null)
   const [revealedSecret, setRevealedSecret] = useState<{ clientId: string; value: string } | null>(
     null,
   )
-  const [snippetClient, setSnippetClient] = useState<AdminClientDto | null>(null)
+  const [inspectClientId, setInspectClientId] = useState<string | null>(
+    () => searchParams.get('inspect'),
+  )
   const [rotateTarget, setRotateTarget] = useState<AdminClientDto | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<AdminClientDto | null>(null)
+
+  useEffect(() => {
+    if (searchParams.has('new') || searchParams.has('inspect')) {
+      const next = new URLSearchParams(searchParams)
+      next.delete('new')
+      next.delete('inspect')
+      setSearchParams(next, { replace: true })
+    }
+  }, [searchParams, setSearchParams])
 
   const clientsQuery = useQuery({
     queryKey: ['admin-clients'],
@@ -163,11 +175,14 @@ export function ClientsPage() {
     const needle = search.trim().toLowerCase()
     if (!needle) return items
     return items.filter(
-      (c) =>
-        c.client_id.toLowerCase().includes(needle) ||
-        c.name.toLowerCase().includes(needle),
+      (c) => c.client_id.toLowerCase().includes(needle) || c.name.toLowerCase().includes(needle),
     )
   }, [clientsQuery.data, search])
+
+  const inspectedClient = useMemo(
+    () => (clientsQuery.data ?? []).find((c) => c.client_id === inspectClientId) ?? null,
+    [clientsQuery.data, inspectClientId],
+  )
 
   const columns = useMemo<ColumnDef<AdminClientDto>[]>(
     () => [
@@ -190,9 +205,7 @@ export function ClientsPage() {
         header: () => t('admin.clients.type'),
         cell: ({ row }) => (
           <Badge variant={row.original.is_public ? 'secondary' : 'outline'} className="text-[11px]">
-            {row.original.is_public
-              ? t('admin.clients.public')
-              : t('admin.clients.confidential')}
+            {row.original.is_public ? t('admin.clients.public') : t('admin.clients.confidential')}
           </Badge>
         ),
       },
@@ -225,9 +238,12 @@ export function ClientsPage() {
                 type="button"
                 variant="ghost"
                 size="icon-sm"
-                title={t('admin.clients.snippets')}
-                aria-label={t('admin.clients.snippets')}
-                onClick={() => setSnippetClient(client)}
+                title={t('admin.clients.quickstartTitle')}
+                aria-label={t('admin.clients.quickstartTitle')}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  setInspectClientId(client.client_id)
+                }}
               >
                 <Code2 className="size-4" aria-hidden="true" />
               </Button>
@@ -237,7 +253,8 @@ export function ClientsPage() {
                 size="icon-sm"
                 title={t('common.edit')}
                 aria-label={t('common.edit')}
-                onClick={() => {
+                onClick={(event) => {
+                  event.stopPropagation()
                   setEditingClient(client)
                   setFormError(null)
                   setFormOpen(true)
@@ -252,7 +269,10 @@ export function ClientsPage() {
                   size="icon-sm"
                   title={t('admin.clients.rotateSecret')}
                   aria-label={t('admin.clients.rotateSecret')}
-                  onClick={() => setRotateTarget(client)}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    setRotateTarget(client)
+                  }}
                 >
                   <KeyRound className="size-4" aria-hidden="true" />
                 </Button>
@@ -264,7 +284,10 @@ export function ClientsPage() {
                 title={t('common.delete')}
                 aria-label={t('common.delete')}
                 className="text-muted-foreground hover:text-destructive"
-                onClick={() => setDeleteTarget(client)}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  setDeleteTarget(client)
+                }}
               >
                 <Trash2 className="size-4" aria-hidden="true" />
               </Button>
@@ -341,6 +364,7 @@ export function ClientsPage() {
         data={filteredClients}
         isLoading={clientsQuery.isLoading}
         getRowId={(row) => row.client_id}
+        onRowClick={(row) => setInspectClientId(row.client_id)}
         emptyState={
           <EmptyState
             icon={<AppWindow className="size-5" aria-hidden="true" />}
@@ -377,14 +401,17 @@ export function ClientsPage() {
         }}
       />
 
-      <ClientSecretDialog
-        secret={revealedSecret}
-        onClose={() => setRevealedSecret(null)}
-      />
+      <ClientSecretDialog secret={revealedSecret} onClose={() => setRevealedSecret(null)} />
 
-      <ClientSnippetsDialog
-        client={snippetClient}
-        onClose={() => setSnippetClient(null)}
+      <ClientQuickstartSheet
+        client={inspectedClient}
+        onClose={() => setInspectClientId(null)}
+        onEdit={(client) => {
+          setEditingClient(client)
+          setFormError(null)
+          setFormOpen(true)
+        }}
+        onRotateSecret={(client) => setRotateTarget(client)}
       />
 
       <ConfirmDialog

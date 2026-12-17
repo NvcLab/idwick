@@ -15,23 +15,23 @@ import { toast } from 'sonner'
 import { api, normalizeApiError, type NormalizedApiError } from '@/api/client'
 import { ConfirmDialog } from '@/components/feedback/ConfirmDialog'
 import { EmptyState } from '@/components/feedback/EmptyState'
-import { CopyButton, PulseDot } from '@/components/motion/MotionPrimitives'
+import { CopyButton } from '@/components/motion/MotionPrimitives'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
 import { Separator } from '@/components/ui/separator'
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useClipboard } from '@/hooks/useClipboard'
-import { formatDateTime } from '@/lib/format'
+import { formatDateTime, formatRelativeTime } from '@/lib/format'
 import { safeHttpsUrl } from '@/lib/security'
 import { parseUserAgent } from '@/lib/user-agent'
 import { cn } from '@/lib/utils'
@@ -48,11 +48,12 @@ interface UserInspectorDialogProps {
 }
 
 export function UserInspectorDialog({ userId, onClose }: UserInspectorDialogProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
   const clipboard = useClipboard()
   const [actionError, setActionError] = useState<NormalizedApiError | null>(null)
   const [confirmRevoke, setConfirmRevoke] = useState(false)
+  const locale = i18n.resolvedLanguage
 
   const detailQuery = useQuery({
     queryKey: ['admin-user-detail', userId],
@@ -120,7 +121,7 @@ export function UserInspectorDialog({ userId, onClose }: UserInspectorDialogProp
 
   return (
     <>
-      <Dialog
+      <Sheet
         open={Boolean(userId)}
         onOpenChange={(open) => {
           if (!open) {
@@ -129,10 +130,10 @@ export function UserInspectorDialog({ userId, onClose }: UserInspectorDialogProp
           }
         }}
       >
-        <DialogContent className="sm:max-w-xl max-h-[90dvh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle>{t('admin.users.inspectTitle')}</DialogTitle>
-            <DialogDescription className="flex items-center gap-1.5">
+        <SheetContent side="right" className="w-full sm:max-w-lg p-0 flex flex-col">
+          <SheetHeader className="p-6 pb-4 border-b">
+            <SheetTitle>{t('admin.users.inspectTitle')}</SheetTitle>
+            <SheetDescription className="flex items-center gap-1.5 pr-6">
               <code className="font-mono text-xs truncate" translate="no">
                 {userId}
               </code>
@@ -145,21 +146,22 @@ export function UserInspectorDialog({ userId, onClose }: UserInspectorDialogProp
                   ariaLabel={t('common.copy')}
                 />
               ) : null}
-            </DialogDescription>
-          </DialogHeader>
+            </SheetDescription>
+          </SheetHeader>
 
-          <ProblemAlert error={activeError} />
+          <div className="flex-1 overflow-y-auto p-6 flex flex-col gap-5">
+            <ProblemAlert error={activeError} />
 
-          {detailQuery.isLoading ? (
-            <div className="flex flex-col gap-3 py-2">
-              <Skeleton className="h-20 w-full rounded-xl" />
-              <Skeleton className="h-24 w-full rounded-xl" />
-            </div>
-          ) : detail ? (
-            <div className="flex flex-col gap-4">
-              <div className="flex flex-col gap-3 rounded-xl border bg-muted/30 p-4">
-                <div className="flex items-center gap-3 min-w-0">
-                  <Avatar className="size-12 ring-1 ring-border">
+            {detailQuery.isLoading ? (
+              <div className="flex flex-col gap-3">
+                <Skeleton className="h-24 w-full rounded-xl" />
+                <Skeleton className="h-32 w-full rounded-xl" />
+              </div>
+            ) : detail ? (
+              <>
+                {/* Identity Summary */}
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <Avatar className="size-12 border border-border bg-secondary">
                     {avatarSrc ? <AvatarImage src={avatarSrc} alt={displayName} /> : null}
                     <AvatarFallback className="text-sm font-medium">
                       {displayName.slice(0, 2).toUpperCase()}
@@ -167,10 +169,14 @@ export function UserInspectorDialog({ userId, onClose }: UserInspectorDialogProp
                   </Avatar>
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-semibold truncate">{displayName}</span>
+                      <span className="font-semibold text-base truncate">{displayName}</span>
                       <Badge
                         variant={detail.user.role === 'admin' ? 'default' : 'secondary'}
-                        className="text-[11px]"
+                        className={cn(
+                          'text-[11px]',
+                          detail.user.role === 'admin' &&
+                            'bg-primary/14 text-primary border border-primary/25 hover:bg-primary/14',
+                        )}
                       >
                         {t(`admin.users.role.${detail.user.role}`, {
                           defaultValue: detail.user.role,
@@ -185,7 +191,8 @@ export function UserInspectorDialog({ userId, onClose }: UserInspectorDialogProp
                   </div>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-border/60">
+                {/* Action Strip */}
+                <div className="flex flex-wrap items-center gap-2">
                   <Link
                     to={`/admin/audit?user_id=${encodeURIComponent(detail.user.id)}`}
                     onClick={onClose}
@@ -233,79 +240,98 @@ export function UserInspectorDialog({ userId, onClose }: UserInspectorDialogProp
                     {t('admin.users.revokeSessions')}
                   </Button>
                 </div>
-              </div>
 
-              <Separator />
+                <Separator />
 
-              <div className="flex flex-col gap-2.5">
-                <p className="text-xs font-medium text-muted-foreground">
-                  {t('admin.users.sessionsHeading')} ({detail.sessions.length})
-                </p>
+                {/* Sessions List */}
+                <div className="flex flex-col gap-3">
+                  <div className="flex items-center justify-between">
+                    <p className="text-xs font-medium text-muted-foreground">
+                      {t('admin.users.sessionsHeading')}
+                    </p>
+                    <span className="font-mono text-xs text-muted-foreground tabular-nums">
+                      {detail.sessions.length}
+                    </span>
+                  </div>
 
-                {detail.sessions.length === 0 ? (
-                  <EmptyState
-                    icon={<Laptop className="size-4" aria-hidden="true" />}
-                    title={t('admin.users.noSessions')}
-                    className="py-6"
-                  />
-                ) : (
-                  <div className="flex flex-col gap-2">
-                    {detail.sessions.map((session) => {
-                      const parsed = parseUserAgent(session.user_agent)
-                      const isActive = !session.revoked_at
-                      return (
-                        <div
-                          key={session.id}
-                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-background/50 px-3 py-2.5 text-xs"
-                        >
-                          <div className="flex items-start gap-2.5 min-w-0 flex-1">
-                            <div className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md border bg-card text-muted-foreground">
-                              <DeviceIcon device={parsed.device} />
-                            </div>
-                            <div className="min-w-0 flex-1">
-                              <p className="font-medium truncate">
-                                {parsed.summary ??
-                                  session.user_agent ??
-                                  t('profile.unknownBrowser')}
-                              </p>
-                              <div className="mt-0.5 flex flex-wrap items-center gap-x-3 text-muted-foreground">
-                                <code className="font-mono" translate="no">
-                                  {session.ip_address || '—'}
-                                </code>
-                                <span className="tabular-nums">
-                                  {formatDateTime(session.expires_at)}
-                                </span>
+                  {detail.sessions.length === 0 ? (
+                    <EmptyState
+                      icon={<Laptop className="size-4" aria-hidden="true" />}
+                      title={t('admin.users.noSessions')}
+                      className="py-6"
+                    />
+                  ) : (
+                    <div className="divide-y rounded-xl border bg-background/50 overflow-hidden">
+                      {detail.sessions.map((session) => {
+                        const parsed = parseUserAgent(session.user_agent)
+                        const isActive = !session.revoked_at
+                        return (
+                          <div
+                            key={session.id}
+                            className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-3 text-xs"
+                          >
+                            <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                              <div className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md border bg-card text-muted-foreground">
+                                <DeviceIcon device={parsed.device} />
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <p className="font-medium truncate">
+                                  {parsed.summary ??
+                                    session.user_agent ??
+                                    t('profile.unknownBrowser')}
+                                </p>
+                                <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-muted-foreground">
+                                  <code className="font-mono" translate="no">
+                                    {session.ip_address || '—'}
+                                  </code>
+                                  <span aria-hidden="true" className="text-border">
+                                    ·
+                                  </span>
+                                  <Tooltip>
+                                    <TooltipTrigger
+                                      render={
+                                        <span className="cursor-default tabular-nums">
+                                          {formatRelativeTime(session.expires_at, locale)}
+                                        </span>
+                                      }
+                                    />
+                                    <TooltipContent>
+                                      {formatDateTime(session.expires_at, locale, true)}
+                                    </TooltipContent>
+                                  </Tooltip>
+                                </div>
                               </div>
                             </div>
+                            <span
+                              className={cn(
+                                'inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-medium',
+                                isActive
+                                  ? 'bg-success/12 text-success'
+                                  : 'bg-destructive/12 text-destructive',
+                              )}
+                            >
+                              <span
+                                className={cn(
+                                  'size-1.5 rounded-full',
+                                  isActive ? 'bg-success' : 'bg-destructive',
+                                )}
+                                aria-hidden="true"
+                              />
+                              {isActive
+                                ? t('admin.users.sessionActive')
+                                : t('admin.users.sessionRevoked')}
+                            </span>
                           </div>
-                          <Badge
-                            variant={isActive ? 'secondary' : 'destructive'}
-                            className={cn(
-                              'gap-1.5 text-[10px]',
-                              isActive && 'bg-success/15 text-success border-success/25',
-                            )}
-                          >
-                            {isActive ? <PulseDot color="success" /> : null}
-                            {isActive
-                              ? t('admin.users.sessionActive')
-                              : t('admin.users.sessionRevoked')}
-                          </Badge>
-                        </div>
-                      )
-                    })}
-                  </div>
-                )}
-              </div>
-            </div>
-          ) : null}
-
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={onClose}>
-              {t('common.close')}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+                        )
+                      })}
+                    </div>
+                  )}
+                </div>
+              </>
+            ) : null}
+          </div>
+        </SheetContent>
+      </Sheet>
 
       <ConfirmDialog
         open={confirmRevoke}

@@ -1,18 +1,17 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Laptop, Shield, Smartphone, Tablet, Trash2 } from 'lucide-react'
+import { Laptop, Smartphone, Tablet, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { api, normalizeApiError, type NormalizedApiError, type SessionDto } from '@/api/client'
 import { ConfirmDialog } from '@/components/feedback/ConfirmDialog'
 import { EmptyState } from '@/components/feedback/EmptyState'
-import { PulseDot, StaggerGroup, StaggerItem } from '@/components/motion/MotionPrimitives'
 import { ProblemAlert } from '@/components/ProblemAlert'
-import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
-import { formatDateTime } from '@/lib/format'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { formatDateTime, formatRelativeTime } from '@/lib/format'
 import { parseUserAgent } from '@/lib/user-agent'
 
 function DeviceIcon({ device }: { device: 'desktop' | 'mobile' | 'tablet' }) {
@@ -22,7 +21,7 @@ function DeviceIcon({ device }: { device: 'desktop' | 'mobile' | 'tablet' }) {
 }
 
 export function SecuritySessionsSection() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
   const [actionError, setActionError] = useState<NormalizedApiError | null>(null)
   const [revokeTarget, setRevokeTarget] = useState<SessionDto | null>(null)
@@ -80,121 +79,159 @@ export function SecuritySessionsSection() {
   })
 
   const sessions = sessionsQuery.data ?? []
-  const otherSessionsCount = sessions.filter((s) => !s.is_current).length
+  const currentSession = sessions.find((s) => s.is_current) ?? null
+  const otherSessions = sessions.filter((s) => !s.is_current)
   const activeError =
     actionError ?? (sessionsQuery.error ? normalizeApiError(sessionsQuery.error) : null)
 
+  const renderSessionRow = (session: SessionDto) => {
+    const parsed = parseUserAgent(session.user_agent)
+    const locale = i18n.resolvedLanguage
+    return (
+      <div
+        key={session.id}
+        className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 transition-colors hover:bg-muted/20"
+      >
+        <div className="flex items-start gap-3.5 min-w-0 flex-1">
+          <div
+            className={`mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg border ${
+              session.is_current
+                ? 'border-success/30 bg-success/10 text-success'
+                : 'border-border bg-muted/40 text-muted-foreground'
+            }`}
+          >
+            <DeviceIcon device={parsed.device} />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm font-medium text-foreground truncate">
+                {parsed.summary ?? session.user_agent ?? t('profile.unknownBrowser')}
+              </span>
+              {session.is_current ? (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-success/12 px-2 py-0.5 text-[11px] font-medium text-success">
+                  <span className="size-1.5 rounded-full bg-success" aria-hidden="true" />
+                  {t('profile.thisDevice')}
+                </span>
+              ) : null}
+            </div>
+            {parsed.summary && session.user_agent ? (
+              <p
+                className="mt-0.5 truncate text-xs text-muted-foreground/75 max-w-[460px]"
+                title={session.user_agent}
+              >
+                {session.user_agent}
+              </p>
+            ) : null}
+            <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-muted-foreground">
+              <code className="font-mono" translate="no">
+                {session.ip_address || '—'}
+              </code>
+              <span aria-hidden="true" className="text-border">
+                ·
+              </span>
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <span className="cursor-default tabular-nums">
+                      {t('profile.expiresRelative', {
+                        relative: formatRelativeTime(session.expires_at, locale),
+                      })}
+                    </span>
+                  }
+                />
+                <TooltipContent>{formatDateTime(session.expires_at, locale, true)}</TooltipContent>
+              </Tooltip>
+            </div>
+          </div>
+        </div>
+
+        {!session.is_current ? (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={revokeMutation.isPending}
+            onClick={() => setRevokeTarget(session)}
+            className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive shrink-0"
+          >
+            <Trash2 className="size-3.5" aria-hidden="true" />
+            {t('profile.revoke')}
+          </Button>
+        ) : null}
+      </div>
+    )
+  }
+
   return (
     <>
-      <Card className="rounded-2xl">
-        <CardHeader className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="rounded-xl border bg-card overflow-hidden">
+        <div className="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <Shield className="size-4 text-primary" aria-hidden="true" />
-              {t('profile.sessionsTitle')}
-            </CardTitle>
-            <CardDescription>{t('profile.sessionsDesc')}</CardDescription>
+            <h2 className="text-base font-semibold tracking-tight">{t('profile.sessionsTitle')}</h2>
+            <p className="mt-1 text-xs text-muted-foreground text-pretty">
+              {t('profile.sessionsDesc')}
+            </p>
           </div>
           <Button
             type="button"
             variant="outline"
             size="sm"
-            disabled={otherSessionsCount === 0 || revokeOthersMutation.isPending}
+            disabled={otherSessions.length === 0 || revokeOthersMutation.isPending}
             onClick={() => setConfirmRevokeAll(true)}
             className="self-start sm:self-center shrink-0 hover:border-destructive/40 hover:text-destructive transition-colors"
           >
             <Trash2 className="size-3.5" aria-hidden="true" />
             {t('profile.revokeOthers')}
           </Button>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-4">
-          <ProblemAlert error={activeError} />
+        </div>
 
-          {sessionsQuery.isLoading ? (
-            <div className="flex flex-col gap-2.5">
-              <Skeleton className="h-16 w-full rounded-xl" />
-              <Skeleton className="h-16 w-full rounded-xl" />
-            </div>
-          ) : sessions.length === 0 ? (
+        {activeError ? (
+          <div className="px-6 pb-4">
+            <ProblemAlert error={activeError} />
+          </div>
+        ) : null}
+
+        <Separator />
+
+        {sessionsQuery.isLoading ? (
+          <div className="p-6 flex flex-col gap-3">
+            <Skeleton className="h-16 w-full rounded-lg" />
+            <Skeleton className="h-16 w-full rounded-lg" />
+          </div>
+        ) : sessions.length === 0 ? (
+          <div className="p-6">
             <EmptyState
               icon={<Laptop className="size-4" aria-hidden="true" />}
               title={t('profile.noSessions')}
             />
-          ) : (
-            <StaggerGroup className="flex flex-col gap-2.5">
-              {sessions.map((session) => {
-                const parsed = parseUserAgent(session.user_agent)
-                return (
-                  <StaggerItem key={session.id}>
-                    <div
-                      className={`group flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 transition-[border-color,background-color] duration-150 ${
-                        session.is_current
-                          ? 'border-success/35 bg-success/[0.04]'
-                          : 'bg-background/50 hover:border-foreground/20 hover:bg-muted/25'
-                      }`}
-                    >
-                      <div className="flex items-start gap-3 min-w-0 flex-1">
-                        <div
-                          className={`mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg border bg-card ${
-                            session.is_current ? 'text-success border-success/30' : 'text-muted-foreground'
-                          }`}
-                        >
-                          <DeviceIcon device={parsed.device} />
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-sm font-medium truncate">
-                              {parsed.summary ?? session.user_agent ?? t('profile.unknownBrowser')}
-                            </span>
-                            {session.is_current ? (
-                              <Badge className="gap-1.5 text-[11px] bg-success/15 text-success border-success/25 hover:bg-success/15">
-                                <PulseDot color="success" />
-                                {t('profile.currentSession')}
-                              </Badge>
-                            ) : null}
-                          </div>
-                          {parsed.summary && session.user_agent ? (
-                            <p
-                              className="mt-0.5 truncate text-[11px] text-muted-foreground/80"
-                              title={session.user_agent}
-                            >
-                              {session.user_agent}
-                            </p>
-                          ) : null}
-                          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
-                            <code className="font-mono" translate="no">
-                              {session.ip_address || '—'}
-                            </code>
-                            <span className="tabular-nums">
-                              {t('profile.expiresAt', {
-                                date: formatDateTime(session.expires_at),
-                              })}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
+          </div>
+        ) : (
+          <div>
+            {currentSession ? (
+              <div>
+                <div className="bg-muted/30 px-6 py-2 text-[11px] font-medium text-muted-foreground">
+                  {t('profile.currentDeviceHeading')}
+                </div>
+                {renderSessionRow(currentSession)}
+              </div>
+            ) : null}
 
-                      {!session.is_current ? (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          disabled={revokeMutation.isPending}
-                          onClick={() => setRevokeTarget(session)}
-                          className="text-muted-foreground hover:bg-destructive/10 hover:text-destructive shrink-0"
-                        >
-                          <Trash2 className="size-3.5" aria-hidden="true" />
-                          {t('profile.revoke')}
-                        </Button>
-                      ) : null}
-                    </div>
-                  </StaggerItem>
-                )
-              })}
-            </StaggerGroup>
-          )}
-        </CardContent>
-      </Card>
+            {otherSessions.length > 0 ? (
+              <>
+                <Separator />
+                <div className="bg-muted/30 px-6 py-2 text-[11px] font-medium text-muted-foreground">
+                  {t('profile.otherDevicesHeading', { count: otherSessions.length })}
+                </div>
+                <div className="divide-y">{otherSessions.map(renderSessionRow)}</div>
+              </>
+            ) : currentSession ? (
+              <div className="border-t bg-muted/15 px-6 py-3 text-xs text-muted-foreground">
+                {t('profile.noOtherSessions')}
+              </div>
+            ) : null}
+          </div>
+        )}
+      </div>
 
       <ConfirmDialog
         open={Boolean(revokeTarget)}
@@ -219,7 +256,7 @@ export function SecuritySessionsSection() {
         open={confirmRevokeAll}
         onOpenChange={setConfirmRevokeAll}
         title={t('profile.revokeOthersTitle')}
-        description={t('profile.revokeOthersDesc', { count: otherSessionsCount })}
+        description={t('profile.revokeOthersDesc', { count: otherSessions.length })}
         confirmLabel={t('profile.revokeOthers')}
         cancelLabel={t('common.cancel')}
         isPending={revokeOthersMutation.isPending}

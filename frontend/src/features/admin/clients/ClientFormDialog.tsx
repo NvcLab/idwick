@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
+import { Globe, Server } from 'lucide-react'
 import { Controller, useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { z } from 'zod'
@@ -16,15 +17,11 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
+import { cn } from '@/lib/utils'
 
 const clientFormSchema = z.object({
-  client_id: z
-    .string()
-    .trim()
-    .min(1, 'clientIdRequired')
-    .max(128),
+  client_id: z.string().trim().min(1, 'clientIdRequired').max(128),
   name: z.string().trim().min(1, 'nameRequired').max(255),
   is_public: z.boolean(),
   redirect_uris: z.string().trim().min(1, 'redirectUrisRequired'),
@@ -34,21 +31,6 @@ const clientFormSchema = z.object({
 })
 
 export type ClientFormValues = z.infer<typeof clientFormSchema>
-
-export function parseLines(raw: string | undefined): string[] {
-  if (!raw) return []
-  return raw
-    .split(/[\n,]/)
-    .map((line) => line.trim())
-    .filter(Boolean)
-}
-
-export function parseScopes(raw: string): string[] {
-  return raw
-    .split(/[\s,]+/)
-    .map((s) => s.trim())
-    .filter(Boolean)
-}
 
 interface ClientFormDialogProps {
   open: boolean
@@ -112,7 +94,9 @@ export function ClientFormDialog({
     if (!err?.message) return null
     return (
       <p className="text-xs text-destructive">
-        {t(`admin.clients.validation.${err.message}`, { defaultValue: t('errors.validation_error') })}
+        {t(`admin.clients.validation.${err.message}`, {
+          defaultValue: t('errors.validation_error'),
+        })}
       </p>
     )
   }
@@ -132,6 +116,74 @@ export function ClientFormDialog({
         <ProblemAlert error={error} />
 
         <form className="flex flex-col gap-4" onSubmit={form.handleSubmit(onSubmit)}>
+          {/* Auth0-style Visual Application Type Picker (Create only) */}
+          {!editingClient ? (
+            <div className="flex flex-col gap-1.5">
+              <Label>{t('admin.clients.type')}</Label>
+              <Controller
+                control={form.control}
+                name="is_public"
+                render={({ field }) => (
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => field.onChange(true)}
+                      aria-pressed={field.value}
+                      className={cn(
+                        'flex flex-col items-start gap-1.5 rounded-xl border p-3 text-left transition-[border-color,background-color] duration-150 cursor-pointer',
+                        field.value
+                          ? 'border-primary bg-primary/[0.06]'
+                          : 'bg-background hover:bg-muted/40',
+                      )}
+                    >
+                      <div className="flex items-center gap-2">
+                        <Globe
+                          className={cn(
+                            'size-4',
+                            field.value ? 'text-primary' : 'text-muted-foreground',
+                          )}
+                          aria-hidden="true"
+                        />
+                        <span className="text-xs font-semibold">{t('admin.clients.public')}</span>
+                      </div>
+                      <span className="text-[11px] text-muted-foreground leading-snug">
+                        {t('admin.clients.publicCardDesc')}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => field.onChange(false)}
+                      aria-pressed={!field.value}
+                      className={cn(
+                        'flex flex-col items-start gap-1.5 rounded-xl border p-3 text-left transition-[border-color,background-color] duration-150 cursor-pointer',
+                        !field.value
+                          ? 'border-primary bg-primary/[0.06]'
+                          : 'bg-background hover:bg-muted/40',
+                      )}
+                    >
+                      <div className="flex items-center gap-2">
+                        <Server
+                          className={cn(
+                            'size-4',
+                            !field.value ? 'text-primary' : 'text-muted-foreground',
+                          )}
+                          aria-hidden="true"
+                        />
+                        <span className="text-xs font-semibold">
+                          {t('admin.clients.confidential')}
+                        </span>
+                      </div>
+                      <span className="text-[11px] text-muted-foreground leading-snug">
+                        {t('admin.clients.confidentialCardDesc')}
+                      </span>
+                    </button>
+                  </div>
+                )}
+              />
+            </div>
+          ) : null}
+
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="client_id">{t('admin.clients.clientId')}</Label>
@@ -157,28 +209,6 @@ export function ClientFormDialog({
               {fieldError('name')}
             </div>
           </div>
-
-          {!editingClient ? (
-            <div className="flex items-center justify-between gap-4 rounded-xl border bg-muted/30 p-3.5">
-              <div className="flex flex-col gap-0.5">
-                <Label htmlFor="is_public">{t('admin.clients.isPublic')}</Label>
-                <span className="text-xs text-muted-foreground">
-                  {t('admin.clients.isPublicHint')}
-                </span>
-              </div>
-              <Controller
-                control={form.control}
-                name="is_public"
-                render={({ field }) => (
-                  <Switch
-                    id="is_public"
-                    checked={field.value}
-                    onCheckedChange={field.onChange}
-                  />
-                )}
-              />
-            </div>
-          ) : null}
 
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="redirect_uris">{t('admin.clients.redirectUris')}</Label>

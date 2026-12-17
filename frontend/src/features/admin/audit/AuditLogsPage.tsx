@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useCallback, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { ColumnDef } from '@tanstack/react-table'
 import { AnimatePresence } from 'motion/react'
@@ -16,35 +16,36 @@ import { ProblemAlert } from '@/components/ProblemAlert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { AuditEventDialog } from '@/features/admin/audit/AuditEventDialog'
-import { formatDateTime } from '@/lib/format'
+import { formatDateTime, formatRelativeTime } from '@/lib/format'
 
 const PAGE_LIMIT = 25
 
 export function AuditLogsPage() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = i18n.resolvedLanguage
   const [searchParams, setSearchParams] = useSearchParams()
 
   const urlEventType = searchParams.get('event_type')?.trim() ?? ''
   const urlUserId = searchParams.get('user_id')?.trim() ?? ''
 
-  const [eventTypeInput, setEventTypeInput] = useState(urlEventType)
-  const [userIdInput, setUserIdInput] = useState(urlUserId)
+  // Track user draft edits separately from URL params to avoid sync-in-effect cascades
+  const [draftEventType, setDraftEventType] = useState<string | null>(null)
+  const [draftUserId, setDraftUserId] = useState<string | null>(null)
   const [offset, setOffset] = useState(0)
   const [selectedEvent, setSelectedEvent] = useState<AuditLogEntryDto | null>(null)
 
-  useEffect(() => {
-    setEventTypeInput(urlEventType)
-    setUserIdInput(urlUserId)
-  }, [urlEventType, urlUserId])
+  const eventTypeInput = draftEventType ?? urlEventType
+  const userIdInput = draftUserId ?? urlUserId
 
   const applyFilters = useCallback(
     (nextEventType: string, nextUserId: string) => {
       const next = new URLSearchParams()
       if (nextEventType.trim()) next.set('event_type', nextEventType.trim())
       if (nextUserId.trim()) next.set('user_id', nextUserId.trim())
-      setEventTypeInput(nextEventType.trim())
-      setUserIdInput(nextUserId.trim())
+      setDraftEventType(null)
+      setDraftUserId(null)
       setOffset(0)
       setSearchParams(next, { replace: true })
     },
@@ -91,9 +92,18 @@ export function AuditLogsPage() {
         accessorKey: 'created_at',
         header: () => t('admin.audit.timeColumn'),
         cell: ({ row }) => (
-          <span className="font-mono text-xs text-muted-foreground tabular-nums whitespace-nowrap">
-            {formatDateTime(row.original.created_at, undefined, true)}
-          </span>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <span className="font-mono text-xs text-muted-foreground tabular-nums whitespace-nowrap cursor-default">
+                  {formatRelativeTime(row.original.created_at, locale)}
+                </span>
+              }
+            />
+            <TooltipContent>
+              {formatDateTime(row.original.created_at, locale, true)}
+            </TooltipContent>
+          </Tooltip>
         ),
       },
       {
@@ -158,7 +168,7 @@ export function AuditLogsPage() {
         ),
       },
     ],
-    [t, urlEventType, urlUserId, handleQuickEventFilter, handleQuickUserFilter],
+    [t, locale, urlEventType, urlUserId, handleQuickEventFilter, handleQuickUserFilter],
   )
 
   const hasFilters = Boolean(urlEventType || urlUserId)
@@ -214,7 +224,7 @@ export function AuditLogsPage() {
             />
             <Input
               value={eventTypeInput}
-              onChange={(e) => setEventTypeInput(e.target.value)}
+              onChange={(e) => setDraftEventType(e.target.value)}
               placeholder={t('admin.audit.eventFilterPlaceholder')}
               className="pl-8 pr-7 font-mono text-xs"
             />
@@ -233,7 +243,7 @@ export function AuditLogsPage() {
           <div className="relative w-full sm:w-72">
             <Input
               value={userIdInput}
-              onChange={(e) => setUserIdInput(e.target.value)}
+              onChange={(e) => setDraftUserId(e.target.value)}
               placeholder={t('admin.audit.userFilterPlaceholder')}
               className="pr-7 font-mono text-xs"
             />
@@ -255,12 +265,7 @@ export function AuditLogsPage() {
           </Button>
 
           {hasFilters ? (
-            <Button
-              type="button"
-              size="sm"
-              variant="ghost"
-              onClick={() => applyFilters('', '')}
-            >
+            <Button type="button" size="sm" variant="ghost" onClick={() => applyFilters('', '')}>
               <X className="size-3.5" aria-hidden="true" />
               {t('common.clear')}
             </Button>
