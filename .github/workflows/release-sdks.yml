@@ -41,6 +41,7 @@ jobs:
           npm run typecheck
           npm run build
           npm test
+          mkdir -p /tmp/ts-dist
           npm pack --pack-destination /tmp/ts-dist
 
       - name: Upload TypeScript tarball artifact
