@@ -1454,21 +1454,21 @@ impl AppConfig {
                     "providers.telegram.enabled is true, but idwick was compiled without the 'provider-telegram' feature"
                 );
             }
-            if tg.auth_date_max_age_secs == 0 || tg.auth_date_max_age_secs > 86_400 {
-                anyhow::bail!(
-                    "providers.telegram.auth_date_max_age_secs must be between 1 and 86400"
-                );
-            }
-            if tg.otp_ttl_secs < 30 || tg.otp_ttl_secs > 1800 {
-                anyhow::bail!("providers.telegram.otp_ttl_secs must be between 30 and 1800");
-            }
-            if tg.otp_max_requests == 0 || tg.otp_window_secs == 0 {
-                anyhow::bail!(
-                    "providers.telegram.otp_max_requests and otp_window_secs must be > 0"
-                );
-            }
             #[cfg(feature = "provider-telegram")]
             {
+                if tg.auth_date_max_age_secs == 0 || tg.auth_date_max_age_secs > 86_400 {
+                    anyhow::bail!(
+                        "providers.telegram.auth_date_max_age_secs must be between 1 and 86400"
+                    );
+                }
+                if tg.otp_ttl_secs < 30 || tg.otp_ttl_secs > 1800 {
+                    anyhow::bail!("providers.telegram.otp_ttl_secs must be between 30 and 1800");
+                }
+                if tg.otp_max_requests == 0 || tg.otp_window_secs == 0 {
+                    anyhow::bail!(
+                        "providers.telegram.otp_max_requests and otp_window_secs must be > 0"
+                    );
+                }
                 validate_telegram_endpoint_url(&tg.api_base_url, "api_base_url")
                     .map_err(|err| anyhow::anyhow!("{err}"))?;
                 if tg_oidc_enabled {

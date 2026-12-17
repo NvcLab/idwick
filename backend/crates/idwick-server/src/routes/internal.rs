@@ -3,14 +3,18 @@ use std::net::SocketAddr;
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{ConnectInfo, Request, State};
-use axum::http::header::{AUTHORIZATION, CACHE_CONTROL, PRAGMA, USER_AGENT};
+#[cfg(feature = "provider-telegram")]
+use axum::http::header::USER_AGENT;
+use axum::http::header::{AUTHORIZATION, CACHE_CONTROL, PRAGMA};
 use axum::http::{HeaderMap, HeaderValue};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
 use idwick_core::ids::UserId;
-use idwick_core::secrets::{ExposeSecret, SecretString};
+use idwick_core::secrets::ExposeSecret;
+#[cfg(feature = "provider-telegram")]
+use idwick_core::secrets::SecretString;
 use idwick_crypto::{constant_time_eq, sha256_hex};
 #[cfg(feature = "provider-telegram")]
 use idwick_providers::verify_mini_app_init_data;
@@ -19,10 +23,13 @@ use crate::http::client_ip::extract_client_ip;
 use crate::http::problem::ApiProblem;
 use crate::http::rate_limit::RateLimitBucket;
 use crate::routes::oidc::OptionalPeerIp;
+#[cfg(feature = "provider-telegram")]
 use crate::routes::v1::auth::resolve_or_create_user_session;
+#[cfg(feature = "provider-telegram")]
+use crate::routes::v1::dto::ProfileResponse;
 use crate::routes::v1::dto::{
     InternalPublicUserDto, InternalTelegramMiniAppRequest, InternalTelegramMiniAppResponse,
-    InternalUsersBatchRequest, InternalUsersBatchResponse, ProfileResponse,
+    InternalUsersBatchRequest, InternalUsersBatchResponse,
 };
 use crate::routes::v1::telegram::{decrypt_bot_token, resolve_enabled_telegram_bot};
 use crate::state::AppState;
@@ -212,10 +219,10 @@ pub async fn telegram_miniapp_exchange(
     #[cfg(not(feature = "provider-telegram"))]
     {
         let _ = (bot_token, peer_ip);
-        return Err(ApiProblem::not_found(
+        Err(ApiProblem::not_found(
             "provider_not_found",
             "telegram provider support is not compiled in",
-        ));
+        ))
     }
 
     #[cfg(feature = "provider-telegram")]

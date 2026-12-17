@@ -16,7 +16,9 @@ use idwick_core::TelegramBotId;
 use idwick_core::domain::TelegramBot;
 use idwick_core::ports::ExternalIdentity;
 use idwick_core::secrets::{ExposeSecret, SecretString};
-use idwick_crypto::{constant_time_eq, generate_numeric_otp, generate_opaque_token, sha256_hex};
+#[cfg(feature = "provider-telegram")]
+use idwick_crypto::generate_numeric_otp;
+use idwick_crypto::{constant_time_eq, generate_opaque_token, sha256_hex};
 #[cfg(feature = "provider-telegram")]
 use idwick_providers::{TelegramLoginWidgetPayload, verify_login_widget};
 use serde::{Deserialize, Serialize};
@@ -35,6 +37,7 @@ use crate::routes::v1::dto::{
 use crate::state::AppState;
 
 const TELEGRAM_OTP_CACHE_PREFIX: &str = "tg:otp:";
+#[cfg(feature = "provider-telegram")]
 const TELEGRAM_OTP_DIGITS: usize = 6;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -228,10 +231,10 @@ pub async fn telegram_widget_login(
     #[cfg(not(feature = "provider-telegram"))]
     {
         let _ = (bot_token, peer_ip, headers, redirect_to);
-        return Err(ApiProblem::not_found(
+        Err(ApiProblem::not_found(
             "provider_not_found",
             "telegram provider support is not compiled in",
-        ));
+        ))
     }
 
     #[cfg(feature = "provider-telegram")]
@@ -362,10 +365,10 @@ pub async fn telegram_otp_start(
     #[cfg(not(feature = "provider-telegram"))]
     {
         let _ = bot_token;
-        return Err(ApiProblem::not_found(
+        Err(ApiProblem::not_found(
             "provider_not_found",
             "telegram provider support is not compiled in",
-        ));
+        ))
     }
 
     #[cfg(feature = "provider-telegram")]
