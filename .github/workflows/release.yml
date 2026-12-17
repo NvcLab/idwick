@@ -2,6 +2,8 @@ name: Release Container Image (GHCR)
 
 on:
   push:
+    branches:
+      - main
     tags:
       - "v*"
   pull_request:
@@ -46,7 +48,7 @@ jobs:
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to GitHub Container Registry
-        if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
+        if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ${{ env.REGISTRY }}
@@ -79,14 +81,14 @@ jobs:
           file: ./Dockerfile
           platforms: ${{ matrix.platform }}
           labels: ${{ steps.meta.outputs.labels }}
-          outputs: ${{ startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push' && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', env.IMAGE_NAME) || 'type=cacheonly' }}
-          sbom: ${{ startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push' }}
+          outputs: ${{ ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')) && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', env.IMAGE_NAME) || 'type=cacheonly' }}
+          sbom: ${{ (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') }}
           provenance: false
           cache-from: type=gha,scope=idwick-${{ steps.platform.outputs.id }}
           cache-to: type=gha,mode=max,scope=idwick-${{ steps.platform.outputs.id }}
 
       - name: Export digest
-        if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
+        if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
         env:
           BUILD_DIGEST: ${{ steps.build.outputs.digest }}
         run: |
@@ -94,7 +96,7 @@ jobs:
           touch "/tmp/digests/${BUILD_DIGEST#sha256:}"
 
       - name: Upload digest artifact
-        if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
+        if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: digests-${{ steps.platform.outputs.id }}
@@ -105,7 +107,7 @@ jobs:
   merge:
     name: Publish Multi-Arch Manifest & Attestations
     needs: build
-    if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
+    if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -130,7 +132,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Compute release tags (sha-<40>, SemVer, latest on stable v1+ only)
+      - name: Compute release tags (sha-<40>, main, SemVer, latest on stable v1+ only)
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
@@ -139,6 +141,7 @@ jobs:
             latest=false
           tags: |
             type=sha,prefix=sha-,format=long
+            type=raw,value=main,enable=${{ github.ref == 'refs/heads/main' }}
             type=semver,pattern=v{{version}}
             type=semver,pattern=v{{major}}.{{minor}}
             type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') && !startsWith(github.ref, 'refs/tags/v0.') && !contains(github.ref, '-') }}
