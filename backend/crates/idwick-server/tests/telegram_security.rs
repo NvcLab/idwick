@@ -1,3 +1,4 @@
+#![cfg(feature = "provider-telegram")]
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::collections::BTreeMap;
