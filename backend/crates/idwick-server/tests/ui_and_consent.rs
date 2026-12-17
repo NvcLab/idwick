@@ -24,7 +24,7 @@ use idwick_crypto::{
 use idwick_oidc::OidcService;
 use idwick_providers::ProviderRegistry;
 use idwick_server::build_router;
-use idwick_server::config::{BrandingConfig, RuntimeConfig, validate_branding};
+use idwick_server::config::{BrandingConfig, LanguageOption, RuntimeConfig, validate_branding};
 use idwick_server::http::rate_limit::HybridRateLimiter;
 use idwick_server::state::AppState;
 use idwick_storage::{MemoryCache, MemoryStorage};
@@ -333,6 +333,20 @@ async fn ui_config_exposes_branding_and_validation_rejects_unsafe_values() {
         logo_url: Some("https://cdn.acme.example/logo.svg".to_owned()),
         primary_color: "#0f766e".to_owned(),
         default_theme: "dark".to_owned(),
+        languages: vec![
+            LanguageOption {
+                code: "en".to_owned(),
+                label: "English".to_owned(),
+            },
+            LanguageOption {
+                code: "ru".to_owned(),
+                label: "Русский".to_owned(),
+            },
+            LanguageOption {
+                code: "de".to_owned(),
+                label: "Deutsch".to_owned(),
+            },
+        ],
     };
     let validated = validate_branding(&custom_branding).unwrap();
     let harness = setup_harness(false, None, Some(validated)).await;
@@ -354,6 +368,14 @@ async fn ui_config_exposes_branding_and_validation_rejects_unsafe_values() {
     assert_eq!(body["logo_url"], "https://cdn.acme.example/logo.svg");
     assert_eq!(body["primary_color"], "#0f766e");
     assert_eq!(body["default_theme"], "dark");
+    assert_eq!(
+        body["languages"],
+        json!([
+            { "code": "en", "label": "English" },
+            { "code": "ru", "label": "Русский" },
+            { "code": "de", "label": "Deutsch" }
+        ])
+    );
     assert_eq!(
         body["oidc_discovery_url"],
         "https://auth.example.com/.well-known/openid-configuration"
@@ -384,6 +406,49 @@ async fn ui_config_exposes_branding_and_validation_rejects_unsafe_values() {
     assert!(
         validate_branding(&BrandingConfig {
             default_theme: "neon".to_owned(),
+            ..BrandingConfig::default()
+        })
+        .is_err()
+    );
+    assert!(
+        validate_branding(&BrandingConfig {
+            languages: vec![],
+            ..BrandingConfig::default()
+        })
+        .is_err()
+    );
+    assert!(
+        validate_branding(&BrandingConfig {
+            languages: vec![
+                LanguageOption {
+                    code: "en".to_owned(),
+                    label: "English".to_owned(),
+                },
+                LanguageOption {
+                    code: "EN".to_owned(),
+                    label: "Duplicate".to_owned(),
+                },
+            ],
+            ..BrandingConfig::default()
+        })
+        .is_err()
+    );
+    assert!(
+        validate_branding(&BrandingConfig {
+            languages: vec![LanguageOption {
+                code: "../bad".to_owned(),
+                label: "Bad".to_owned(),
+            }],
+            ..BrandingConfig::default()
+        })
+        .is_err()
+    );
+    assert!(
+        validate_branding(&BrandingConfig {
+            languages: vec![LanguageOption {
+                code: "en".to_owned(),
+                label: "Eng\nlish".to_owned(),
+            }],
             ..BrandingConfig::default()
         })
         .is_err()

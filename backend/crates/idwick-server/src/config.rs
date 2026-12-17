@@ -65,6 +65,13 @@ pub struct ServerConfig {
     pub ui_dir: Option<String>,
 }
 
+/// Configurable UI language entry exposed via `GET /api/v1/ui/config`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LanguageOption {
+    pub code: String,
+    pub label: String,
+}
+
 /// Configurable UI branding exposed publicly via `GET /api/v1/ui/config`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct BrandingConfig {
@@ -76,6 +83,8 @@ pub struct BrandingConfig {
     pub primary_color: String,
     #[serde(default = "default_brand_theme")]
     pub default_theme: String,
+    #[serde(default = "default_brand_languages")]
+    pub languages: Vec<LanguageOption>,
 }
 
 fn default_brand_name() -> String {
@@ -90,6 +99,19 @@ fn default_brand_theme() -> String {
     "system".to_owned()
 }
 
+fn default_brand_languages() -> Vec<LanguageOption> {
+    vec![
+        LanguageOption {
+            code: "en".to_owned(),
+            label: "English".to_owned(),
+        },
+        LanguageOption {
+            code: "ru".to_owned(),
+            label: "Русский".to_owned(),
+        },
+    ]
+}
+
 impl Default for BrandingConfig {
     fn default() -> Self {
         Self {
@@ -97,6 +119,7 @@ impl Default for BrandingConfig {
             logo_url: None,
             primary_color: default_brand_primary_color(),
             default_theme: default_brand_theme(),
+            languages: default_brand_languages(),
         }
     }
 }
@@ -165,11 +188,50 @@ pub fn validate_branding(branding: &BrandingConfig) -> anyhow::Result<BrandingCo
         );
     }
 
+    if branding.languages.is_empty() || branding.languages.len() > 64 {
+        anyhow::bail!(
+            "branding.languages (or BRAND_LANGUAGES) must contain between 1 and 64 entries"
+        );
+    }
+
+    let mut seen_codes = std::collections::HashSet::with_capacity(branding.languages.len());
+    let mut validated_languages = Vec::with_capacity(branding.languages.len());
+    for entry in &branding.languages {
+        let code = entry.code.trim();
+        let valid_code = !code.is_empty()
+            && code.len() <= 32
+            && code.bytes().next().is_some_and(|b| b.is_ascii_alphabetic())
+            && code
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+        if !valid_code {
+            anyhow::bail!(
+                "branding.languages code '{code}' must be 1..=32 ASCII characters starting with a letter (letters, digits, '-', '_')"
+            );
+        }
+        if !seen_codes.insert(code.to_ascii_lowercase()) {
+            anyhow::bail!("branding.languages contains duplicate language code '{code}'");
+        }
+
+        let label = entry.label.trim();
+        if label.is_empty() || label.chars().count() > 64 || label.chars().any(char::is_control) {
+            anyhow::bail!(
+                "branding.languages label for '{code}' must be 1..=64 printable characters without control characters"
+            );
+        }
+
+        validated_languages.push(LanguageOption {
+            code: code.to_owned(),
+            label: label.to_owned(),
+        });
+    }
+
     Ok(BrandingConfig {
         name: name.to_owned(),
         logo_url,
         primary_color: color.to_ascii_lowercase(),
         default_theme: theme,
+        languages: validated_languages,
     })
 }
 
@@ -921,6 +983,24 @@ impl AppConfig {
         }
         if let Some(brand_default_theme) = non_empty_env("BRAND_DEFAULT_THEME") {
             figment = figment.merge(("branding.default_theme", brand_default_theme));
+        }
+        if let Some(brand_languages) = non_empty_env("BRAND_LANGUAGES") {
+            let parsed: Vec<LanguageOption> = brand_languages
+                .split(',')
+                .map(str::trim)
+                .filter(|item| !item.is_empty())
+                .map(|item| match item.split_once(':') {
+                    Some((code, label)) => LanguageOption {
+                        code: code.trim().to_owned(),
+                        label: label.trim().to_owned(),
+                    },
+                    None => LanguageOption {
+                        code: item.to_owned(),
+                        label: item.to_owned(),
+                    },
+                })
+                .collect();
+            figment = figment.merge(("branding.languages", parsed));
         }
         if let Some(port) = non_empty_env("PORT") {
             let parsed = port

@@ -116,6 +116,7 @@ impl Modify for SecurityAddon {
             dto::InternalUsersBatchRequest,
             dto::InternalPublicUserDto,
             dto::InternalUsersBatchResponse,
+            dto::LanguageOptionDto,
             dto::UiConfigResponse,
             dto::TelegramUiConfigDto,
             dto::InternalTelegramMiniAppRequest,

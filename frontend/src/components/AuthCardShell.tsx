@@ -2,13 +2,44 @@ import type { ReactNode } from 'react'
 import { Globe, Monitor, Moon, Sun } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Button } from '@/components/ui/button'
-import { useBranding, type ThemeMode } from '@/lib/branding-context'
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { DEFAULT_UI_CONFIG, useBranding, type ThemeMode } from '@/lib/branding-context'
 
 const THEME_ORDER: ThemeMode[] = ['system', 'light', 'dark']
 
+function resolveSelectedLanguageCode(
+  currentLang: string | undefined,
+  availableCodes: readonly string[],
+): string {
+  const normalized = (currentLang ?? 'en').trim().toLowerCase()
+  const exact = availableCodes.find((code) => code.toLowerCase() === normalized)
+  if (exact) return exact
+  const base = normalized.split(/[-_]/)[0] ?? ''
+  const byBase = availableCodes.find((code) => code.toLowerCase().split(/[-_]/)[0] === base)
+  if (byBase) return byBase
+  return availableCodes[0] ?? 'en'
+}
+
 export function ThemeAndLangControls() {
   const { i18n, t } = useTranslation()
-  const { theme, setTheme } = useBranding()
+  const { config, theme, setTheme } = useBranding()
+
+  const languages =
+    config.languages && config.languages.length > 0
+      ? config.languages
+      : DEFAULT_UI_CONFIG.languages
+  const selectedCode = resolveSelectedLanguageCode(
+    i18n.resolvedLanguage ?? i18n.language,
+    languages.map((lang) => lang.code),
+  )
+  const selectedLang = languages.find((lang) => lang.code === selectedCode) ?? languages[0]
 
   const nextTheme = () => {
     const idx = THEME_ORDER.indexOf(theme)
@@ -16,27 +47,37 @@ export function ThemeAndLangControls() {
     setTheme(next)
   }
 
-  const toggleLanguage = () => {
-    const current = i18n.resolvedLanguage === 'ru' ? 'ru' : 'en'
-    void i18n.changeLanguage(current === 'en' ? 'ru' : 'en')
-  }
-
   const themeLabel = t(`common.theme.${theme}`)
 
   return (
     <div className="flex items-center gap-1.5">
-      <Button
-        type="button"
-        variant="ghost"
-        size="sm"
-        onClick={toggleLanguage}
-        aria-label={t('common.language')}
-        title={t('common.language')}
-        className="h-8 px-2 text-xs font-medium"
+      <Select
+        value={selectedCode}
+        onValueChange={(value) => {
+          if (value) {
+            void i18n.changeLanguage(value)
+          }
+        }}
       >
-        <Globe data-icon="inline-start" aria-hidden="true" />
-        {(i18n.resolvedLanguage ?? 'en').toUpperCase()}
-      </Button>
+        <SelectTrigger
+          size="sm"
+          aria-label={t('common.language')}
+          title={t('common.language')}
+          className="h-8 gap-1.5 border-transparent bg-transparent px-2 text-xs font-medium shadow-none hover:bg-accent hover:text-accent-foreground"
+        >
+          <Globe className="size-3.5 text-muted-foreground" aria-hidden="true" />
+          <SelectValue>{selectedLang?.label ?? selectedCode.toUpperCase()}</SelectValue>
+        </SelectTrigger>
+        <SelectContent align="end" alignItemWithTrigger={false}>
+          <SelectGroup>
+            {languages.map((lang) => (
+              <SelectItem key={lang.code} value={lang.code}>
+                {lang.label}
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        </SelectContent>
+      </Select>
       <Button
         type="button"
         variant="ghost"

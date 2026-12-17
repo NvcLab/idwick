@@ -1,14 +1,15 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Laptop, Link2, ShieldCheck, Trash2 } from 'lucide-react'
-import { useForm } from 'react-hook-form'
+import { Controller, useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { Navigate } from 'react-router'
 import { z } from 'zod'
 import { api, normalizeApiError, type NormalizedApiError } from '@/api/client'
 import { AppHeader } from '@/components/AppHeader'
 import { ProblemAlert } from '@/components/ProblemAlert'
+import { TimezoneSelect } from '@/components/TimezoneSelect'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
@@ -16,9 +17,20 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Separator } from '@/components/ui/separator'
+import { DEFAULT_UI_CONFIG, useBranding } from '@/lib/branding-context'
 import { formatDateTime } from '@/lib/format'
 import { safeHttpsUrl } from '@/lib/security'
+
+const UNSET_SELECT_VALUE = '__none__'
 
 const profileSchema = z.object({
   display_name: z.string().max(128).optional(),
@@ -39,9 +51,18 @@ type ProfileFormValues = z.infer<typeof profileSchema>
 
 export function ProfilePage() {
   const { t, i18n } = useTranslation()
+  const { config } = useBranding()
   const queryClient = useQueryClient()
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
   const [actionError, setActionError] = useState<NormalizedApiError | null>(null)
+
+  const serverLanguages = useMemo(
+    () =>
+      config.languages && config.languages.length > 0
+        ? config.languages
+        : DEFAULT_UI_CONFIG.languages,
+    [config.languages],
+  )
 
   const profileQuery = useQuery({
     queryKey: ['profile'],
@@ -273,22 +294,69 @@ export function ProfilePage() {
               </div>
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="locale">{t('profile.locale')}</Label>
-                <Input
-                  id="locale"
-                  autoComplete="off"
-                  spellCheck={false}
-                  placeholder="en-US"
-                  {...form.register('locale')}
+                <Controller
+                  control={form.control}
+                  name="locale"
+                  render={({ field }) => {
+                    const currentValue = field.value?.trim() ?? ''
+                    const hasCustomLocale =
+                      currentValue !== '' &&
+                      !serverLanguages.some((lang) => lang.code === currentValue)
+                    const selectedLabel =
+                      currentValue === ''
+                        ? t('profile.notSelected')
+                        : (serverLanguages.find((lang) => lang.code === currentValue)?.label ??
+                          currentValue)
+                    return (
+                      <Select
+                        value={currentValue === '' ? UNSET_SELECT_VALUE : currentValue}
+                        onValueChange={(next) => {
+                          field.onChange(next === UNSET_SELECT_VALUE || !next ? '' : next)
+                        }}
+                      >
+                        <SelectTrigger
+                          id="locale"
+                          className="w-full"
+                          aria-label={t('profile.locale')}
+                        >
+                          <SelectValue placeholder={t('profile.localePlaceholder')}>
+                            {selectedLabel}
+                          </SelectValue>
+                        </SelectTrigger>
+                        <SelectContent align="start" alignItemWithTrigger={false}>
+                          <SelectGroup>
+                            <SelectItem value={UNSET_SELECT_VALUE}>
+                              {t('profile.notSelected')}
+                            </SelectItem>
+                            {hasCustomLocale ? (
+                              <SelectItem value={currentValue}>{currentValue}</SelectItem>
+                            ) : null}
+                            {serverLanguages.map((lang) => (
+                              <SelectItem key={lang.code} value={lang.code}>
+                                {lang.label}
+                              </SelectItem>
+                            ))}
+                          </SelectGroup>
+                        </SelectContent>
+                      </Select>
+                    )
+                  }}
                 />
               </div>
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="zoneinfo">{t('profile.zoneinfo')}</Label>
-                <Input
-                  id="zoneinfo"
-                  autoComplete="off"
-                  spellCheck={false}
-                  placeholder="UTC"
-                  {...form.register('zoneinfo')}
+                <Controller
+                  control={form.control}
+                  name="zoneinfo"
+                  render={({ field }) => (
+                    <TimezoneSelect
+                      id="zoneinfo"
+                      value={field.value ?? ''}
+                      onChange={field.onChange}
+                      placeholder={t('profile.zoneinfoPlaceholder')}
+                      emptyText={t('profile.timezoneEmpty')}
+                    />
+                  )}
                 />
               </div>
               <div className="sm:col-span-2 flex justify-end pt-2">

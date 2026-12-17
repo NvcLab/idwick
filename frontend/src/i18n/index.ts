@@ -14,6 +14,7 @@ void i18n
     },
     fallbackLng: 'en',
     supportedLngs: ['en', 'ru'],
+    nonExplicitSupportedLngs: true,
     interpolation: {
       escapeValue: false,
     },

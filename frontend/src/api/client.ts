@@ -2,6 +2,7 @@ import createClient, { type Middleware } from 'openapi-fetch'
 import type { components, paths } from './schema'
 
 export type ApiProblem = components['schemas']['ApiProblem']
+export type LanguageOptionDto = components['schemas']['LanguageOptionDto']
 export type UiConfigResponse = components['schemas']['UiConfigResponse']
 export type TelegramUiConfigDto = components['schemas']['TelegramUiConfigDto']
 export type ProviderInfoDto = components['schemas']['ProviderInfoDto']

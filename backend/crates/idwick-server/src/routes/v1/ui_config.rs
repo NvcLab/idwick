@@ -2,7 +2,7 @@ use axum::Json;
 use axum::extract::State;
 
 use crate::http::problem::ApiProblem;
-use crate::routes::v1::dto::{TelegramUiConfigDto, UiConfigResponse};
+use crate::routes::v1::dto::{LanguageOptionDto, TelegramUiConfigDto, UiConfigResponse};
 use crate::routes::v1::telegram::resolve_enabled_telegram_bot;
 use crate::state::AppState;
 
@@ -37,11 +37,22 @@ pub async fn get_ui_config(State(state): State<AppState>) -> Json<UiConfigRespon
         None
     };
 
+    let languages = runtime
+        .branding
+        .languages
+        .iter()
+        .map(|lang| LanguageOptionDto {
+            code: lang.code.clone(),
+            label: lang.label.clone(),
+        })
+        .collect();
+
     Json(UiConfigResponse {
         brand_name: runtime.branding.name.clone(),
         logo_url: runtime.branding.logo_url.clone(),
         primary_color: runtime.branding.primary_color.clone(),
         default_theme: runtime.branding.default_theme.clone(),
+        languages,
         issuer: runtime.oidc.issuer.clone(),
         oidc_discovery_url: runtime.oidc.endpoint("/.well-known/openid-configuration"),
         csrf_cookie_name: runtime.csrf_cookie_name.clone(),
