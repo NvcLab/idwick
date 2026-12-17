@@ -1,0 +1,138 @@
+name: Release SDKs (npm & PyPI)
+
+on:
+  push:
+    tags:
+      - "v*"
+      - "sdk-ts-v*"
+      - "sdk-py-v*"
+  pull_request:
+    paths:
+      - "sdks/**"
+      - ".github/workflows/release-sdks.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-sdks-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  package-typescript:
+    name: Package TypeScript SDK (@idwick/sdk)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: "sdks/typescript/package-lock.json"
+
+      - name: Install, verify, and pack @idwick/sdk
+        working-directory: sdks/typescript
+        run: |
+          npm ci
+          npm run typecheck
+          npm run build
+          npm test
+          npm pack --pack-destination /tmp/ts-dist
+
+      - name: Upload TypeScript tarball artifact
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: idwick-sdk-typescript
+          path: /tmp/ts-dist/*.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  package-python:
+    name: Package Python SDK (idwick)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: "sdks/python/uv.lock"
+
+      - name: Install Python 3.12
+        run: uv python install 3.12
+
+      - name: Verify and build sdist + wheel
+        working-directory: sdks/python
+        run: |
+          uv sync --locked --all-extras --dev --python 3.12
+          uv run --python 3.12 ruff check
+          uv run --python 3.12 pyright
+          uv run --python 3.12 pytest
+          uv build --out-dir /tmp/py-dist
+
+      - name: Upload Python dist artifacts
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: idwick-sdk-python
+          path: /tmp/py-dist/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-npm:
+    name: Publish @idwick/sdk to npm
+    needs: package-typescript
+    if: github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/sdk-ts-v'))
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+          cache: "npm"
+          cache-dependency-path: "sdks/typescript/package-lock.json"
+
+      - name: Build and publish to npm (Trusted Publishing OIDC or NPM_TOKEN)
+        working-directory: sdks/typescript
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          npm ci
+          npm run build
+          npm publish --provenance --access public
+
+  publish-pypi:
+    name: Publish idwick to PyPI
+    needs: package-python
+    if: github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/sdk-py-v'))
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Download Python dist artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: idwick-sdk-python
+          path: dist
+
+      - name: Publish to PyPI (OIDC Trusted Publishing)
+        uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          packages-dir: dist

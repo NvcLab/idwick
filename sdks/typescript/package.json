@@ -1,0 +1,59 @@
+{
+  "name": "@idwick/sdk",
+  "version": "0.3.0",
+  "description": "Thin OpenAPI-backed TypeScript SDK for idwick (OIDC, EdDSA JWT/JWKS verification, PKCE, and internal APIs)",
+  "license": "MPL-2.0",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/NvcLab/idwick.git",
+    "directory": "sdks/typescript"
+  },
+  "homepage": "https://github.com/NvcLab/idwick/tree/main/sdks/typescript",
+  "bugs": {
+    "url": "https://github.com/NvcLab/idwick/issues"
+  },
+  "keywords": [
+    "idwick",
+    "oidc",
+    "oauth2",
+    "jwt",
+    "jwks",
+    "eddsa",
+    "pkce",
+    "auth",
+    "telegram"
+  ],
+  "scripts": {
+    "api:generate": "openapi-typescript /tmp/idwick-openapi.json -o src/generated/openapi.d.ts",
+    "typecheck": "tsc --noEmit",
+    "build": "tsc -p tsconfig.build.json && node -e \"const fs=require('node:fs');fs.mkdirSync('dist/generated',{recursive:true});fs.copyFileSync('src/generated/openapi.d.ts','dist/generated/openapi.d.ts')\"",
+    "test": "vitest run",
+    "prepublishOnly": "npm run typecheck && npm run build && npm test"
+  },
+  "dependencies": {
+    "jose": "^6.0.10"
+  },
+  "devDependencies": {
+    "@types/node": "^22.15.0",
+    "openapi-typescript": "^7.13.0",
+    "typescript": "^5.9.0",
+    "vitest": "^5.1.2"
+  }
+}

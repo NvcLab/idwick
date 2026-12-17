@@ -1,0 +1,78 @@
+[build-system]
+requires = ["hatchling>=1.25"]
+build-backend = "hatchling.build"
+
+[project]
+name = "idwick"
+version = "0.3.0"
+description = "Thin OpenAPI-backed Python SDK for idwick (OIDC, EdDSA JWT/JWKS verification, internal APIs, and FastAPI integration)"
+readme = "README.md"
+license = "MPL-2.0"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+authors = [{ name = "NvcLab" }]
+keywords = ["idwick", "oidc", "oauth2", "jwt", "jwks", "eddsa", "fastapi", "auth", "telegram"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: Mozilla Public License 2.0 (MPL 2.0)",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Typing :: Typed",
+]
+dependencies = [
+  "httpx>=0.27.0,<1.0.0",
+  "pydantic>=2.7.0,<3.0.0",
+  "PyJWT[crypto]>=2.9.0,<3.0.0",
+]
+
+[project.optional-dependencies]
+fastapi = [
+  "fastapi>=0.115.0,<1.0.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/NvcLab/idwick"
+Repository = "https://github.com/NvcLab/idwick"
+Documentation = "https://github.com/NvcLab/idwick/tree/main/sdks/python"
+Issues = "https://github.com/NvcLab/idwick/issues"
+
+[dependency-groups]
+dev = [
+  "datamodel-code-generator>=0.30.0,<1.0.0",
+  "fastapi>=0.115.0,<1.0.0",
+  "pyright>=1.1.390",
+  "pytest>=8.3.0",
+  "pytest-asyncio>=0.24.0",
+  "ruff>=0.11.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/idwick"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+src = ["src", "tests"]
+exclude = ["src/idwick/_generated.py"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "S", "ASYNC", "RUF"]
+ignore = ["S101"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = ["S105", "S106", "S107"]
+
+[tool.pyright]
+pythonVersion = "3.11"
+typeCheckingMode = "standard"
+include = ["src", "tests"]
+exclude = ["src/idwick/_generated.py"]
+reportMissingTypeStubs = false
