@@ -77,7 +77,7 @@ tower-http = { version = "0.7", features = ["trace", "request-id", "timeout", "u
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json", "fmt"] }
 url = { version = "2", features = ["serde"] }
-utoipa = { version = "5", features = ["axum_extras", "time", "uuid"] }
+utoipa = { version = "6", features = ["axum_extras", "time", "uuid"] }
 utoipa-scalar = { version = "0.3", features = ["axum"] }
 
 # Storage & Cache
