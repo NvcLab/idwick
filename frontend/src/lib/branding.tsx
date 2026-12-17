@@ -5,6 +5,7 @@ import { api, setCsrfCookieName } from '@/api/client'
 import {
   BrandingContext,
   DEFAULT_UI_CONFIG,
+  type ResolvedTheme,
   type ThemeMode,
 } from '@/lib/branding-context'
 import { safeHttpsUrl } from '@/lib/security'
@@ -21,23 +22,54 @@ function readStoredTheme(): ThemeMode | null {
   return null
 }
 
-function applyThemeClass(mode: ThemeMode): void {
+function getSystemTheme(): ResolvedTheme {
+  if (typeof window === 'undefined') return 'dark'
+  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'
+}
+
+function applyThemeClass(resolved: ResolvedTheme): void {
   const root = document.documentElement
-  const prefersDark =
-    typeof window !== 'undefined' &&
-    window.matchMedia('(prefers-color-scheme: dark)').matches
-  const useDark = mode === 'dark' || (mode === 'system' && prefersDark)
-  root.classList.toggle('dark', useDark)
-  root.style.colorScheme = useDark ? 'dark' : 'light'
+  root.classList.toggle('dark', resolved === 'dark')
+  root.style.colorScheme = resolved
+}
+
+function parseHexRgb(hex: string): [number, number, number] {
+  const r = Number.parseInt(hex.slice(1, 3), 16)
+  const g = Number.parseInt(hex.slice(3, 5), 16)
+  const b = Number.parseInt(hex.slice(5, 7), 16)
+  return [r, g, b]
+}
+
+function rgbToHex(r: number, g: number, b: number): string {
+  const clamp = (n: number) => Math.max(0, Math.min(255, Math.round(n)))
+  return `#${[clamp(r), clamp(g), clamp(b)].map((c) => c.toString(16).padStart(2, '0')).join('')}`
+}
+
+function relativeLuminance(r: number, g: number, b: number): number {
+  const toLinear = (c: number) => {
+    const s = c / 255
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4
+  }
+  return 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b)
+}
+
+/**
+ * Gently lifts very dark custom primary colors in dark mode so buttons and
+ * focus rings retain crisp readability against dark carbon surfaces.
+ */
+function calibratePrimaryColor(hex: string, resolved: ResolvedTheme): string {
+  const [r, g, b] = parseHexRgb(hex)
+  const lum = relativeLuminance(r, g, b)
+  if (resolved === 'dark' && lum < 0.16) {
+    const factor = 0.24
+    return rgbToHex(r + (255 - r) * factor, g + (255 - g) * factor, b + (255 - b) * factor)
+  }
+  return hex
 }
 
 function contrastingForeground(hex: string): string {
-  const r = Number.parseInt(hex.slice(1, 3), 16) / 255
-  const g = Number.parseInt(hex.slice(3, 5), 16) / 255
-  const b = Number.parseInt(hex.slice(5, 7), 16) / 255
-  const toLinear = (c: number) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
-  const luminance = 0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b)
-  return luminance > 0.36 ? '#0a0a0a' : '#ffffff'
+  const [r, g, b] = parseHexRgb(hex)
+  return relativeLuminance(r, g, b) > 0.42 ? '#09090b' : '#ffffff'
 }
 
 export function BrandingProvider({ children }: { children: ReactNode }) {
@@ -56,6 +88,7 @@ export function BrandingProvider({ children }: { children: ReactNode }) {
 
   const config = data ?? DEFAULT_UI_CONFIG
   const [userTheme, setUserTheme] = useState<ThemeMode | null>(() => readStoredTheme())
+  const [systemTheme, setSystemTheme] = useState<ResolvedTheme>(() => getSystemTheme())
 
   const theme: ThemeMode = useMemo(() => {
     if (userTheme) return userTheme
@@ -64,6 +97,8 @@ export function BrandingProvider({ children }: { children: ReactNode }) {
     }
     return 'system'
   }, [userTheme, config.default_theme])
+
+  const resolvedTheme: ResolvedTheme = theme === 'system' ? systemTheme : theme
 
   const setTheme = (next: ThemeMode) => {
     setUserTheme(next)
@@ -75,35 +110,57 @@ export function BrandingProvider({ children }: { children: ReactNode }) {
   }
 
   useEffect(() => {
+    if (typeof window === 'undefined') return
+    const mq = window.matchMedia('(prefers-color-scheme: dark)')
+    const listener = (event: MediaQueryListEvent) => {
+      setSystemTheme(event.matches ? 'dark' : 'light')
+    }
+    mq.addEventListener('change', listener)
+    return () => mq.removeEventListener('change', listener)
+  }, [])
+
+  useEffect(() => {
+    applyThemeClass(resolvedTheme)
+  }, [resolvedTheme])
+
+  useEffect(() => {
     setCsrfCookieName(config.csrf_cookie_name)
     document.title = config.brand_name
-    if (/^#[0-9a-fA-F]{6}$/.test(config.primary_color)) {
-      document.documentElement.style.setProperty('--primary', config.primary_color)
-      document.documentElement.style.setProperty('--ring', config.primary_color)
-      document.documentElement.style.setProperty(
-        '--primary-foreground',
-        contrastingForeground(config.primary_color),
-      )
+    const rawPrimary = config.primary_color?.trim()
+    const isDefaultBlueFallback = rawPrimary?.toLowerCase() === '#2563eb'
+    const effectiveHex =
+      rawPrimary && /^#[0-9a-fA-F]{6}$/.test(rawPrimary) && !isDefaultBlueFallback
+        ? rawPrimary
+        : null
+
+    const root = document.documentElement.style
+    if (effectiveHex) {
+      const calibrated = calibratePrimaryColor(effectiveHex, resolvedTheme)
+      const fg = contrastingForeground(calibrated)
+      root.setProperty('--primary', calibrated)
+      root.setProperty('--ring', calibrated)
+      root.setProperty('--sidebar-primary', calibrated)
+      root.setProperty('--sidebar-ring', calibrated)
+      root.setProperty('--primary-foreground', fg)
+      root.setProperty('--sidebar-primary-foreground', fg)
+    } else {
+      root.removeProperty('--primary')
+      root.removeProperty('--ring')
+      root.removeProperty('--sidebar-primary')
+      root.removeProperty('--sidebar-ring')
+      root.removeProperty('--primary-foreground')
+      root.removeProperty('--sidebar-primary-foreground')
     }
-  }, [config])
+  }, [config, resolvedTheme])
 
   useEffect(() => {
     document.documentElement.lang = i18n.resolvedLanguage ?? 'en'
   }, [i18n.resolvedLanguage])
 
-  useEffect(() => {
-    applyThemeClass(theme)
-    if (theme !== 'system') return
-    const mq = window.matchMedia('(prefers-color-scheme: dark)')
-    const listener = () => applyThemeClass('system')
-    mq.addEventListener('change', listener)
-    return () => mq.removeEventListener('change', listener)
-  }, [theme])
-
   const logoSrc = safeHttpsUrl(config.logo_url) ?? '/logo.svg'
 
   return (
-    <BrandingContext value={{ config, logoSrc, theme, setTheme, isLoading }}>
+    <BrandingContext value={{ config, logoSrc, theme, resolvedTheme, setTheme, isLoading }}>
       {children}
     </BrandingContext>
   )

@@ -1,0 +1,312 @@
+import { useEffect, useRef, useState } from 'react'
+import { useMutation } from '@tanstack/react-query'
+import { AnimatePresence } from 'motion/react'
+import * as m from 'motion/react-m'
+import { ArrowLeft, MessageSquare, Send } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
+import { api, normalizeApiError, type NormalizedApiError } from '@/api/client'
+import { ProviderIcon } from '@/components/branding/ProviderIcon'
+import { ProblemAlert } from '@/components/ProblemAlert'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { useBranding } from '@/lib/branding-context'
+
+interface TelegramWidgetUser {
+  id: number
+  first_name: string
+  last_name?: string
+  username?: string
+  photo_url?: string
+  auth_date: number
+  hash: string
+}
+
+declare global {
+  interface Window {
+    __idwickTelegramWidgetAuth?: (user: TelegramWidgetUser) => void
+  }
+}
+
+interface TelegramAuthSectionProps {
+  returnTo: string | null
+  onAuthenticated: (redirectTo?: string | null) => void
+}
+
+export function TelegramAuthSection({ returnTo, onAuthenticated }: TelegramAuthSectionProps) {
+  const { t } = useTranslation()
+  const { config } = useBranding()
+
+  const [telegramError, setTelegramError] = useState<NormalizedApiError | null>(null)
+  const [otpTelegramId, setOtpTelegramId] = useState('')
+  const [otpChallengeId, setOtpChallengeId] = useState<string | null>(null)
+  const [otpCode, setOtpCode] = useState('')
+  const widgetContainerRef = useRef<HTMLDivElement | null>(null)
+
+  const widgetBotUsername = config.telegram?.enabled
+    ? (config.telegram.widget_bot_username ?? null)
+    : null
+  const showWidget = Boolean(widgetBotUsername && !config.telegram?.oidc_enabled)
+  const showOtp = Boolean(config.telegram?.enabled && config.telegram?.otp_enabled)
+
+  const widgetMutation = useMutation({
+    mutationFn: async (user: TelegramWidgetUser) => {
+      const res = await api.POST('/api/v1/auth/telegram/widget', {
+        body: {
+          bot_id: config.telegram?.widget_bot_id ?? undefined,
+          id: user.id,
+          first_name: user.first_name,
+          last_name: user.last_name,
+          username: user.username,
+          photo_url: user.photo_url,
+          auth_date: user.auth_date,
+          hash: user.hash,
+          return_to: returnTo ?? undefined,
+        },
+      })
+      if (res.error || !res.data) {
+        throw normalizeApiError(res.error, res.response.status)
+      }
+      return res.data
+    },
+    onSuccess: (data) => {
+      setTelegramError(null)
+      onAuthenticated(data.redirect_to)
+    },
+    onError: (err) => setTelegramError(normalizeApiError(err)),
+  })
+
+  const otpStartMutation = useMutation({
+    mutationFn: async () => {
+      const trimmed = otpTelegramId.trim()
+      if (!/^\d+$/.test(trimmed)) {
+        throw {
+          status: 400,
+          code: 'invalid_telegram_user_id',
+          title: t('errors.validation_error'),
+          detail: t('login.telegramOtpInvalidId'),
+        } satisfies NormalizedApiError
+      }
+      const parsed = Number.parseInt(trimmed, 10)
+      if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+        throw {
+          status: 400,
+          code: 'invalid_telegram_user_id',
+          title: t('errors.validation_error'),
+          detail: t('login.telegramOtpInvalidId'),
+        } satisfies NormalizedApiError
+      }
+      const res = await api.POST('/api/v1/auth/telegram/otp/start', {
+        body: {
+          bot_id: config.telegram?.widget_bot_id ?? undefined,
+          telegram_user_id: parsed,
+        },
+      })
+      if (res.error || !res.data) {
+        throw normalizeApiError(res.error, res.response.status)
+      }
+      return res.data
+    },
+    onSuccess: (data) => {
+      setTelegramError(null)
+      setOtpChallengeId(data.challenge_id)
+      setOtpCode('')
+    },
+    onError: (err) => setTelegramError(normalizeApiError(err)),
+  })
+
+  const otpVerifyMutation = useMutation({
+    mutationFn: async () => {
+      if (!otpChallengeId) return null
+      const res = await api.POST('/api/v1/auth/telegram/otp/verify', {
+        body: {
+          challenge_id: otpChallengeId,
+          code: otpCode.trim(),
+          return_to: returnTo ?? undefined,
+        },
+      })
+      if (res.error || !res.data) {
+        throw normalizeApiError(res.error, res.response.status)
+      }
+      return res.data
+    },
+    onSuccess: (data) => {
+      if (!data) return
+      setTelegramError(null)
+      onAuthenticated(data.redirect_to)
+    },
+    onError: (err) => {
+      const normalized = normalizeApiError(err)
+      // Only clear challenge if expired/consumed; preserve it on typos so users can retry
+      if (
+        normalized.code === 'otp_expired' ||
+        normalized.code === 'challenge_not_found' ||
+        normalized.status === 410
+      ) {
+        setOtpChallengeId(null)
+      }
+      setOtpCode('')
+      setTelegramError(normalized)
+    },
+  })
+
+  const widgetMutateRef = useRef(widgetMutation.mutate)
+  useEffect(() => {
+    widgetMutateRef.current = widgetMutation.mutate
+  }, [widgetMutation.mutate])
+
+  useEffect(() => {
+    if (!showWidget || !widgetBotUsername || !widgetContainerRef.current) return
+
+    const container = widgetContainerRef.current
+    container.innerHTML = ''
+    window.__idwickTelegramWidgetAuth = (user: TelegramWidgetUser) => {
+      widgetMutateRef.current(user)
+    }
+
+    const script = document.createElement('script')
+    script.src = 'https://telegram.org/js/telegram-widget.js?22'
+    script.async = true
+    script.setAttribute('data-telegram-login', widgetBotUsername)
+    script.setAttribute('data-size', 'large')
+    script.setAttribute('data-radius', '8')
+    script.setAttribute('data-onauth', '__idwickTelegramWidgetAuth(user)')
+    script.setAttribute('data-request-access', 'write')
+    container.appendChild(script)
+
+    return () => {
+      container.innerHTML = ''
+      delete window.__idwickTelegramWidgetAuth
+    }
+  }, [showWidget, widgetBotUsername])
+
+  if (!showWidget && !showOtp) {
+    return null
+  }
+
+  return (
+    <div className="flex flex-col gap-3.5">
+      <ProblemAlert error={telegramError} />
+
+      {showWidget ? (
+        <div className="rounded-xl border bg-muted/25 p-3.5 flex flex-col items-center gap-2">
+          <div className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
+            <ProviderIcon provider="telegram" className="size-3.5" />
+            <span>{t('login.telegramWidgetTitle')}</span>
+          </div>
+          <div ref={widgetContainerRef} className="min-h-10 flex items-center justify-center" />
+        </div>
+      ) : null}
+
+      {showOtp ? (
+        <div className="rounded-xl border bg-card p-4 flex flex-col gap-3">
+          <div className="flex items-center gap-2">
+            <MessageSquare className="size-4 text-primary shrink-0" aria-hidden="true" />
+            <span className="text-sm font-medium">{t('login.telegramOtpTitle')}</span>
+          </div>
+
+          <AnimatePresence mode="wait" initial={false}>
+            {!otpChallengeId ? (
+              <m.form
+                key="otp-step-1"
+                initial={{ opacity: 0, x: -8 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: 8 }}
+                transition={{ duration: 0.18 }}
+                className="flex flex-col gap-3"
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  otpStartMutation.mutate()
+                }}
+              >
+                <p className="text-xs text-muted-foreground text-pretty">
+                  {t('login.telegramOtpDesc')}
+                </p>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="telegram-user-id">{t('login.telegramUserIdLabel')}</Label>
+                  <Input
+                    id="telegram-user-id"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="off"
+                    placeholder="123456789"
+                    value={otpTelegramId}
+                    onChange={(event) => setOtpTelegramId(event.target.value)}
+                    disabled={otpStartMutation.isPending}
+                    className="font-mono"
+                  />
+                </div>
+                <Button
+                  type="submit"
+                  className="w-full active:scale-[0.985] transition-[transform,background-color] duration-150"
+                  disabled={otpStartMutation.isPending || !otpTelegramId.trim()}
+                >
+                  <Send className="size-3.5" aria-hidden="true" />
+                  {otpStartMutation.isPending ? t('common.loading') : t('login.telegramOtpSend')}
+                </Button>
+              </m.form>
+            ) : (
+              <m.form
+                key="otp-step-2"
+                initial={{ opacity: 0, x: 8 }}
+                animate={{ opacity: 1, x: 0 }}
+                exit={{ opacity: 0, x: -8 }}
+                transition={{ duration: 0.18 }}
+                className="flex flex-col gap-3"
+                onSubmit={(event) => {
+                  event.preventDefault()
+                  otpVerifyMutation.mutate()
+                }}
+              >
+                <p className="text-xs text-muted-foreground text-pretty">
+                  {t('login.telegramOtpCodeSent')}
+                </p>
+                <div className="flex flex-col gap-1.5">
+                  <Label htmlFor="telegram-otp-code">{t('login.telegramOtpCodeLabel')}</Label>
+                  <Input
+                    id="telegram-otp-code"
+                    type="text"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    placeholder="000000"
+                    value={otpCode}
+                    onChange={(event) => setOtpCode(event.target.value)}
+                    disabled={otpVerifyMutation.isPending}
+                    className="font-mono tracking-[0.35em] text-center text-base"
+                  />
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={otpVerifyMutation.isPending}
+                    onClick={() => {
+                      setOtpChallengeId(null)
+                      setOtpCode('')
+                      setTelegramError(null)
+                    }}
+                  >
+                    <ArrowLeft className="size-3.5" aria-hidden="true" />
+                    {t('common.back')}
+                  </Button>
+                  <Button
+                    type="submit"
+                    size="sm"
+                    className="flex-1 active:scale-[0.985] transition-[transform,background-color] duration-150"
+                    disabled={otpVerifyMutation.isPending || otpCode.trim().length < 6}
+                  >
+                    {otpVerifyMutation.isPending
+                      ? t('common.loading')
+                      : t('login.telegramOtpVerify')}
+                  </Button>
+                </div>
+              </m.form>
+            )}
+          </AnimatePresence>
+        </div>
+      ) : null}
+    </div>
+  )
+}

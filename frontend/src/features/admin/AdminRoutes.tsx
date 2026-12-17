@@ -1,0 +1,29 @@
+import { Navigate, Route, Routes } from 'react-router'
+import { AdminShell } from '@/components/layout/AdminShell'
+import { ProtectedRoute } from '@/components/layout/ProtectedRoute'
+import { AuditLogsPage } from '@/features/admin/audit/AuditLogsPage'
+import { ClientsPage } from '@/features/admin/clients/ClientsPage'
+import { AdminOverviewPage } from '@/features/admin/overview/AdminOverviewPage'
+import { TelegramBotsPage } from '@/features/admin/telegram-bots/TelegramBotsPage'
+import { OidcTesterPage } from '@/features/admin/tester/OidcTesterPage'
+import { UsersPage } from '@/features/admin/users/UsersPage'
+
+export function AdminRoutes() {
+  return (
+    <ProtectedRoute requireAdmin>
+      {(profile) => (
+        <AdminShell profile={profile}>
+          <Routes>
+            <Route index element={<AdminOverviewPage />} />
+            <Route path="clients" element={<ClientsPage />} />
+            <Route path="users" element={<UsersPage />} />
+            <Route path="audit" element={<AuditLogsPage />} />
+            <Route path="telegram-bots" element={<TelegramBotsPage />} />
+            <Route path="tester" element={<OidcTesterPage />} />
+            <Route path="*" element={<Navigate to="/admin" replace />} />
+          </Routes>
+        </AdminShell>
+      )}
+    </ProtectedRoute>
+  )
+}

@@ -1,13 +1,17 @@
 import { lazy, Suspense } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
+import { PageSkeleton } from '@/components/feedback/PageSkeleton'
+import { MotionProvider } from '@/components/motion/MotionProvider'
+import { Toaster } from '@/components/ui/sonner'
+import { TooltipProvider } from '@/components/ui/tooltip'
+import { LoginPage } from '@/features/auth/LoginPage'
+import { ConsentPage } from '@/features/consent/ConsentPage'
+import { ProfilePage } from '@/features/profile/ProfilePage'
 import { BrandingProvider } from '@/lib/branding'
-import { ConsentPage } from '@/pages/ConsentPage'
-import { LoginPage } from '@/pages/LoginPage'
-import { ProfilePage } from '@/pages/ProfilePage'
 
-const AdminPage = lazy(() =>
-  import('@/pages/admin/AdminPage').then((m) => ({ default: m.AdminPage })),
+const AdminRoutes = lazy(() =>
+  import('@/features/admin/AdminRoutes').then((m) => ({ default: m.AdminRoutes })),
 )
 
 const queryClient = new QueryClient({
@@ -32,24 +36,23 @@ export function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <BrandingProvider>
-        <BrowserRouter>
-          <Suspense
-            fallback={
-              <div className="min-h-screen flex items-center justify-center text-muted-foreground text-sm">
-                Loading...
-              </div>
-            }
-          >
-            <Routes>
-              <Route path="/" element={<Navigate to="/profile" replace />} />
-              <Route path="/login" element={<LoginPage />} />
-              <Route path="/consent" element={<ConsentPage />} />
-              <Route path="/profile" element={<ProfilePage />} />
-              <Route path="/admin/*" element={<AdminPage />} />
-              <Route path="*" element={<Navigate to="/login" replace />} />
-            </Routes>
-          </Suspense>
-        </BrowserRouter>
+        <MotionProvider>
+          <TooltipProvider>
+            <BrowserRouter>
+              <Suspense fallback={<PageSkeleton />}>
+                <Routes>
+                  <Route path="/" element={<Navigate to="/profile" replace />} />
+                  <Route path="/login" element={<LoginPage />} />
+                  <Route path="/consent" element={<ConsentPage />} />
+                  <Route path="/profile" element={<ProfilePage />} />
+                  <Route path="/admin/*" element={<AdminRoutes />} />
+                  <Route path="*" element={<Navigate to="/login" replace />} />
+                </Routes>
+              </Suspense>
+            </BrowserRouter>
+            <Toaster />
+          </TooltipProvider>
+        </MotionProvider>
       </BrandingProvider>
     </QueryClientProvider>
   )

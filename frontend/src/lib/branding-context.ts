@@ -2,11 +2,13 @@ import { createContext, use } from 'react'
 import type { UiConfigResponse } from '@/api/client'
 
 export type ThemeMode = 'system' | 'light' | 'dark'
+export type ResolvedTheme = 'light' | 'dark'
 
 export interface BrandingContextValue {
   config: UiConfigResponse
   logoSrc: string
   theme: ThemeMode
+  resolvedTheme: ResolvedTheme
   setTheme: (next: ThemeMode) => void
   isLoading: boolean
 }
@@ -14,7 +16,7 @@ export interface BrandingContextValue {
 export const DEFAULT_UI_CONFIG: UiConfigResponse = {
   brand_name: 'idwick',
   logo_url: null,
-  primary_color: '#2563eb',
+  primary_color: '#eb550c',
   default_theme: 'system',
   languages: [
     { code: 'en', label: 'English' },
@@ -32,6 +34,7 @@ export const BrandingContext = createContext<BrandingContextValue>({
   config: DEFAULT_UI_CONFIG,
   logoSrc: '/logo.svg',
   theme: 'system',
+  resolvedTheme: 'dark',
   setTheme: () => {},
   isLoading: false,
 })
