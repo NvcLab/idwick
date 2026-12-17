@@ -264,7 +264,8 @@ export function UserInspectorDialog({ userId, onClose }: UserInspectorDialogProp
                     <div className="divide-y rounded-xl border bg-background/50 overflow-hidden">
                       {detail.sessions.map((session) => {
                         const parsed = parseUserAgent(session.user_agent)
-                        const isActive = !session.revoked_at
+                        const isActive =
+                          !session.revoked_at && new Date(session.expires_at).getTime() > Date.now()
                         return (
                           <div
                             key={session.id}

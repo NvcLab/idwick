@@ -45,7 +45,7 @@ export function UsersPage() {
       const res = await api.GET('/api/v1/admin/users', {
         params: {
           query: {
-            search: debouncedSearch || undefined,
+            q: debouncedSearch || undefined,
             role: roleFilter === 'all' ? undefined : roleFilter,
             limit: PAGE_LIMIT,
             offset,

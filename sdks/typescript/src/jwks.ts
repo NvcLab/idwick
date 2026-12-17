@@ -67,6 +67,7 @@ export class JwksCache {
   private expiresAtMs = 0
   private lastUnknownKidRefreshMs = Number.NEGATIVE_INFINITY
   private inFlight: Promise<JSONWebKeySet> | null = null
+  private generation = 0
 
   constructor(options: JwksCacheOptions) {
     if (!options.jwksUri || !/^https?:\/\//i.test(options.jwksUri)) {
@@ -90,10 +91,12 @@ export class JwksCache {
 
   /** Clears the in-memory JWKS and ETag state. */
   clear(): void {
+    this.generation += 1
     this.cached = null
     this.etag = null
     this.expiresAtMs = 0
     this.lastUnknownKidRefreshMs = Number.NEGATIVE_INFINITY
+    this.inFlight = null
   }
 
   /** Returns the cached JWKS or fetches/revalidates it from `jwksUri`. */
@@ -122,12 +125,15 @@ export class JwksCache {
       this.lastUnknownKidRefreshMs = nowMs
     }
 
-    const request = this.fetchJwks()
+    const requestGeneration = this.generation
+    const request = this.fetchJwks(requestGeneration)
     this.inFlight = request
     try {
       return await request
     } finally {
-      this.inFlight = null
+      if (this.inFlight === request) {
+        this.inFlight = null
+      }
     }
   }
 
@@ -137,7 +143,7 @@ export class JwksCache {
     return Math.min(this.maxTtlMs, Math.max(this.minTtlMs, raw))
   }
 
-  private async fetchJwks(): Promise<JSONWebKeySet> {
+  private async fetchJwks(requestGeneration: number): Promise<JSONWebKeySet> {
     const headers: Record<string, string> = {
       Accept: 'application/json',
     }
@@ -161,7 +167,7 @@ export class JwksCache {
     const ttlMs = this.computeTtlMs(response.headers.get('cache-control'))
     const responseEtag = response.headers.get('etag')
 
-    if (response.status === 304 && this.cached) {
+    if (response.status === 304 && this.cached && requestGeneration === this.generation) {
       if (responseEtag) {
         this.etag = responseEtag
       }
@@ -189,9 +195,11 @@ export class JwksCache {
       throw new IdwickTokenError('jwks_fetch_failed', 'JWKS payload is missing a valid keys array')
     }
 
-    this.cached = payload
-    this.etag = responseEtag
-    this.expiresAtMs = this.now() + ttlMs
+    if (requestGeneration === this.generation) {
+      this.cached = payload
+      this.etag = responseEtag
+      this.expiresAtMs = this.now() + ttlMs
+    }
     return payload
   }
 }

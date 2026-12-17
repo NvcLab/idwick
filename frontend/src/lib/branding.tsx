@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { api, setCsrfCookieName } from '@/api/client'
+import { api, normalizeApiError, setCsrfCookieName } from '@/api/client'
 import {
   BrandingContext,
   DEFAULT_UI_CONFIG,
@@ -78,12 +78,14 @@ export function BrandingProvider({ children }: { children: ReactNode }) {
     queryKey: ['ui-config'],
     queryFn: async ({ signal }) => {
       const res = await api.GET('/api/v1/ui/config', { signal })
-      if (res.error || !res.data) return DEFAULT_UI_CONFIG
+      if (res.error || !res.data) {
+        throw normalizeApiError(res.error, res.response.status)
+      }
       setCsrfCookieName(res.data.csrf_cookie_name)
       return res.data
     },
     staleTime: 5 * 60 * 1000,
-    retry: false,
+    retry: 1,
   })
 
   const config = data ?? DEFAULT_UI_CONFIG

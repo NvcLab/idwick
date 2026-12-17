@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { AnimatePresence } from 'motion/react'
 import * as m from 'motion/react-m'
 import { ArrowLeft, MessageSquare, Send } from 'lucide-react'
@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useBranding } from '@/lib/branding-context'
+import { PROFILE_QUERY_KEY } from '@/hooks/useProfile'
 
 interface TelegramWidgetUser {
   id: number
@@ -36,6 +37,7 @@ interface TelegramAuthSectionProps {
 export function TelegramAuthSection({ returnTo, onAuthenticated }: TelegramAuthSectionProps) {
   const { t } = useTranslation()
   const { config } = useBranding()
+  const queryClient = useQueryClient()
 
   const [telegramError, setTelegramError] = useState<NormalizedApiError | null>(null)
   const [otpTelegramId, setOtpTelegramId] = useState('')
@@ -71,6 +73,8 @@ export function TelegramAuthSection({ returnTo, onAuthenticated }: TelegramAuthS
     },
     onSuccess: (data) => {
       setTelegramError(null)
+      queryClient.setQueryData(PROFILE_QUERY_KEY, data.user)
+      void queryClient.invalidateQueries({ queryKey: ['profile-check'] })
       onAuthenticated(data.redirect_to)
     },
     onError: (err) => setTelegramError(normalizeApiError(err)),
@@ -133,14 +137,19 @@ export function TelegramAuthSection({ returnTo, onAuthenticated }: TelegramAuthS
     onSuccess: (data) => {
       if (!data) return
       setTelegramError(null)
+      queryClient.setQueryData(PROFILE_QUERY_KEY, data.user)
+      void queryClient.invalidateQueries({ queryKey: ['profile-check'] })
       onAuthenticated(data.redirect_to)
     },
     onError: (err) => {
       const normalized = normalizeApiError(err)
-      // Only clear challenge if expired/consumed; preserve it on typos so users can retry
+      // Backend consumes OTP challenges atomically via GETDEL on verify attempts
       if (
+        normalized.code === 'telegram_otp_invalid' ||
         normalized.code === 'otp_expired' ||
         normalized.code === 'challenge_not_found' ||
+        normalized.status === 401 ||
+        normalized.status === 404 ||
         normalized.status === 410
       ) {
         setOtpChallengeId(null)
@@ -216,6 +225,7 @@ export function TelegramAuthSection({ returnTo, onAuthenticated }: TelegramAuthS
                 className="flex flex-col gap-3"
                 onSubmit={(event) => {
                   event.preventDefault()
+                  if (otpStartMutation.isPending) return
                   otpStartMutation.mutate()
                 }}
               >
@@ -255,6 +265,7 @@ export function TelegramAuthSection({ returnTo, onAuthenticated }: TelegramAuthS
                 className="flex flex-col gap-3"
                 onSubmit={(event) => {
                   event.preventDefault()
+                  if (otpVerifyMutation.isPending) return
                   otpVerifyMutation.mutate()
                 }}
               >

@@ -14,7 +14,7 @@ except ImportError as exc:  # pragma: no cover - triggered only without [fastapi
     ) from exc
 
 from idwick.client import AsyncIdwickClient
-from idwick.errors import IdwickTokenError
+from idwick.errors import IdwickConfigError, IdwickTokenError
 from idwick.jwks import DEFAULT_HTTP_TIMEOUT
 from idwick.jwt import DEFAULT_ALLOWED_ALGORITHMS
 from idwick.models import IdwickUser
@@ -55,15 +55,14 @@ class IdwickAuth:
         )
         self._audience = audience
         self._leeway_seconds = leeway_seconds
+        self._user_dep = self._build_user_dependency()
 
     async def aclose(self) -> None:
         """Close the owned `AsyncIdwickClient` (call during FastAPI lifespan shutdown)."""
         if self._owns_client:
             await self.client.aclose()
 
-    def require_user(self) -> Callable[..., Coroutine[Any, Any, IdwickUser]]:
-        """Return a FastAPI dependency that validates a Bearer JWT and returns `IdwickUser`."""
-
+    def _build_user_dependency(self) -> Callable[..., Coroutine[Any, Any, IdwickUser]]:
         async def _dependency(
             credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(_BEARER_SCHEME)],
         ) -> IdwickUser:
@@ -85,6 +84,11 @@ class IdwickAuth:
                     leeway_seconds=self._leeway_seconds,
                 )
             except IdwickTokenError as exc:
+                if exc.code == "jwks_fetch_failed":
+                    raise HTTPException(
+                        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                        detail="Identity provider JWKS temporarily unavailable",
+                    ) from exc
                 raise HTTPException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     detail="Invalid or expired access token",
@@ -95,9 +99,13 @@ class IdwickAuth:
 
         return _dependency
 
+    def require_user(self) -> Callable[..., Coroutine[Any, Any, IdwickUser]]:
+        """Return a FastAPI dependency that validates a Bearer JWT and returns `IdwickUser`."""
+        return self._user_dep
+
     def require_admin(self) -> Callable[..., Coroutine[Any, Any, IdwickUser]]:
         """Return a FastAPI dependency requiring an authenticated user with `role == "admin"`."""
-        user_dep = self.require_user()
+        user_dep = self._user_dep
 
         async def _dependency(user: Annotated[IdwickUser, Depends(user_dep)]) -> IdwickUser:
             if not user.is_admin:
@@ -112,7 +120,9 @@ class IdwickAuth:
     def require_scopes(self, *scopes: str) -> Callable[..., Coroutine[Any, Any, IdwickUser]]:
         """Return a FastAPI dependency requiring all specified OAuth2 scopes."""
         required = frozenset(s for s in scopes if s)
-        user_dep = self.require_user()
+        if not required:
+            raise IdwickConfigError("require_scopes() requires at least one non-empty scope")
+        user_dep = self._user_dep
 
         async def _dependency(user: Annotated[IdwickUser, Depends(user_dep)]) -> IdwickUser:
             if not required.issubset(user.scopes):

@@ -10,7 +10,18 @@ import { IdwickConfigError, IdwickTokenError } from './errors.js'
 import { JwksCache, type FetchLike } from './jwks.js'
 
 const DEFAULT_ALLOWED_ALGORITHMS = ['EdDSA'] as const
-const FORBIDDEN_ALGORITHMS = new Set(['none', 'HS256', 'HS384', 'HS512'])
+const SUPPORTED_ASYMMETRIC_ALGORITHMS = new Set([
+  'EdDSA',
+  'RS256',
+  'RS384',
+  'RS512',
+  'ES256',
+  'ES384',
+  'ES512',
+  'PS256',
+  'PS384',
+  'PS512',
+])
 
 export interface AccessTokenClaims extends JWTPayload {
   iss: string
@@ -77,7 +88,7 @@ function validateAllowedAlgorithms(algorithms: readonly string[] | undefined): s
     throw new IdwickConfigError('algorithms allowlist must not be empty')
   }
   for (const alg of list) {
-    if (!alg || FORBIDDEN_ALGORITHMS.has(alg)) {
+    if (!alg || !SUPPORTED_ASYMMETRIC_ALGORITHMS.has(alg)) {
       throw new IdwickConfigError(`Algorithm "${alg}" is not permitted for asymmetric JWT verification`)
     }
   }
@@ -183,15 +194,17 @@ async function verifyJwtWithJwks(
     return payload
   }
 
+  let didRefresh = false
   let jwks = await jwksCache.getKeySet()
   if (kid && !jwksCache.hasKeyId(kid)) {
+    didRefresh = true
     jwks = await jwksCache.getKeySet({ forceRefresh: true, reason: 'unknown_kid' })
   }
 
   try {
     return await verifyWithSet(jwks)
   } catch (error) {
-    if (error instanceof joseErrors.JWKSNoMatchingKey) {
+    if (!didRefresh && error instanceof joseErrors.JWKSNoMatchingKey) {
       const refreshed = await jwksCache.getKeySet({ forceRefresh: true, reason: 'unknown_kid' })
       try {
         return await verifyWithSet(refreshed)

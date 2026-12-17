@@ -182,7 +182,16 @@ pub fn verify_csrf(state: &AppState, headers: &HeaderMap) -> Result<(), ApiProbl
     let expected_origin = canonical_origin(&runtime.oidc.issuer)
         .ok_or_else(|| ApiProblem::internal("invalid configured issuer origin"))?;
 
-    if let Some(origin_val) = headers.get(ORIGIN) {
+    let mut origin_iter = headers.get_all(ORIGIN).iter();
+    let mut sfs_iter = headers.get_all(&SEC_FETCH_SITE_HEADER).iter();
+
+    if let Some(origin_val) = origin_iter.next() {
+        if origin_iter.next().is_some() {
+            return Err(ApiProblem::forbidden(
+                "csrf_invalid",
+                "duplicate Origin header",
+            ));
+        }
         let origin_str = origin_val
             .to_str()
             .map_err(|_| ApiProblem::forbidden("csrf_invalid", "malformed Origin header"))?;
@@ -194,7 +203,13 @@ pub fn verify_csrf(state: &AppState, headers: &HeaderMap) -> Result<(), ApiProbl
                 "Origin header does not match server origin",
             ));
         }
-    } else if let Some(sfs_val) = headers.get(&SEC_FETCH_SITE_HEADER) {
+    } else if let Some(sfs_val) = sfs_iter.next() {
+        if sfs_iter.next().is_some() {
+            return Err(ApiProblem::forbidden(
+                "csrf_invalid",
+                "duplicate Sec-Fetch-Site header",
+            ));
+        }
         let sfs = sfs_val.to_str().map_err(|_| {
             ApiProblem::forbidden("csrf_invalid", "malformed Sec-Fetch-Site header")
         })?;

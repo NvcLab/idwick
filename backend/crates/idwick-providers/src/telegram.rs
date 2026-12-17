@@ -96,7 +96,11 @@ fn validate_auth_date_freshness(
 }
 
 fn decode_hex_32(raw_hex: &str) -> Result<[u8; 32], CoreError> {
-    if raw_hex.len() != 64 {
+    if raw_hex.len() != 64
+        || !raw_hex
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    {
         return Err(CoreError::Unauthorized(
             "invalid telegram signature format".into(),
         ));
@@ -948,6 +952,13 @@ impl IdentityProvider for TelegramOidcProvider {
                 "upstream Telegram ID token authorized party (azp) mismatch".into(),
             ));
         }
+        if let Some(azp) = claims.azp.as_deref()
+            && azp != self.config.client_id
+        {
+            return Err(CoreError::Unauthorized(
+                "upstream Telegram ID token authorized party (azp) mismatch".into(),
+            ));
+        }
         let actual_nonce = claims.nonce.as_deref().ok_or_else(|| {
             CoreError::Unauthorized("upstream Telegram ID token missing required nonce".into())
         })?;
@@ -1108,6 +1119,11 @@ mod tests {
         let mut forged = payload.clone();
         forged.first_name = "Mallory".to_owned();
         assert!(verify_login_widget(&forged, &token_a, &clock, 300).is_err());
+
+        // Uppercase hex variant must be rejected to prevent case-permutation replay bypass.
+        let mut upper = payload.clone();
+        upper.hash = SecretString::from(payload.hash.expose_secret().to_ascii_uppercase());
+        assert!(verify_login_widget(&upper, &token_a, &clock, 300).is_err());
 
         // Expired auth_date must fail.
         clock.advance(time::Duration::seconds(301));

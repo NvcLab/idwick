@@ -1,6 +1,6 @@
 # idwick Roadmap
 
-> **Status:** `v0.2.1` released (`v0.x WIP`) — incremental milestones toward a stable `v1.0.0` release.
+> **Status:** `v0.3.0` released (`v0.x WIP`) — incremental milestones toward a stable `v1.0.0` release.
 > Scope may evolve during early dogfooding while keeping the core minimal (~25–35 MB RAM) and auditable.
 
 ---
@@ -22,14 +22,14 @@
 - [x] **Developer Experience:** ForwardAuth (`GET /api/v1/auth/forward` for Caddy/Nginx/Traefik), internal batch profile lookup (`POST /internal/users/batch`), `idwick serve --dev` sandbox mode, and copy-paste `examples/`.
 - [x] **Observability & Distribution:** Internal `Prometheus /metrics` (zero PII labels), transactional `audit_logs`, JSON logs, optional Sentry/GlitchTip with secret scrubbing, and GHCR release workflow.
 
-## `v0.3` — Telegram Auth, Multi-Provider Linking & Thin SDKs *(Up Next)*
+## `v0.3` — Telegram Auth, Multi-Provider Linking & Thin SDKs ✅ *(Released as `v0.3.0`)*
 
-- Multi-bot Telegram registry (`bot_id` → encrypted `bot_token`), internal `POST /internal/auth/telegram-miniapp` (constant-time HMAC-SHA256 `initData` + `auth_date`), Telegram Login Widget, and Telegram OTP.
-- Explicit authenticated account linking & unlinking (Google ↔ Telegram) in `/profile` with conflict protection (no silent email auto-merge).
-- Additional external OAuth2/OIDC providers (GitHub, Discord, Apple, generic custom OIDC IdP).
-- First official thin SDKs (OpenAPI-generated core + ergonomic helpers): **Python (`idwick[fastapi]`)** and **TypeScript (`@idwick/sdk`)**.
+- [x] Multi-bot Telegram registry (`bot_id` → encrypted `bot_token`), internal `POST /internal/auth/telegram-miniapp` (constant-time HMAC-SHA256 `initData` + `auth_date`), Telegram Login Widget, Telegram OIDC, and Telegram OTP.
+- [x] Explicit authenticated account linking & unlinking (Google ↔ Telegram ↔ GitHub/Discord/Apple) in `/profile` with conflict protection (no silent email auto-merge).
+- [x] Additional external OAuth2/OIDC providers (GitHub, Discord, Apple, generic custom OIDC IdP).
+- [x] First official thin SDKs (OpenAPI-generated core + ergonomic helpers): **Python (`idwick[fastapi]`)** and **TypeScript (`@idwick/sdk`)**.
 
-## `v0.4` — Passkeys (WebAuthn / FIDO2)
+## `v0.4` — Passkeys (WebAuthn / FIDO2) *(Up Next)*
 
 - Passkey / YubiKey registration and management in `/profile` (`webauthn-rs`).
 - Passwordless sign-in (Conditional UI / discoverable credentials) and WebAuthn security test suite.
