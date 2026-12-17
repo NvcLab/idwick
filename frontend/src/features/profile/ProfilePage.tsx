@@ -1,0 +1,157 @@
+import { useEffect, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { AnimatePresence } from 'motion/react'
+import * as m from 'motion/react-m'
+import { Link2, Shield, User as UserIcon } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
+import { useSearchParams } from 'react-router'
+import { toast } from 'sonner'
+import type { NormalizedApiError, ProfileResponse } from '@/api/client'
+import { AppShell } from '@/components/layout/AppShell'
+import { ProtectedRoute } from '@/components/layout/ProtectedRoute'
+import { FadeIn } from '@/components/motion/MotionPrimitives'
+import { ConnectedAccountsSection } from '@/features/profile/ConnectedAccountsSection'
+import { ProfileDetailsSection } from '@/features/profile/ProfileDetailsSection'
+import { SecuritySessionsSection } from '@/features/profile/SecuritySessionsSection'
+import { PROFILE_QUERY_KEY } from '@/hooks/useProfile'
+import { cn } from '@/lib/utils'
+
+type ProfileSection = 'general' | 'accounts' | 'security'
+
+const SECTIONS: readonly {
+  id: ProfileSection
+  labelKey: string
+  icon: typeof UserIcon
+}[] = [
+  { id: 'general', labelKey: 'profile.sections.general', icon: UserIcon },
+  { id: 'accounts', labelKey: 'profile.sections.accounts', icon: Link2 },
+  { id: 'security', labelKey: 'profile.sections.security', icon: Shield },
+]
+
+function ProfileContent({ profile }: { profile: ProfileResponse }) {
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const [searchParams, setSearchParams] = useSearchParams()
+
+  const initialLinked = searchParams.get('linked')
+  const initialLinkError = searchParams.get('link_error')
+
+  const [activeSection, setActiveSection] = useState<ProfileSection>(
+    initialLinked || initialLinkError ? 'accounts' : 'general',
+  )
+  const [linkError] = useState<NormalizedApiError | null>(() => {
+    if (!initialLinkError) return null
+    return {
+      status:
+        initialLinkError === 'identity_already_linked' ||
+        initialLinkError === 'identity_already_linked_to_self'
+          ? 409
+          : 400,
+      code: initialLinkError,
+      title: t('profile.identitiesTitle'),
+      detail: t(`errors.${initialLinkError}`, { defaultValue: t('errors.unknown_error') }),
+    }
+  })
+
+  useEffect(() => {
+    const linked = searchParams.get('linked')
+    const err = searchParams.get('link_error')
+    if (!linked && !err) return
+
+    if (linked) {
+      toast.success(t('profile.identityLinked', { provider: linked }))
+      void queryClient.invalidateQueries({ queryKey: PROFILE_QUERY_KEY })
+    }
+
+    const next = new URLSearchParams(searchParams)
+    next.delete('linked')
+    next.delete('link_error')
+    setSearchParams(next, { replace: true })
+  }, [searchParams, setSearchParams, queryClient, t])
+
+  return (
+    <AppShell profile={profile}>
+      <FadeIn className="flex flex-col gap-6">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight text-balance">
+            {t('profile.title')}
+          </h1>
+          <p className="mt-1 text-sm text-muted-foreground text-pretty">{t('profile.subtitle')}</p>
+        </div>
+
+        <div className="grid gap-6 lg:grid-cols-[224px_1fr] items-start">
+          {/* Section Rail (Desktop vertical / Mobile horizontal pills) */}
+          <nav
+            aria-label={t('profile.title')}
+            className="flex lg:flex-col gap-1 overflow-x-auto pb-1 lg:pb-0 lg:sticky lg:top-20"
+          >
+            {SECTIONS.map(({ id, labelKey, icon: Icon }) => {
+              const isActive = activeSection === id
+              return (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setActiveSection(id)}
+                  aria-current={isActive ? 'page' : undefined}
+                  className={cn(
+                    'relative flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium whitespace-nowrap transition-colors duration-150',
+                    isActive
+                      ? 'text-foreground'
+                      : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
+                  )}
+                >
+                  {isActive ? (
+                    <m.span
+                      layoutId="profile-section-pill"
+                      transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                      className="absolute inset-0 rounded-lg bg-secondary ring-1 ring-border/80"
+                    />
+                  ) : null}
+                  {isActive ? (
+                    <span
+                      aria-hidden="true"
+                      className="relative z-10 hidden lg:block -ml-1 h-4 w-0.5 rounded-full bg-primary"
+                    />
+                  ) : null}
+                  <Icon
+                    className={cn(
+                      'relative z-10 size-4 shrink-0',
+                      isActive ? 'text-primary' : 'text-muted-foreground',
+                    )}
+                    aria-hidden="true"
+                  />
+                  <span className="relative z-10">{t(labelKey)}</span>
+                </button>
+              )
+            })}
+          </nav>
+
+          {/* Active Section Content */}
+          <div className="min-w-0">
+            <AnimatePresence mode="wait" initial={false}>
+              <m.div
+                key={activeSection}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+              >
+                {activeSection === 'general' ? (
+                  <ProfileDetailsSection profile={profile} />
+                ) : activeSection === 'accounts' ? (
+                  <ConnectedAccountsSection profile={profile} initialError={linkError} />
+                ) : (
+                  <SecuritySessionsSection />
+                )}
+              </m.div>
+            </AnimatePresence>
+          </div>
+        </div>
+      </FadeIn>
+    </AppShell>
+  )
+}
+
+export function ProfilePage() {
+  return <ProtectedRoute>{(profile) => <ProfileContent profile={profile} />}</ProtectedRoute>
+}

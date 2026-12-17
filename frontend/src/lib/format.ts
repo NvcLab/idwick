@@ -1,6 +1,6 @@
 export function formatDateTime(
   value: string | Date,
-  locale: string | undefined,
+  locale?: string,
   withSeconds = false,
 ): string {
   const date = typeof value === 'string' ? new Date(value) : value
