@@ -3,8 +3,8 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 use axum::Json;
-use axum::extract::rejection::QueryRejection;
-use axum::extract::{Path, Query, State};
+use axum::extract::rejection::{FormRejection, QueryRejection};
+use axum::extract::{Form, Path, Query, State};
 use axum::http::header::{ACCEPT, CACHE_CONTROL, LOCATION, PRAGMA, SET_COOKIE, USER_AGENT};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -19,14 +19,14 @@ use idwick_crypto::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use utoipa::IntoParams;
+use utoipa::{IntoParams, ToSchema};
 
 use crate::http::client_ip::extract_client_ip;
 use crate::http::problem::ApiProblem;
 use crate::http::session::{
-    AUTH_TX_COOKIE_NAME, AuthenticatedSession, build_auth_tx_cookie, build_csrf_cookie,
-    build_session_cookie, clear_auth_tx_cookie, clear_csrf_cookie, clear_session_cookie,
-    extract_cookie, validate_return_to, verify_csrf,
+    AUTH_TX_COOKIE_NAME, AuthenticatedSession, build_auth_tx_cookie_with_mode, build_csrf_cookie,
+    build_session_cookie, clear_auth_tx_cookie_with_mode, clear_csrf_cookie, clear_session_cookie,
+    extract_cookie, resolve_authenticated_session, validate_return_to, verify_csrf,
 };
 use crate::routes::oidc::OptionalPeerIp;
 use crate::routes::v1::dto::{
@@ -44,9 +44,22 @@ fn serialize_secret<S: serde::Serializer>(
     serializer.serialize_str(secret.expose_secret())
 }
 
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub(crate) enum AuthTransactionMode {
+    #[default]
+    Login,
+    Link {
+        user_id: UserId,
+        session_id: SessionId,
+    },
+}
+
 #[derive(Serialize, Deserialize)]
 struct AuthTransactionState {
     provider: String,
+    #[serde(default)]
+    mode: AuthTransactionMode,
     #[serde(serialize_with = "serialize_secret")]
     nonce: SecretString,
     #[serde(serialize_with = "serialize_secret")]
@@ -59,6 +72,7 @@ impl fmt::Debug for AuthTransactionState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("AuthTransactionState")
             .field("provider", &self.provider)
+            .field("mode", &self.mode)
             .field("nonce", &"[REDACTED]")
             .field("code_verifier", &"[REDACTED]")
             .field("tx_binding_hash", &"[REDACTED]")
@@ -75,8 +89,8 @@ pub struct LoginStartQuery {
     pub return_to: Option<String>,
 }
 
-/// Query parameters for `GET /api/v1/auth/{provider}/callback`.
-#[derive(Debug, Deserialize, IntoParams)]
+/// Query or `application/x-www-form-urlencoded` body parameters for `/api/v1/auth/{provider}/callback`.
+#[derive(Debug, Deserialize, IntoParams, ToSchema)]
 #[into_params(parameter_in = Query)]
 pub struct LoginCallbackQuery {
     pub code: Option<String>,
@@ -145,42 +159,18 @@ pub async fn list_providers(State(state): State<AppState>) -> Json<ProvidersList
     Json(ProvidersListResponse { providers })
 }
 
-/// Initiates an interactive OAuth2/OIDC login flow with the selected provider.
-#[utoipa::path(
-    get,
-    path = "/api/v1/auth/{provider}/login",
-    tag = "Auth",
-    params(
-        ("provider" = String, Path, description = "Provider identifier (e.g. 'google')"),
-        LoginStartQuery,
-    ),
-    responses(
-        (status = 302, description = "Redirect to upstream identity provider authorization endpoint"),
-        (status = 400, description = "Invalid request or return_to parameter", body = ApiProblem, content_type = "application/problem+json"),
-        (status = 404, description = "Provider not enabled or not found", body = ApiProblem, content_type = "application/problem+json"),
-        (status = 429, description = "Rate limit exceeded", body = ApiProblem, content_type = "application/problem+json"),
-    )
-)]
-pub async fn login_start(
-    State(state): State<AppState>,
-    Path(provider_id): Path<String>,
-    query: Result<Query<LoginStartQuery>, QueryRejection>,
-) -> Result<Response, ApiProblem> {
-    let Query(query) = query.map_err(|_| {
-        ApiProblem::bad_request("invalid_query", "malformed login query parameters")
-    })?;
-
-    let provider = state.providers.get(&provider_id).ok_or_else(|| {
+pub(crate) async fn start_provider_auth_tx(
+    state: &AppState,
+    provider_id: &str,
+    mode: AuthTransactionMode,
+    return_to: Option<String>,
+) -> Result<(String, HeaderValue), ApiProblem> {
+    let provider = state.providers.get(provider_id).ok_or_else(|| {
         ApiProblem::not_found(
             "provider_not_found",
             format!("identity provider '{provider_id}' is not enabled"),
         )
     })?;
-
-    let return_to = match query.return_to.as_deref() {
-        Some(raw) => Some(validate_return_to(raw)?),
-        None => None,
-    };
 
     let state_token = generate_opaque_token(32).map_err(|err| ApiProblem::from_core_error(&err))?;
     let nonce_token = generate_opaque_token(32).map_err(|err| ApiProblem::from_core_error(&err))?;
@@ -208,6 +198,7 @@ pub async fn login_start(
 
     let tx_state = AuthTransactionState {
         provider: provider.id().to_owned(),
+        mode,
         nonce: nonce_token,
         code_verifier,
         tx_binding_hash,
@@ -227,19 +218,65 @@ pub async fn login_start(
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
 
-    let mut response = redirect_with_no_store(&start_res.authorization_url)?;
-    let tx_cookie = build_auth_tx_cookie(
+    let tx_cookie = build_auth_tx_cookie_with_mode(
         &tx_binding,
         i64::try_from(AUTH_TX_TTL_SECS).unwrap_or(600),
         &runtime.oidc.issuer,
+        provider.uses_form_post(),
     )?;
+
+    Ok((start_res.authorization_url, tx_cookie))
+}
+
+/// Initiates an interactive OAuth2/OIDC login flow with the selected provider.
+#[utoipa::path(
+    get,
+    path = "/api/v1/auth/{provider}/login",
+    tag = "Auth",
+    params(
+        ("provider" = String, Path, description = "Provider identifier (e.g. 'google')"),
+        LoginStartQuery,
+    ),
+    responses(
+        (status = 302, description = "Redirect to upstream identity provider authorization endpoint"),
+        (status = 400, description = "Invalid request or return_to parameter", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 404, description = "Provider not enabled or not found", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 429, description = "Rate limit exceeded", body = ApiProblem, content_type = "application/problem+json"),
+    )
+)]
+pub async fn login_start(
+    State(state): State<AppState>,
+    Path(provider_id): Path<String>,
+    query: Result<Query<LoginStartQuery>, QueryRejection>,
+) -> Result<Response, ApiProblem> {
+    let Query(query) = query.map_err(|_| {
+        ApiProblem::bad_request("invalid_query", "malformed login query parameters")
+    })?;
+
+    let return_to = match query.return_to.as_deref() {
+        Some(raw) => Some(validate_return_to(raw)?),
+        None => None,
+    };
+
+    let (authorization_url, tx_cookie) =
+        start_provider_auth_tx(&state, &provider_id, AuthTransactionMode::Login, return_to).await?;
+
+    let mut response = redirect_with_no_store(&authorization_url)?;
     response.headers_mut().append(SET_COOKIE, tx_cookie);
 
     Ok(response)
 }
 
-/// Completes an interactive OAuth2/OIDC provider callback, resolves or JIT-creates the user
-/// strictly by `(provider, provider_user_id)`, and issues an SSO session cookie.
+fn append_relative_query_param(base: &str, key: &str, val: &str) -> String {
+    let sep = if base.contains('?') { '&' } else { '?' };
+    let mut encoded = url::form_urlencoded::Serializer::new(String::new());
+    encoded.append_pair(key, val);
+    format!("{base}{sep}{}", encoded.finish())
+}
+
+/// Completes an interactive OAuth2/OIDC provider callback (`GET` query), resolving or JIT-creating
+/// the user strictly by `(provider, provider_user_id)`, or linking an identity when initiated
+/// from `POST /api/v1/profile/identities/{provider}/link`.
 #[utoipa::path(
     get,
     path = "/api/v1/auth/{provider}/callback",
@@ -249,13 +286,13 @@ pub async fn login_start(
         LoginCallbackQuery,
     ),
     responses(
-        (status = 302, description = "Session established; redirects to return_to or '/'"),
-        (status = 200, description = "Session established (JSON response when Accept: application/json and no return_to)", body = AuthCallbackResponse),
+        (status = 302, description = "Session established or identity linked; redirects to return_to, '/profile', or '/'"),
+        (status = 200, description = "Session established or identity linked (JSON response when Accept: application/json)", body = AuthCallbackResponse),
         (status = 400, description = "Missing or malformed callback parameters", body = ApiProblem, content_type = "application/problem+json"),
-        (status = 401, description = "Invalid state, nonce, Login-CSRF cookie, or upstream ID token", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 401, description = "Invalid state, nonce, Login/Link-CSRF cookie, session mismatch, or upstream ID token", body = ApiProblem, content_type = "application/problem+json"),
         (status = 403, description = "Provider policy denied login (e.g. hosted_domain mismatch)", body = ApiProblem, content_type = "application/problem+json"),
         (status = 404, description = "Provider not enabled or not found", body = ApiProblem, content_type = "application/problem+json"),
-        (status = 409, description = "Concurrent identity provisioning conflict", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 409, description = "Identity already linked to another user or concurrent conflict", body = ApiProblem, content_type = "application/problem+json"),
         (status = 429, description = "Rate limit exceeded", body = ApiProblem, content_type = "application/problem+json"),
     )
 )]
@@ -266,10 +303,53 @@ pub async fn login_callback(
     headers: HeaderMap,
     query: Result<Query<LoginCallbackQuery>, QueryRejection>,
 ) -> Result<Response, ApiProblem> {
-    let (client_ip, user_agent) = extract_ip_and_ua(&state, peer_ip, &headers);
-    let Query(query) = query.map_err(|_| {
+    let Query(params) = query.map_err(|_| {
         ApiProblem::bad_request("invalid_callback", "malformed callback query parameters")
     })?;
+    complete_provider_callback(state, peer_ip, provider_id, headers, params, false).await
+}
+
+/// Completes a `response_mode=form_post` OAuth2/OIDC provider callback (`POST` form body, used by Sign in with Apple).
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/{provider}/callback",
+    tag = "Auth",
+    params(
+        ("provider" = String, Path, description = "Provider identifier (e.g. 'apple')"),
+    ),
+    request_body(content = LoginCallbackQuery, content_type = "application/x-www-form-urlencoded"),
+    responses(
+        (status = 302, description = "Session established or identity linked; redirects to return_to, '/profile', or '/'"),
+        (status = 200, description = "Session established or identity linked (JSON response when Accept: application/json)", body = AuthCallbackResponse),
+        (status = 400, description = "Missing or malformed callback form parameters", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 401, description = "Invalid state, nonce, Login/Link-CSRF cookie, session mismatch, or upstream ID token", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 404, description = "Provider not enabled or not found", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 409, description = "Identity already linked to another user or concurrent conflict", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 429, description = "Rate limit exceeded", body = ApiProblem, content_type = "application/problem+json"),
+    )
+)]
+pub async fn login_callback_form_post(
+    State(state): State<AppState>,
+    OptionalPeerIp(peer_ip): OptionalPeerIp,
+    Path(provider_id): Path<String>,
+    headers: HeaderMap,
+    form: Result<Form<LoginCallbackQuery>, FormRejection>,
+) -> Result<Response, ApiProblem> {
+    let Form(params) = form.map_err(|_| {
+        ApiProblem::bad_request("invalid_callback", "malformed callback form parameters")
+    })?;
+    complete_provider_callback(state, peer_ip, provider_id, headers, params, true).await
+}
+
+async fn complete_provider_callback(
+    state: AppState,
+    peer_ip: Option<IpAddr>,
+    provider_id: String,
+    headers: HeaderMap,
+    query: LoginCallbackQuery,
+    is_form_post: bool,
+) -> Result<Response, ApiProblem> {
+    let (client_ip, user_agent) = extract_ip_and_ua(&state, peer_ip, &headers);
 
     let provider = state.providers.get(&provider_id).ok_or_else(|| {
         ApiProblem::not_found(
@@ -327,7 +407,7 @@ pub async fn login_callback(
         ));
     }
 
-    // Verify Login-CSRF browser binding cookie in constant time.
+    // Verify Login/Link-CSRF browser binding cookie in constant time.
     let binding_cookie = extract_cookie(&headers, AUTH_TX_COOKIE_NAME).ok_or_else(|| {
         ApiProblem::unauthorized(
             "login_csrf_invalid",
@@ -346,6 +426,89 @@ pub async fn login_callback(
     }
 
     let runtime = state.runtime_config.load();
+    let cleared_tx_cookie =
+        clear_auth_tx_cookie_with_mode(&runtime.oidc.issuer, provider.uses_form_post())?;
+
+    // When initiated from POST /api/v1/profile/identities/{provider}/link, validate the bound
+    // user + session BEFORE completing the upstream code exchange.
+    if let AuthTransactionMode::Link {
+        user_id,
+        session_id,
+    } = tx_state.mode
+    {
+        let has_session_cookie = extract_cookie(&headers, &runtime.session_cookie_name).is_some();
+        if !is_form_post || has_session_cookie {
+            let active = resolve_authenticated_session(&state, &headers)
+                .await
+                .map_err(|_| {
+                    ApiProblem::unauthorized(
+                        "link_session_mismatch",
+                        "active authenticated session is required to complete account linking",
+                    )
+                })?;
+            if active.user.id != user_id || active.session.id != session_id {
+                return Err(ApiProblem::unauthorized(
+                    "link_session_mismatch",
+                    "authenticated session does not match the session that initiated linking",
+                ));
+            }
+        }
+
+        let callback_uri = runtime
+            .oidc
+            .endpoint(&format!("/api/v1/auth/{}/callback", provider.id()));
+
+        let external_identity = provider
+            .complete_auth(&ProviderAuthCompleteRequest {
+                code: SecretString::from(raw_code.to_owned()),
+                redirect_uri: callback_uri,
+                code_verifier: tx_state.code_verifier,
+                expected_nonce: tx_state.nonce.expose_secret().to_owned(),
+            })
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+        let link_result = complete_identity_link(
+            &state,
+            user_id,
+            session_id,
+            &external_identity,
+            Some(client_ip.to_string()),
+            user_agent,
+        )
+        .await;
+
+        let return_base = tx_state.return_to.as_deref().unwrap_or("/profile");
+        return match link_result {
+            Ok((user, identities)) => {
+                let mut response = if wants_json(&headers) {
+                    let mut resp = (
+                        StatusCode::OK,
+                        Json(ProfileResponse::from_domain(&user, &identities)),
+                    )
+                        .into_response();
+                    resp.headers_mut()
+                        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+                    resp.headers_mut()
+                        .insert(PRAGMA, HeaderValue::from_static("no-cache"));
+                    resp
+                } else {
+                    let target = append_relative_query_param(return_base, "linked", provider.id());
+                    redirect_with_no_store(&target)?
+                };
+                response.headers_mut().append(SET_COOKIE, cleared_tx_cookie);
+                Ok(response)
+            }
+            Err(problem) if !wants_json(&headers) => {
+                let target = append_relative_query_param(return_base, "link_error", &problem.code);
+                let mut response = redirect_with_no_store(&target)?;
+                response.headers_mut().append(SET_COOKIE, cleared_tx_cookie);
+                Ok(response)
+            }
+            Err(problem) => Err(problem),
+        };
+    }
+
     let callback_uri = runtime
         .oidc
         .endpoint(&format!("/api/v1/auth/{}/callback", provider.id()));
@@ -384,7 +547,6 @@ pub async fn login_callback(
         max_age,
         &runtime.oidc.issuer,
     )?;
-    let cleared_tx_cookie = clear_auth_tx_cookie(&runtime.oidc.issuer)?;
 
     let mut response = if let Some(target) = tx_state.return_to.as_deref() {
         redirect_with_no_store(target)?
@@ -412,6 +574,121 @@ pub async fn login_callback(
     response.headers_mut().append(SET_COOKIE, cleared_tx_cookie);
 
     Ok(response)
+}
+
+async fn complete_identity_link(
+    state: &AppState,
+    user_id: UserId,
+    session_id: SessionId,
+    ext: &ExternalIdentity,
+    ip_address: Option<String>,
+    user_agent: Option<String>,
+) -> Result<(User, Vec<UserIdentity>), ApiProblem> {
+    let now = state.clock.now();
+    let mut tx = state
+        .storage
+        .begin()
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    let Some(session) = tx
+        .find_session_by_id(session_id)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?
+    else {
+        let _ = tx.rollback().await;
+        return Err(ApiProblem::unauthorized(
+            "link_session_mismatch",
+            "initiating session is no longer valid",
+        ));
+    };
+    if session.user_id != user_id || session.revoked_at.is_some() || session.expires_at <= now {
+        let _ = tx.rollback().await;
+        return Err(ApiProblem::unauthorized(
+            "link_session_mismatch",
+            "initiating session is expired or revoked",
+        ));
+    }
+
+    let Some(user) = tx
+        .find_user_by_id_for_update(user_id)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?
+    else {
+        let _ = tx.rollback().await;
+        return Err(ApiProblem::unauthorized(
+            "session_invalid",
+            "authenticated user no longer exists",
+        ));
+    };
+
+    if let Some(existing) = tx
+        .find_identity_by_provider(&ext.provider, &ext.provider_user_id)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?
+    {
+        let _ = tx.rollback().await;
+        if existing.user_id != user_id {
+            return Err(ApiProblem::conflict(
+                "identity_already_linked",
+                "this external account is already linked to another user",
+            ));
+        }
+        return Err(ApiProblem::conflict(
+            "identity_already_linked_to_self",
+            "this external account is already linked to your profile",
+        ));
+    }
+
+    let new_identity = UserIdentity {
+        id: IdentityId::new_at(now),
+        user_id,
+        provider: ext.provider.clone(),
+        provider_user_id: ext.provider_user_id.clone(),
+        metadata: ext.metadata.clone(),
+        linked_at: now,
+    };
+
+    match tx.create_identity(&new_identity).await {
+        Ok(_) => {}
+        Err(CoreError::Conflict(_)) => {
+            let _ = tx.rollback().await;
+            return Err(ApiProblem::conflict(
+                "identity_already_linked",
+                "this external account is already linked to another user",
+            ));
+        }
+        Err(err) => {
+            let _ = tx.rollback().await;
+            return Err(ApiProblem::from_core_error(&err));
+        }
+    }
+
+    tx.insert_audit_log(&AuditLogEntry {
+        id: AuditLogId::new_at(now),
+        user_id: Some(user_id),
+        event_type: "identity.linked".to_owned(),
+        ip_address,
+        user_agent,
+        metadata: json!({
+            "provider": ext.provider,
+            "identity_id": new_identity.id.as_uuid(),
+        }),
+        created_at: now,
+    })
+    .await
+    .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    let identities = tx
+        .list_identities_for_user(user_id)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    tx.commit()
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    Ok((user, identities))
 }
 
 pub(crate) async fn resolve_or_create_user_session(

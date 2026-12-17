@@ -319,6 +319,7 @@ pub trait KeyCipher: Send + Sync {
 #[serde(rename_all = "snake_case")]
 pub enum ProviderKind {
     Oidc,
+    OAuth2,
     Telegram,
     WebAuthn,
     Password,
@@ -330,6 +331,7 @@ impl ProviderKind {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Oidc => "oidc",
+            Self::OAuth2 => "oauth2",
             Self::Telegram => "telegram",
             Self::WebAuthn => "webauthn",
             Self::Password => "password",
@@ -393,6 +395,12 @@ pub trait IdentityProvider: Send + Sync {
     fn id(&self) -> &str;
     fn display_name(&self) -> &str;
     fn kind(&self) -> ProviderKind;
+
+    /// Returns `true` if this provider delivers its callback via `POST` (`response_mode=form_post`),
+    /// such as Sign in with Apple when `name` or `email` scopes are requested.
+    fn uses_form_post(&self) -> bool {
+        false
+    }
 
     async fn start_auth(
         &self,

@@ -10,6 +10,8 @@ use idwick_core::clock::Clock;
 use idwick_core::domain::{
     OAuthClient, TelegramBot, validate_telegram_bot_token, validate_telegram_bot_username,
 };
+#[cfg(feature = "provider-oidc")]
+use idwick_core::ports::IdentityProvider;
 use idwick_core::ports::KeyCipher;
 use idwick_core::{ClientId, ExposeSecret, SecretString, TelegramBotId};
 use idwick_crypto::{AesGcmCipher, KeyRotationPolicy, SigningAlgorithm};
@@ -18,11 +20,28 @@ use idwick_oidc::{
     DEFAULT_REFRESH_TOKEN_TTL_SECS, OidcConfig, validate_redirect_uri_syntax,
 };
 use idwick_providers::ProviderRegistry;
+#[cfg(feature = "provider-apple")]
+use idwick_providers::{
+    APPLE_DEFAULT_CLIENT_SECRET_TTL_SECS, APPLE_DEFAULT_DISCOVERY_URL,
+    APPLE_DEFAULT_TOKEN_AUDIENCE, AppleOidcConfig, AppleOidcProvider,
+};
+#[cfg(feature = "provider-oidc")]
+use idwick_providers::{CustomOidcConfig, CustomOidcProvider};
 #[cfg(feature = "provider-telegram")]
 use idwick_providers::{
     DEFAULT_TELEGRAM_AUTH_DATE_MAX_AGE_SECS, TELEGRAM_DEFAULT_API_BASE_URL,
     TELEGRAM_DEFAULT_DISCOVERY_URL, TelegramBotApiClient, TelegramOidcConfig, TelegramOidcProvider,
     validate_telegram_endpoint_url,
+};
+#[cfg(feature = "provider-discord")]
+use idwick_providers::{
+    DISCORD_DEFAULT_API_BASE_URL, DISCORD_DEFAULT_AUTHORIZE_URL, DISCORD_DEFAULT_CDN_BASE_URL,
+    DISCORD_DEFAULT_TOKEN_URL, DiscordOAuthConfig, DiscordOAuthProvider,
+};
+#[cfg(feature = "provider-github")]
+use idwick_providers::{
+    GITHUB_DEFAULT_API_BASE_URL, GITHUB_DEFAULT_AUTHORIZE_URL, GITHUB_DEFAULT_TOKEN_URL,
+    GitHubOAuthConfig, GitHubOAuthProvider,
 };
 #[cfg(feature = "provider-google")]
 use idwick_providers::{GOOGLE_DEFAULT_DISCOVERY_URL, GoogleOidcConfig, GoogleOidcProvider};
@@ -310,7 +329,15 @@ pub struct ProvidersConfig {
     #[serde(default)]
     pub google: GoogleProviderServerConfig,
     #[serde(default)]
+    pub github: GitHubProviderServerConfig,
+    #[serde(default)]
+    pub discord: DiscordProviderServerConfig,
+    #[serde(default)]
+    pub apple: AppleProviderServerConfig,
+    #[serde(default)]
     pub telegram: TelegramProviderServerConfig,
+    #[serde(default)]
+    pub custom_oidc: Vec<CustomOidcProviderServerConfig>,
 }
 
 /// Declarative Telegram bot entry synced idempotently under `pg_advisory_lock` at startup.
@@ -502,6 +529,258 @@ pub struct GoogleProviderServerConfig {
     pub scopes: Vec<String>,
     #[serde(default)]
     pub hosted_domain: Option<String>,
+}
+
+/// Declarative GitHub OAuth2 provider configuration.
+#[derive(Debug, Clone, Deserialize)]
+pub struct GitHubProviderServerConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub client_id: String,
+    #[serde(default)]
+    pub client_secret: SecretString,
+    #[serde(default = "default_github_authorize_url")]
+    pub authorize_url: String,
+    #[serde(default = "default_github_token_url")]
+    pub token_url: String,
+    #[serde(default = "default_github_api_base_url")]
+    pub api_base_url: String,
+    #[serde(default = "default_github_scopes")]
+    pub scopes: Vec<String>,
+}
+
+fn default_github_authorize_url() -> String {
+    #[cfg(feature = "provider-github")]
+    {
+        GITHUB_DEFAULT_AUTHORIZE_URL.to_owned()
+    }
+    #[cfg(not(feature = "provider-github"))]
+    {
+        "https://github.com/login/oauth/authorize".to_owned()
+    }
+}
+
+fn default_github_token_url() -> String {
+    #[cfg(feature = "provider-github")]
+    {
+        GITHUB_DEFAULT_TOKEN_URL.to_owned()
+    }
+    #[cfg(not(feature = "provider-github"))]
+    {
+        "https://github.com/login/oauth/access_token".to_owned()
+    }
+}
+
+fn default_github_api_base_url() -> String {
+    #[cfg(feature = "provider-github")]
+    {
+        GITHUB_DEFAULT_API_BASE_URL.to_owned()
+    }
+    #[cfg(not(feature = "provider-github"))]
+    {
+        "https://api.github.com".to_owned()
+    }
+}
+
+fn default_github_scopes() -> Vec<String> {
+    vec!["read:user".to_owned(), "user:email".to_owned()]
+}
+
+impl Default for GitHubProviderServerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            client_id: String::new(),
+            client_secret: SecretString::from(String::new()),
+            authorize_url: default_github_authorize_url(),
+            token_url: default_github_token_url(),
+            api_base_url: default_github_api_base_url(),
+            scopes: default_github_scopes(),
+        }
+    }
+}
+
+/// Declarative Discord OAuth2 provider configuration.
+#[derive(Debug, Clone, Deserialize)]
+pub struct DiscordProviderServerConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub client_id: String,
+    #[serde(default)]
+    pub client_secret: SecretString,
+    #[serde(default = "default_discord_authorize_url")]
+    pub authorize_url: String,
+    #[serde(default = "default_discord_token_url")]
+    pub token_url: String,
+    #[serde(default = "default_discord_api_base_url")]
+    pub api_base_url: String,
+    #[serde(default = "default_discord_cdn_base_url")]
+    pub cdn_base_url: String,
+    #[serde(default = "default_discord_scopes")]
+    pub scopes: Vec<String>,
+}
+
+fn default_discord_authorize_url() -> String {
+    #[cfg(feature = "provider-discord")]
+    {
+        DISCORD_DEFAULT_AUTHORIZE_URL.to_owned()
+    }
+    #[cfg(not(feature = "provider-discord"))]
+    {
+        "https://discord.com/oauth2/authorize".to_owned()
+    }
+}
+
+fn default_discord_token_url() -> String {
+    #[cfg(feature = "provider-discord")]
+    {
+        DISCORD_DEFAULT_TOKEN_URL.to_owned()
+    }
+    #[cfg(not(feature = "provider-discord"))]
+    {
+        "https://discord.com/api/oauth2/token".to_owned()
+    }
+}
+
+fn default_discord_api_base_url() -> String {
+    #[cfg(feature = "provider-discord")]
+    {
+        DISCORD_DEFAULT_API_BASE_URL.to_owned()
+    }
+    #[cfg(not(feature = "provider-discord"))]
+    {
+        "https://discord.com/api/v10".to_owned()
+    }
+}
+
+fn default_discord_cdn_base_url() -> String {
+    #[cfg(feature = "provider-discord")]
+    {
+        DISCORD_DEFAULT_CDN_BASE_URL.to_owned()
+    }
+    #[cfg(not(feature = "provider-discord"))]
+    {
+        "https://cdn.discordapp.com".to_owned()
+    }
+}
+
+fn default_discord_scopes() -> Vec<String> {
+    vec!["identify".to_owned(), "email".to_owned()]
+}
+
+impl Default for DiscordProviderServerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            client_id: String::new(),
+            client_secret: SecretString::from(String::new()),
+            authorize_url: default_discord_authorize_url(),
+            token_url: default_discord_token_url(),
+            api_base_url: default_discord_api_base_url(),
+            cdn_base_url: default_discord_cdn_base_url(),
+            scopes: default_discord_scopes(),
+        }
+    }
+}
+
+/// Declarative Sign in with Apple OIDC provider configuration.
+#[derive(Debug, Clone, Deserialize)]
+pub struct AppleProviderServerConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub client_id: String,
+    #[serde(default)]
+    pub team_id: String,
+    #[serde(default)]
+    pub key_id: String,
+    #[serde(default)]
+    pub private_key_pem: SecretString,
+    #[serde(default = "default_apple_discovery_url")]
+    pub discovery_url: String,
+    #[serde(default = "default_apple_token_audience")]
+    pub token_audience: String,
+    #[serde(default = "default_apple_scopes")]
+    pub scopes: Vec<String>,
+    #[serde(default = "default_apple_client_secret_ttl_secs")]
+    pub client_secret_ttl_secs: u64,
+}
+
+fn default_apple_discovery_url() -> String {
+    #[cfg(feature = "provider-apple")]
+    {
+        APPLE_DEFAULT_DISCOVERY_URL.to_owned()
+    }
+    #[cfg(not(feature = "provider-apple"))]
+    {
+        "https://appleid.apple.com/.well-known/openid-configuration".to_owned()
+    }
+}
+
+fn default_apple_token_audience() -> String {
+    #[cfg(feature = "provider-apple")]
+    {
+        APPLE_DEFAULT_TOKEN_AUDIENCE.to_owned()
+    }
+    #[cfg(not(feature = "provider-apple"))]
+    {
+        "https://appleid.apple.com".to_owned()
+    }
+}
+
+fn default_apple_scopes() -> Vec<String> {
+    vec!["openid".to_owned(), "name".to_owned(), "email".to_owned()]
+}
+
+fn default_apple_client_secret_ttl_secs() -> u64 {
+    #[cfg(feature = "provider-apple")]
+    {
+        APPLE_DEFAULT_CLIENT_SECRET_TTL_SECS
+    }
+    #[cfg(not(feature = "provider-apple"))]
+    {
+        300
+    }
+}
+
+impl Default for AppleProviderServerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            client_id: String::new(),
+            team_id: String::new(),
+            key_id: String::new(),
+            private_key_pem: SecretString::from(String::new()),
+            discovery_url: default_apple_discovery_url(),
+            token_audience: default_apple_token_audience(),
+            scopes: default_apple_scopes(),
+            client_secret_ttl_secs: default_apple_client_secret_ttl_secs(),
+        }
+    }
+}
+
+/// Declarative entry in `providers.custom_oidc` for an arbitrary external OIDC IdP.
+#[derive(Debug, Clone, Deserialize)]
+pub struct CustomOidcProviderServerConfig {
+    pub id: String,
+    pub display_name: String,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    pub client_id: String,
+    pub client_secret: SecretString,
+    /// Either `issuer_url` (auto-appends `/.well-known/openid-configuration`) or explicit `discovery_url`.
+    #[serde(default)]
+    pub issuer_url: Option<String>,
+    #[serde(default)]
+    pub discovery_url: Option<String>,
+    #[serde(default = "default_google_scopes")]
+    pub scopes: Vec<String>,
+    #[serde(default = "default_true")]
+    pub pkce_enabled: bool,
+    #[serde(default = "default_true")]
+    pub fetch_userinfo: bool,
 }
 
 fn default_google_discovery_url() -> String {
@@ -1085,6 +1364,72 @@ impl AppConfig {
         if let Some(google_hosted_domain) = non_empty_env("GOOGLE_HOSTED_DOMAIN") {
             figment = figment.merge(("providers.google.hosted_domain", google_hosted_domain));
         }
+        if let Some(github_enabled) = non_empty_env("GITHUB_ENABLED") {
+            let parsed = parse_bool_env("GITHUB_ENABLED", &github_enabled)?;
+            figment = figment.merge(("providers.github.enabled", parsed));
+        }
+        if let Some(github_client_id) = non_empty_env("GITHUB_CLIENT_ID") {
+            figment = figment.merge(("providers.github.client_id", github_client_id));
+        }
+        if let Some(github_client_secret) = non_empty_env("GITHUB_CLIENT_SECRET") {
+            figment = figment.merge(("providers.github.client_secret", github_client_secret));
+        }
+        if let Some(github_authorize_url) = non_empty_env("GITHUB_AUTHORIZE_URL") {
+            figment = figment.merge(("providers.github.authorize_url", github_authorize_url));
+        }
+        if let Some(github_token_url) = non_empty_env("GITHUB_TOKEN_URL") {
+            figment = figment.merge(("providers.github.token_url", github_token_url));
+        }
+        if let Some(github_api_base_url) = non_empty_env("GITHUB_API_BASE_URL") {
+            figment = figment.merge(("providers.github.api_base_url", github_api_base_url));
+        }
+        if let Some(discord_enabled) = non_empty_env("DISCORD_ENABLED") {
+            let parsed = parse_bool_env("DISCORD_ENABLED", &discord_enabled)?;
+            figment = figment.merge(("providers.discord.enabled", parsed));
+        }
+        if let Some(discord_client_id) = non_empty_env("DISCORD_CLIENT_ID") {
+            figment = figment.merge(("providers.discord.client_id", discord_client_id));
+        }
+        if let Some(discord_client_secret) = non_empty_env("DISCORD_CLIENT_SECRET") {
+            figment = figment.merge(("providers.discord.client_secret", discord_client_secret));
+        }
+        if let Some(discord_authorize_url) = non_empty_env("DISCORD_AUTHORIZE_URL") {
+            figment = figment.merge(("providers.discord.authorize_url", discord_authorize_url));
+        }
+        if let Some(discord_token_url) = non_empty_env("DISCORD_TOKEN_URL") {
+            figment = figment.merge(("providers.discord.token_url", discord_token_url));
+        }
+        if let Some(discord_api_base_url) = non_empty_env("DISCORD_API_BASE_URL") {
+            figment = figment.merge(("providers.discord.api_base_url", discord_api_base_url));
+        }
+        if let Some(apple_enabled) = non_empty_env("APPLE_ENABLED") {
+            let parsed = parse_bool_env("APPLE_ENABLED", &apple_enabled)?;
+            figment = figment.merge(("providers.apple.enabled", parsed));
+        }
+        if let Some(apple_client_id) = non_empty_env("APPLE_CLIENT_ID") {
+            figment = figment.merge(("providers.apple.client_id", apple_client_id));
+        }
+        if let Some(apple_team_id) = non_empty_env("APPLE_TEAM_ID") {
+            figment = figment.merge(("providers.apple.team_id", apple_team_id));
+        }
+        if let Some(apple_key_id) = non_empty_env("APPLE_KEY_ID") {
+            figment = figment.merge(("providers.apple.key_id", apple_key_id));
+        }
+        if let Some(apple_private_key_pem) = non_empty_env("APPLE_PRIVATE_KEY_PEM") {
+            figment = figment.merge(("providers.apple.private_key_pem", apple_private_key_pem));
+        }
+        if let Some(apple_discovery_url) = non_empty_env("APPLE_DISCOVERY_URL") {
+            figment = figment.merge(("providers.apple.discovery_url", apple_discovery_url));
+        }
+        if let Some(apple_token_audience) = non_empty_env("APPLE_TOKEN_AUDIENCE") {
+            figment = figment.merge(("providers.apple.token_audience", apple_token_audience));
+        }
+        if let Some(apple_ttl) = non_empty_env("APPLE_CLIENT_SECRET_TTL_SECS") {
+            let parsed = apple_ttl.parse::<u64>().with_context(|| {
+                format!("invalid APPLE_CLIENT_SECRET_TTL_SECS value: '{apple_ttl}'")
+            })?;
+            figment = figment.merge(("providers.apple.client_secret_ttl_secs", parsed));
+        }
         if let Some(tg_enabled) = non_empty_env("TELEGRAM_ENABLED") {
             let parsed = parse_bool_env("TELEGRAM_ENABLED", &tg_enabled)?;
             figment = figment.merge(("providers.telegram.enabled", parsed));
@@ -1613,7 +1958,14 @@ impl AppConfig {
         clock: Arc<dyn Clock>,
     ) -> anyhow::Result<ProviderRegistry> {
         #[cfg_attr(
-            not(any(feature = "provider-google", feature = "provider-telegram")),
+            not(any(
+                feature = "provider-google",
+                feature = "provider-github",
+                feature = "provider-discord",
+                feature = "provider-apple",
+                feature = "provider-oidc",
+                feature = "provider-telegram"
+            )),
             allow(unused_mut)
         )]
         let mut registry = ProviderRegistry::new();
@@ -1641,6 +1993,86 @@ impl AppConfig {
             {
                 anyhow::bail!(
                     "providers.google.enabled is true, but idwick was compiled without the 'provider-google' feature"
+                );
+            }
+        }
+
+        if self.providers.github.enabled {
+            #[cfg(feature = "provider-github")]
+            {
+                let mut github_cfg = GitHubOAuthConfig::new(
+                    self.providers.github.client_id.trim(),
+                    self.providers.github.client_secret.clone(),
+                );
+                github_cfg.authorize_url = self.providers.github.authorize_url.trim().to_owned();
+                github_cfg.token_url = self.providers.github.token_url.trim().to_owned();
+                github_cfg.api_base_url = self.providers.github.api_base_url.trim().to_owned();
+                if !self.providers.github.scopes.is_empty() {
+                    github_cfg.scopes = self.providers.github.scopes.clone();
+                }
+                let provider = GitHubOAuthProvider::new(github_cfg).map_err(|err| {
+                    anyhow::anyhow!("failed to initialize github provider: {err}")
+                })?;
+                registry.register(Arc::new(provider));
+            }
+            #[cfg(not(feature = "provider-github"))]
+            {
+                anyhow::bail!(
+                    "providers.github.enabled is true, but idwick was compiled without the 'provider-github' feature"
+                );
+            }
+        }
+
+        if self.providers.discord.enabled {
+            #[cfg(feature = "provider-discord")]
+            {
+                let mut discord_cfg = DiscordOAuthConfig::new(
+                    self.providers.discord.client_id.trim(),
+                    self.providers.discord.client_secret.clone(),
+                );
+                discord_cfg.authorize_url = self.providers.discord.authorize_url.trim().to_owned();
+                discord_cfg.token_url = self.providers.discord.token_url.trim().to_owned();
+                discord_cfg.api_base_url = self.providers.discord.api_base_url.trim().to_owned();
+                discord_cfg.cdn_base_url = self.providers.discord.cdn_base_url.trim().to_owned();
+                if !self.providers.discord.scopes.is_empty() {
+                    discord_cfg.scopes = self.providers.discord.scopes.clone();
+                }
+                let provider = DiscordOAuthProvider::new(discord_cfg).map_err(|err| {
+                    anyhow::anyhow!("failed to initialize discord provider: {err}")
+                })?;
+                registry.register(Arc::new(provider));
+            }
+            #[cfg(not(feature = "provider-discord"))]
+            {
+                anyhow::bail!(
+                    "providers.discord.enabled is true, but idwick was compiled without the 'provider-discord' feature"
+                );
+            }
+        }
+
+        if self.providers.apple.enabled {
+            #[cfg(feature = "provider-apple")]
+            {
+                let mut apple_cfg = AppleOidcConfig::new(
+                    self.providers.apple.client_id.trim(),
+                    self.providers.apple.team_id.trim(),
+                    self.providers.apple.key_id.trim(),
+                    self.providers.apple.private_key_pem.clone(),
+                );
+                apple_cfg.discovery_url = self.providers.apple.discovery_url.trim().to_owned();
+                apple_cfg.token_audience = self.providers.apple.token_audience.trim().to_owned();
+                apple_cfg.client_secret_ttl_secs = self.providers.apple.client_secret_ttl_secs;
+                if !self.providers.apple.scopes.is_empty() {
+                    apple_cfg.scopes = self.providers.apple.scopes.clone();
+                }
+                let provider = AppleOidcProvider::new(apple_cfg, Arc::clone(&clock))
+                    .map_err(|err| anyhow::anyhow!("failed to initialize apple provider: {err}"))?;
+                registry.register(Arc::new(provider));
+            }
+            #[cfg(not(feature = "provider-apple"))]
+            {
+                anyhow::bail!(
+                    "providers.apple.enabled is true, but idwick was compiled without the 'provider-apple' feature"
                 );
             }
         }
@@ -1678,6 +2110,78 @@ impl AppConfig {
             {
                 anyhow::bail!(
                     "providers.telegram.enabled is true, but idwick was compiled without the 'provider-telegram' feature"
+                );
+            }
+        }
+
+        #[cfg(feature = "provider-oidc")]
+        let mut seen_custom_ids: HashSet<String> = HashSet::new();
+        for entry in &self.providers.custom_oidc {
+            if !entry.enabled {
+                continue;
+            }
+            #[cfg(feature = "provider-oidc")]
+            {
+                let discovery_url = match (
+                    entry
+                        .discovery_url
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty()),
+                    entry
+                        .issuer_url
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty()),
+                ) {
+                    (Some(disc), _) => disc.to_owned(),
+                    (None, Some(iss)) => {
+                        format!(
+                            "{}/.well-known/openid-configuration",
+                            iss.trim_end_matches('/')
+                        )
+                    }
+                    (None, None) => {
+                        anyhow::bail!(
+                            "providers.custom_oidc entry '{}' must specify either discovery_url or issuer_url",
+                            entry.id
+                        );
+                    }
+                };
+
+                let mut custom_cfg = CustomOidcConfig::new(
+                    entry.id.trim(),
+                    entry.display_name.trim(),
+                    entry.client_id.trim(),
+                    entry.client_secret.clone(),
+                    discovery_url,
+                );
+                if !entry.scopes.is_empty() {
+                    custom_cfg.scopes = entry.scopes.clone();
+                }
+                custom_cfg.pkce_enabled = entry.pkce_enabled;
+                custom_cfg.fetch_userinfo = entry.fetch_userinfo;
+
+                let provider =
+                    CustomOidcProvider::new(custom_cfg, Arc::clone(&clock)).map_err(|err| {
+                        anyhow::anyhow!(
+                            "failed to initialize custom OIDC provider '{}': {err}",
+                            entry.id
+                        )
+                    })?;
+                if !seen_custom_ids.insert(provider.id().to_owned()) {
+                    anyhow::bail!(
+                        "duplicate custom OIDC provider id '{}' in providers.custom_oidc",
+                        provider.id()
+                    );
+                }
+                registry.register(Arc::new(provider));
+            }
+            #[cfg(not(feature = "provider-oidc"))]
+            {
+                anyhow::bail!(
+                    "providers.custom_oidc entry '{}' is enabled, but idwick was compiled without the 'provider-oidc' feature",
+                    entry.id
                 );
             }
         }

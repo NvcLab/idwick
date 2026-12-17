@@ -15,11 +15,15 @@ workspace = true
 [features]
 default = [
     "provider-google",
+    "provider-github",
+    "provider-discord",
+    "provider-apple",
+    "provider-oidc",
     "provider-telegram",
     "provider-webauthn",
     "provider-password",
 ]
-provider-google = [
+provider-http = [
     "dep:idwick-crypto",
     "dep:reqwest",
     "dep:serde",
@@ -27,14 +31,14 @@ provider-google = [
     "dep:tokio",
     "dep:tracing",
 ]
+provider-google = ["provider-http"]
+provider-github = ["provider-http"]
+provider-discord = ["provider-http"]
+provider-apple = ["provider-http"]
+provider-oidc = ["provider-http"]
 provider-telegram = [
+    "provider-http",
     "dep:hex",
-    "dep:idwick-crypto",
-    "dep:reqwest",
-    "dep:serde",
-    "dep:time",
-    "dep:tokio",
-    "dep:tracing",
 ]
 provider-webauthn = []
 provider-password = []

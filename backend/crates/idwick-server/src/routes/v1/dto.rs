@@ -148,6 +148,26 @@ pub struct LogoutResponse {
     pub logged_out: bool,
 }
 
+/// Optional request body for `POST /api/v1/profile/identities/{provider}/link`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+pub struct LinkIdentityStartRequest {
+    /// Optional relative path (defaults to `/profile`) to redirect to after linking completes.
+    pub return_to: Option<String>,
+}
+
+/// Response body for `POST /api/v1/profile/identities/{provider}/link`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct LinkIdentityStartResponse {
+    pub authorization_url: String,
+}
+
+/// Response body for `DELETE /api/v1/profile/identities/{identity_id}`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct UnlinkIdentityResponse {
+    pub unlinked: bool,
+    pub identity_id: Uuid,
+}
+
 /// Active SSO session representation (never exposes `session_hash`).
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct SessionDto {

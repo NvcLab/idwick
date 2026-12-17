@@ -23,6 +23,10 @@ path = "src/main.rs"
 [features]
 default = [
     "provider-google",
+    "provider-github",
+    "provider-discord",
+    "provider-apple",
+    "provider-oidc",
     "provider-telegram",
     "provider-webauthn",
     "provider-password",
@@ -31,6 +35,10 @@ default = [
     "bundled-ui",
 ]
 provider-google = ["idwick-providers/provider-google"]
+provider-github = ["idwick-providers/provider-github"]
+provider-discord = ["idwick-providers/provider-discord"]
+provider-apple = ["idwick-providers/provider-apple"]
+provider-oidc = ["idwick-providers/provider-oidc"]
 provider-telegram = ["idwick-providers/provider-telegram"]
 provider-webauthn = ["idwick-providers/provider-webauthn"]
 provider-password = ["idwick-providers/provider-password"]

@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Check, Laptop, Link2, ShieldCheck, Trash2 } from 'lucide-react'
+import { Check, Laptop, Link2, Plus, ShieldCheck, Trash2, Unlink } from 'lucide-react'
 import { Controller, useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
-import { Navigate } from 'react-router'
+import { Navigate, useSearchParams } from 'react-router'
 import { z } from 'zod'
 import { api, normalizeApiError, type NormalizedApiError } from '@/api/client'
 import { AppHeader } from '@/components/AppHeader'
@@ -53,8 +53,24 @@ export function ProfilePage() {
   const { t, i18n } = useTranslation()
   const { config } = useBranding()
   const queryClient = useQueryClient()
-  const [statusMessage, setStatusMessage] = useState<string | null>(null)
-  const [actionError, setActionError] = useState<NormalizedApiError | null>(null)
+  const [searchParams, setSearchParams] = useSearchParams()
+  const [statusMessage, setStatusMessage] = useState<string | null>(() => {
+    const linked = searchParams.get('linked')
+    return linked ? t('profile.identityLinked', { provider: linked }) : null
+  })
+  const [actionError, setActionError] = useState<NormalizedApiError | null>(() => {
+    const linkError = searchParams.get('link_error')
+    if (!linkError) return null
+    return {
+      status:
+        linkError === 'identity_already_linked' || linkError === 'identity_already_linked_to_self'
+          ? 409
+          : 400,
+      code: linkError,
+      title: t('profile.identitiesTitle'),
+      detail: t(`errors.${linkError}`, { defaultValue: t('errors.unknown_error') }),
+    }
+  })
 
   const serverLanguages = useMemo(
     () =>
@@ -76,6 +92,18 @@ export function ProfilePage() {
     },
   })
 
+  const providersQuery = useQuery({
+    queryKey: ['auth-providers'],
+    enabled: Boolean(profileQuery.data),
+    queryFn: async () => {
+      const res = await api.GET('/api/v1/auth/providers')
+      if (res.error || !res.data) {
+        throw normalizeApiError(res.error, res.response.status)
+      }
+      return res.data.providers
+    },
+  })
+
   const sessionsQuery = useQuery({
     queryKey: ['sessions'],
     enabled: Boolean(profileQuery.data),
@@ -87,6 +115,21 @@ export function ProfilePage() {
       return res.data.sessions
     },
   })
+
+  useEffect(() => {
+    const linked = searchParams.get('linked')
+    const linkError = searchParams.get('link_error')
+    if (!linked && !linkError) return
+
+    if (linked) {
+      void queryClient.invalidateQueries({ queryKey: ['profile'] })
+    }
+
+    const next = new URLSearchParams(searchParams)
+    next.delete('linked')
+    next.delete('link_error')
+    setSearchParams(next, { replace: true })
+  }, [searchParams, setSearchParams, queryClient])
 
   const form = useForm<ProfileFormValues>({
     resolver: zodResolver(profileSchema),
@@ -134,6 +177,48 @@ export function ProfilePage() {
       setActionError(null)
       setStatusMessage(t('profile.saved'))
       queryClient.setQueryData(['profile'], updated)
+    },
+    onError: (err) => {
+      setStatusMessage(null)
+      setActionError(normalizeApiError(err))
+    },
+  })
+
+  const linkIdentityMutation = useMutation({
+    mutationFn: async (provider: string) => {
+      const res = await api.POST('/api/v1/profile/identities/{provider}/link', {
+        params: { path: { provider } },
+        body: { return_to: '/profile' },
+      })
+      if (res.error || !res.data) {
+        throw normalizeApiError(res.error, res.response.status)
+      }
+      return res.data
+    },
+    onSuccess: (data) => {
+      setActionError(null)
+      window.location.assign(data.authorization_url)
+    },
+    onError: (err) => {
+      setStatusMessage(null)
+      setActionError(normalizeApiError(err))
+    },
+  })
+
+  const unlinkIdentityMutation = useMutation({
+    mutationFn: async (identityId: string) => {
+      const res = await api.DELETE('/api/v1/profile/identities/{identity_id}', {
+        params: { path: { identity_id: identityId } },
+      })
+      if (res.error || !res.data) {
+        throw normalizeApiError(res.error, res.response.status)
+      }
+      return res.data
+    },
+    onSuccess: () => {
+      setActionError(null)
+      setStatusMessage(t('profile.identityUnlinked'))
+      void queryClient.invalidateQueries({ queryKey: ['profile'] })
     },
     onError: (err) => {
       setStatusMessage(null)
@@ -374,37 +459,82 @@ export function ProfilePage() {
               <Link2 className="size-4" aria-hidden="true" />
               {t('profile.identitiesTitle')}
             </CardTitle>
+            <CardDescription>{t('profile.identitiesSubtitle')}</CardDescription>
           </CardHeader>
-          <CardContent>
+          <CardContent className="flex flex-col gap-4">
             {profile.identities.length === 0 ? (
               <p className="text-sm text-muted-foreground">{t('profile.identitiesEmpty')}</p>
             ) : (
               <div className="flex flex-col gap-2">
-                {profile.identities.map((ident) => (
-                  <div
-                    key={ident.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3 text-sm"
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <Badge variant="outline" className="capitalize" translate="no">
-                        {ident.provider}
-                      </Badge>
-                      <span
-                        className="font-mono text-xs text-muted-foreground truncate"
-                        translate="no"
-                      >
-                        {ident.provider_user_id}
-                      </span>
+                {profile.identities.map((ident) => {
+                  const providerInfo = providersQuery.data?.find((p) => p.id === ident.provider)
+                  const isLastIdentity = profile.identities.length <= 1
+                  return (
+                    <div
+                      key={ident.id}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-md border p-3 text-sm"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <Badge variant="outline" translate="no">
+                          {providerInfo?.display_name ?? ident.provider}
+                        </Badge>
+                        <span
+                          className="font-mono text-xs text-muted-foreground truncate"
+                          translate="no"
+                        >
+                          {ident.provider_user_id}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <span className="text-xs text-muted-foreground tabular-nums">
+                          {t('profile.linkedAt', {
+                            date: formatDateTime(ident.linked_at, i18n.resolvedLanguage),
+                          })}
+                        </span>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="text-destructive hover:text-destructive"
+                          disabled={isLastIdentity || unlinkIdentityMutation.isPending}
+                          title={isLastIdentity ? t('profile.lastMethodHint') : undefined}
+                          onClick={() => unlinkIdentityMutation.mutate(ident.id)}
+                        >
+                          <Unlink data-icon="inline-start" aria-hidden="true" />
+                          {t('profile.disconnect')}
+                        </Button>
+                      </div>
                     </div>
-                    <span className="text-xs text-muted-foreground tabular-nums">
-                      {t('profile.linkedAt', {
-                        date: formatDateTime(ident.linked_at, i18n.resolvedLanguage),
-                      })}
-                    </span>
-                  </div>
-                ))}
+                  )
+                })}
               </div>
             )}
+
+            {providersQuery.data && providersQuery.data.length > 0 ? (
+              <>
+                <Separator />
+                <div className="flex flex-col gap-2">
+                  <p className="text-xs font-medium text-muted-foreground">
+                    {t('profile.availableProviders')}
+                  </p>
+                  <div className="flex flex-wrap gap-2">
+                    {providersQuery.data.map((provider) => (
+                      <Button
+                        key={provider.id}
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={linkIdentityMutation.isPending}
+                        onClick={() => linkIdentityMutation.mutate(provider.id)}
+                      >
+                        <Plus data-icon="inline-start" aria-hidden="true" />
+                        {t('profile.connectProvider', { provider: provider.display_name })}
+                      </Button>
+                    ))}
+                  </div>
+                </div>
+              </>
+            ) : null}
           </CardContent>
         </Card>
 
