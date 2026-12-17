@@ -535,3 +535,54 @@ impl OidcDiscoveryJwksClient {
         Ok(claims)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn read_bounded_json_decompresses_gzip_upstream_jwks()
+    -> Result<(), Box<dyn std::error::Error>> {
+        // Pre-compressed RFC 1952 gzip bytes for `{"keys":[{"kty":"RSA","kid":"oidc-1"}]}`.
+        const GZIP_JWKS: &[u8] = &[
+            0x1f, 0x8b, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xff, 0xab, 0x56, 0xca, 0x4e,
+            0xad, 0x2c, 0x56, 0xb2, 0x8a, 0xae, 0x56, 0xca, 0x2e, 0xa9, 0x54, 0xb2, 0x52, 0x0a,
+            0x0a, 0x76, 0x54, 0xd2, 0x51, 0xca, 0xce, 0x4c, 0x01, 0xb2, 0xf3, 0x33, 0x53, 0x92,
+            0x75, 0x0d, 0x95, 0x6a, 0x63, 0x6b, 0x01, 0xf0, 0xab, 0x93, 0x07, 0x27, 0x00, 0x00,
+            0x00,
+        ];
+
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
+
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await?;
+            let mut req_buf = [0u8; 1024];
+            let _ = socket.read(&mut req_buf).await?;
+            let header = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                GZIP_JWKS.len()
+            );
+            socket.write_all(header.as_bytes()).await?;
+            socket.write_all(GZIP_JWKS).await?;
+            let _ = socket.shutdown().await;
+            Ok::<(), std::io::Error>(())
+        });
+
+        let client = build_upstream_http_client("telegram")?;
+        let resp = client
+            .get(format!("http://{addr}/.well-known/jwks.json"))
+            .send()
+            .await?;
+        let jwks: UpstreamJwkSet = read_bounded_json(resp, "telegram", "jwks").await?;
+        server.await??;
+
+        assert_eq!(jwks.keys.len(), 1);
+        assert_eq!(jwks.keys[0].kty, "RSA");
+        assert_eq!(jwks.keys[0].kid.as_deref(), Some("oidc-1"));
+        Ok(())
+    }
+}
