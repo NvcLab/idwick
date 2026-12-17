@@ -24,3 +24,16 @@ uvicorn main:app --host 127.0.0.1 --port 8000
 ```
 
 Then open `http://127.0.0.1:8000` in your browser.
+
+## Thin SDK Alternative (`idwick[fastapi]`)
+
+If you are protecting a FastAPI API with Bearer JWTs (instead of handling raw OIDC callbacks manually), use [`sdk_api.py`](./sdk_api.py) with the official [`idwick[fastapi]`](../../sdks/python/README.md) SDK:
+
+```bash
+uv pip install "../../sdks/python[fastapi]" uvicorn
+export IDWICK_ISSUER="http://127.0.0.1:8080"
+export IDWICK_CLIENT_ID="idwick-dev-client"
+uvicorn sdk_api:app --host 127.0.0.1 --port 8001
+```
+
+`IdwickAuth` caches JWKS with `ETag` / `Cache-Control`, enforces `EdDSA` + `iss` + `aud` + `exp`, and exposes `Depends(auth.require_user())` and `Depends(auth.require_admin())`.

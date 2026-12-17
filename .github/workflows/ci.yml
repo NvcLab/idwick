@@ -201,3 +201,107 @@ jobs:
           DATABASE_URL: "postgres://idwick:placeholder@postgres:5432/idwick"
           VALKEY_URL: "redis://valkey:6379"
         run: docker compose -f docker-compose.external.yml config --quiet
+
+  sdk-typescript:
+    name: TypeScript SDK (OpenAPI drift, typecheck, build, test)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install Rust toolchain (for OpenAPI export)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "backend -> target"
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: "sdks/typescript/package-lock.json"
+
+      - name: Install TypeScript SDK dependencies
+        working-directory: sdks/typescript
+        run: npm ci
+
+      - name: Verify TypeScript SDK OpenAPI types do not drift
+        run: |
+          set -euo pipefail
+          cargo run --locked --manifest-path backend/Cargo.toml --bin idwick -- openapi > /tmp/idwick-openapi.json
+          (cd sdks/typescript && npm run api:generate)
+          git diff --exit-code sdks/typescript/src/generated/openapi.d.ts
+
+      - name: Typecheck TypeScript SDK
+        working-directory: sdks/typescript
+        run: npm run typecheck
+
+      - name: Build TypeScript SDK
+        working-directory: sdks/typescript
+        run: npm run build
+
+      - name: Test TypeScript SDK
+        working-directory: sdks/typescript
+        run: npm test
+
+  sdk-python:
+    name: Python SDK (OpenAPI drift, ruff, pyright, pytest)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install Rust toolchain (for OpenAPI export)
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "backend -> target"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: "sdks/python/uv.lock"
+
+      - name: Install Python 3.12
+        run: uv python install 3.12
+
+      - name: Install Python SDK dependencies
+        working-directory: sdks/python
+        run: uv sync --locked --all-extras --dev --python 3.12
+
+      - name: Verify Python SDK OpenAPI models do not drift
+        run: |
+          set -euo pipefail
+          cargo run --locked --manifest-path backend/Cargo.toml --bin idwick -- openapi > /tmp/idwick-openapi.json
+          (cd sdks/python && uv run --python 3.12 datamodel-codegen \
+            --input /tmp/idwick-openapi.json \
+            --input-file-type openapi \
+            --output src/idwick/_generated.py \
+            --output-model-type pydantic_v2.BaseModel \
+            --target-python-version 3.11 \
+            --use-standard-collections \
+            --use-union-operator \
+            --disable-timestamp \
+            --collapse-root-models \
+            --formatters ruff-format)
+          git diff --exit-code sdks/python/src/idwick/_generated.py
+
+      - name: Lint and format check Python SDK (ruff)
+        working-directory: sdks/python
+        run: |
+          uv run --python 3.12 ruff check
+          uv run --python 3.12 ruff format --check
+
+      - name: Typecheck Python SDK (pyright)
+        working-directory: sdks/python
+        run: uv run --python 3.12 pyright
+
+      - name: Test Python SDK (pytest)
+        working-directory: sdks/python
+        run: uv run --python 3.12 pytest -v

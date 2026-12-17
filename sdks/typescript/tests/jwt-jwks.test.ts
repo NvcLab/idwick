@@ -1,0 +1,288 @@
+import { exportJWK, generateKeyPair, SignJWT, type JWK } from 'jose'
+import { describe, expect, it } from 'vitest'
+import {
+  IdwickClient,
+  IdwickConfigError,
+  IdwickTokenError,
+  JwksCache,
+  verifyAccessToken,
+  verifyIdToken,
+} from '../src/index.js'
+
+const ISSUER = 'https://auth.example.com'
+const AUDIENCE = 'my-app-client'
+const JWKS_URI = `${ISSUER}/.well-known/jwks.json`
+
+async function makeEd25519Key(kid: string) {
+  const { publicKey, privateKey } = await generateKeyPair('EdDSA', { crv: 'Ed25519' })
+  const publicJwk: JWK = { ...(await exportJWK(publicKey)), kid, use: 'sig', alg: 'EdDSA' }
+  return { privateKey, publicJwk }
+}
+
+async function signAccessJwt(
+  privateKey: CryptoKey,
+  kid: string,
+  overrides: {
+    iss?: string
+    aud?: string
+    sub?: string
+    exp?: number
+    iat?: number
+    token_use?: string
+    scope?: string
+    role?: string
+  } = {},
+) {
+  const nowSec = Math.floor(Date.now() / 1000)
+  const payload: Record<string, unknown> = {
+    jti: '01955555-5555-7555-8555-555555555555',
+    scope: overrides.scope ?? 'openid profile email',
+  }
+  if (overrides.token_use !== undefined) {
+    payload.token_use = overrides.token_use
+  } else {
+    payload.token_use = 'access'
+  }
+  if (overrides.role !== undefined) {
+    payload.role = overrides.role
+  }
+
+  return new SignJWT(payload)
+    .setProtectedHeader({ alg: 'EdDSA', kid, typ: 'JWT' })
+    .setIssuer(overrides.iss ?? ISSUER)
+    .setSubject(overrides.sub ?? '01955555-5555-7555-8555-000000000001')
+    .setAudience(overrides.aud ?? AUDIENCE)
+    .setIssuedAt(overrides.iat ?? nowSec - 10)
+    .setExpirationTime(overrides.exp ?? nowSec + 300)
+    .sign(privateKey)
+}
+
+function makeJwksFetch(keysRef: { keys: JWK[]; etag: string; maxAge?: number }) {
+  let callCount = 0
+  let lastIfNoneMatch: string | null = null
+
+  const mockFetch: typeof globalThis.fetch = async (_input, init) => {
+    callCount += 1
+    const headers = new Headers(init?.headers)
+    lastIfNoneMatch = headers.get('if-none-match')
+    const cacheControl = `public, max-age=${keysRef.maxAge ?? 300}`
+
+    if (lastIfNoneMatch && lastIfNoneMatch === keysRef.etag) {
+      return new Response(null, {
+        status: 304,
+        headers: {
+          ETag: keysRef.etag,
+          'Cache-Control': cacheControl,
+        },
+      })
+    }
+
+    return new Response(JSON.stringify({ keys: keysRef.keys }), {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/json',
+        ETag: keysRef.etag,
+        'Cache-Control': cacheControl,
+      },
+    })
+  }
+
+  return {
+    mockFetch,
+    getCallCount: () => callCount,
+    getLastIfNoneMatch: () => lastIfNoneMatch,
+  }
+}
+
+describe('JWT verification and JWKS caching', () => {
+  it('accepts a valid EdDSA access token and returns typed claims', async () => {
+    const key1 = await makeEd25519Key('key-1')
+    const state = { keys: [key1.publicJwk], etag: '"etag-1"' }
+    const { mockFetch, getCallCount } = makeJwksFetch(state)
+
+    const token = await signAccessJwt(key1.privateKey, 'key-1', { role: 'admin' })
+    const cache = new JwksCache({ jwksUri: JWKS_URI, fetch: mockFetch })
+
+    const claims = await verifyAccessToken(token, {
+      issuer: ISSUER,
+      audience: AUDIENCE,
+      jwksCache: cache,
+    })
+
+    expect(claims.sub).toBe('01955555-5555-7555-8555-000000000001')
+    expect(claims.iss).toBe(ISSUER)
+    expect(claims.aud).toBe(AUDIENCE)
+    expect(claims.token_use).toBe('access')
+    expect(claims.role).toBe('admin')
+    expect(getCallCount()).toBe(1)
+
+    // Second verification hits in-memory JWKS cache without network call
+    await verifyAccessToken(token, { issuer: ISSUER, audience: AUDIENCE, jwksCache: cache })
+    expect(getCallCount()).toBe(1)
+  })
+
+  it('rejects expired, wrong-iss, wrong-aud, wrong-alg, and ID-token confusion', async () => {
+    const key1 = await makeEd25519Key('key-1')
+    const state = { keys: [key1.publicJwk], etag: '"etag-1"' }
+    const { mockFetch } = makeJwksFetch(state)
+    const cache = new JwksCache({ jwksUri: JWKS_URI, fetch: mockFetch })
+    const nowSec = Math.floor(Date.now() / 1000)
+
+    // Expired
+    const expired = await signAccessJwt(key1.privateKey, 'key-1', {
+      iat: nowSec - 600,
+      exp: nowSec - 60,
+    })
+    await expect(
+      verifyAccessToken(expired, { issuer: ISSUER, audience: AUDIENCE, jwksCache: cache }),
+    ).rejects.toMatchObject({ code: 'token_expired' })
+
+    // Wrong issuer
+    const wrongIss = await signAccessJwt(key1.privateKey, 'key-1', {
+      iss: 'https://evil.example.com',
+    })
+    await expect(
+      verifyAccessToken(wrongIss, { issuer: ISSUER, audience: AUDIENCE, jwksCache: cache }),
+    ).rejects.toMatchObject({ code: 'invalid_issuer' })
+
+    // Wrong audience
+    const wrongAud = await signAccessJwt(key1.privateKey, 'key-1', { aud: 'other-client' })
+    await expect(
+      verifyAccessToken(wrongAud, { issuer: ISSUER, audience: AUDIENCE, jwksCache: cache }),
+    ).rejects.toMatchObject({ code: 'invalid_audience' })
+
+    // Wrong algorithm (HS256 symmetric confusion)
+    const hsSecret = new TextEncoder().encode('super-secret-hmac-key-not-allowed-12345')
+    const hsToken = await new SignJWT({ token_use: 'access', scope: 'openid', jti: '1' })
+      .setProtectedHeader({ alg: 'HS256', kid: 'key-1' })
+      .setIssuer(ISSUER)
+      .setSubject('user-1')
+      .setAudience(AUDIENCE)
+      .setIssuedAt(nowSec - 10)
+      .setExpirationTime(nowSec + 300)
+      .sign(hsSecret)
+    await expect(
+      verifyAccessToken(hsToken, { issuer: ISSUER, audience: AUDIENCE, jwksCache: cache }),
+    ).rejects.toMatchObject({ code: 'invalid_algorithm' })
+
+    // alg: none forged token
+    const noneHeader = Buffer.from(JSON.stringify({ alg: 'none', typ: 'JWT' })).toString(
+      'base64url',
+    )
+    const nonePayload = Buffer.from(
+      JSON.stringify({
+        iss: ISSUER,
+        sub: 'user-1',
+        aud: AUDIENCE,
+        exp: nowSec + 300,
+        iat: nowSec,
+        token_use: 'access',
+      }),
+    ).toString('base64url')
+    await expect(
+      verifyAccessToken(`${noneHeader}.${nonePayload}.`, {
+        issuer: ISSUER,
+        audience: AUDIENCE,
+        jwksCache: cache,
+      }),
+    ).rejects.toMatchObject({ code: 'invalid_algorithm' })
+
+    // Forbidden algorithm in allowlist config
+    await expect(
+      verifyAccessToken(expired, {
+        issuer: ISSUER,
+        audience: AUDIENCE,
+        jwksCache: cache,
+        algorithms: ['HS256'],
+      }),
+    ).rejects.toBeInstanceOf(IdwickConfigError)
+
+    // ID token passed to verifyAccessToken must be rejected (token_use missing)
+    const idToken = await new SignJWT({ nonce: 'n-123', email: 'a@example.com' })
+      .setProtectedHeader({ alg: 'EdDSA', kid: 'key-1' })
+      .setIssuer(ISSUER)
+      .setSubject('user-1')
+      .setAudience(AUDIENCE)
+      .setIssuedAt(nowSec - 10)
+      .setExpirationTime(nowSec + 300)
+      .sign(key1.privateKey)
+    await expect(
+      verifyAccessToken(idToken, { issuer: ISSUER, audience: AUDIENCE, jwksCache: cache }),
+    ).rejects.toMatchObject({ code: 'invalid_token_use' })
+
+    // Valid ID token accepted by verifyIdToken with matching nonce, rejected on wrong nonce
+    const verifiedId = await verifyIdToken(idToken, {
+      issuer: ISSUER,
+      audience: AUDIENCE,
+      nonce: 'n-123',
+      jwksCache: cache,
+    })
+    expect(verifiedId.email).toBe('a@example.com')
+    await expect(
+      verifyIdToken(idToken, {
+        issuer: ISSUER,
+        audience: AUDIENCE,
+        nonce: 'wrong-nonce',
+        jwksCache: cache,
+      }),
+    ).rejects.toMatchObject({ code: 'invalid_nonce' })
+  })
+
+  it('uses ETag / 304 revalidation, reloads on key rotation, and throttles unknown-kid floods', async () => {
+    const key1 = await makeEd25519Key('key-1')
+    const key2 = await makeEd25519Key('key-2')
+    const state = { keys: [key1.publicJwk], etag: '"etag-1"', maxAge: 60 }
+    const { mockFetch, getCallCount, getLastIfNoneMatch } = makeJwksFetch(state)
+
+    let nowMs = 1_700_000_000_000
+    const clock = () => nowMs
+    const cache = new JwksCache({
+      jwksUri: JWKS_URI,
+      fetch: mockFetch,
+      unknownKidCooldownMs: 30_000,
+      now: clock,
+    })
+
+    // Initial load
+    const set1 = await cache.getKeySet()
+    expect(set1.keys).toHaveLength(1)
+    expect(getCallCount()).toBe(1)
+
+    // Advance past max-age=60s -> revalidates with If-None-Match and receives 304
+    nowMs += 61_000
+    const set2 = await cache.getKeySet()
+    expect(set2.keys).toHaveLength(1)
+    expect(getCallCount()).toBe(2)
+    expect(getLastIfNoneMatch()).toBe('"etag-1"')
+
+    // Key rotation: server adds key-2 with new ETag
+    state.keys = [key1.publicJwk, key2.publicJwk]
+    state.etag = '"etag-2"'
+
+    const token2 = await signAccessJwt(key2.privateKey, 'key-2', {
+      iat: Math.floor(nowMs / 1000) - 5,
+      exp: Math.floor(nowMs / 1000) + 300,
+    })
+    const client = new IdwickClient({
+      baseUrl: ISSUER,
+      audience: AUDIENCE,
+      jwksCache: cache,
+      fetch: mockFetch,
+      now: clock,
+    })
+
+    const claims2 = await client.verifyAccessToken(token2)
+    expect(claims2.sub).toBe('01955555-5555-7555-8555-000000000001')
+    expect(getCallCount()).toBe(3)
+
+    // Unknown-kid flood within 30s cooldown must NOT trigger repeated JWKS fetches
+    const bogusKey = await makeEd25519Key('unknown-kid-999')
+    const bogusToken = await signAccessJwt(bogusKey.privateKey, 'unknown-kid-999', {
+      iat: Math.floor(nowMs / 1000) - 5,
+      exp: Math.floor(nowMs / 1000) + 300,
+    })
+    await expect(client.verifyAccessToken(bogusToken)).rejects.toBeInstanceOf(IdwickTokenError)
+    await expect(client.verifyAccessToken(bogusToken)).rejects.toBeInstanceOf(IdwickTokenError)
+    expect(getCallCount()).toBe(3)
+  })
+})
