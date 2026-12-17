@@ -180,7 +180,7 @@ export function AdminShell({ profile, children }: AdminShellProps) {
                       <m.span
                         layoutId={onItemClick ? 'admin-nav-mobile' : 'admin-nav-desktop'}
                         transition={{ type: 'spring', stiffness: 420, damping: 34 }}
-                        className="absolute inset-0 rounded-lg bg-sidebar-accent ring-1 ring-border/70"
+                        className="absolute inset-0 rounded-lg bg-sidebar-accent border border-border/70"
                       />
                     ) : null}
                     {isActive ? (

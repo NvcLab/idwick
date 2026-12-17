@@ -149,20 +149,20 @@ export function ProfileDetailsSection({
           interactive={false}
           gap={20}
           dotSize={1.1}
-          className="h-20 border-b bg-muted/30"
+          className="h-24 border-b bg-muted/30"
         />
 
-        <CardContent className="px-5 pb-5 pt-0">
-          <div className="-mt-9 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-            <div className="flex items-end gap-4 min-w-0">
-              <Avatar className="size-18 shrink-0 ring-4 ring-card border border-border shadow-sm">
+        <CardContent className="px-5 pb-5 pt-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start sm:items-center gap-4 min-w-0">
+              <Avatar className="-mt-12 sm:-mt-11 size-18 shrink-0 bg-card ring-4 ring-card border border-border shadow-sm">
                 {previewAvatar ? <AvatarImage src={previewAvatar} alt={displayName} /> : null}
                 <AvatarFallback className="text-lg font-semibold bg-secondary text-foreground">
                   {initials}
                 </AvatarFallback>
               </Avatar>
 
-              <div className="min-w-0 pb-0.5">
+              <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="text-lg font-semibold tracking-tight truncate">{displayName}</h2>
                   <Badge

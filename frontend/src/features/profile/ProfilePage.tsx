@@ -95,11 +95,11 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
           <p className="mt-1 text-sm text-muted-foreground text-pretty">{t('profile.subtitle')}</p>
         </div>
 
-        <div className="grid gap-6 lg:grid-cols-[232px_1fr] items-start">
+        <div className="grid gap-6 lg:grid-cols-[260px_1fr] items-start">
           {/* Section Rail (Desktop vertical / Mobile horizontal pills) */}
           <nav
             aria-label={t('profile.title')}
-            className="flex lg:flex-col gap-1 overflow-x-auto pb-1 lg:pb-0 lg:sticky lg:top-20"
+            className="flex lg:flex-col gap-1 overflow-x-auto lg:overflow-visible p-1 -m-1 lg:sticky lg:top-20"
           >
             {SECTIONS.map(({ id, labelKey, icon: Icon }) => {
               const isActive = activeSection === id
@@ -111,7 +111,7 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
                   onClick={() => setActiveSection(id)}
                   aria-current={isActive ? 'page' : undefined}
                   className={cn(
-                    'relative flex items-center justify-between gap-2.5 rounded-lg px-3 py-2 text-sm font-medium whitespace-nowrap transition-colors duration-150',
+                    'relative flex shrink-0 lg:w-full items-center justify-between gap-2.5 rounded-lg px-3 py-2 text-sm font-medium whitespace-nowrap transition-colors duration-150',
                     isActive
                       ? 'text-foreground'
                       : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
@@ -121,14 +121,14 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
                     <m.span
                       layoutId="profile-section-pill"
                       transition={{ type: 'spring', stiffness: 420, damping: 34 }}
-                      className="absolute inset-0 rounded-lg bg-secondary ring-1 ring-border/80"
+                      className="absolute inset-0 rounded-lg bg-secondary border border-border/80"
                     />
                   ) : null}
-                  <span className="relative z-10 flex items-center gap-2.5">
+                  <span className="relative z-10 flex items-center gap-2.5 min-w-0">
                     {isActive ? (
                       <span
                         aria-hidden="true"
-                        className="hidden lg:block -ml-1 h-4 w-0.5 rounded-full bg-primary"
+                        className="hidden lg:block -ml-1 h-4 w-0.5 shrink-0 rounded-full bg-primary"
                       />
                     ) : null}
                     <Icon
@@ -138,12 +138,12 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
                       )}
                       aria-hidden="true"
                     />
-                    <span>{t(labelKey)}</span>
+                    <span className="truncate">{t(labelKey)}</span>
                   </span>
                   {typeof count === 'number' ? (
                     <span
                       className={cn(
-                        'relative z-10 rounded-md px-1.5 py-0.5 font-mono text-[10px] tabular-nums',
+                        'relative z-10 shrink-0 rounded-md px-1.5 py-0.5 font-mono text-[10px] tabular-nums',
                         isActive
                           ? 'bg-primary/15 text-primary'
                           : 'bg-muted text-muted-foreground',
