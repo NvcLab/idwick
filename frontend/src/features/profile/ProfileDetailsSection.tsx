@@ -1,13 +1,24 @@
 import { useEffect, useMemo } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Check, ShieldCheck } from 'lucide-react'
+import { AnimatePresence } from 'motion/react'
+import * as m from 'motion/react-m'
+import {
+  Check,
+  CheckCircle2,
+  Clock,
+  Link2,
+  RotateCcw,
+  Shield,
+  ShieldCheck,
+} from 'lucide-react'
 import { Controller, useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { z } from 'zod'
 import { api, normalizeApiError, type ProfileResponse } from '@/api/client'
-import { CopyButton } from '@/components/motion/MotionPrimitives'
+import { BackgroundDots } from '@/components/branding/BackgroundDots'
+import { CopyButton, PulseDot } from '@/components/motion/MotionPrimitives'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { TimezoneSelect } from '@/components/TimezoneSelect'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
@@ -48,7 +59,17 @@ const profileSchema = z.object({
 
 type ProfileFormValues = z.infer<typeof profileSchema>
 
-export function ProfileDetailsSection({ profile }: { profile: ProfileResponse }) {
+interface ProfileDetailsSectionProps {
+  profile: ProfileResponse
+  sessionsCount?: number
+  onNavigateSection?: (section: 'accounts' | 'security') => void
+}
+
+export function ProfileDetailsSection({
+  profile,
+  sessionsCount,
+  onNavigateSection,
+}: ProfileDetailsSectionProps) {
   const { t, i18n } = useTranslation()
   const { config } = useBranding()
   const queryClient = useQueryClient()
@@ -116,56 +137,117 @@ export function ProfileDetailsSection({ profile }: { profile: ProfileResponse })
   const previewAvatar = safeHttpsUrl(watchedAvatar) ?? safeHttpsUrl(profile.avatar_url)
   const displayName = profile.display_name || profile.username || profile.email || t('common.user')
   const initials = displayName.slice(0, 2).toUpperCase()
+  const isDirty = form.formState.isDirty
 
   const activeError = updateMutation.error ? normalizeApiError(updateMutation.error) : null
 
   return (
     <div className="flex flex-col gap-5">
-      {/* Identity Banner Card */}
-      <Card className="rounded-xl">
-        <CardContent className="p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-4 min-w-0">
-            <Avatar className="size-14 shrink-0 ring-1 ring-border">
-              {previewAvatar ? <AvatarImage src={previewAvatar} alt={displayName} /> : null}
-              <AvatarFallback className="text-base font-medium">{initials}</AvatarFallback>
-            </Avatar>
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-lg font-semibold tracking-tight truncate">{displayName}</h2>
-                <Badge
-                  variant={profile.role === 'admin' ? 'default' : 'secondary'}
-                  className="capitalize text-[11px]"
-                >
-                  {profile.role === 'admin' ? (
-                    <ShieldCheck className="size-3" aria-hidden="true" />
-                  ) : null}
-                  {t(`admin.users.role.${profile.role}`, { defaultValue: profile.role })}
-                </Badge>
+      {/* Elevated Identity Hero Card with subtle Background Dots banner */}
+      <Card className="rounded-2xl overflow-hidden py-0 gap-0">
+        <BackgroundDots
+          interactive={false}
+          gap={20}
+          dotSize={1.1}
+          className="h-20 border-b bg-muted/30"
+        />
+
+        <CardContent className="px-5 pb-5 pt-0">
+          <div className="-mt-9 flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+            <div className="flex items-end gap-4 min-w-0">
+              <Avatar className="size-18 shrink-0 ring-4 ring-card border border-border shadow-sm">
+                {previewAvatar ? <AvatarImage src={previewAvatar} alt={displayName} /> : null}
+                <AvatarFallback className="text-lg font-semibold bg-secondary text-foreground">
+                  {initials}
+                </AvatarFallback>
+              </Avatar>
+
+              <div className="min-w-0 pb-0.5">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-lg font-semibold tracking-tight truncate">{displayName}</h2>
+                  <Badge
+                    variant={profile.role === 'admin' ? 'default' : 'secondary'}
+                    className="text-[11px]"
+                  >
+                    {profile.role === 'admin' ? (
+                      <ShieldCheck className="size-3" aria-hidden="true" />
+                    ) : null}
+                    {t(`admin.users.role.${profile.role}`, { defaultValue: profile.role })}
+                  </Badge>
+                </div>
+
+                {profile.email ? (
+                  <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                    <span className="truncate">{profile.email}</span>
+                    {profile.email_verified ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-success/12 px-2 py-0.5 text-[10px] font-medium text-success ring-1 ring-success/25">
+                        <CheckCircle2 className="size-3" aria-hidden="true" />
+                        {t('profile.verifiedBadge')}
+                      </span>
+                    ) : null}
+                  </div>
+                ) : null}
               </div>
-              {profile.email ? (
-                <p className="text-sm text-muted-foreground truncate mt-0.5">{profile.email}</p>
-              ) : null}
+            </div>
+
+            <div className="flex items-center gap-2 self-start sm:self-end rounded-lg border bg-muted/40 px-2.5 py-1.5">
+              <span className="text-[11px] text-muted-foreground">ID</span>
+              <code
+                className="font-mono text-xs text-foreground truncate max-w-[160px]"
+                translate="no"
+              >
+                {profile.id}
+              </code>
+              <CopyButton
+                copied={clipboard.isCopied('user-id')}
+                onCopy={() => void clipboard.copy('user-id', profile.id, t('common.copied'))}
+                variant="ghost"
+                size="icon-xs"
+                ariaLabel={t('common.copy')}
+              />
             </div>
           </div>
 
-          <div className="flex items-center gap-2 self-start sm:self-center rounded-lg border bg-muted/40 px-2.5 py-1.5">
-            <span className="text-[11px] text-muted-foreground">ID</span>
-            <code className="font-mono text-xs text-foreground truncate max-w-[160px]" translate="no">
-              {profile.id}
-            </code>
-            <CopyButton
-              copied={clipboard.isCopied('user-id')}
-              onCopy={() => void clipboard.copy('user-id', profile.id, t('common.copied'))}
-              variant="ghost"
-              size="icon-xs"
-              ariaLabel={t('common.copy')}
-            />
+          {/* Clickable Quick Summary Chips */}
+          <div className="mt-4 pt-4 border-t flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => onNavigateSection?.('accounts')}
+              className="inline-flex items-center gap-1.5 rounded-lg border bg-background/60 px-2.5 py-1.5 text-xs text-muted-foreground transition-[background-color,border-color,color,transform] duration-150 hover:border-primary/40 hover:bg-primary/[0.06] hover:text-foreground active:scale-[0.98]"
+            >
+              <Link2 className="size-3.5 text-primary" aria-hidden="true" />
+              <span className="tabular-nums font-medium text-foreground">
+                {profile.identities.length}
+              </span>
+              <span>{t('profile.quickSummaryAccounts')}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigateSection?.('security')}
+              className="inline-flex items-center gap-1.5 rounded-lg border bg-background/60 px-2.5 py-1.5 text-xs text-muted-foreground transition-[background-color,border-color,color,transform] duration-150 hover:border-primary/40 hover:bg-primary/[0.06] hover:text-foreground active:scale-[0.98]"
+            >
+              <Shield className="size-3.5 text-success" aria-hidden="true" />
+              <span className="tabular-nums font-medium text-foreground">
+                {sessionsCount ?? '—'}
+              </span>
+              <span>{t('profile.quickSummarySessions')}</span>
+            </button>
+
+            {profile.zoneinfo ? (
+              <span className="inline-flex items-center gap-1.5 rounded-lg border bg-muted/35 px-2.5 py-1.5 text-xs text-muted-foreground">
+                <Clock className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                <span className="font-mono text-[11px]" translate="no">
+                  {profile.zoneinfo}
+                </span>
+              </span>
+            ) : null}
           </div>
         </CardContent>
       </Card>
 
       {/* Profile Details Form */}
-      <Card className="rounded-xl">
+      <Card className="rounded-2xl">
         <CardHeader>
           <CardTitle className="text-base">{t('profile.detailsTitle')}</CardTitle>
           <CardDescription>{t('profile.detailsDesc')}</CardDescription>
@@ -179,11 +261,7 @@ export function ProfileDetailsSection({ profile }: { profile: ProfileResponse })
           >
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="display_name">{t('profile.displayName')}</Label>
-              <Input
-                id="display_name"
-                autoComplete="name"
-                {...form.register('display_name')}
-              />
+              <Input id="display_name" autoComplete="name" {...form.register('display_name')} />
             </div>
 
             <div className="flex flex-col gap-1.5">
@@ -268,15 +346,60 @@ export function ProfileDetailsSection({ profile }: { profile: ProfileResponse })
               />
             </div>
 
-            <div className="sm:col-span-2 flex items-center justify-end pt-2 border-t">
-              <Button
-                type="submit"
-                disabled={updateMutation.isPending || !form.formState.isDirty}
-                className="active:scale-[0.98] transition-[transform,background-color] duration-150"
-              >
-                <Check className="size-4" aria-hidden="true" />
-                {updateMutation.isPending ? t('common.loading') : t('profile.save')}
-              </Button>
+            {/* Animated Action Highlight Bar */}
+            <div className="sm:col-span-2 pt-2">
+              <AnimatePresence mode="wait" initial={false}>
+                {isDirty ? (
+                  <m.div
+                    key="dirty-bar"
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -4 }}
+                    transition={{ duration: 0.18 }}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/35 bg-primary/[0.06] px-4 py-2.5"
+                  >
+                    <div className="flex items-center gap-2 text-xs font-medium text-foreground">
+                      <PulseDot color="primary" />
+                      <span>{t('profile.unsavedChanges')}</span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        disabled={updateMutation.isPending}
+                        onClick={() => form.reset()}
+                      >
+                        <RotateCcw className="size-3.5" aria-hidden="true" />
+                        {t('common.reset')}
+                      </Button>
+                      <Button
+                        type="submit"
+                        size="sm"
+                        disabled={updateMutation.isPending}
+                        className="active:scale-[0.98] transition-[transform,background-color] duration-150 shadow-sm"
+                      >
+                        <Check className="size-4" aria-hidden="true" />
+                        {updateMutation.isPending ? t('common.loading') : t('profile.save')}
+                      </Button>
+                    </div>
+                  </m.div>
+                ) : (
+                  <m.div
+                    key="clean-bar"
+                    initial={{ opacity: 0 }}
+                    animate={{ opacity: 1 }}
+                    exit={{ opacity: 0 }}
+                    transition={{ duration: 0.15 }}
+                    className="flex items-center justify-end border-t pt-3"
+                  >
+                    <Button type="submit" size="sm" disabled>
+                      <Check className="size-4" aria-hidden="true" />
+                      {t('profile.save')}
+                    </Button>
+                  </m.div>
+                )}
+              </AnimatePresence>
             </div>
           </form>
         </CardContent>

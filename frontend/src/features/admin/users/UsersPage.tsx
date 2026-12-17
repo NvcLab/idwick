@@ -1,8 +1,10 @@
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { ColumnDef } from '@tanstack/react-table'
-import { Eye, RefreshCw, Search, ShieldCheck, Users } from 'lucide-react'
+import * as m from 'motion/react-m'
+import { Activity, Eye, RefreshCw, Search, ShieldCheck, Users, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { Link } from 'react-router'
 import { api, normalizeApiError, type AdminUserSummaryDto } from '@/api/client'
 import { DataTable } from '@/components/data-table/DataTable'
 import { DataTablePagination } from '@/components/data-table/DataTablePagination'
@@ -11,22 +13,22 @@ import { FadeIn } from '@/components/motion/MotionPrimitives'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { UserInspectorDialog } from '@/features/admin/users/UserInspectorDialog'
 import { useDebounce } from '@/hooks/useDebounce'
 import { formatDateTime } from '@/lib/format'
 import { safeHttpsUrl } from '@/lib/security'
+import { cn } from '@/lib/utils'
 
 const PAGE_LIMIT = 20
+
+const ROLE_TABS: readonly { id: 'all' | 'admin' | 'user'; labelKey: string }[] = [
+  { id: 'all', labelKey: 'admin.users.allRoles' },
+  { id: 'admin', labelKey: 'admin.users.role.admin' },
+  { id: 'user', labelKey: 'admin.users.role.user' },
+]
 
 export function UsersPage() {
   const { t } = useTranslation()
@@ -74,10 +76,15 @@ export function UsersPage() {
                 </AvatarFallback>
               </Avatar>
               <div className="min-w-0">
-                <p className="font-medium truncate text-sm">{name}</p>
-                {user.email ? (
-                  <p className="text-xs text-muted-foreground truncate">{user.email}</p>
-                ) : null}
+                <p className="font-medium truncate text-sm text-foreground">{name}</p>
+                <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                  {user.email ? <span className="truncate">{user.email}</span> : null}
+                  {user.username ? (
+                    <code className="font-mono text-[11px] opacity-80" translate="no">
+                      @{user.username}
+                    </code>
+                  ) : null}
+                </div>
               </div>
             </div>
           )
@@ -89,7 +96,11 @@ export function UsersPage() {
         cell: ({ row }) => (
           <Badge
             variant={row.original.role === 'admin' ? 'default' : 'secondary'}
-            className="text-[11px]"
+            className={cn(
+              'text-[11px]',
+              row.original.role === 'admin' &&
+                'bg-primary/15 text-primary border border-primary/25 hover:bg-primary/15',
+            )}
           >
             {row.original.role === 'admin' ? (
               <ShieldCheck className="size-3" aria-hidden="true" />
@@ -102,7 +113,7 @@ export function UsersPage() {
         accessorKey: 'created_at',
         header: () => t('admin.users.createdColumn'),
         cell: ({ row }) => (
-          <span className="font-mono text-xs text-muted-foreground tabular-nums">
+          <span className="font-mono text-xs text-muted-foreground tabular-nums whitespace-nowrap">
             {formatDateTime(row.original.created_at)}
           </span>
         ),
@@ -111,11 +122,31 @@ export function UsersPage() {
         id: 'actions',
         header: () => <span className="sr-only">{t('common.actions')}</span>,
         cell: ({ row }) => (
-          <div className="flex justify-end">
+          <div className="flex items-center justify-end gap-1">
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Link
+                    to={`/admin/audit?user_id=${encodeURIComponent(row.original.id)}`}
+                    onClick={(event) => event.stopPropagation()}
+                    aria-label={t('admin.users.viewAudit')}
+                    className={cn(
+                      buttonVariants({ variant: 'ghost', size: 'icon-sm' }),
+                      'text-muted-foreground hover:text-primary',
+                    )}
+                  />
+                }
+              >
+                <Activity className="size-3.5" aria-hidden="true" />
+              </TooltipTrigger>
+              <TooltipContent>{t('admin.users.viewAudit')}</TooltipContent>
+            </Tooltip>
+
             <Button
               type="button"
               variant="ghost"
               size="sm"
+              className="hover:bg-primary/10 hover:text-primary transition-colors"
               onClick={(event) => {
                 event.stopPropagation()
                 setSelectedUserId(row.original.id)
@@ -135,9 +166,16 @@ export function UsersPage() {
     <FadeIn className="flex flex-col gap-5">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-balance">
-            {t('admin.users.title')}
-          </h1>
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-2xl font-semibold tracking-tight text-balance">
+              {t('admin.users.title')}
+            </h1>
+            {typeof usersQuery.data?.total === 'number' ? (
+              <Badge variant="secondary" className="font-mono text-xs tabular-nums">
+                {usersQuery.data.total}
+              </Badge>
+            ) : null}
+          </div>
           <p className="mt-1 text-sm text-muted-foreground text-pretty">
             {t('admin.users.subtitle')}
           </p>
@@ -159,7 +197,8 @@ export function UsersPage() {
 
       <ProblemAlert error={usersQuery.error ? normalizeApiError(usersQuery.error) : null} />
 
-      <div className="flex flex-wrap items-center gap-3">
+      {/* Polished Toolbar: Debounced Search + Animated Segmented Role Switcher */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="relative flex-1 min-w-[220px] max-w-sm">
           <Search
             className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground"
@@ -172,34 +211,57 @@ export function UsersPage() {
               setOffset(0)
             }}
             placeholder={t('admin.users.searchPlaceholder')}
-            className="pl-9"
+            className="pl-9 pr-8"
           />
+          {search ? (
+            <button
+              type="button"
+              onClick={() => {
+                setSearch('')
+                setOffset(0)
+              }}
+              aria-label={t('common.clear')}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-sm p-0.5 text-muted-foreground hover:text-foreground transition-colors"
+            >
+              <X className="size-3.5" aria-hidden="true" />
+            </button>
+          ) : null}
         </div>
 
-        <Select
-          value={roleFilter}
-          onValueChange={(value) => {
-            if (value === 'all' || value === 'admin' || value === 'user') {
-              setRoleFilter(value)
-              setOffset(0)
-            }
-          }}
+        <div
+          role="tablist"
+          aria-label={t('admin.users.roleColumn')}
+          className="inline-flex items-center rounded-lg border bg-muted/40 p-1"
         >
-          <SelectTrigger className="w-[160px]" aria-label={t('admin.users.roleColumn')}>
-            <SelectValue>
-              {roleFilter === 'all'
-                ? t('admin.users.allRoles')
-                : t(`admin.users.role.${roleFilter}`)}
-            </SelectValue>
-          </SelectTrigger>
-          <SelectContent align="start" alignItemWithTrigger={false}>
-            <SelectGroup>
-              <SelectItem value="all">{t('admin.users.allRoles')}</SelectItem>
-              <SelectItem value="admin">{t('admin.users.role.admin')}</SelectItem>
-              <SelectItem value="user">{t('admin.users.role.user')}</SelectItem>
-            </SelectGroup>
-          </SelectContent>
-        </Select>
+          {ROLE_TABS.map((tab) => {
+            const active = roleFilter === tab.id
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => {
+                  setRoleFilter(tab.id)
+                  setOffset(0)
+                }}
+                className={cn(
+                  'relative rounded-md px-3 py-1 text-xs font-medium transition-colors duration-150',
+                  active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
+                )}
+              >
+                {active ? (
+                  <m.span
+                    layoutId="users-role-filter"
+                    transition={{ type: 'spring', stiffness: 440, damping: 34 }}
+                    className="absolute inset-0 rounded-md bg-card shadow-2xs ring-1 ring-border/80"
+                  />
+                ) : null}
+                <span className="relative z-10">{t(tab.labelKey)}</span>
+              </button>
+            )
+          })}
+        </div>
       </div>
 
       <DataTable
@@ -243,10 +305,7 @@ export function UsersPage() {
         />
       ) : null}
 
-      <UserInspectorDialog
-        userId={selectedUserId}
-        onClose={() => setSelectedUserId(null)}
-      />
+      <UserInspectorDialog userId={selectedUserId} onClose={() => setSelectedUserId(null)} />
     </FadeIn>
   )
 }

@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { AnimatePresence } from 'motion/react'
 import * as m from 'motion/react-m'
 import { Link2, Shield, User as UserIcon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router'
 import { toast } from 'sonner'
-import type { NormalizedApiError, ProfileResponse } from '@/api/client'
+import { api, normalizeApiError, type NormalizedApiError, type ProfileResponse } from '@/api/client'
 import { AppShell } from '@/components/layout/AppShell'
 import { ProtectedRoute } from '@/components/layout/ProtectedRoute'
 import { FadeIn } from '@/components/motion/MotionPrimitives'
@@ -53,6 +53,17 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
     }
   })
 
+  const sessionsQuery = useQuery({
+    queryKey: ['sessions'],
+    queryFn: async () => {
+      const res = await api.GET('/api/v1/sessions')
+      if (res.error || !res.data) {
+        throw normalizeApiError(res.error, res.response.status)
+      }
+      return res.data.sessions
+    },
+  })
+
   useEffect(() => {
     const linked = searchParams.get('linked')
     const err = searchParams.get('link_error')
@@ -69,6 +80,11 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
     setSearchParams(next, { replace: true })
   }, [searchParams, setSearchParams, queryClient, t])
 
+  const sectionCounts: Partial<Record<ProfileSection, number>> = {
+    accounts: profile.identities.length,
+    security: sessionsQuery.data?.length,
+  }
+
   return (
     <AppShell profile={profile}>
       <FadeIn className="flex flex-col gap-6">
@@ -79,7 +95,7 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
           <p className="mt-1 text-sm text-muted-foreground text-pretty">{t('profile.subtitle')}</p>
         </div>
 
-        <div className="grid gap-6 lg:grid-cols-[224px_1fr] items-start">
+        <div className="grid gap-6 lg:grid-cols-[232px_1fr] items-start">
           {/* Section Rail (Desktop vertical / Mobile horizontal pills) */}
           <nav
             aria-label={t('profile.title')}
@@ -87,6 +103,7 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
           >
             {SECTIONS.map(({ id, labelKey, icon: Icon }) => {
               const isActive = activeSection === id
+              const count = sectionCounts[id]
               return (
                 <button
                   key={id}
@@ -94,7 +111,7 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
                   onClick={() => setActiveSection(id)}
                   aria-current={isActive ? 'page' : undefined}
                   className={cn(
-                    'relative flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium whitespace-nowrap transition-colors duration-150',
+                    'relative flex items-center justify-between gap-2.5 rounded-lg px-3 py-2 text-sm font-medium whitespace-nowrap transition-colors duration-150',
                     isActive
                       ? 'text-foreground'
                       : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
@@ -107,20 +124,34 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
                       className="absolute inset-0 rounded-lg bg-secondary ring-1 ring-border/80"
                     />
                   ) : null}
-                  {isActive ? (
-                    <span
+                  <span className="relative z-10 flex items-center gap-2.5">
+                    {isActive ? (
+                      <span
+                        aria-hidden="true"
+                        className="hidden lg:block -ml-1 h-4 w-0.5 rounded-full bg-primary"
+                      />
+                    ) : null}
+                    <Icon
+                      className={cn(
+                        'size-4 shrink-0',
+                        isActive ? 'text-primary' : 'text-muted-foreground',
+                      )}
                       aria-hidden="true"
-                      className="relative z-10 hidden lg:block -ml-1 h-4 w-0.5 rounded-full bg-primary"
                     />
+                    <span>{t(labelKey)}</span>
+                  </span>
+                  {typeof count === 'number' ? (
+                    <span
+                      className={cn(
+                        'relative z-10 rounded-md px-1.5 py-0.5 font-mono text-[10px] tabular-nums',
+                        isActive
+                          ? 'bg-primary/15 text-primary'
+                          : 'bg-muted text-muted-foreground',
+                      )}
+                    >
+                      {count}
+                    </span>
                   ) : null}
-                  <Icon
-                    className={cn(
-                      'relative z-10 size-4 shrink-0',
-                      isActive ? 'text-primary' : 'text-muted-foreground',
-                    )}
-                    aria-hidden="true"
-                  />
-                  <span className="relative z-10">{t(labelKey)}</span>
                 </button>
               )
             })}
@@ -137,7 +168,11 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
                 transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
               >
                 {activeSection === 'general' ? (
-                  <ProfileDetailsSection profile={profile} />
+                  <ProfileDetailsSection
+                    profile={profile}
+                    sessionsCount={sessionsQuery.data?.length}
+                    onNavigateSection={setActiveSection}
+                  />
                 ) : activeSection === 'accounts' ? (
                   <ConnectedAccountsSection profile={profile} initialError={linkError} />
                 ) : (
