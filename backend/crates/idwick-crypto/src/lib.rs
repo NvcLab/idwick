@@ -15,7 +15,7 @@ pub use idwick_core::ports::KeyCipher;
 pub use jsonwebtoken::{TokenData as JwtTokenData, Validation as JwtValidation};
 pub use jwk::{JwkSet, PublicJwk, SigningAlgorithm, compute_jwks_etag, generate_ed25519_keypair};
 pub use jwt::{
-    UpstreamJwk, UpstreamJwkSet, extract_jwt_kid, sign_jwt, verify_jwt_with_jwk,
+    UpstreamJwk, UpstreamJwkSet, extract_jwt_kid, sign_es256_jwt, sign_jwt, verify_jwt_with_jwk,
     verify_upstream_jwt,
 };
 pub use key_manager::{

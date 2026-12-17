@@ -95,29 +95,59 @@ pub fn clear_csrf_cookie(cookie_name: &str, issuer: &str) -> Result<HeaderValue,
         .map_err(|_| ApiProblem::internal("failed to format clear CSRF cookie header"))
 }
 
-/// Builds the short-lived `HttpOnly` Login-CSRF transaction binding cookie scoped to `/api/v1/auth`.
-pub fn build_auth_tx_cookie(
+/// Builds the short-lived `HttpOnly` Login/Link-CSRF transaction binding cookie scoped to `/api/v1/auth`.
+///
+/// When `cross_site_form_post` is `true` on an `https://` issuer (e.g. Sign in with Apple
+/// `response_mode=form_post`), uses `SameSite=None; Secure` so browsers include the binding cookie
+/// on the cross-site top-level `POST` callback.
+pub fn build_auth_tx_cookie_with_mode(
     binding_token: &SecretString,
     max_age_secs: i64,
     issuer: &str,
+    cross_site_form_post: bool,
 ) -> Result<HeaderValue, ApiProblem> {
-    let secure = secure_attr(issuer);
+    let (same_site, secure) = if cross_site_form_post && issuer.starts_with("https://") {
+        ("None", "; Secure")
+    } else {
+        ("Lax", secure_attr(issuer))
+    };
     let raw = format!(
-        "{AUTH_TX_COOKIE_NAME}={}; Path=/api/v1/auth; HttpOnly; SameSite=Lax; Max-Age={max_age_secs}{secure}",
+        "{AUTH_TX_COOKIE_NAME}={}; Path=/api/v1/auth; HttpOnly; SameSite={same_site}; Max-Age={max_age_secs}{secure}",
         binding_token.expose_secret()
     );
     HeaderValue::from_str(&raw)
         .map_err(|_| ApiProblem::internal("failed to format auth transaction cookie header"))
 }
 
-/// Clears the Login-CSRF transaction binding cookie.
-pub fn clear_auth_tx_cookie(issuer: &str) -> Result<HeaderValue, ApiProblem> {
-    let secure = secure_attr(issuer);
+/// Builds the short-lived `HttpOnly` Login-CSRF transaction binding cookie (`SameSite=Lax`).
+pub fn build_auth_tx_cookie(
+    binding_token: &SecretString,
+    max_age_secs: i64,
+    issuer: &str,
+) -> Result<HeaderValue, ApiProblem> {
+    build_auth_tx_cookie_with_mode(binding_token, max_age_secs, issuer, false)
+}
+
+/// Clears the Login/Link-CSRF transaction binding cookie.
+pub fn clear_auth_tx_cookie_with_mode(
+    issuer: &str,
+    cross_site_form_post: bool,
+) -> Result<HeaderValue, ApiProblem> {
+    let (same_site, secure) = if cross_site_form_post && issuer.starts_with("https://") {
+        ("None", "; Secure")
+    } else {
+        ("Lax", secure_attr(issuer))
+    };
     let raw = format!(
-        "{AUTH_TX_COOKIE_NAME}=; Path=/api/v1/auth; HttpOnly; SameSite=Lax; Max-Age=0{secure}"
+        "{AUTH_TX_COOKIE_NAME}=; Path=/api/v1/auth; HttpOnly; SameSite={same_site}; Max-Age=0{secure}"
     );
     HeaderValue::from_str(&raw)
         .map_err(|_| ApiProblem::internal("failed to format clear auth transaction cookie header"))
+}
+
+/// Clears the Login-CSRF transaction binding cookie (`SameSite=Lax`).
+pub fn clear_auth_tx_cookie(issuer: &str) -> Result<HeaderValue, ApiProblem> {
+    clear_auth_tx_cookie_with_mode(issuer, false)
 }
 
 /// Validates a relative `return_to` path to prevent open redirects.
@@ -207,6 +237,63 @@ pub struct AuthenticatedSession {
     pub user: User,
 }
 
+/// Resolves and validates an active SSO session from `headers`.
+pub async fn resolve_authenticated_session(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<AuthenticatedSession, ApiProblem> {
+    let runtime = state.runtime_config.load();
+    let raw_cookie = extract_cookie(headers, &runtime.session_cookie_name)
+        .ok_or_else(|| ApiProblem::unauthorized("unauthorized", "authentication required"))?;
+
+    let session_hash = sha256_hex(raw_cookie.expose_secret());
+    let now = state.clock.now();
+
+    let mut tx = state
+        .storage
+        .begin()
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    let Some(session) = tx
+        .find_session_by_hash(&session_hash)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?
+    else {
+        let _ = tx.rollback().await;
+        return Err(ApiProblem::unauthorized(
+            "session_invalid",
+            "session is invalid or expired",
+        ));
+    };
+
+    if session.revoked_at.is_some() || session.expires_at <= now {
+        let _ = tx.rollback().await;
+        return Err(ApiProblem::unauthorized(
+            "session_invalid",
+            "session is invalid or expired",
+        ));
+    }
+
+    let Some(user) = tx
+        .find_user_by_id(session.user_id)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?
+    else {
+        let _ = tx.rollback().await;
+        return Err(ApiProblem::unauthorized(
+            "session_invalid",
+            "session user no longer exists",
+        ));
+    };
+
+    tx.commit()
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    Ok(AuthenticatedSession { session, user })
+}
+
 impl FromRequestParts<AppState> for AuthenticatedSession {
     type Rejection = ApiProblem;
 
@@ -214,56 +301,7 @@ impl FromRequestParts<AppState> for AuthenticatedSession {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
-        let runtime = state.runtime_config.load();
-        let raw_cookie = extract_cookie(&parts.headers, &runtime.session_cookie_name)
-            .ok_or_else(|| ApiProblem::unauthorized("unauthorized", "authentication required"))?;
-
-        let session_hash = sha256_hex(raw_cookie.expose_secret());
-        let now = state.clock.now();
-
-        let mut tx = state
-            .storage
-            .begin()
-            .await
-            .map_err(|err| ApiProblem::from_core_error(&err))?;
-
-        let Some(session) = tx
-            .find_session_by_hash(&session_hash)
-            .await
-            .map_err(|err| ApiProblem::from_core_error(&err))?
-        else {
-            let _ = tx.rollback().await;
-            return Err(ApiProblem::unauthorized(
-                "session_invalid",
-                "session is invalid or expired",
-            ));
-        };
-
-        if session.revoked_at.is_some() || session.expires_at <= now {
-            let _ = tx.rollback().await;
-            return Err(ApiProblem::unauthorized(
-                "session_invalid",
-                "session is invalid or expired",
-            ));
-        }
-
-        let Some(user) = tx
-            .find_user_by_id(session.user_id)
-            .await
-            .map_err(|err| ApiProblem::from_core_error(&err))?
-        else {
-            let _ = tx.rollback().await;
-            return Err(ApiProblem::unauthorized(
-                "session_invalid",
-                "session user no longer exists",
-            ));
-        };
-
-        tx.commit()
-            .await
-            .map_err(|err| ApiProblem::from_core_error(&err))?;
-
-        Ok(Self { session, user })
+        resolve_authenticated_session(state, &parts.headers).await
     }
 }
 

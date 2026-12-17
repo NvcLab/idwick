@@ -1,0 +1,537 @@
+//! Shared OAuth2/OIDC HTTP client, endpoint validation, bounded JSON parsing,
+//! singleflight Discovery/JWKS caching, and ID token verification helpers.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use idwick_core::CoreError;
+use idwick_core::clock::Clock;
+use idwick_core::domain::validate_avatar_url;
+use idwick_crypto::{
+    JwtValidation, UpstreamJwk, UpstreamJwkSet, constant_time_eq, extract_jwt_kid,
+    verify_upstream_jwt,
+};
+use serde::Deserialize;
+use serde::de::{self, DeserializeOwned};
+use time::OffsetDateTime;
+use tokio::sync::RwLock;
+use url::Url;
+
+pub const UPSTREAM_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+pub const UPSTREAM_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
+pub const DEFAULT_CACHE_TTL: Duration = Duration::from_secs(3600);
+pub const MIN_JWKS_REFRESH_COOLDOWN_SECS: i64 = 30;
+pub const ID_TOKEN_CLOCK_SKEW_SECS: i64 = 60;
+pub const MAX_UPSTREAM_RESPONSE_BYTES: usize = 256 * 1024;
+
+/// Builds a hardened outbound `reqwest::Client` with strict timeouts and redirects disabled.
+pub fn build_upstream_http_client(provider_id: &str) -> Result<reqwest::Client, CoreError> {
+    reqwest::Client::builder()
+        .connect_timeout(UPSTREAM_CONNECT_TIMEOUT)
+        .timeout(UPSTREAM_REQUEST_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent("idwick-oauth-client/0.2")
+        .build()
+        .map_err(|err| {
+            CoreError::Internal(format!(
+                "failed to initialize {provider_id} HTTP client: {err}"
+            ))
+        })
+}
+
+/// Ensures upstream URLs use `https://`, permitting `http://` only for loopback hosts
+/// (`localhost`, `127.0.0.1`, `::1`) during local development and automated tests,
+/// and rejects embedded credentials.
+pub fn validate_upstream_endpoint_url(raw: &str, label: &str) -> Result<Url, CoreError> {
+    let parsed = Url::parse(raw)
+        .map_err(|_| CoreError::InvalidInput(format!("upstream {label} must be a valid URL")))?;
+    let is_loopback_http = parsed.scheme() == "http"
+        && matches!(
+            parsed.host_str(),
+            Some("localhost" | "127.0.0.1" | "[::1]" | "::1")
+        );
+    if parsed.scheme() != "https" && !is_loopback_http {
+        return Err(CoreError::InvalidInput(format!(
+            "upstream {label} must use https:// (http:// is only permitted for loopback)"
+        )));
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(CoreError::InvalidInput(format!(
+            "upstream {label} must not contain embedded credentials"
+        )));
+    }
+    Ok(parsed)
+}
+
+/// Reads a bounded JSON response body (capped at `MAX_UPSTREAM_RESPONSE_BYTES`).
+pub async fn read_bounded_json<T: DeserializeOwned>(
+    mut resp: reqwest::Response,
+    provider: &str,
+    label: &str,
+) -> Result<T, CoreError> {
+    if let Some(len) = resp.content_length()
+        && usize::try_from(len).unwrap_or(usize::MAX) > MAX_UPSTREAM_RESPONSE_BYTES
+    {
+        return Err(CoreError::Internal(format!(
+            "upstream {label} response exceeded maximum allowed size"
+        )));
+    }
+
+    let mut buf = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|err| {
+        tracing::warn!(provider = %provider, error = %err, "failed to read upstream {label} body");
+        CoreError::Internal(format!("failed to read upstream {label} response"))
+    })? {
+        if buf.len().saturating_add(chunk.len()) > MAX_UPSTREAM_RESPONSE_BYTES {
+            return Err(CoreError::Internal(format!(
+                "upstream {label} response exceeded maximum allowed size"
+            )));
+        }
+        buf.extend_from_slice(&chunk);
+    }
+
+    serde_json::from_slice(&buf)
+        .map_err(|_| CoreError::Internal(format!("upstream {label} response JSON was malformed")))
+}
+
+/// Builds an upstream authorization URL by appending query parameters to a validated endpoint.
+pub fn build_authorize_url(
+    authorization_endpoint: &str,
+    params: &[(&str, &str)],
+) -> Result<String, CoreError> {
+    let mut url = validate_upstream_endpoint_url(authorization_endpoint, "authorization_endpoint")?;
+    {
+        let mut pairs = url.query_pairs_mut();
+        for (k, v) in params {
+            pairs.append_pair(k, v);
+        }
+    }
+    Ok(url.into())
+}
+
+/// Validates and sanitizes an optional upstream avatar URL (`https://` only).
+#[must_use]
+pub fn sanitize_avatar_url(raw: Option<String>) -> Option<String> {
+    raw.and_then(|u| {
+        let trimmed = u.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        validate_avatar_url(trimmed)
+            .ok()
+            .map(|()| trimmed.to_owned())
+    })
+}
+
+/// Deserializes a boolean claim that some IdPs (notably Apple) may serialize as `"true"` / `"false"`.
+pub fn deserialize_optional_bool_or_string<'de, D>(
+    deserializer: D,
+) -> Result<Option<bool>, D::Error>
+where
+    D: de::Deserializer<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum BoolOrString {
+        Bool(bool),
+        String(String),
+    }
+
+    let opt: Option<BoolOrString> = Option::deserialize(deserializer)?;
+    match opt {
+        None => Ok(None),
+        Some(BoolOrString::Bool(b)) => Ok(Some(b)),
+        Some(BoolOrString::String(s)) => match s.trim().to_ascii_lowercase().as_str() {
+            "true" | "1" => Ok(Some(true)),
+            "false" | "0" => Ok(Some(false)),
+            _ => Err(de::Error::custom(
+                "expected boolean or 'true'/'false' string",
+            )),
+        },
+    }
+}
+
+/// Standard OpenID Connect Discovery document fields used by upstream IdP adapters.
+#[derive(Debug, Clone, Deserialize)]
+pub struct UpstreamDiscoveryDocument {
+    pub issuer: String,
+    pub authorization_endpoint: String,
+    pub token_endpoint: String,
+    pub jwks_uri: String,
+    #[serde(default)]
+    pub userinfo_endpoint: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct CachedDiscovery {
+    document: UpstreamDiscoveryDocument,
+    expires_at: OffsetDateTime,
+}
+
+#[derive(Debug, Clone)]
+struct CachedJwks {
+    jwks: UpstreamJwkSet,
+    fetched_at: OffsetDateTime,
+    expires_at: OffsetDateTime,
+}
+
+/// Single-string or multi-string OIDC `aud` claim.
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+pub enum AudienceClaim {
+    Single(String),
+    Multiple(Vec<String>),
+}
+
+impl AudienceClaim {
+    #[must_use]
+    pub fn contains(&self, client_id: &str) -> bool {
+        match self {
+            Self::Single(aud) => aud == client_id,
+            Self::Multiple(list) => list.iter().any(|aud| aud == client_id),
+        }
+    }
+
+    #[must_use]
+    pub fn is_multiple(&self) -> bool {
+        match self {
+            Self::Single(_) => false,
+            Self::Multiple(list) => list.len() > 1,
+        }
+    }
+}
+
+/// Normalized OIDC ID token claims covering standard OIDC, Google (`hd`), and Apple (`is_private_email`).
+#[derive(Debug, Deserialize)]
+pub struct StandardOidcIdTokenClaims {
+    pub sub: String,
+    pub aud: AudienceClaim,
+    #[serde(default)]
+    pub azp: Option<String>,
+    pub exp: i64,
+    #[serde(default)]
+    pub nbf: Option<i64>,
+    #[serde(default)]
+    pub nonce: Option<String>,
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default, deserialize_with = "deserialize_optional_bool_or_string")]
+    pub email_verified: Option<bool>,
+    #[serde(default, deserialize_with = "deserialize_optional_bool_or_string")]
+    pub is_private_email: Option<bool>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub picture: Option<String>,
+    #[serde(default)]
+    pub locale: Option<String>,
+    #[serde(default)]
+    pub hd: Option<String>,
+}
+
+/// Shared singleflight cache for upstream OIDC Discovery and JWKS documents,
+/// plus strict ID token signature & claim verification.
+pub struct OidcDiscoveryJwksClient {
+    provider_id: String,
+    discovery_url: String,
+    discovery_cache_ttl: Duration,
+    jwks_cache_ttl: Duration,
+    http: reqwest::Client,
+    clock: Arc<dyn Clock>,
+    discovery_cache: RwLock<Option<CachedDiscovery>>,
+    jwks_cache: RwLock<Option<CachedJwks>>,
+    discovery_reload_lock: tokio::sync::Mutex<()>,
+    jwks_reload_lock: tokio::sync::Mutex<()>,
+}
+
+impl OidcDiscoveryJwksClient {
+    pub fn new(
+        provider_id: impl Into<String>,
+        discovery_url: impl Into<String>,
+        discovery_cache_ttl: Duration,
+        jwks_cache_ttl: Duration,
+        clock: Arc<dyn Clock>,
+    ) -> Result<Self, CoreError> {
+        let provider_id = provider_id.into();
+        let discovery_url = discovery_url.into();
+        validate_upstream_endpoint_url(&discovery_url, "discovery_url")?;
+        let http = build_upstream_http_client(&provider_id)?;
+
+        Ok(Self {
+            provider_id,
+            discovery_url,
+            discovery_cache_ttl,
+            jwks_cache_ttl,
+            http,
+            clock,
+            discovery_cache: RwLock::new(None),
+            jwks_cache: RwLock::new(None),
+            discovery_reload_lock: tokio::sync::Mutex::new(()),
+            jwks_reload_lock: tokio::sync::Mutex::new(()),
+        })
+    }
+
+    #[must_use]
+    pub fn http(&self) -> &reqwest::Client {
+        &self.http
+    }
+
+    #[must_use]
+    pub fn clock(&self) -> &dyn Clock {
+        self.clock.as_ref()
+    }
+
+    /// Fetches or returns the cached OIDC Discovery document (singleflight-protected).
+    pub async fn get_discovery(&self) -> Result<UpstreamDiscoveryDocument, CoreError> {
+        let now = self.clock.now();
+        {
+            let guard = self.discovery_cache.read().await;
+            if let Some(cached) = guard.as_ref()
+                && cached.expires_at > now
+            {
+                return Ok(cached.document.clone());
+            }
+        }
+
+        let _reload_guard = self.discovery_reload_lock.lock().await;
+        let now = self.clock.now();
+        {
+            let guard = self.discovery_cache.read().await;
+            if let Some(cached) = guard.as_ref()
+                && cached.expires_at > now
+            {
+                return Ok(cached.document.clone());
+            }
+        }
+
+        let resp = self
+            .http
+            .get(&self.discovery_url)
+            .send()
+            .await
+            .map_err(|err| {
+                tracing::warn!(
+                    provider = %self.provider_id,
+                    error = %err,
+                    "failed to fetch upstream discovery"
+                );
+                CoreError::Internal("upstream OIDC discovery request failed".into())
+            })?;
+
+        if !resp.status().is_success() {
+            tracing::warn!(
+                provider = %self.provider_id,
+                status = %resp.status(),
+                "upstream discovery returned non-2xx status"
+            );
+            return Err(CoreError::Internal(
+                "upstream OIDC discovery returned an error status".into(),
+            ));
+        }
+
+        let document: UpstreamDiscoveryDocument =
+            read_bounded_json(resp, &self.provider_id, "discovery").await?;
+        validate_upstream_endpoint_url(&document.authorization_endpoint, "authorization_endpoint")?;
+        validate_upstream_endpoint_url(&document.token_endpoint, "token_endpoint")?;
+        validate_upstream_endpoint_url(&document.jwks_uri, "jwks_uri")?;
+        if let Some(userinfo) = document.userinfo_endpoint.as_deref() {
+            validate_upstream_endpoint_url(userinfo, "userinfo_endpoint")?;
+        }
+
+        let ttl =
+            time::Duration::try_from(self.discovery_cache_ttl).unwrap_or(time::Duration::hours(1));
+        let mut guard = self.discovery_cache.write().await;
+        *guard = Some(CachedDiscovery {
+            document: document.clone(),
+            expires_at: now + ttl,
+        });
+        Ok(document)
+    }
+
+    async fn fetch_and_cache_jwks(&self, jwks_uri: &str) -> Result<UpstreamJwkSet, CoreError> {
+        let now = self.clock.now();
+        let resp = self.http.get(jwks_uri).send().await.map_err(|err| {
+            tracing::warn!(
+                provider = %self.provider_id,
+                error = %err,
+                "failed to fetch upstream JWKS"
+            );
+            CoreError::Internal("upstream JWKS request failed".into())
+        })?;
+
+        if !resp.status().is_success() {
+            tracing::warn!(
+                provider = %self.provider_id,
+                status = %resp.status(),
+                "upstream JWKS returned non-2xx status"
+            );
+            return Err(CoreError::Internal(
+                "upstream JWKS returned an error status".into(),
+            ));
+        }
+
+        let jwks: UpstreamJwkSet = read_bounded_json(resp, &self.provider_id, "jwks").await?;
+
+        let ttl = time::Duration::try_from(self.jwks_cache_ttl).unwrap_or(time::Duration::hours(1));
+        let mut guard = self.jwks_cache.write().await;
+        *guard = Some(CachedJwks {
+            jwks: jwks.clone(),
+            fetched_at: now,
+            expires_at: now + ttl,
+        });
+        Ok(jwks)
+    }
+
+    /// Resolves an upstream JWK by `kid`, refreshing on cache miss subject to cooldown.
+    pub async fn resolve_jwk(&self, jwks_uri: &str, kid: &str) -> Result<UpstreamJwk, CoreError> {
+        let now = self.clock.now();
+        let (cached_match, can_force_refresh) = {
+            let guard = self.jwks_cache.read().await;
+            match guard.as_ref() {
+                Some(cached) if cached.expires_at > now => {
+                    let found = cached
+                        .jwks
+                        .keys
+                        .iter()
+                        .find(|k| {
+                            k.kid.as_deref() == Some(kid)
+                                && k.key_use.as_deref().is_none_or(|u| u == "sig")
+                        })
+                        .cloned();
+                    let cooldown_passed =
+                        (now - cached.fetched_at).whole_seconds() >= MIN_JWKS_REFRESH_COOLDOWN_SECS;
+                    (found, cooldown_passed)
+                }
+                _ => (None, true),
+            }
+        };
+
+        if let Some(jwk) = cached_match {
+            return Ok(jwk);
+        }
+
+        if !can_force_refresh {
+            return Err(CoreError::Unauthorized(
+                "upstream ID token signing key not found".into(),
+            ));
+        }
+
+        let _reload_guard = self.jwks_reload_lock.lock().await;
+        let now = self.clock.now();
+        {
+            let guard = self.jwks_cache.read().await;
+            if let Some(cached) = guard.as_ref()
+                && cached.expires_at > now
+            {
+                if let Some(found) = cached
+                    .jwks
+                    .keys
+                    .iter()
+                    .find(|k| {
+                        k.kid.as_deref() == Some(kid)
+                            && k.key_use.as_deref().is_none_or(|u| u == "sig")
+                    })
+                    .cloned()
+                {
+                    return Ok(found);
+                }
+                if (now - cached.fetched_at).whole_seconds() < MIN_JWKS_REFRESH_COOLDOWN_SECS {
+                    return Err(CoreError::Unauthorized(
+                        "upstream ID token signing key not found".into(),
+                    ));
+                }
+            }
+        }
+
+        let refreshed = self.fetch_and_cache_jwks(jwks_uri).await?;
+        refreshed
+            .keys
+            .into_iter()
+            .find(|k| {
+                k.kid.as_deref() == Some(kid) && k.key_use.as_deref().is_none_or(|u| u == "sig")
+            })
+            .ok_or_else(|| {
+                CoreError::Unauthorized("upstream ID token signing key not found".into())
+            })
+    }
+
+    /// Verifies an upstream OIDC ID token's signature, `iss`, `aud`/`azp`, `exp`/`nbf`,
+    /// constant-time `nonce`, and non-empty `sub`.
+    pub async fn verify_id_token(
+        &self,
+        id_token: &str,
+        discovery: &UpstreamDiscoveryDocument,
+        client_id: &str,
+        expected_nonce: &str,
+        extra_allowed_issuers: &[&str],
+    ) -> Result<StandardOidcIdTokenClaims, CoreError> {
+        let kid = extract_jwt_kid(id_token)?;
+        let jwk = self.resolve_jwk(&discovery.jwks_uri, kid.as_str()).await?;
+
+        let mut allowed_issuers = Vec::with_capacity(1 + extra_allowed_issuers.len());
+        allowed_issuers.push(discovery.issuer.as_str());
+        allowed_issuers.extend_from_slice(extra_allowed_issuers);
+
+        let mut validation = JwtValidation {
+            validate_exp: false,
+            validate_nbf: false,
+            validate_aud: false,
+            ..Default::default()
+        };
+        validation.set_issuer(&allowed_issuers);
+
+        let token_data =
+            verify_upstream_jwt::<StandardOidcIdTokenClaims>(id_token, &jwk, &validation)?;
+        let claims = token_data.claims;
+
+        let now_ts = self.clock.now().unix_timestamp();
+        if now_ts > claims.exp.saturating_add(ID_TOKEN_CLOCK_SKEW_SECS) {
+            return Err(CoreError::Unauthorized(
+                "upstream ID token has expired".into(),
+            ));
+        }
+        if let Some(nbf) = claims.nbf
+            && now_ts.saturating_add(ID_TOKEN_CLOCK_SKEW_SECS) < nbf
+        {
+            return Err(CoreError::Unauthorized(
+                "upstream ID token is not yet valid".into(),
+            ));
+        }
+
+        if !claims.aud.contains(client_id) {
+            return Err(CoreError::Unauthorized(
+                "upstream ID token audience mismatch".into(),
+            ));
+        }
+        if claims.aud.is_multiple() && claims.azp.is_none() {
+            return Err(CoreError::Unauthorized(
+                "upstream multi-audience ID token missing required 'azp' claim".into(),
+            ));
+        }
+        if let Some(azp) = claims.azp.as_deref()
+            && azp != client_id
+        {
+            return Err(CoreError::Unauthorized(
+                "upstream ID token authorized party (azp) mismatch".into(),
+            ));
+        }
+
+        let actual_nonce = claims
+            .nonce
+            .as_deref()
+            .ok_or_else(|| CoreError::Unauthorized("upstream ID token missing nonce".into()))?;
+        if !constant_time_eq(actual_nonce.as_bytes(), expected_nonce.as_bytes()) {
+            return Err(CoreError::Unauthorized(
+                "upstream ID token nonce mismatch".into(),
+            ));
+        }
+
+        if claims.sub.trim().is_empty() {
+            return Err(CoreError::Unauthorized(
+                "upstream ID token missing subject".into(),
+            ));
+        }
+
+        Ok(claims)
+    }
+}

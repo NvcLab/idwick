@@ -2,7 +2,7 @@
 
 use idwick_core::CoreError;
 use idwick_core::ids::KeyId;
-use idwick_core::secrets::{ExposeSecret, SecretBox};
+use idwick_core::secrets::{ExposeSecret, SecretBox, SecretString};
 use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, TokenData, Validation};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -25,6 +25,77 @@ pub fn sign_jwt<T: Serialize>(
 
     jsonwebtoken::encode(&header, claims, &encoding_key)
         .map_err(|err| CoreError::Crypto(format!("failed to sign JWT: {err}")))
+}
+
+/// Decodes a PEM-encoded PKCS#8 or SEC1 EC private key into a zeroized DER buffer.
+/// Also accepts literal `\n` sequences commonly produced by single-line environment variables.
+fn decode_ec_private_key_pem(pem: &SecretString) -> Result<zeroize::Zeroizing<Vec<u8>>, CoreError> {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::STANDARD;
+
+    let normalized = zeroize::Zeroizing::new(pem.expose_secret().replace("\\n", "\n"));
+    let mut in_body = false;
+    let mut found_end = false;
+    let mut b64 = zeroize::Zeroizing::new(String::new());
+
+    const PEM_DASHES: &str = "-----";
+
+    for raw_line in normalized.lines() {
+        let line = raw_line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        let marker = line
+            .strip_prefix(PEM_DASHES)
+            .and_then(|s| s.strip_suffix(PEM_DASHES));
+        if !in_body {
+            if matches!(marker, Some("BEGIN PRIVATE KEY" | "BEGIN EC PRIVATE KEY")) {
+                in_body = true;
+            }
+            continue;
+        }
+        if matches!(marker, Some("END PRIVATE KEY" | "END EC PRIVATE KEY")) {
+            found_end = true;
+            break;
+        }
+        b64.push_str(line);
+    }
+
+    if !in_body || !found_end || b64.is_empty() {
+        return Err(CoreError::Crypto("invalid ES256 EC private key PEM".into()));
+    }
+
+    let der = STANDARD
+        .decode(b64.as_bytes())
+        .map_err(|_| CoreError::Crypto("invalid ES256 EC private key PEM base64".into()))?;
+    Ok(zeroize::Zeroizing::new(der))
+}
+
+/// Signs `claims` into a compact `ES256` (P-256) JWS using a PKCS#8/SEC1 PEM private key
+/// wrapped in `SecretString` (used e.g. for Apple Sign In dynamic `client_secret` JWTs).
+///
+/// The returned JWT is wrapped in `SecretString` so client assertions are never printed in logs.
+pub fn sign_es256_jwt<T: Serialize>(
+    kid: &str,
+    private_key_pem: &SecretString,
+    claims: &T,
+) -> Result<SecretString, CoreError> {
+    let trimmed_kid = kid.trim();
+    if trimmed_kid.is_empty() || trimmed_kid.chars().any(char::is_control) {
+        return Err(CoreError::InvalidInput(
+            "ES256 JWT 'kid' must be a non-empty printable string".into(),
+        ));
+    }
+
+    let der = decode_ec_private_key_pem(private_key_pem)?;
+    let encoding_key = EncodingKey::from_ec_der(&der);
+
+    let mut header = Header::new(Algorithm::ES256);
+    header.kid = Some(trimmed_kid.to_owned());
+
+    let token = jsonwebtoken::encode(&header, claims, &encoding_key)
+        .map_err(|_| CoreError::Crypto("failed to sign ES256 JWT".into()))?;
+    Ok(SecretString::from(token))
 }
 
 /// Decodes an unverified JWT header and validates its required `kid`.
@@ -299,5 +370,60 @@ mod tests {
         )
         .unwrap();
         assert!(verify_upstream_jwt::<TestClaims>(&hs_token, &upstream_jwk, &validation).is_err());
+    }
+
+    #[test]
+    fn sign_es256_jwt_produces_verifiable_p256_token_and_rejects_invalid_pem() {
+        use aws_lc_rs::rand::SystemRandom;
+        use aws_lc_rs::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair, KeyPair};
+        use base64::Engine as _;
+        use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+
+        let rng = SystemRandom::new();
+        let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).unwrap();
+        let key_pair =
+            EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, pkcs8.as_ref()).unwrap();
+
+        let pem_body = STANDARD.encode(pkcs8.as_ref());
+        let dashes = "-----";
+        let pem = SecretString::from(format!(
+            "{dashes}BEGIN PRIVATE KEY{dashes}\n{pem_body}\n{dashes}END PRIVATE KEY{dashes}\n"
+        ));
+
+        let claims = TestClaims {
+            sub: "com.example.idwick".into(),
+            exp: 4_000_000_000,
+        };
+        let signed = sign_es256_jwt("APPLEKEY01", &pem, &claims).unwrap();
+        assert_eq!(format!("{signed:?}"), "SecretBox<str>([REDACTED])");
+
+        // Uncompressed SEC1 point: 0x04 || X (32 bytes) || Y (32 bytes)
+        let pub_bytes = key_pair.public_key().as_ref();
+        assert_eq!(pub_bytes.len(), 65);
+        assert_eq!(pub_bytes[0], 0x04);
+        let jwk = UpstreamJwk {
+            kty: "EC".into(),
+            kid: Some("APPLEKEY01".into()),
+            key_use: Some("sig".into()),
+            alg: Some("ES256".into()),
+            n: None,
+            e: None,
+            crv: Some("P-256".into()),
+            x: Some(URL_SAFE_NO_PAD.encode(&pub_bytes[1..33])),
+            y: Some(URL_SAFE_NO_PAD.encode(&pub_bytes[33..65])),
+        };
+
+        let validation = Validation {
+            validate_exp: false,
+            ..Default::default()
+        };
+        let verified =
+            verify_upstream_jwt::<TestClaims>(signed.expose_secret(), &jwk, &validation).unwrap();
+        assert_eq!(verified.claims, claims);
+
+        // Invalid PEM must be rejected without panicking or leaking key material.
+        let bad_pem = SecretString::from("not-a-valid-pem");
+        let err = sign_es256_jwt("APPLEKEY01", &bad_pem, &claims).unwrap_err();
+        assert!(!err.to_string().contains("not-a-valid-pem"));
     }
 }

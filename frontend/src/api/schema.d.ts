@@ -296,12 +296,14 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Completes an interactive OAuth2/OIDC provider callback, resolves or JIT-creates the user
-         *     strictly by `(provider, provider_user_id)`, and issues an SSO session cookie.
+         * Completes an interactive OAuth2/OIDC provider callback (`GET` query), resolving or JIT-creating
+         *     the user strictly by `(provider, provider_user_id)`, or linking an identity when initiated
+         *     from `POST /api/v1/profile/identities/{provider}/link`.
          */
         get: operations["login_callback"];
         put?: never;
-        post?: never;
+        /** Completes a `response_mode=form_post` OAuth2/OIDC provider callback (`POST` form body, used by Sign in with Apple). */
+        post: operations["login_callback_form_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -359,6 +361,46 @@ export interface paths {
         head?: never;
         /** Partially updates the authenticated user's profile fields and JSONB `preferences`. */
         patch: operations["patch_profile"];
+        trace?: never;
+    };
+    "/api/v1/profile/identities/{identity_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Unlinks an external identity owned by the authenticated user while preventing self-lockout
+         *     (rejects removing the last remaining login method with `409 Conflict`).
+         */
+        delete: operations["unlink_identity"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/profile/identities/{provider}/link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Initiates an explicit OAuth2/OIDC account-linking flow bound to the caller's authenticated
+         *     `UserId` and active `SessionId`.
+         */
+        post: operations["start_link_identity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/sessions": {
@@ -685,6 +727,15 @@ export interface components {
             code: string;
             label: string;
         };
+        /** @description Optional request body for `POST /api/v1/profile/identities/{provider}/link`. */
+        LinkIdentityStartRequest: {
+            /** @description Optional relative path (defaults to `/profile`) to redirect to after linking completes. */
+            return_to?: string | null;
+        };
+        /** @description Response body for `POST /api/v1/profile/identities/{provider}/link`. */
+        LinkIdentityStartResponse: {
+            authorization_url: string;
+        };
         /** @description Linked external identity summary exposed inside `ProfileResponse`. */
         LinkedIdentityDto: {
             /** Format: uuid */
@@ -693,6 +744,13 @@ export interface components {
             linked_at: string;
             provider: string;
             provider_user_id: string;
+        };
+        /** @description Query or `application/x-www-form-urlencoded` body parameters for `/api/v1/auth/{provider}/callback`. */
+        LoginCallbackQuery: {
+            code?: string | null;
+            error?: string | null;
+            error_description?: string | null;
+            state?: string | null;
         };
         /** @description Response body for `POST /api/v1/auth/logout`. */
         LogoutResponse: {
@@ -843,6 +901,12 @@ export interface components {
             oidc_discovery_url: string;
             primary_color: string;
             telegram?: null | components["schemas"]["TelegramUiConfigDto"];
+        };
+        /** @description Response body for `DELETE /api/v1/profile/identities/{identity_id}`. */
+        UnlinkIdentityResponse: {
+            /** Format: uuid */
+            identity_id: string;
+            unlinked: boolean;
         };
         /** @description Request body for `PATCH /api/v1/admin/clients/{client_id}`. */
         UpdateAdminClientRequest: {
@@ -2129,7 +2193,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Session established (JSON response when Accept: application/json and no return_to) */
+            /** @description Session established or identity linked (JSON response when Accept: application/json) */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -2138,7 +2202,7 @@ export interface operations {
                     "application/json": components["schemas"]["AuthCallbackResponse"];
                 };
             };
-            /** @description Session established; redirects to return_to or '/' */
+            /** @description Session established or identity linked; redirects to return_to, '/profile', or '/' */
             302: {
                 headers: {
                     [name: string]: unknown;
@@ -2154,7 +2218,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description Invalid state, nonce, Login-CSRF cookie, or upstream ID token */
+            /** @description Invalid state, nonce, Login/Link-CSRF cookie, session mismatch, or upstream ID token */
             401: {
                 headers: {
                     [name: string]: unknown;
@@ -2181,7 +2245,86 @@ export interface operations {
                     "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
-            /** @description Concurrent identity provisioning conflict */
+            /** @description Identity already linked to another user or concurrent conflict */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    login_callback_form_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Provider identifier (e.g. 'apple') */
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/x-www-form-urlencoded": components["schemas"]["LoginCallbackQuery"];
+            };
+        };
+        responses: {
+            /** @description Session established or identity linked (JSON response when Accept: application/json) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuthCallbackResponse"];
+                };
+            };
+            /** @description Session established or identity linked; redirects to return_to, '/profile', or '/' */
+            302: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or malformed callback form parameters */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Invalid state, nonce, Login/Link-CSRF cookie, session mismatch, or upstream ID token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Provider not enabled or not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Identity already linked to another user or concurrent conflict */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2463,6 +2606,147 @@ export interface operations {
             };
             /** @description Username already taken */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    unlink_identity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID of the linked identity to remove */
+                identity_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Identity unlinked */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnlinkIdentityResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description CSRF verification failed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Identity not found for current user */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Cannot unlink last remaining login method */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    start_link_identity: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Provider identifier to link (e.g. 'github', 'discord', 'apple', 'google') */
+                provider: string;
+            };
+            cookie?: never;
+        };
+        /** @description Optional relative return_to path (defaults to '/profile') */
+        requestBody?: {
+            content: {
+                "application/json": null | components["schemas"]["LinkIdentityStartRequest"];
+            };
+        };
+        responses: {
+            /** @description Upstream authorization URL and transaction cookie issued */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LinkIdentityStartResponse"];
+                };
+            };
+            /** @description Invalid request body or return_to path */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description CSRF verification failed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Provider not enabled or not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };

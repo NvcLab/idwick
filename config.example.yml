@@ -112,6 +112,36 @@ providers:
     scopes: ["openid", "email", "profile"]
     # Optional Google Workspace hosted domain (`hd`) restriction, e.g. "example.com".
     hosted_domain: null
+  github:
+    enabled: false
+    # Prefer passing credentials via GITHUB_CLIENT_ID / GITHUB_CLIENT_SECRET env vars.
+    client_id: ""
+    client_secret: ""
+    authorize_url: "https://github.com/login/oauth/authorize"
+    token_url: "https://github.com/login/oauth/access_token"
+    api_base_url: "https://api.github.com"
+    scopes: ["read:user", "user:email"]
+  discord:
+    enabled: false
+    # Prefer passing credentials via DISCORD_CLIENT_ID / DISCORD_CLIENT_SECRET env vars.
+    client_id: ""
+    client_secret: ""
+    authorize_url: "https://discord.com/oauth2/authorize"
+    token_url: "https://discord.com/api/oauth2/token"
+    api_base_url: "https://discord.com/api/v10"
+    cdn_base_url: "https://cdn.discordapp.com"
+    scopes: ["identify", "email"]
+  apple:
+    enabled: false
+    # Prefer passing credentials via APPLE_CLIENT_ID / APPLE_TEAM_ID / APPLE_KEY_ID / APPLE_PRIVATE_KEY_PEM env vars.
+    client_id: ""
+    team_id: ""
+    key_id: ""
+    private_key_pem: ""
+    discovery_url: "https://appleid.apple.com/.well-known/openid-configuration"
+    token_audience: "https://appleid.apple.com"
+    scopes: ["openid", "name", "email"]
+    client_secret_ttl_secs: 300
   telegram:
     enabled: false
     # Maximum accepted age (seconds) of Telegram Mini App initData / Login Widget auth_date.
@@ -132,6 +162,10 @@ providers:
       scopes: ["openid", "profile"]
     # Optional declarative Telegram bots synced idempotently under pg_advisory_lock at startup.
     bots: []
+  # Optional list of generic custom OpenID Connect Identity Providers (Keycloak, Authentik, Okta, etc.).
+  # Each enabled entry requires a unique lowercase slug `id`, `display_name`, `client_id`, `client_secret`,
+  # and either `issuer_url` or explicit `discovery_url`.
+  custom_oidc: []
 
 # Optional declarative OAuth2/OIDC clients synced idempotently under pg_advisory_lock at startup.
 oauth_clients: []

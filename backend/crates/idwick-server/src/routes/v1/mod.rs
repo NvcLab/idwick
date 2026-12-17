@@ -86,13 +86,21 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route("/api/v1/auth/{provider}/login", get(auth::login_start))
         .route(
             "/api/v1/auth/{provider}/callback",
-            get(auth::login_callback),
+            get(auth::login_callback).post(auth::login_callback_form_post),
         )
         .route("/api/v1/auth/logout", post(auth::logout))
         .route("/api/v1/auth/forward", get(forward::forward_auth))
         .route(
             "/api/v1/profile",
             get(profile::get_profile).patch(profile::patch_profile),
+        )
+        .route(
+            "/api/v1/profile/identities/{provider}/link",
+            post(profile::start_link_identity),
+        )
+        .route(
+            "/api/v1/profile/identities/{identity_id}",
+            delete(profile::unlink_identity),
         )
         .route(
             "/api/v1/sessions",
