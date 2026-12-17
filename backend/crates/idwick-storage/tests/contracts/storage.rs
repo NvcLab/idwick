@@ -652,4 +652,67 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
 
         tx.commit().await.unwrap();
     }
+
+    // 8. Multi-bot encrypted Telegram registry CRUD, idempotent sync & rollback contract.
+    let bot_id = idwick_core::TelegramBotId::new(format!("bot-{suffix}")).unwrap();
+    let initial_ciphertext = vec![0xDE, 0xAD, 0xBE, 0xEF, 1, 2, 3, 4];
+    let bot = idwick_core::domain::TelegramBot {
+        bot_id: bot_id.clone(),
+        bot_username: "contract_test_bot".into(),
+        kek_version: 1,
+        bot_token_encrypted: initial_ciphertext.clone(),
+        enabled: true,
+        created_at: now,
+        updated_at: now,
+    };
+    {
+        let mut tx = storage.begin().await.unwrap();
+        let created = tx.create_telegram_bot(&bot).await.unwrap();
+        assert_eq!(created.bot_id, bot_id);
+        assert_eq!(created.bot_token_encrypted, initial_ciphertext);
+        assert_eq!(created.kek_version, 1);
+        tx.commit().await.unwrap();
+    }
+    // Duplicate bot_id must fail with Conflict.
+    {
+        let mut tx = storage.begin().await.unwrap();
+        let err = tx.create_telegram_bot(&bot).await.unwrap_err();
+        assert!(matches!(err, CoreError::Conflict(_)));
+        tx.rollback().await.unwrap();
+    }
+    // Idempotent sync_telegram_bots updates ciphertext & kek_version while preserving created_at.
+    let rotated_ciphertext = vec![0xCA, 0xFE, 0xBA, 0xBE, 9, 8, 7, 6];
+    let synced_bot = idwick_core::domain::TelegramBot {
+        bot_id: bot_id.clone(),
+        bot_username: "contract_test_bot_v2".into(),
+        kek_version: 2,
+        bot_token_encrypted: rotated_ciphertext.clone(),
+        enabled: false,
+        created_at: now + Duration::seconds(30),
+        updated_at: now + Duration::seconds(30),
+    };
+    assert_eq!(storage.sync_telegram_bots(&[synced_bot]).await.unwrap(), 1);
+    {
+        let mut tx = storage.begin().await.unwrap();
+        let fetched = tx
+            .find_telegram_bot_for_update(&bot_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(fetched.bot_username, "contract_test_bot_v2");
+        assert_eq!(fetched.kek_version, 2);
+        assert_eq!(fetched.bot_token_encrypted, rotated_ciphertext);
+        assert!(!fetched.enabled);
+        assert_eq!(fetched.created_at, now);
+        assert!(
+            tx.list_telegram_bots()
+                .await
+                .unwrap()
+                .iter()
+                .any(|b| b.bot_id == bot_id)
+        );
+        assert!(tx.delete_telegram_bot(&bot_id).await.unwrap());
+        assert!(!tx.delete_telegram_bot(&bot_id).await.unwrap());
+        tx.commit().await.unwrap();
+    }
 }

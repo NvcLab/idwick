@@ -6,7 +6,9 @@ use utoipa::{Modify, OpenApi};
 
 use crate::http::problem::ApiProblem;
 use crate::routes::internal;
-use crate::routes::v1::{admin, auth, consent, dto, forward, profile, sessions, ui_config};
+use crate::routes::v1::{
+    admin, admin_telegram, auth, consent, dto, forward, profile, sessions, telegram, ui_config,
+};
 
 struct SecurityAddon;
 
@@ -53,6 +55,9 @@ impl Modify for SecurityAddon {
         auth::login_start,
         auth::login_callback,
         auth::logout,
+        telegram::telegram_widget_login,
+        telegram::telegram_otp_start,
+        telegram::telegram_otp_verify,
         forward::forward_auth,
         profile::get_profile,
         profile::patch_profile,
@@ -70,7 +75,13 @@ impl Modify for SecurityAddon {
         admin::update_user_role,
         admin::revoke_user_sessions,
         admin::list_audit_logs,
+        admin_telegram::list_telegram_bots,
+        admin_telegram::get_telegram_bot,
+        admin_telegram::create_telegram_bot,
+        admin_telegram::update_telegram_bot,
+        admin_telegram::delete_telegram_bot,
         internal::batch_users,
+        internal::telegram_miniapp_exchange,
     ),
     components(
         schemas(
@@ -106,6 +117,19 @@ impl Modify for SecurityAddon {
             dto::InternalPublicUserDto,
             dto::InternalUsersBatchResponse,
             dto::UiConfigResponse,
+            dto::TelegramUiConfigDto,
+            dto::InternalTelegramMiniAppRequest,
+            dto::InternalTelegramMiniAppResponse,
+            dto::TelegramLoginWidgetRequest,
+            dto::TelegramAuthResponse,
+            dto::TelegramOtpStartRequest,
+            dto::TelegramOtpStartResponse,
+            dto::TelegramOtpVerifyRequest,
+            dto::AdminTelegramBotDto,
+            dto::AdminTelegramBotsListResponse,
+            dto::CreateAdminTelegramBotRequest,
+            dto::UpdateAdminTelegramBotRequest,
+            dto::DeleteAdminTelegramBotResponse,
             dto::ConsentChallengeResponse,
             dto::ConsentDecisionRequest,
             dto::ConsentDecisionResponse,

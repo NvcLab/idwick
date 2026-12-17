@@ -75,6 +75,43 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/telegram-bots": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists all registered Telegram bots (metadata only, never exposes tokens). */
+        get: operations["list_telegram_bots"];
+        put?: never;
+        /** Registers a new Telegram bot, encrypting its bot token at rest with the active KEK. */
+        post: operations["create_telegram_bot"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/telegram-bots/{bot_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Retrieves metadata for a single registered Telegram bot. */
+        get: operations["get_telegram_bot"];
+        put?: never;
+        post?: never;
+        /** Deletes a registered Telegram bot and records a transactional audit log entry. */
+        delete: operations["delete_telegram_bot"];
+        options?: never;
+        head?: never;
+        /** Updates a registered Telegram bot's username, enabled state, or rotates its encrypted token. */
+        patch: operations["update_telegram_bot"];
+        trace?: never;
+    };
     "/api/v1/admin/users": {
         parameters: {
             query?: never;
@@ -200,6 +237,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/telegram/otp/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Generates a single-use short-TTL OTP, stores only its hash in `CacheStore`, and sends it via Telegram Bot API. */
+        post: operations["telegram_otp_start"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/telegram/otp/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Atomically consumes a Telegram OTP challenge via `GETDEL`, verifies the code hash in constant time, and issues an SSO session. */
+        post: operations["telegram_otp_verify"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/telegram/widget": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Verifies a Telegram Login Widget payload, issues an SSO session cookie, and preserves OIDC `return_to`. */
+        post: operations["telegram_widget_login"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/{provider}/callback": {
         parameters: {
             query?: never;
@@ -315,10 +403,34 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Returns public UI branding and OIDC discovery metadata (no authentication required, zero secrets). */
+        /**
+         * Returns public UI branding, OIDC discovery metadata, and public Telegram capabilities
+         *     (no authentication required, zero secrets).
+         */
         get: operations["get_ui_config"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/internal/auth/telegram-miniapp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verifies Telegram Mini App `initData` for a registered `bot_id`, JIT-provisions or resolves the
+         *     user strictly on `("telegram", telegram_user_id)` inside a `UnitOfWork`, and returns verified
+         *     user and SSO session data (internal service key required).
+         */
+        post: operations["telegram_miniapp_exchange"];
         delete?: never;
         options?: never;
         head?: never;
@@ -384,6 +496,22 @@ export interface components {
             /** Format: date-time */
             revoked_at?: string | null;
             user_agent?: string | null;
+        };
+        /** @description Admin representation of a registered Telegram bot (never exposes bot tokens or ciphertext). */
+        AdminTelegramBotDto: {
+            bot_id: string;
+            bot_username: string;
+            /** Format: date-time */
+            created_at: string;
+            enabled: boolean;
+            /** Format: int32 */
+            kek_version: number;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        /** @description Response body for `GET /api/v1/admin/telegram-bots`. */
+        AdminTelegramBotsListResponse: {
+            bots: components["schemas"]["AdminTelegramBotDto"][];
         };
         /** @description Detailed user view returned by `GET /api/v1/admin/users/{id}`. */
         AdminUserDetailResponse: {
@@ -501,9 +629,21 @@ export interface components {
             /** @description Plaintext client secret returned only on initial creation of confidential clients. */
             client_secret?: string | null;
         };
+        /** @description Request body for `POST /api/v1/admin/telegram-bots`. */
+        CreateAdminTelegramBotRequest: {
+            bot_id: string;
+            bot_token: string;
+            bot_username: string;
+            enabled?: boolean | null;
+        };
         /** @description Response body for `DELETE /api/v1/admin/clients/{client_id}`. */
         DeleteAdminClientResponse: {
             client_id: string;
+            deleted: boolean;
+        };
+        /** @description Response body for `DELETE /api/v1/admin/telegram-bots/{bot_id}`. */
+        DeleteAdminTelegramBotResponse: {
+            bot_id: string;
             deleted: boolean;
         };
         /** @description Minimal public profile fields returned by `POST /internal/users/batch`. */
@@ -513,6 +653,23 @@ export interface components {
             /** Format: uuid */
             id: string;
             username?: string | null;
+        };
+        /** @description Request body for `POST /internal/auth/telegram-miniapp`. */
+        InternalTelegramMiniAppRequest: {
+            /** @description Registered Telegram bot identifier matching the bot that issued `init_data`. */
+            bot_id: string;
+            /** @description Raw URL-encoded `window.Telegram.WebApp.initData` query string. */
+            init_data: string;
+        };
+        /** @description Response body for `POST /internal/auth/telegram-miniapp`. */
+        InternalTelegramMiniAppResponse: {
+            created: boolean;
+            /** Format: date-time */
+            session_expires_at: string;
+            /** Format: uuid */
+            session_id: string;
+            session_token: string;
+            user: components["schemas"]["ProfileResponse"];
         };
         /** @description Request body for `POST /internal/users/batch`. */
         InternalUsersBatchRequest: {
@@ -615,6 +772,61 @@ export interface components {
         SessionsListResponse: {
             sessions: components["schemas"]["SessionDto"][];
         };
+        /** @description Response body for `POST /api/v1/auth/telegram/widget` and `POST /api/v1/auth/telegram/otp/verify`. */
+        TelegramAuthResponse: {
+            created: boolean;
+            redirect_to?: string | null;
+            /** Format: uuid */
+            session_id: string;
+            user: components["schemas"]["ProfileResponse"];
+        };
+        /** @description Request body for `POST /api/v1/auth/telegram/widget`. */
+        TelegramLoginWidgetRequest: {
+            /** Format: int64 */
+            auth_date: number;
+            /** @description Optional registered bot ID (defaults to `providers.telegram.default_widget_bot_id` or first enabled bot). */
+            bot_id?: string | null;
+            first_name: string;
+            hash: string;
+            /** Format: int64 */
+            id: number;
+            last_name?: string | null;
+            photo_url?: string | null;
+            /** @description Optional relative path (e.g. `/oauth/authorize?...`) to continue after sign-in. */
+            return_to?: string | null;
+            username?: string | null;
+        };
+        /** @description Request body for `POST /api/v1/auth/telegram/otp/start`. */
+        TelegramOtpStartRequest: {
+            /** @description Optional registered bot ID (defaults to `default_widget_bot_id` or first enabled bot). */
+            bot_id?: string | null;
+            /**
+             * Format: int64
+             * @description Numeric Telegram user/chat ID (the user must have previously sent `/start` to the bot).
+             */
+            telegram_user_id: number;
+        };
+        /** @description Response body for `POST /api/v1/auth/telegram/otp/start`. */
+        TelegramOtpStartResponse: {
+            challenge_id: string;
+            /** Format: int64 */
+            expires_in_secs: number;
+        };
+        /** @description Request body for `POST /api/v1/auth/telegram/otp/verify`. */
+        TelegramOtpVerifyRequest: {
+            challenge_id: string;
+            code: string;
+            /** @description Optional relative path (e.g. `/oauth/authorize?...`) to continue after sign-in. */
+            return_to?: string | null;
+        };
+        /** @description Public Telegram authentication capabilities advertised via `GET /api/v1/ui/config`. */
+        TelegramUiConfigDto: {
+            enabled: boolean;
+            oidc_enabled: boolean;
+            otp_enabled: boolean;
+            widget_bot_id?: string | null;
+            widget_bot_username?: string | null;
+        };
         /** @description Public branding and runtime metadata returned by `GET /api/v1/ui/config`. */
         UiConfigResponse: {
             brand_name: string;
@@ -624,6 +836,7 @@ export interface components {
             logo_url?: string | null;
             oidc_discovery_url: string;
             primary_color: string;
+            telegram?: null | components["schemas"]["TelegramUiConfigDto"];
         };
         /** @description Request body for `PATCH /api/v1/admin/clients/{client_id}`. */
         UpdateAdminClientRequest: {
@@ -632,6 +845,12 @@ export interface components {
             name?: string | null;
             post_logout_redirect_uris?: string[] | null;
             redirect_uris?: string[] | null;
+        };
+        /** @description Request body for `PATCH /api/v1/admin/telegram-bots/{bot_id}`. */
+        UpdateAdminTelegramBotRequest: {
+            bot_token?: string | null;
+            bot_username?: string | null;
+            enabled?: boolean | null;
         };
         /** @description Request body for `PATCH /api/v1/admin/users/{id}/role`. */
         UpdateUserRoleRequest: {
@@ -1067,6 +1286,294 @@ export interface operations {
             };
         };
     };
+    list_telegram_bots: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Registered Telegram bots */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminTelegramBotsListResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Admin privileges required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    create_telegram_bot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateAdminTelegramBotRequest"];
+            };
+        };
+        responses: {
+            /** @description Telegram bot registered */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminTelegramBotDto"];
+                };
+            };
+            /** @description Invalid bot_id, bot_username, or bot_token */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Admin privileges or valid CSRF token required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Telegram bot_id already exists */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    get_telegram_bot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Registered Telegram bot ID */
+                bot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Telegram bot metadata */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminTelegramBotDto"];
+                };
+            };
+            /** @description Invalid bot_id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Admin privileges required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Telegram bot not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    delete_telegram_bot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Registered Telegram bot ID */
+                bot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Telegram bot deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteAdminTelegramBotResponse"];
+                };
+            };
+            /** @description Invalid bot_id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Admin privileges or valid CSRF token required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Telegram bot not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    update_telegram_bot: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Registered Telegram bot ID */
+                bot_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateAdminTelegramBotRequest"];
+            };
+        };
+        responses: {
+            /** @description Telegram bot updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminTelegramBotDto"];
+                };
+            };
+            /** @description Invalid fields */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Admin privileges or valid CSRF token required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Telegram bot not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
     list_users: {
         parameters: {
             query?: {
@@ -1415,6 +1922,177 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProvidersListResponse"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    telegram_otp_start: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TelegramOtpStartRequest"];
+            };
+        };
+        responses: {
+            /** @description OTP challenge created and dispatched via Telegram Bot API */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelegramOtpStartResponse"];
+                };
+            };
+            /** @description Invalid telegram_user_id or Bot API delivery error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Telegram OTP disabled or bot not registered */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description OTP rate limit exceeded (per IP or per Telegram account) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    telegram_otp_verify: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TelegramOtpVerifyRequest"];
+            };
+        };
+        responses: {
+            /** @description Telegram OTP verified and SSO session issued */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelegramAuthResponse"];
+                };
+            };
+            /** @description Malformed request or invalid return_to */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Invalid, expired, or already-consumed OTP challenge */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Telegram OTP disabled */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description OTP verification rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    telegram_widget_login: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TelegramLoginWidgetRequest"];
+            };
+        };
+        responses: {
+            /** @description Telegram Login Widget verified and SSO session issued */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelegramAuthResponse"];
+                };
+            };
+            /** @description Malformed request or invalid return_to */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Invalid signature, expired auth_date, or disabled bot */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Telegram auth disabled or bot not registered */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
             /** @description Rate limit exceeded */
@@ -1966,6 +2644,66 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UiConfigResponse"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    telegram_miniapp_exchange: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InternalTelegramMiniAppRequest"];
+            };
+        };
+        responses: {
+            /** @description Verified Telegram Mini App user and issued session */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InternalTelegramMiniAppResponse"];
+                };
+            };
+            /** @description Malformed request body or invalid bot_id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Invalid internal key, forged/expired initData, or disabled bot */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Telegram auth disabled or bot_id not registered */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
                 };
             };
             /** @description Rate limit exceeded */

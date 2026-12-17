@@ -3,11 +3,13 @@ import type { components, paths } from './schema'
 
 export type ApiProblem = components['schemas']['ApiProblem']
 export type UiConfigResponse = components['schemas']['UiConfigResponse']
+export type TelegramUiConfigDto = components['schemas']['TelegramUiConfigDto']
 export type ProviderInfoDto = components['schemas']['ProviderInfoDto']
 export type ProfileResponse = components['schemas']['ProfileResponse']
 export type SessionDto = components['schemas']['SessionDto']
 export type ConsentChallengeResponse = components['schemas']['ConsentChallengeResponse']
 export type AdminClientDto = components['schemas']['AdminClientDto']
+export type AdminTelegramBotDto = components['schemas']['AdminTelegramBotDto']
 export type AdminUserSummaryDto = components['schemas']['AdminUserSummaryDto']
 export type AdminUserDetailResponse = components['schemas']['AdminUserDetailResponse']
 export type AuditLogEntryDto = components['schemas']['AuditLogEntryDto']

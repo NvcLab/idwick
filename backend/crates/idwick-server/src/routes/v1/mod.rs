@@ -1,10 +1,12 @@
 pub mod admin;
+pub mod admin_telegram;
 pub mod auth;
 pub mod consent;
 pub mod dto;
 pub mod forward;
 pub mod profile;
 pub mod sessions;
+pub mod telegram;
 pub mod ui_config;
 
 use std::net::SocketAddr;
@@ -69,6 +71,18 @@ pub fn router(state: AppState) -> Router<AppState> {
             get(consent::get_consent).post(consent::submit_consent),
         )
         .route("/api/v1/auth/providers", get(auth::list_providers))
+        .route(
+            "/api/v1/auth/telegram/widget",
+            post(telegram::telegram_widget_login),
+        )
+        .route(
+            "/api/v1/auth/telegram/otp/start",
+            post(telegram::telegram_otp_start),
+        )
+        .route(
+            "/api/v1/auth/telegram/otp/verify",
+            post(telegram::telegram_otp_verify),
+        )
         .route("/api/v1/auth/{provider}/login", get(auth::login_start))
         .route(
             "/api/v1/auth/{provider}/callback",
@@ -99,6 +113,16 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(
             "/api/v1/admin/clients/{client_id}/rotate-secret",
             post(admin::rotate_client_secret),
+        )
+        .route(
+            "/api/v1/admin/telegram-bots",
+            get(admin_telegram::list_telegram_bots).post(admin_telegram::create_telegram_bot),
+        )
+        .route(
+            "/api/v1/admin/telegram-bots/{bot_id}",
+            get(admin_telegram::get_telegram_bot)
+                .patch(admin_telegram::update_telegram_bot)
+                .delete(admin_telegram::delete_telegram_bot),
         )
         .route("/api/v1/admin/users", get(admin::list_users))
         .route("/api/v1/admin/users/{id}", get(admin::get_user_detail))

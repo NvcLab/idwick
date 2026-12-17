@@ -27,12 +27,21 @@ provider-google = [
     "dep:tokio",
     "dep:tracing",
 ]
-provider-telegram = []
+provider-telegram = [
+    "dep:hex",
+    "dep:idwick-crypto",
+    "dep:reqwest",
+    "dep:serde",
+    "dep:time",
+    "dep:tokio",
+    "dep:tracing",
+]
 provider-webauthn = []
 provider-password = []
 
 [dependencies]
 async-trait.workspace = true
+hex = { workspace = true, optional = true }
 idwick-core.workspace = true
 idwick-crypto = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }

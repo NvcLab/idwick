@@ -2,10 +2,12 @@ use axum::Json;
 use axum::extract::State;
 
 use crate::http::problem::ApiProblem;
-use crate::routes::v1::dto::UiConfigResponse;
+use crate::routes::v1::dto::{TelegramUiConfigDto, UiConfigResponse};
+use crate::routes::v1::telegram::resolve_enabled_telegram_bot;
 use crate::state::AppState;
 
-/// Returns public UI branding and OIDC discovery metadata (no authentication required, zero secrets).
+/// Returns public UI branding, OIDC discovery metadata, and public Telegram capabilities
+/// (no authentication required, zero secrets).
 #[utoipa::path(
     get,
     path = "/api/v1/ui/config",
@@ -17,6 +19,24 @@ use crate::state::AppState;
 )]
 pub async fn get_ui_config(State(state): State<AppState>) -> Json<UiConfigResponse> {
     let runtime = state.runtime_config.load();
+
+    let telegram = if runtime.telegram.enabled {
+        let default_bot = resolve_enabled_telegram_bot(&state, None).await.ok();
+        let (widget_bot_id, widget_bot_username) = match default_bot {
+            Some(bot) => (Some(bot.bot_id.as_str().to_owned()), Some(bot.bot_username)),
+            None => (None, None),
+        };
+        Some(TelegramUiConfigDto {
+            enabled: true,
+            oidc_enabled: runtime.telegram.oidc_enabled,
+            widget_bot_id,
+            widget_bot_username: widget_bot_username.clone(),
+            otp_enabled: runtime.telegram.otp_enabled && widget_bot_username.is_some(),
+        })
+    } else {
+        None
+    };
+
     Json(UiConfigResponse {
         brand_name: runtime.branding.name.clone(),
         logo_url: runtime.branding.logo_url.clone(),
@@ -25,5 +45,6 @@ pub async fn get_ui_config(State(state): State<AppState>) -> Json<UiConfigRespon
         issuer: runtime.oidc.issuer.clone(),
         oidc_discovery_url: runtime.oidc.endpoint("/.well-known/openid-configuration"),
         csrf_cookie_name: runtime.csrf_cookie_name.clone(),
+        telegram,
     })
 }

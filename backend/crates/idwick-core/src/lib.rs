@@ -15,6 +15,6 @@ pub use errors::CoreError;
 pub use events::{DomainEvent, EventBus, EventSubscriber, NoopEventBus, RecordingEventBus};
 pub use ids::{
     AuditLogId, ClientId, CredentialId, IdentityId, KeyId, RefreshTokenId, SessionId,
-    TokenFamilyId, UserId,
+    TelegramBotId, TokenFamilyId, UserId,
 };
 pub use secrets::{ExposeSecret, SecretBox, SecretString};

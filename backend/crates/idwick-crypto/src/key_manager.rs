@@ -140,6 +140,12 @@ pub struct KeyManager {
 }
 
 impl KeyManager {
+    /// Returns the underlying `KeyCipher` used for envelope encryption at rest.
+    #[must_use]
+    pub fn cipher(&self) -> &dyn KeyCipher {
+        self.cipher.as_ref()
+    }
+
     #[must_use]
     pub fn new(
         storage: Arc<dyn Storage>,

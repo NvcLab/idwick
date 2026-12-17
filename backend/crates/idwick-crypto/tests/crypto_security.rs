@@ -59,6 +59,13 @@ impl Storage for CountingStorage {
         self.inner.sync_oauth_clients(clients).await
     }
 
+    async fn sync_telegram_bots(
+        &self,
+        bots: &[idwick_core::domain::TelegramBot],
+    ) -> Result<usize, CoreError> {
+        self.inner.sync_telegram_bots(bots).await
+    }
+
     async fn cleanup_expired(
         &self,
         now: OffsetDateTime,

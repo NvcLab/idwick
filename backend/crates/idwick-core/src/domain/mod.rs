@@ -8,7 +8,7 @@ use time::OffsetDateTime;
 use crate::CoreError;
 use crate::ids::{
     AuditLogId, ClientId, CredentialId, IdentityId, KeyId, RefreshTokenId, SessionId,
-    TokenFamilyId, UserId,
+    TelegramBotId, TokenFamilyId, UserId,
 };
 use crate::secrets::{ExposeSecret, SecretBox, SecretString};
 
@@ -363,6 +363,81 @@ pub struct AuditLogEntry {
     pub metadata: Value,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
+}
+
+/// Minimum allowed length for a Telegram bot username (without leading `@`).
+pub const MIN_TELEGRAM_BOT_USERNAME_LEN: usize = 5;
+/// Maximum allowed length for a Telegram bot username (without leading `@`).
+pub const MAX_TELEGRAM_BOT_USERNAME_LEN: usize = 32;
+
+/// Normalizes and validates a Telegram bot username (strips optional leading `@`,
+/// enforces `5..=32` ASCII `[A-Za-z0-9_]`).
+pub fn validate_telegram_bot_username(raw: &str) -> Result<String, CoreError> {
+    let trimmed = raw.trim().strip_prefix('@').unwrap_or(raw.trim());
+    let len = trimmed.len();
+    if !(MIN_TELEGRAM_BOT_USERNAME_LEN..=MAX_TELEGRAM_BOT_USERNAME_LEN).contains(&len) {
+        return Err(CoreError::InvalidInput(format!(
+            "bot_username must be between {MIN_TELEGRAM_BOT_USERNAME_LEN} and {MAX_TELEGRAM_BOT_USERNAME_LEN} characters"
+        )));
+    }
+    if !trimmed
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+    {
+        return Err(CoreError::InvalidInput(
+            "bot_username may only contain ASCII letters, digits, and '_'".into(),
+        ));
+    }
+    Ok(trimmed.to_owned())
+}
+
+/// Maximum allowed byte length for a Telegram bot token.
+pub const MAX_TELEGRAM_BOT_TOKEN_LEN: usize = 256;
+
+/// Validates a Telegram bot token (non-empty, `<= 256` bytes, printable ASCII without
+/// whitespace or URL-structural characters `/`, `?`, `#`, `@`, `\`).
+pub fn validate_telegram_bot_token(raw: &str) -> Result<&str, CoreError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > MAX_TELEGRAM_BOT_TOKEN_LEN {
+        return Err(CoreError::InvalidInput(format!(
+            "bot_token must be between 1 and {MAX_TELEGRAM_BOT_TOKEN_LEN} characters"
+        )));
+    }
+    if !trimmed
+        .bytes()
+        .all(|b| b.is_ascii_graphic() && !matches!(b, b'/' | b'?' | b'#' | b'@' | b'\\'))
+    {
+        return Err(CoreError::InvalidInput(
+            "bot_token contains invalid characters".into(),
+        ));
+    }
+    Ok(trimmed)
+}
+
+/// Registered Telegram bot persisted with a KEK-encrypted bot token.
+#[derive(Clone, PartialEq, Eq)]
+pub struct TelegramBot {
+    pub bot_id: TelegramBotId,
+    pub bot_username: String,
+    pub kek_version: i16,
+    pub bot_token_encrypted: Vec<u8>,
+    pub enabled: bool,
+    pub created_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
+}
+
+impl fmt::Debug for TelegramBot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TelegramBot")
+            .field("bot_id", &self.bot_id)
+            .field("bot_username", &self.bot_username)
+            .field("kek_version", &self.kek_version)
+            .field("bot_token_encrypted", &"[REDACTED]")
+            .field("enabled", &self.enabled)
+            .field("created_at", &self.created_at)
+            .field("updated_at", &self.updated_at)
+            .finish()
+    }
 }
 
 /// Summary of rows pruned by a retention cleanup pass.

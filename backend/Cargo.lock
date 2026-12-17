@@ -1478,6 +1478,7 @@ name = "idwick-providers"
 version = "0.2.1"
 dependencies = [
  "async-trait",
+ "hex",
  "idwick-core",
  "idwick-crypto",
  "reqwest 0.12.28",
@@ -1502,6 +1503,7 @@ dependencies = [
  "clap",
  "figment",
  "governor",
+ "hex",
  "http-body-util",
  "idwick-core",
  "idwick-crypto",

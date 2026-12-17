@@ -45,7 +45,13 @@
     "noProviders": "No identity providers are currently enabled on this server.",
     "alreadySignedIn": "You are already signed in as {{user}}.",
     "goToProfile": "Go to Profile",
-    "returningTo": "After signing in, you will be redirected to continue your authorization flow."
+    "returningTo": "After signing in, you will be redirected to continue your authorization flow.",
+    "telegramOtpTitle": "Sign in with Telegram OTP",
+    "telegramUserId": "Telegram User ID",
+    "telegramOtpSend": "Send code via Telegram",
+    "telegramOtpCode": "6-digit code",
+    "telegramOtpVerify": "Verify code",
+    "telegramOtpInvalidId": "Enter a valid positive numeric Telegram User ID."
   },
   "consent": {
     "title": "Authorize Application",
@@ -104,7 +110,8 @@
       "clients": "OIDC Clients",
       "tester": "OIDC Tester & JWT",
       "users": "Users & Sessions",
-      "audit": "Audit Logs"
+      "audit": "Audit Logs",
+      "telegramBots": "Telegram Bots"
     },
     "clients": {
       "title": "OAuth2 / OIDC Clients",
@@ -170,6 +177,25 @@
       "filter": "Apply Filter",
       "clear": "Clear",
       "empty": "No audit log entries match the current filter."
+    },
+    "telegramBots": {
+      "title": "Telegram Bot Registry",
+      "newBot": "Add Bot",
+      "editBot": "Edit Bot",
+      "dialogDesc": "Bot tokens are encrypted at rest with the active KEK and never returned after saving.",
+      "botId": "Bot ID",
+      "botUsername": "Bot Username",
+      "botToken": "Bot Token",
+      "botTokenOptional": "New Bot Token (leave blank to keep current)",
+      "tokenRequired": "Bot token is required when registering a new bot.",
+      "status": "Status",
+      "enabled": "Enabled",
+      "disabled": "Disabled",
+      "kekVersion": "KEK",
+      "updatedAt": "Updated",
+      "actions": "Actions",
+      "empty": "No Telegram bots registered yet.",
+      "confirmDelete": "Delete Telegram bot {{bot}}? Mini Apps and OTP flows using this bot will stop working immediately."
     }
   }
 }

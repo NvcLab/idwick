@@ -397,6 +397,14 @@ async fn run_server(
             .context("failed to synchronize declarative oauth_clients")?;
     }
 
+    let declarative_bots = config.declarative_telegram_bots(key_manager.cipher(), clock.now())?;
+    if !declarative_bots.is_empty() {
+        storage
+            .sync_telegram_bots(&declarative_bots)
+            .await
+            .context("failed to synchronize declarative telegram_bots")?;
+    }
+
     let mut valkey_shutdown_handle: Option<Arc<ValkeyCache>> = None;
     let cache: Arc<dyn CacheStore> =
         if dev_mode && config.valkey.url.expose_secret().trim().is_empty() {

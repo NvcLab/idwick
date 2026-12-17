@@ -45,7 +45,13 @@
     "noProviders": "На сервере сейчас не включён ни один провайдер аутентификации.",
     "alreadySignedIn": "Вы уже вошли как {{user}}.",
     "goToProfile": "Перейти в профиль",
-    "returningTo": "После входа вы будете перенаправлены для продолжения авторизации."
+    "returningTo": "После входа вы будете перенаправлены для продолжения авторизации.",
+    "telegramOtpTitle": "Вход по одноразовому коду Telegram",
+    "telegramUserId": "Telegram User ID",
+    "telegramOtpSend": "Отправить код в Telegram",
+    "telegramOtpCode": "6-значный код",
+    "telegramOtpVerify": "Подтвердить код",
+    "telegramOtpInvalidId": "Введите корректный положительный числовой Telegram User ID."
   },
   "consent": {
     "title": "Подтверждение доступа",
@@ -104,7 +110,8 @@
       "clients": "OIDC-клиенты",
       "tester": "OIDC Тестер и JWT",
       "users": "Пользователи и сессии",
-      "audit": "Журнал аудита"
+      "audit": "Журнал аудита",
+      "telegramBots": "Telegram-боты"
     },
     "clients": {
       "title": "OAuth2 / OIDC клиенты",
@@ -170,6 +177,25 @@
       "filter": "Применить",
       "clear": "Сбросить",
       "empty": "Записи аудита по заданному фильтру не найдены."
+    },
+    "telegramBots": {
+      "title": "Реестр Telegram-ботов",
+      "newBot": "Добавить бота",
+      "editBot": "Редактировать бота",
+      "dialogDesc": "Токены ботов шифруются активным KEK при сохранении и никогда не возвращаются в API.",
+      "botId": "ID бота",
+      "botUsername": "Username бота",
+      "botToken": "Токен бота",
+      "botTokenOptional": "Новый токен бота (оставьте пустым, чтобы не менять)",
+      "tokenRequired": "Токен бота обязателен при регистрации нового бота.",
+      "status": "Статус",
+      "enabled": "Включён",
+      "disabled": "Выключен",
+      "kekVersion": "KEK",
+      "updatedAt": "Обновлён",
+      "actions": "Действия",
+      "empty": "Telegram-боты ещё не зарегистрированы.",
+      "confirmDelete": "Удалить Telegram-бота {{bot}}? Mini Apps и OTP через этого бота сразу перестанут работать."
     }
   }
 }
