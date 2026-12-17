@@ -139,3 +139,29 @@ export function CopyButton({
     </Button>
   )
 }
+
+interface PulseDotProps {
+  color?: 'success' | 'primary' | 'warning'
+  className?: string
+}
+
+const PULSE_COLOR_MAP = {
+  success: { ping: 'bg-success/60', dot: 'bg-success' },
+  primary: { ping: 'bg-primary/60', dot: 'bg-primary' },
+  warning: { ping: 'bg-warning/60', dot: 'bg-warning' },
+} as const
+
+export function PulseDot({ color = 'success', className }: PulseDotProps) {
+  const palette = PULSE_COLOR_MAP[color]
+  return (
+    <span className={cn('relative inline-flex size-2 shrink-0', className)} aria-hidden="true">
+      <span
+        className={cn(
+          'absolute inline-flex h-full w-full rounded-full opacity-75 animate-ping motion-reduce:animate-none',
+          palette.ping,
+        )}
+      />
+      <span className={cn('relative inline-flex size-2 rounded-full', palette.dot)} />
+    </span>
+  )
+}

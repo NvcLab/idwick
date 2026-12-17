@@ -10,8 +10,9 @@ import {
   Users,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Link } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 import { api, normalizeApiError } from '@/api/client'
+import { AuditEventBadge } from '@/components/feedback/AuditEventBadge'
 import { EmptyState } from '@/components/feedback/EmptyState'
 import {
   CopyButton,
@@ -19,7 +20,6 @@ import {
   StaggerGroup,
   StaggerItem,
 } from '@/components/motion/MotionPrimitives'
-import { Badge } from '@/components/ui/badge'
 import { buttonVariants } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -32,6 +32,7 @@ export function AdminOverviewPage() {
   const { t } = useTranslation()
   const { config } = useBranding()
   const clipboard = useClipboard()
+  const navigate = useNavigate()
 
   const clientsQuery = useQuery({
     queryKey: ['admin-clients'],
@@ -226,10 +227,19 @@ export function AdminOverviewPage() {
                     className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <Badge variant="outline" className="font-mono text-[11px]" translate="no">
-                        {event.event_type}
-                      </Badge>
-                      <span className="font-mono text-muted-foreground truncate max-w-[140px]" translate="no">
+                      <AuditEventBadge
+                        eventType={event.event_type}
+                        title={t('admin.audit.clickToFilterEvent')}
+                        onClick={() =>
+                          void navigate(
+                            `/admin/audit?event_type=${encodeURIComponent(event.event_type)}`,
+                          )
+                        }
+                      />
+                      <span
+                        className="font-mono text-muted-foreground truncate max-w-[140px]"
+                        translate="no"
+                      >
                         {event.ip_address || '—'}
                       </span>
                     </div>
