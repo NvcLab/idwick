@@ -16,6 +16,10 @@ export const DEFAULT_UI_CONFIG: UiConfigResponse = {
   logo_url: null,
   primary_color: '#2563eb',
   default_theme: 'system',
+  languages: [
+    { code: 'en', label: 'English' },
+    { code: 'ru', label: 'Русский' },
+  ],
   issuer: typeof window !== 'undefined' ? window.location.origin : 'http://localhost:8080',
   oidc_discovery_url:
     typeof window !== 'undefined'

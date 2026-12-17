@@ -680,6 +680,11 @@ export interface components {
         InternalUsersBatchResponse: {
             users: components["schemas"]["InternalPublicUserDto"][];
         };
+        /** @description Supported UI language option returned by `GET /api/v1/ui/config`. */
+        LanguageOptionDto: {
+            code: string;
+            label: string;
+        };
         /** @description Linked external identity summary exposed inside `ProfileResponse`. */
         LinkedIdentityDto: {
             /** Format: uuid */
@@ -833,6 +838,7 @@ export interface components {
             csrf_cookie_name: string;
             default_theme: string;
             issuer: string;
+            languages: components["schemas"]["LanguageOptionDto"][];
             logo_url?: string | null;
             oidc_discovery_url: string;
             primary_color: string;

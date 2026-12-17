@@ -475,6 +475,13 @@ pub struct TelegramUiConfigDto {
     pub otp_enabled: bool,
 }
 
+/// Supported UI language option returned by `GET /api/v1/ui/config`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct LanguageOptionDto {
+    pub code: String,
+    pub label: String,
+}
+
 /// Public branding and runtime metadata returned by `GET /api/v1/ui/config`.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct UiConfigResponse {
@@ -482,6 +489,7 @@ pub struct UiConfigResponse {
     pub logo_url: Option<String>,
     pub primary_color: String,
     pub default_theme: String,
+    pub languages: Vec<LanguageOptionDto>,
     pub issuer: String,
     pub oidc_discovery_url: String,
     pub csrf_cookie_name: String,
