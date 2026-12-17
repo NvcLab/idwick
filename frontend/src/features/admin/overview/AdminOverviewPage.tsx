@@ -7,6 +7,7 @@ import {
   ExternalLink,
   FlaskConical,
   KeyRound,
+  Plus,
   Users,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -14,25 +15,22 @@ import { Link, useNavigate } from 'react-router'
 import { api, normalizeApiError } from '@/api/client'
 import { AuditEventBadge } from '@/components/feedback/AuditEventBadge'
 import { EmptyState } from '@/components/feedback/EmptyState'
-import {
-  CopyButton,
-  FadeIn,
-  StaggerGroup,
-  StaggerItem,
-} from '@/components/motion/MotionPrimitives'
+import { CopyButton, FadeIn } from '@/components/motion/MotionPrimitives'
 import { buttonVariants } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useClipboard } from '@/hooks/useClipboard'
 import { useBranding } from '@/lib/branding-context'
-import { formatDateTime } from '@/lib/format'
+import { formatDateTime, formatRelativeTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 export function AdminOverviewPage() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const { config } = useBranding()
   const clipboard = useClipboard()
   const navigate = useNavigate()
+  const locale = i18n.resolvedLanguage
 
   const clientsQuery = useQuery({
     queryKey: ['admin-clients'],
@@ -46,7 +44,9 @@ export function AdminOverviewPage() {
   const usersQuery = useQuery({
     queryKey: ['admin-users-count'],
     queryFn: async () => {
-      const res = await api.GET('/api/v1/admin/users', { params: { query: { limit: 1, offset: 0 } } })
+      const res = await api.GET('/api/v1/admin/users', {
+        params: { query: { limit: 1, offset: 0 } },
+      })
       if (res.error || !res.data) throw normalizeApiError(res.error, res.response.status)
       return res.data.total
     },
@@ -65,7 +65,7 @@ export function AdminOverviewPage() {
     queryKey: ['admin-audit-recent'],
     queryFn: async () => {
       const res = await api.GET('/api/v1/admin/audit-logs', {
-        params: { query: { limit: 6, offset: 0 } },
+        params: { query: { limit: 7, offset: 0 } },
       })
       if (res.error || !res.data) throw normalizeApiError(res.error, res.response.status)
       return res.data
@@ -92,7 +92,7 @@ export function AdminOverviewPage() {
     },
   ]
 
-  const kpis = [
+  const metrics = [
     {
       id: 'clients',
       label: t('admin.tabs.clients'),
@@ -129,11 +129,30 @@ export function AdminOverviewPage() {
 
   return (
     <FadeIn className="flex flex-col gap-6">
+      {/* Header Row with Live Issuer Pill */}
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-balance">{t('admin.title')}</h1>
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="text-2xl font-semibold tracking-tight text-balance">
+              {t('admin.title')}
+            </h1>
+            <div className="inline-flex items-center gap-1.5 rounded-full border bg-muted/35 pl-2.5 pr-1 py-0.5 text-xs text-muted-foreground">
+              <span className="size-1.5 rounded-full bg-success" aria-hidden="true" />
+              <code className="font-mono text-[11px] truncate max-w-[220px]" translate="no">
+                {config.issuer}
+              </code>
+              <CopyButton
+                copied={clipboard.isCopied('header-issuer')}
+                onCopy={() => void clipboard.copy('header-issuer', config.issuer, t('common.copied'))}
+                variant="ghost"
+                size="icon-xs"
+                ariaLabel={t('common.copy')}
+              />
+            </div>
+          </div>
           <p className="mt-1 text-sm text-muted-foreground text-pretty">{t('admin.subtitle')}</p>
         </div>
+
         <div className="flex items-center gap-2">
           <Link
             to="/admin/tester"
@@ -146,33 +165,41 @@ export function AdminOverviewPage() {
             {t('admin.tabs.tester')}
           </Link>
           <Link
-            to="/admin/clients"
+            to="/admin/clients?new=1"
             className={cn(
               buttonVariants({ size: 'sm' }),
               'active:scale-[0.98] transition-[transform,background-color] duration-150',
             )}
           >
-            <AppWindow className="size-3.5" aria-hidden="true" />
-            {t('admin.overview.manageClients')}
+            <Plus className="size-4" aria-hidden="true" />
+            {t('admin.clients.create')}
           </Link>
         </div>
       </div>
 
-      {/* Live KPI Cards */}
-      <StaggerGroup className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {kpis.map(({ id, label, value, loading, icon: Icon, to }) => (
-          <StaggerItem key={id}>
+      {/* Vercel / Stripe-style Hairline-Divided Operational Metrics Bar */}
+      <div className="rounded-xl border bg-card overflow-hidden">
+        <div className="grid sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-border">
+          {metrics.map(({ id, label, value, loading, icon: Icon, to }) => (
             <Link
+              key={id}
               to={to}
-              className="group block rounded-xl border bg-card p-5 transition-[border-color,background-color,transform] duration-150 hover:border-foreground/20 hover:bg-card/80 active:scale-[0.99]"
+              className="group flex flex-col justify-between p-5 transition-colors hover:bg-muted/30"
             >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-medium text-muted-foreground">{label}</span>
-                <div className="flex size-8 items-center justify-center rounded-lg border bg-muted/50 text-muted-foreground group-hover:text-primary group-hover:border-primary/30 transition-colors">
-                  <Icon className="size-4" aria-hidden="true" />
-                </div>
+              <div className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
+                <span className="flex items-center gap-2">
+                  <Icon
+                    className="size-3.5 text-muted-foreground group-hover:text-primary transition-colors"
+                    aria-hidden="true"
+                  />
+                  <span>{label}</span>
+                </span>
+                <ArrowRight
+                  className="size-3.5 opacity-0 -translate-x-1 transition-[opacity,transform] duration-150 group-hover:opacity-100 group-hover:translate-x-0 text-foreground"
+                  aria-hidden="true"
+                />
               </div>
-              <div className="mt-3 flex items-baseline justify-between gap-2">
+              <div className="mt-3">
                 {loading ? (
                   <Skeleton className="h-8 w-14" />
                 ) : (
@@ -180,24 +207,22 @@ export function AdminOverviewPage() {
                     {value ?? '—'}
                   </span>
                 )}
-                <ArrowRight
-                  className="size-4 text-muted-foreground/60 transition-transform duration-150 group-hover:translate-x-0.5 group-hover:text-foreground"
-                  aria-hidden="true"
-                />
               </div>
             </Link>
-          </StaggerItem>
-        ))}
-      </StaggerGroup>
+          ))}
+        </div>
+      </div>
 
       {/* Asymmetric 2-Column Operational Workspace */}
       <div className="grid gap-6 lg:grid-cols-12 items-start">
-        {/* Recent Audit Activity */}
-        <Card className="lg:col-span-7 rounded-xl">
-          <CardHeader className="flex flex-row items-center justify-between gap-2">
+        {/* Recent Security Activity */}
+        <div className="lg:col-span-7 rounded-xl border bg-card overflow-hidden">
+          <div className="flex items-center justify-between gap-3 px-5 py-4">
             <div>
-              <CardTitle className="text-base">{t('admin.overview.recentAuditTitle')}</CardTitle>
-              <CardDescription>{t('admin.overview.recentAuditDesc')}</CardDescription>
+              <h2 className="text-sm font-semibold">{t('admin.overview.recentAuditTitle')}</h2>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                {t('admin.overview.recentAuditDesc')}
+              </p>
             </div>
             <Link
               to="/admin/audit"
@@ -206,67 +231,84 @@ export function AdminOverviewPage() {
               {t('admin.overview.viewAll')}
               <ArrowRight className="size-3.5" aria-hidden="true" />
             </Link>
-          </CardHeader>
-          <CardContent>
-            {recentAuditQuery.isLoading ? (
-              <div className="flex flex-col gap-2.5">
-                <Skeleton className="h-12 w-full rounded-lg" />
-                <Skeleton className="h-12 w-full rounded-lg" />
-                <Skeleton className="h-12 w-full rounded-lg" />
-              </div>
-            ) : !recentAuditQuery.data?.entries.length ? (
+          </div>
+
+          <Separator />
+
+          {recentAuditQuery.isLoading ? (
+            <div className="p-5 flex flex-col gap-2.5">
+              <Skeleton className="h-10 w-full rounded-lg" />
+              <Skeleton className="h-10 w-full rounded-lg" />
+              <Skeleton className="h-10 w-full rounded-lg" />
+            </div>
+          ) : !recentAuditQuery.data?.entries.length ? (
+            <div className="p-5">
               <EmptyState
                 icon={<Activity className="size-4" aria-hidden="true" />}
                 title={t('admin.audit.empty')}
               />
-            ) : (
-              <div className="divide-y rounded-lg border bg-background/40">
-                {recentAuditQuery.data.entries.map((event) => (
-                  <div
-                    key={event.id}
-                    className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <AuditEventBadge
-                        eventType={event.event_type}
-                        title={t('admin.audit.clickToFilterEvent')}
-                        onClick={() =>
-                          void navigate(
-                            `/admin/audit?event_type=${encodeURIComponent(event.event_type)}`,
-                          )
-                        }
-                      />
-                      <span
-                        className="font-mono text-muted-foreground truncate max-w-[140px]"
-                        translate="no"
-                      >
-                        {event.ip_address || '—'}
-                      </span>
-                    </div>
-                    <span className="font-mono text-muted-foreground tabular-nums shrink-0">
-                      {formatDateTime(event.created_at)}
+            </div>
+          ) : (
+            <div className="divide-y">
+              {recentAuditQuery.data.entries.map((event) => (
+                <div
+                  key={event.id}
+                  className="flex flex-wrap items-center justify-between gap-2 px-5 py-3 text-xs transition-colors hover:bg-muted/25"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <AuditEventBadge
+                      eventType={event.event_type}
+                      title={t('admin.audit.clickToFilterEvent')}
+                      onClick={() =>
+                        void navigate(
+                          `/admin/audit?event_type=${encodeURIComponent(event.event_type)}`,
+                        )
+                      }
+                    />
+                    <span
+                      className="font-mono text-muted-foreground truncate max-w-[140px]"
+                      translate="no"
+                    >
+                      {event.ip_address || '—'}
                     </span>
                   </div>
-                ))}
-              </div>
-            )}
-          </CardContent>
-        </Card>
+                  <Tooltip>
+                    <TooltipTrigger
+                      render={
+                        <span className="font-mono text-muted-foreground tabular-nums shrink-0 cursor-default">
+                          {formatRelativeTime(event.created_at, locale)}
+                        </span>
+                      }
+                    />
+                    <TooltipContent>
+                      {formatDateTime(event.created_at, locale, true)}
+                    </TooltipContent>
+                  </Tooltip>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
 
         {/* OIDC Discovery & Endpoints */}
-        <Card className="lg:col-span-5 rounded-xl">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
+        <div className="lg:col-span-5 rounded-xl border bg-card overflow-hidden">
+          <div className="px-5 py-4">
+            <h2 className="flex items-center gap-2 text-sm font-semibold">
               <KeyRound className="size-4 text-primary" aria-hidden="true" />
               {t('admin.overview.endpointsTitle')}
-            </CardTitle>
-            <CardDescription>{t('admin.overview.endpointsDesc')}</CardDescription>
-          </CardHeader>
-          <CardContent className="flex flex-col gap-3">
+            </h2>
+            <p className="mt-0.5 text-xs text-muted-foreground">
+              {t('admin.overview.endpointsDesc')}
+            </p>
+          </div>
+
+          <Separator />
+
+          <div className="divide-y">
             {endpoints.map((ep) => (
               <div
                 key={ep.key}
-                className="flex items-center justify-between gap-2 rounded-lg border bg-muted/35 px-3 py-2"
+                className="flex items-center justify-between gap-2 px-5 py-3 transition-colors hover:bg-muted/20"
               >
                 <div className="min-w-0 flex-1">
                   <p className="text-[11px] font-medium text-muted-foreground">{ep.label}</p>
@@ -296,8 +338,8 @@ export function AdminOverviewPage() {
                 </div>
               </div>
             ))}
-          </CardContent>
-        </Card>
+          </div>
+        </div>
       </div>
     </FadeIn>
   )

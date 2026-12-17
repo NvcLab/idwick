@@ -18,7 +18,7 @@ import { Input } from '@/components/ui/input'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { UserInspectorDialog } from '@/features/admin/users/UserInspectorDialog'
 import { useDebounce } from '@/hooks/useDebounce'
-import { formatDateTime } from '@/lib/format'
+import { formatDateTime, formatRelativeTime } from '@/lib/format'
 import { safeHttpsUrl } from '@/lib/security'
 import { cn } from '@/lib/utils'
 
@@ -31,7 +31,8 @@ const ROLE_TABS: readonly { id: 'all' | 'admin' | 'user'; labelKey: string }[] =
 ]
 
 export function UsersPage() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
+  const locale = i18n.resolvedLanguage
   const [search, setSearch] = useState('')
   const debouncedSearch = useDebounce(search.trim(), 300)
   const [roleFilter, setRoleFilter] = useState<'all' | 'admin' | 'user'>('all')
@@ -113,9 +114,18 @@ export function UsersPage() {
         accessorKey: 'created_at',
         header: () => t('admin.users.createdColumn'),
         cell: ({ row }) => (
-          <span className="font-mono text-xs text-muted-foreground tabular-nums whitespace-nowrap">
-            {formatDateTime(row.original.created_at)}
-          </span>
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <span className="font-mono text-xs text-muted-foreground tabular-nums whitespace-nowrap cursor-default">
+                  {formatRelativeTime(row.original.created_at, locale)}
+                </span>
+              }
+            />
+            <TooltipContent>
+              {formatDateTime(row.original.created_at, locale, true)}
+            </TooltipContent>
+          </Tooltip>
         ),
       },
       {
@@ -159,7 +169,7 @@ export function UsersPage() {
         ),
       },
     ],
-    [t],
+    [t, locale],
   )
 
   return (

@@ -17,14 +17,12 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { z } from 'zod'
 import { api, normalizeApiError, type ProfileResponse } from '@/api/client'
-import { BackgroundDots } from '@/components/branding/BackgroundDots'
-import { CopyButton, PulseDot } from '@/components/motion/MotionPrimitives'
+import { CopyButton } from '@/components/motion/MotionPrimitives'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { TimezoneSelect } from '@/components/TimezoneSelect'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -35,6 +33,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { Separator } from '@/components/ui/separator'
 import { useClipboard } from '@/hooks/useClipboard'
 import { PROFILE_QUERY_KEY } from '@/hooks/useProfile'
 import { DEFAULT_UI_CONFIG, useBranding } from '@/lib/branding-context'
@@ -142,123 +141,133 @@ export function ProfileDetailsSection({
   const activeError = updateMutation.error ? normalizeApiError(updateMutation.error) : null
 
   return (
-    <div className="flex flex-col gap-5">
-      {/* Elevated Identity Hero Card with subtle Background Dots banner */}
-      <Card className="rounded-2xl overflow-hidden py-0 gap-0">
-        <BackgroundDots
-          interactive={false}
-          gap={20}
-          dotSize={1.1}
-          className="h-24 border-b bg-muted/30"
-        />
+    <div className="rounded-xl border bg-card">
+      {/* Clean Clerk / Google Account Identity Header (zero decorative cover banner) */}
+      <div className="p-6 flex flex-col gap-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-center gap-4 min-w-0">
+            <Avatar className="size-14 shrink-0 border border-border bg-secondary">
+              {previewAvatar ? <AvatarImage src={previewAvatar} alt={displayName} /> : null}
+              <AvatarFallback className="text-base font-semibold bg-secondary text-foreground">
+                {initials}
+              </AvatarFallback>
+            </Avatar>
 
-        <CardContent className="px-5 pb-5 pt-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-start sm:items-center gap-4 min-w-0">
-              <Avatar className="-mt-12 sm:-mt-11 size-18 shrink-0 bg-card ring-4 ring-card border border-border shadow-sm">
-                {previewAvatar ? <AvatarImage src={previewAvatar} alt={displayName} /> : null}
-                <AvatarFallback className="text-lg font-semibold bg-secondary text-foreground">
-                  {initials}
-                </AvatarFallback>
-              </Avatar>
-
-              <div className="min-w-0">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-lg font-semibold tracking-tight truncate">{displayName}</h2>
-                  <Badge
-                    variant={profile.role === 'admin' ? 'default' : 'secondary'}
-                    className="text-[11px]"
-                  >
-                    {profile.role === 'admin' ? (
-                      <ShieldCheck className="size-3" aria-hidden="true" />
-                    ) : null}
-                    {t(`admin.users.role.${profile.role}`, { defaultValue: profile.role })}
-                  </Badge>
-                </div>
-
-                {profile.email ? (
-                  <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                    <span className="truncate">{profile.email}</span>
-                    {profile.email_verified ? (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-success/12 px-2 py-0.5 text-[10px] font-medium text-success ring-1 ring-success/25">
-                        <CheckCircle2 className="size-3" aria-hidden="true" />
-                        {t('profile.verifiedBadge')}
-                      </span>
-                    ) : null}
-                  </div>
-                ) : null}
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-base font-semibold tracking-tight truncate">{displayName}</h2>
+                <Badge
+                  variant={profile.role === 'admin' ? 'default' : 'secondary'}
+                  className={
+                    profile.role === 'admin'
+                      ? 'bg-primary/14 text-primary border border-primary/25 hover:bg-primary/14 text-[11px]'
+                      : 'text-[11px]'
+                  }
+                >
+                  {profile.role === 'admin' ? (
+                    <ShieldCheck className="size-3" aria-hidden="true" />
+                  ) : null}
+                  {t(`admin.users.role.${profile.role}`, { defaultValue: profile.role })}
+                </Badge>
               </div>
-            </div>
 
-            <div className="flex items-center gap-2 self-start sm:self-end rounded-lg border bg-muted/40 px-2.5 py-1.5">
-              <span className="text-[11px] text-muted-foreground">ID</span>
-              <code
-                className="font-mono text-xs text-foreground truncate max-w-[160px]"
-                translate="no"
-              >
-                {profile.id}
-              </code>
-              <CopyButton
-                copied={clipboard.isCopied('user-id')}
-                onCopy={() => void clipboard.copy('user-id', profile.id, t('common.copied'))}
-                variant="ghost"
-                size="icon-xs"
-                ariaLabel={t('common.copy')}
-              />
+              {profile.email ? (
+                <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                  <span className="truncate">{profile.email}</span>
+                  {profile.email_verified ? (
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-success">
+                      <CheckCircle2 className="size-3" aria-hidden="true" />
+                      {t('profile.verifiedBadge')}
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
             </div>
           </div>
 
-          {/* Clickable Quick Summary Chips */}
-          <div className="mt-4 pt-4 border-t flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => onNavigateSection?.('accounts')}
-              className="inline-flex items-center gap-1.5 rounded-lg border bg-background/60 px-2.5 py-1.5 text-xs text-muted-foreground transition-[background-color,border-color,color,transform] duration-150 hover:border-primary/40 hover:bg-primary/[0.06] hover:text-foreground active:scale-[0.98]"
+          <div className="flex items-center gap-1.5 self-start sm:self-center rounded-lg border bg-muted/35 px-2.5 py-1">
+            <span className="text-[11px] text-muted-foreground">ID</span>
+            <code
+              className="font-mono text-xs text-foreground truncate max-w-[148px]"
+              translate="no"
             >
-              <Link2 className="size-3.5 text-primary" aria-hidden="true" />
-              <span className="tabular-nums font-medium text-foreground">
-                {profile.identities.length}
-              </span>
-              <span>{t('profile.quickSummaryAccounts')}</span>
-            </button>
+              {profile.id}
+            </code>
+            <CopyButton
+              copied={clipboard.isCopied('user-id')}
+              onCopy={() => void clipboard.copy('user-id', profile.id, t('common.copied'))}
+              variant="ghost"
+              size="icon-xs"
+              ariaLabel={t('common.copy')}
+            />
+          </div>
+        </div>
 
-            <button
-              type="button"
-              onClick={() => onNavigateSection?.('security')}
-              className="inline-flex items-center gap-1.5 rounded-lg border bg-background/60 px-2.5 py-1.5 text-xs text-muted-foreground transition-[background-color,border-color,color,transform] duration-150 hover:border-primary/40 hover:bg-primary/[0.06] hover:text-foreground active:scale-[0.98]"
-            >
-              <Shield className="size-3.5 text-success" aria-hidden="true" />
-              <span className="tabular-nums font-medium text-foreground">
-                {sessionsCount ?? '—'}
-              </span>
-              <span>{t('profile.quickSummarySessions')}</span>
-            </button>
+        {/* Quiet Inline Posture Summary (real data only) */}
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-3 border-t border-border/60 text-xs text-muted-foreground">
+          <button
+            type="button"
+            onClick={() => onNavigateSection?.('accounts')}
+            className="inline-flex items-center gap-1.5 hover:text-foreground transition-colors cursor-pointer"
+          >
+            <Link2 className="size-3.5 text-muted-foreground" aria-hidden="true" />
+            <span className="tabular-nums font-medium text-foreground">
+              {profile.identities.length}
+            </span>
+            <span>{t('profile.quickSummaryAccounts')}</span>
+          </button>
 
-            {profile.zoneinfo ? (
-              <span className="inline-flex items-center gap-1.5 rounded-lg border bg-muted/35 px-2.5 py-1.5 text-xs text-muted-foreground">
+          <span aria-hidden="true" className="text-border">
+            /
+          </span>
+
+          <button
+            type="button"
+            onClick={() => onNavigateSection?.('security')}
+            className="inline-flex items-center gap-1.5 hover:text-foreground transition-colors cursor-pointer"
+          >
+            <Shield className="size-3.5 text-muted-foreground" aria-hidden="true" />
+            <span className="tabular-nums font-medium text-foreground">
+              {sessionsCount ?? '—'}
+            </span>
+            <span>{t('profile.quickSummarySessions')}</span>
+          </button>
+
+          {profile.zoneinfo ? (
+            <>
+              <span aria-hidden="true" className="text-border">
+                /
+              </span>
+              <span className="inline-flex items-center gap-1.5">
                 <Clock className="size-3.5 text-muted-foreground" aria-hidden="true" />
                 <span className="font-mono text-[11px]" translate="no">
                   {profile.zoneinfo}
                 </span>
               </span>
-            ) : null}
+            </>
+          ) : null}
+        </div>
+      </div>
+
+      <Separator />
+
+      {/* Hairline-Divided Two-Column Settings Form (Clerk / Linear style) */}
+      <form onSubmit={form.handleSubmit((values) => updateMutation.mutate(values))}>
+        {activeError ? (
+          <div className="px-6 pt-5">
+            <ProblemAlert error={activeError} />
           </div>
-        </CardContent>
-      </Card>
+        ) : null}
 
-      {/* Profile Details Form */}
-      <Card className="rounded-2xl">
-        <CardHeader>
-          <CardTitle className="text-base">{t('profile.detailsTitle')}</CardTitle>
-          <CardDescription>{t('profile.detailsDesc')}</CardDescription>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-4">
-          <ProblemAlert error={activeError} />
-
-          <form
-            className="grid gap-4 sm:grid-cols-2"
-            onSubmit={form.handleSubmit((values) => updateMutation.mutate(values))}
-          >
+        {/* Row Group 1: Personal Information */}
+        <div className="grid gap-6 p-6 md:grid-cols-12">
+          <div className="md:col-span-4">
+            <h3 className="text-sm font-medium text-foreground">{t('profile.detailsTitle')}</h3>
+            <p className="mt-1 text-xs text-muted-foreground text-pretty leading-relaxed">
+              {t('profile.detailsDesc')}
+            </p>
+          </div>
+          <div className="md:col-span-8 grid gap-4 sm:grid-cols-2">
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="display_name">{t('profile.displayName')}</Label>
               <Input id="display_name" autoComplete="name" {...form.register('display_name')} />
@@ -287,7 +296,20 @@ export function ProfileDetailsSection({
                 <p className="text-xs text-destructive">{t('profile.avatarHttpsError')}</p>
               ) : null}
             </div>
+          </div>
+        </div>
 
+        <Separator />
+
+        {/* Row Group 2: Regional Preferences */}
+        <div className="grid gap-6 p-6 md:grid-cols-12">
+          <div className="md:col-span-4">
+            <h3 className="text-sm font-medium text-foreground">{t('profile.regionalTitle')}</h3>
+            <p className="mt-1 text-xs text-muted-foreground text-pretty leading-relaxed">
+              {t('profile.regionalDesc')}
+            </p>
+          </div>
+          <div className="md:col-span-8 grid gap-4 sm:grid-cols-2">
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="locale">{t('profile.locale')}</Label>
               <Controller
@@ -345,65 +367,66 @@ export function ProfileDetailsSection({
                 )}
               />
             </div>
+          </div>
+        </div>
 
-            {/* Animated Action Highlight Bar */}
-            <div className="sm:col-span-2 pt-2">
-              <AnimatePresence mode="wait" initial={false}>
-                {isDirty ? (
-                  <m.div
-                    key="dirty-bar"
-                    initial={{ opacity: 0, y: 6 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -4 }}
-                    transition={{ duration: 0.18 }}
-                    className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-primary/35 bg-primary/[0.06] px-4 py-2.5"
+        {/* Footer Action Bar */}
+        <div className="border-t bg-muted/20 px-6 py-3.5 rounded-b-xl">
+          <AnimatePresence mode="wait" initial={false}>
+            {isDirty ? (
+              <m.div
+                key="dirty"
+                initial={{ opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -4 }}
+                transition={{ duration: 0.16 }}
+                className="flex flex-wrap items-center justify-between gap-3"
+              >
+                <span className="inline-flex items-center gap-2 text-xs font-medium text-foreground">
+                  <span className="size-2 rounded-full bg-primary" aria-hidden="true" />
+                  {t('profile.unsavedChanges')}
+                </span>
+                <div className="flex items-center gap-2">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={updateMutation.isPending}
+                    onClick={() => form.reset()}
                   >
-                    <div className="flex items-center gap-2 text-xs font-medium text-foreground">
-                      <PulseDot color="primary" />
-                      <span>{t('profile.unsavedChanges')}</span>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        disabled={updateMutation.isPending}
-                        onClick={() => form.reset()}
-                      >
-                        <RotateCcw className="size-3.5" aria-hidden="true" />
-                        {t('common.reset')}
-                      </Button>
-                      <Button
-                        type="submit"
-                        size="sm"
-                        disabled={updateMutation.isPending}
-                        className="active:scale-[0.98] transition-[transform,background-color] duration-150 shadow-sm"
-                      >
-                        <Check className="size-4" aria-hidden="true" />
-                        {updateMutation.isPending ? t('common.loading') : t('profile.save')}
-                      </Button>
-                    </div>
-                  </m.div>
-                ) : (
-                  <m.div
-                    key="clean-bar"
-                    initial={{ opacity: 0 }}
-                    animate={{ opacity: 1 }}
-                    exit={{ opacity: 0 }}
-                    transition={{ duration: 0.15 }}
-                    className="flex items-center justify-end border-t pt-3"
+                    <RotateCcw className="size-3.5" aria-hidden="true" />
+                    {t('common.reset')}
+                  </Button>
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={updateMutation.isPending}
+                    className="active:scale-[0.98] transition-[transform,background-color] duration-150"
                   >
-                    <Button type="submit" size="sm" disabled>
-                      <Check className="size-4" aria-hidden="true" />
-                      {t('profile.save')}
-                    </Button>
-                  </m.div>
-                )}
-              </AnimatePresence>
-            </div>
-          </form>
-        </CardContent>
-      </Card>
+                    <Check className="size-4" aria-hidden="true" />
+                    {updateMutation.isPending ? t('common.loading') : t('profile.save')}
+                  </Button>
+                </div>
+              </m.div>
+            ) : (
+              <m.div
+                key="clean"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.12 }}
+                className="flex items-center justify-between gap-3"
+              >
+                <span className="text-xs text-muted-foreground">{t('profile.allSavedHint')}</span>
+                <Button type="submit" size="sm" variant="secondary" disabled>
+                  <Check className="size-4" aria-hidden="true" />
+                  {t('profile.save')}
+                </Button>
+              </m.div>
+            )}
+          </AnimatePresence>
+        </div>
+      </form>
     </div>
   )
 }

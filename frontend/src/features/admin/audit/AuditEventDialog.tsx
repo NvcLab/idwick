@@ -4,16 +4,16 @@ import type { AuditLogEntryDto } from '@/api/client'
 import { AuditEventBadge } from '@/components/feedback/AuditEventBadge'
 import { CopyButton } from '@/components/motion/MotionPrimitives'
 import { Button } from '@/components/ui/button'
+import { Separator } from '@/components/ui/separator'
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from '@/components/ui/dialog'
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from '@/components/ui/sheet'
 import { useClipboard } from '@/hooks/useClipboard'
-import { formatDateTime } from '@/lib/format'
+import { formatDateTime, formatRelativeTime } from '@/lib/format'
 import { parseUserAgent } from '@/lib/user-agent'
 
 interface AuditEventDialogProps {
@@ -35,40 +35,43 @@ export function AuditEventDialog({
   onFilterEventType,
   onFilterUserId,
 }: AuditEventDialogProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const clipboard = useClipboard()
+  const locale = i18n.resolvedLanguage
 
   const metadataJson = event ? JSON.stringify(event.metadata ?? {}, null, 2) : ''
   const parsedUa = parseUserAgent(event?.user_agent)
 
   return (
-    <Dialog open={Boolean(event)} onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="sm:max-w-xl max-h-[90dvh] overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle className="flex flex-wrap items-center gap-2">
+    <Sheet open={Boolean(event)} onOpenChange={(open) => !open && onClose()}>
+      <SheetContent side="right" className="w-full sm:max-w-lg p-0 flex flex-col">
+        <SheetHeader className="p-6 pb-4 border-b">
+          <SheetTitle className="flex flex-wrap items-center gap-2 pr-6">
             <span>{t('admin.audit.detailTitle')}</span>
             {event ? <AuditEventBadge eventType={event.event_type} /> : null}
-          </DialogTitle>
-          <DialogDescription className="font-mono text-xs tabular-nums">
-            {event ? formatDateTime(event.created_at, undefined, true) : ''}
-          </DialogDescription>
-        </DialogHeader>
+          </SheetTitle>
+          <SheetDescription className="font-mono text-xs tabular-nums">
+            {event
+              ? `${formatRelativeTime(event.created_at, locale)} · ${formatDateTime(event.created_at, locale, true)}`
+              : ''}
+          </SheetDescription>
+        </SheetHeader>
 
         {event ? (
-          <div className="flex flex-col gap-4">
+          <div className="flex-1 overflow-y-auto p-6 flex flex-col gap-5">
             {/* Quick Cross-Filter Actions */}
             <div className="flex flex-wrap items-center gap-2">
               {onFilterEventType ? (
                 <Button
                   type="button"
                   variant="secondary"
-                  size="xs"
+                  size="sm"
                   onClick={() => {
                     onFilterEventType(event.event_type)
                     onClose()
                   }}
                 >
-                  <Filter className="size-3 text-primary" aria-hidden="true" />
+                  <Filter className="size-3.5 text-primary" aria-hidden="true" />
                   {t('admin.audit.filterByEvent')}
                 </Button>
               ) : null}
@@ -76,7 +79,7 @@ export function AuditEventDialog({
                 <Button
                   type="button"
                   variant="secondary"
-                  size="xs"
+                  size="sm"
                   onClick={() => {
                     if (event.user_id) {
                       onFilterUserId(event.user_id)
@@ -84,17 +87,17 @@ export function AuditEventDialog({
                     }
                   }}
                 >
-                  <UserIcon className="size-3 text-primary" aria-hidden="true" />
+                  <UserIcon className="size-3.5 text-primary" aria-hidden="true" />
                   {t('admin.audit.filterByUser')}
                 </Button>
               ) : null}
             </div>
 
-            <div className="grid gap-2.5 rounded-xl border bg-muted/30 p-3.5 text-xs">
-              <div className="flex items-center justify-between gap-2">
+            <div className="divide-y rounded-xl border bg-muted/25 text-xs overflow-hidden">
+              <div className="flex items-center justify-between gap-2 px-4 py-3">
                 <span className="text-muted-foreground">{t('admin.audit.userColumn')}</span>
                 <div className="flex items-center gap-1 min-w-0">
-                  <code className="font-mono truncate max-w-[260px]" translate="no">
+                  <code className="font-mono truncate max-w-[240px]" translate="no">
                     {event.user_id || '—'}
                   </code>
                   {event.user_id ? (
@@ -110,17 +113,17 @@ export function AuditEventDialog({
                   ) : null}
                 </div>
               </div>
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center justify-between gap-2 px-4 py-3">
                 <span className="text-muted-foreground">{t('admin.audit.ipColumn')}</span>
                 <code className="font-mono" translate="no">
                   {event.ip_address || '—'}
                 </code>
               </div>
-              <div className="flex flex-col gap-1 pt-1 border-t border-border/50">
+              <div className="flex flex-col gap-1.5 px-4 py-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-muted-foreground">{t('admin.audit.userAgent')}</span>
                   {parsedUa.summary ? (
-                    <span className="inline-flex items-center gap-1 font-medium text-foreground">
+                    <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
                       <DeviceIcon device={parsedUa.device} />
                       {parsedUa.summary}
                     </span>
@@ -132,7 +135,9 @@ export function AuditEventDialog({
               </div>
             </div>
 
-            <div className="flex flex-col gap-1.5">
+            <Separator />
+
+            <div className="flex flex-col gap-2">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-muted-foreground">
                   {t('admin.audit.metadata')}
@@ -146,7 +151,7 @@ export function AuditEventDialog({
                 />
               </div>
               <pre
-                className="rounded-xl border bg-muted/40 p-3.5 font-mono text-xs overflow-x-auto max-h-72"
+                className="rounded-xl border bg-muted/40 p-4 font-mono text-xs leading-relaxed overflow-x-auto"
                 translate="no"
               >
                 {metadataJson}
@@ -154,13 +159,7 @@ export function AuditEventDialog({
             </div>
           </div>
         ) : null}
-
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={onClose}>
-            {t('common.close')}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+      </SheetContent>
+    </Sheet>
   )
 }

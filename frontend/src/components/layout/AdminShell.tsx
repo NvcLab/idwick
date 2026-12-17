@@ -11,6 +11,7 @@ import {
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
+  Search,
   User as UserIcon,
   Users,
 } from 'lucide-react'
@@ -18,6 +19,7 @@ import { useTranslation } from 'react-i18next'
 import { Link, useLocation } from 'react-router'
 import type { ProfileResponse } from '@/api/client'
 import { BrandMark } from '@/components/branding/BrandMark'
+import { AdminCommandPalette } from '@/components/command/AdminCommandPalette'
 import { ThemeLangMenu } from '@/components/layout/ThemeLangMenu'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
@@ -115,6 +117,7 @@ export function AdminShell({ profile, children }: AdminShellProps) {
   const logoutMutation = useLogout()
   const [collapsed, setCollapsed] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
+  const [commandOpen, setCommandOpen] = useState(false)
 
   const activeId = getActiveNavId(location.pathname)
   const activeItem = ADMIN_NAV_ITEMS.find((item) => item.id === activeId) ?? ADMIN_NAV_ITEMS[0]
@@ -346,6 +349,20 @@ export function AdminShell({ profile, children }: AdminShellProps) {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setCommandOpen(true)}
+              className="h-8 gap-2 px-2.5 text-xs text-muted-foreground bg-muted/35 hover:bg-muted/70 hover:text-foreground border-border/80"
+              aria-label={t('admin.command.trigger')}
+            >
+              <Search className="size-3.5 shrink-0" aria-hidden="true" />
+              <span className="hidden sm:inline">{t('admin.command.trigger')}</span>
+              <kbd className="hidden sm:inline-flex items-center rounded border bg-background px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground">
+                ⌘K
+              </kbd>
+            </Button>
             <ThemeLangMenu />
           </div>
         </header>
@@ -357,6 +374,8 @@ export function AdminShell({ profile, children }: AdminShellProps) {
           {children}
         </main>
       </div>
+
+      <AdminCommandPalette open={commandOpen} onOpenChange={setCommandOpen} />
     </div>
   )
 }

@@ -7,15 +7,13 @@ import { api, normalizeApiError, type NormalizedApiError, type ProfileResponse }
 import { ProviderIcon } from '@/components/branding/ProviderIcon'
 import { ConfirmDialog } from '@/components/feedback/ConfirmDialog'
 import { EmptyState } from '@/components/feedback/EmptyState'
-import { StaggerGroup, StaggerItem } from '@/components/motion/MotionPrimitives'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Separator } from '@/components/ui/separator'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { PROFILE_QUERY_KEY } from '@/hooks/useProfile'
-import { formatDateTime } from '@/lib/format'
+import { formatDateTime, formatRelativeTime } from '@/lib/format'
 
 interface ConnectedAccountsSectionProps {
   profile: ProfileResponse
@@ -26,7 +24,7 @@ export function ConnectedAccountsSection({
   profile,
   initialError = null,
 }: ConnectedAccountsSectionProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
   const [actionError, setActionError] = useState<NormalizedApiError | null>(initialError)
   const [unlinkTarget, setUnlinkTarget] = useState<{
@@ -88,145 +86,161 @@ export function ConnectedAccountsSection({
     profile.identities.map((id) => id.provider.trim().toLowerCase()),
   )
   const isLastIdentity = profile.identities.length <= 1
+  const locale = i18n.resolvedLanguage
 
   return (
     <>
-      <Card className="rounded-xl">
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2 text-base">
-            <Link2 className="size-4 text-primary" aria-hidden="true" />
-            {t('profile.identitiesTitle')}
-          </CardTitle>
-          <CardDescription>{t('profile.identitiesDesc')}</CardDescription>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-5">
-          <ProblemAlert error={actionError} />
+      <div className="rounded-xl border bg-card overflow-hidden">
+        <div className="p-6">
+          <h2 className="text-base font-semibold tracking-tight">{t('profile.identitiesTitle')}</h2>
+          <p className="mt-1 text-xs text-muted-foreground text-pretty">
+            {t('profile.identitiesDesc')}
+          </p>
+        </div>
 
-          {profile.identities.length === 0 ? (
+        {actionError ? (
+          <div className="px-6 pb-4">
+            <ProblemAlert error={actionError} />
+          </div>
+        ) : null}
+
+        <Separator />
+
+        {profile.identities.length === 0 ? (
+          <div className="p-6">
             <EmptyState
               icon={<Link2 className="size-4" aria-hidden="true" />}
               title={t('profile.noIdentities')}
             />
-          ) : (
-            <StaggerGroup className="flex flex-col gap-2.5">
-              {profile.identities.map((identity) => {
-                const unlinkButton = (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    disabled={isLastIdentity || unlinkMutation.isPending}
-                    onClick={() =>
-                      setUnlinkTarget({
-                        id: identity.id,
-                        provider: identity.provider,
-                        providerUserId: identity.provider_user_id,
-                      })
-                    }
-                    className="shrink-0"
-                  >
-                    <Unlink className="size-3.5" aria-hidden="true" />
-                    {t('profile.unlinkIdentity')}
-                  </Button>
-                )
+          </div>
+        ) : (
+          <div className="divide-y">
+            {profile.identities.map((identity) => {
+              const unlinkButton = (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={isLastIdentity || unlinkMutation.isPending}
+                  onClick={() =>
+                    setUnlinkTarget({
+                      id: identity.id,
+                      provider: identity.provider,
+                      providerUserId: identity.provider_user_id,
+                    })
+                  }
+                  className="shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                >
+                  <Unlink className="size-3.5" aria-hidden="true" />
+                  {t('profile.unlinkIdentity')}
+                </Button>
+              )
 
-                return (
-                  <StaggerItem key={identity.id}>
-                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-background/50 px-4 py-3">
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border bg-card">
-                          <ProviderIcon provider={identity.provider} className="size-4" />
-                        </div>
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="text-sm font-medium capitalize" translate="no">
-                              {identity.provider}
-                            </span>
-                            <Badge
-                              variant="secondary"
-                              className="text-[11px] bg-success/12 text-success border-success/20"
-                            >
-                              <CheckCircle2 className="size-3" aria-hidden="true" />
-                              {t('profile.connectedBadge')}
-                            </Badge>
-                          </div>
-                          <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
-                            <code className="font-mono truncate max-w-[200px]" translate="no">
-                              {identity.provider_user_id}
-                            </code>
-                            <span className="tabular-nums">
-                              {t('profile.linkedAt', {
-                                date: formatDateTime(identity.linked_at),
-                              })}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-
-                      {isLastIdentity ? (
-                        <Tooltip>
-                          <TooltipTrigger render={<span className="inline-flex">{unlinkButton}</span>} />
-                          <TooltipContent>{t('profile.lastIdentityHint')}</TooltipContent>
-                        </Tooltip>
-                      ) : (
-                        unlinkButton
-                      )}
+              return (
+                <div
+                  key={identity.id}
+                  className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 transition-colors hover:bg-muted/20"
+                >
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border bg-muted/35">
+                      <ProviderIcon provider={identity.provider} className="size-4" />
                     </div>
-                  </StaggerItem>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-medium capitalize" translate="no">
+                          {identity.provider}
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-[11px] font-medium text-success">
+                          <CheckCircle2 className="size-3" aria-hidden="true" />
+                          {t('profile.connectedBadge')}
+                        </span>
+                      </div>
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-muted-foreground">
+                        <code className="font-mono truncate max-w-[200px]" translate="no">
+                          {identity.provider_user_id}
+                        </code>
+                        <span aria-hidden="true" className="text-border">
+                          ·
+                        </span>
+                        <Tooltip>
+                          <TooltipTrigger
+                            render={
+                              <span className="cursor-default tabular-nums">
+                                {t('profile.linkedAt', {
+                                  date: formatRelativeTime(identity.linked_at, locale),
+                                })}
+                              </span>
+                            }
+                          />
+                          <TooltipContent>
+                            {formatDateTime(identity.linked_at, locale, true)}
+                          </TooltipContent>
+                        </Tooltip>
+                      </div>
+                    </div>
+                  </div>
+
+                  {isLastIdentity ? (
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={<span className="inline-flex">{unlinkButton}</span>}
+                      />
+                      <TooltipContent>{t('profile.lastIdentityHint')}</TooltipContent>
+                    </Tooltip>
+                  ) : (
+                    unlinkButton
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        )}
+
+        {providersQuery.data && providersQuery.data.length > 0 ? (
+          <>
+            <Separator />
+            <div className="bg-muted/25 px-6 py-2.5 text-[11px] font-medium text-muted-foreground">
+              {t('profile.availableProviders')}
+            </div>
+            <div className="divide-y">
+              {providersQuery.data.map((provider) => {
+                const alreadyLinked = linkedProviderNames.has(provider.id.trim().toLowerCase())
+                return (
+                  <div
+                    key={provider.id}
+                    className="flex items-center justify-between gap-3 px-6 py-3.5"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <ProviderIcon provider={provider.id} className="size-4" />
+                      <span className="text-sm font-medium truncate">{provider.display_name}</span>
+                    </div>
+                    {alreadyLinked ? (
+                      <Badge
+                        variant="outline"
+                        className="text-[11px] text-muted-foreground shrink-0"
+                      >
+                        {t('profile.connectedBadge')}
+                      </Badge>
+                    ) : (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        disabled={linkMutation.isPending}
+                        onClick={() => linkMutation.mutate(provider.id)}
+                        className="shrink-0 active:scale-[0.98] transition-[transform,background-color] duration-150"
+                      >
+                        <Plus className="size-3.5" aria-hidden="true" />
+                        {t('profile.linkProvider', { provider: provider.display_name })}
+                      </Button>
+                    )}
+                  </div>
                 )
               })}
-            </StaggerGroup>
-          )}
-
-          {providersQuery.data && providersQuery.data.length > 0 ? (
-            <>
-              <Separator />
-              <div className="flex flex-col gap-3">
-                <p className="text-xs font-medium text-muted-foreground">
-                  {t('profile.availableProviders')}
-                </p>
-                <div className="grid gap-2.5 sm:grid-cols-2">
-                  {providersQuery.data.map((provider) => {
-                    const alreadyLinked = linkedProviderNames.has(
-                      provider.id.trim().toLowerCase(),
-                    )
-                    return (
-                      <div
-                        key={provider.id}
-                        className="flex items-center justify-between gap-3 rounded-xl border bg-card px-3.5 py-2.5"
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <ProviderIcon provider={provider.id} className="size-4" />
-                          <span className="text-sm font-medium truncate">
-                            {provider.display_name}
-                          </span>
-                        </div>
-                        {alreadyLinked ? (
-                          <Badge variant="outline" className="text-[11px] text-muted-foreground shrink-0">
-                            {t('profile.connectedBadge')}
-                          </Badge>
-                        ) : (
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            disabled={linkMutation.isPending}
-                            onClick={() => linkMutation.mutate(provider.id)}
-                            className="shrink-0 active:scale-[0.98] transition-[transform,background-color] duration-150"
-                          >
-                            <Plus className="size-3.5" aria-hidden="true" />
-                            {t('profile.linkProvider', { provider: provider.display_name })}
-                          </Button>
-                        )}
-                      </div>
-                    )
-                  })}
-                </div>
-              </div>
-            </>
-          ) : null}
-        </CardContent>
-      </Card>
+            </div>
+          </>
+        ) : null}
+      </div>
 
       <ConfirmDialog
         open={Boolean(unlinkTarget)}

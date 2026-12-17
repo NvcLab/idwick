@@ -5,7 +5,6 @@ import { useNavigate, useSearchParams } from 'react-router'
 import { api, normalizeApiError, type NormalizedApiError } from '@/api/client'
 import { AuthSplitShell } from '@/components/layout/AuthSplitShell'
 import { ProblemAlert } from '@/components/ProblemAlert'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Separator } from '@/components/ui/separator'
 import { AlreadySignedInCard } from '@/features/auth/AlreadySignedInCard'
 import { OAuthProviderList } from '@/features/auth/OAuthProviderList'
@@ -63,60 +62,58 @@ export function LoginPage() {
 
   return (
     <AuthSplitShell>
-      <div className="flex flex-col gap-4">
-        {returnTo ? (
-          <div className="inline-flex items-center gap-2 self-start rounded-full border bg-card px-3 py-1 text-xs text-muted-foreground shadow-2xs">
-            <ExternalLink className="size-3 text-primary shrink-0" aria-hidden="true" />
-            <span className="truncate max-w-[320px]">{t('login.returnToNotice')}</span>
-          </div>
-        ) : null}
+      <div className="flex flex-col gap-6">
+        <div className="flex flex-col gap-2">
+          {returnTo ? (
+            <div className="inline-flex items-center gap-2 self-start rounded-full border bg-muted/40 px-3 py-1 text-xs text-muted-foreground">
+              <ExternalLink className="size-3 text-primary shrink-0" aria-hidden="true" />
+              <span className="truncate max-w-[320px]">{t('login.returnToNotice')}</span>
+            </div>
+          ) : null}
 
-        <Card className="rounded-2xl border bg-card shadow-sm">
-          <CardHeader className="flex flex-col gap-1.5 pb-4">
-            <CardTitle className="text-xl font-semibold tracking-tight text-balance">
-              {t('login.title', { brand: config.brand_name })}
-            </CardTitle>
-            <CardDescription className="text-pretty">{t('login.subtitle')}</CardDescription>
-          </CardHeader>
+          <h1 className="text-2xl font-semibold tracking-tight text-balance">
+            {t('login.title', { brand: config.brand_name })}
+          </h1>
+          <p className="text-sm text-muted-foreground text-pretty">{t('login.subtitle')}</p>
+        </div>
 
-          <CardContent className="flex flex-col gap-4">
-            <ProblemAlert
-              error={
-                queryError ??
-                (providersQuery.error ? normalizeApiError(providersQuery.error) : null)
-              }
-            />
+        <div className="flex flex-col gap-4">
+          <ProblemAlert
+            error={
+              queryError ??
+              (providersQuery.error ? normalizeApiError(providersQuery.error) : null)
+            }
+          />
 
-            {profileQuery.data ? (
-              <AlreadySignedInCard profile={profileQuery.data} returnTo={returnTo} />
-            ) : null}
+          {profileQuery.data ? (
+            <AlreadySignedInCard profile={profileQuery.data} returnTo={returnTo} />
+          ) : null}
 
-            <OAuthProviderList
-              providers={providersQuery.data}
-              isLoading={providersQuery.isLoading}
-              returnTo={returnTo}
-              hasFallbackAuth={hasTelegram}
-            />
+          <OAuthProviderList
+            providers={providersQuery.data}
+            isLoading={providersQuery.isLoading}
+            returnTo={returnTo}
+            hasFallbackAuth={hasTelegram}
+          />
 
-            {hasTelegram ? (
-              <>
-                {providersQuery.data && providersQuery.data.length > 0 ? (
-                  <div className="relative flex items-center py-0.5">
-                    <Separator className="flex-1" />
-                    <span className="px-3 text-xs text-muted-foreground">
-                      {t('login.telegramDivider')}
-                    </span>
-                    <Separator className="flex-1" />
-                  </div>
-                ) : null}
-                <TelegramAuthSection returnTo={returnTo} onAuthenticated={completeRedirect} />
-              </>
-            ) : null}
-          </CardContent>
-        </Card>
+          {hasTelegram ? (
+            <>
+              {providersQuery.data && providersQuery.data.length > 0 ? (
+                <div className="relative flex items-center py-1">
+                  <Separator className="flex-1" />
+                  <span className="px-3 text-xs text-muted-foreground">
+                    {t('login.telegramDivider')}
+                  </span>
+                  <Separator className="flex-1" />
+                </div>
+              ) : null}
+              <TelegramAuthSection returnTo={returnTo} onAuthenticated={completeRedirect} />
+            </>
+          ) : null}
+        </div>
 
-        <p className="flex items-center justify-center gap-1.5 text-center text-xs text-muted-foreground/80">
-          <ShieldCheck className="size-3.5 text-primary/80 shrink-0" aria-hidden="true" />
+        <p className="flex items-center gap-1.5 pt-2 border-t border-border/60 text-xs text-muted-foreground/80">
+          <ShieldCheck className="size-3.5 text-muted-foreground shrink-0" aria-hidden="true" />
           <span>{t('login.securityCaption')}</span>
         </p>
       </div>
