@@ -97,25 +97,34 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
-
-      - name: Setup Node.js
+      - name: Setup Node.js 24 (npm >= 11.5.1 for OIDC Trusted Publishing)
         uses: actions/setup-node@v7
         with:
-          node-version: "22"
+          node-version: "24"
           registry-url: "https://registry.npmjs.org"
-          cache: "npm"
-          cache-dependency-path: "sdks/typescript/package-lock.json"
 
-      - name: Build and publish to npm (Trusted Publishing OIDC or NPM_TOKEN)
-        working-directory: sdks/typescript
+      - name: Download verified TypeScript tarball artifact
+        uses: actions/download-artifact@v8
+        with:
+          name: idwick-sdk-typescript
+          path: /tmp/ts-dist
+
+      - name: Publish pre-built tarball to npm (Trusted Publishing OIDC)
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          npm ci
-          npm run build
-          npm publish --provenance --access public
+          set -euo pipefail
+          tarball=$(ls /tmp/ts-dist/*.tgz | head -n 1)
+          version=$(basename "$tarball" | sed -E 's/^idwick-sdk-(.*)\.tgz$/\1/')
+          if [[ "${GITHUB_REF_NAME}" == sdk-ts-v* && "${GITHUB_REF_NAME#sdk-ts-v}" != "$version" ]]; then
+            echo "ERROR: tag ${GITHUB_REF_NAME} does not match tarball version ${version}"
+            exit 1
+          fi
+          if npm view "@idwick/sdk@${version}" version >/dev/null 2>&1; then
+            echo "@idwick/sdk@${version} is already published on npm; skipping."
+            exit 0
+          fi
+          npm publish "$tarball" --provenance --access public --ignore-scripts
 
   publish-pypi:
     name: Publish idwick to PyPI
@@ -137,3 +146,4 @@ jobs:
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
           packages-dir: dist
+          skip-existing: true

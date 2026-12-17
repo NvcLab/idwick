@@ -19,11 +19,11 @@ export function ProtectedRoute({ requireAdmin = false, children }: ProtectedRout
   const location = useLocation()
   const profileQuery = useProfile()
 
-  if (profileQuery.isLoading) {
+  const profileErr = profileQuery.error ? normalizeApiError(profileQuery.error) : null
+  if (profileQuery.isLoading || (profileQuery.isFetching && profileErr?.status === 401)) {
     return <PageSkeleton />
   }
 
-  const profileErr = profileQuery.error ? normalizeApiError(profileQuery.error) : null
   if (profileErr?.status === 401) {
     return (
       <Navigate

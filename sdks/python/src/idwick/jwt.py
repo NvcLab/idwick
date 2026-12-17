@@ -13,15 +13,19 @@ from idwick.jwks import AsyncJwksCache, SyncJwksCache
 from idwick.models import AccessTokenClaims, IdTokenClaims
 
 DEFAULT_ALLOWED_ALGORITHMS: tuple[str, ...] = ("EdDSA",)
-_FORBIDDEN_ALGORITHMS: frozenset[str] = frozenset({"none", "HS256", "HS384", "HS512"})
+_SUPPORTED_ASYMMETRIC_ALGORITHMS: frozenset[str] = frozenset(
+    {"EdDSA", "RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "PS256", "PS384", "PS512"}
+)
 
 
 def _validate_algorithms(algorithms: Sequence[str] | None) -> list[str]:
+    if isinstance(algorithms, str):
+        raise IdwickConfigError("algorithms must be a sequence of algorithm names, not a bare str")
     allowed = list(algorithms) if algorithms is not None else list(DEFAULT_ALLOWED_ALGORITHMS)
     if not allowed:
         raise IdwickConfigError("algorithms allowlist must not be empty")
     for alg in allowed:
-        if not alg or alg in _FORBIDDEN_ALGORITHMS:
+        if not alg or alg not in _SUPPORTED_ASYMMETRIC_ALGORITHMS:
             raise IdwickConfigError(
                 f"Algorithm {alg!r} is not permitted for asymmetric JWT verification"
             )
@@ -51,14 +55,22 @@ def _parse_and_check_header(
 
 
 def _select_jwk(keys: Sequence[dict[str, Any]], kid: str | None) -> PyJWK | None:
+    sig_keys = [k for k in keys if k.get("use") in (None, "sig")]
+    candidate: dict[str, Any] | None = None
     if kid is not None:
-        for entry in keys:
+        for entry in sig_keys:
             if entry.get("kid") == kid:
-                return PyJWK.from_dict(entry)
+                candidate = entry
+                break
+    elif len(sig_keys) == 1:
+        candidate = sig_keys[0]
+
+    if candidate is None:
         return None
-    if len(keys) == 1:
-        return PyJWK.from_dict(keys[0])
-    return None
+    try:
+        return PyJWK.from_dict(candidate)
+    except (jwt.PyJWKError, jwt.InvalidKeyError, ValueError) as exc:
+        raise IdwickTokenError("jwks_fetch_failed", "Malformed JWK entry in JWKS") from exc
 
 
 def _decode_with_key(

@@ -42,7 +42,7 @@ impl Modify for SecurityAddon {
 #[openapi(
     info(
         title = "idwick Headless API",
-        version = "0.2.0",
+        version = "0.3.0",
         description = "Headless REST API for authentication, user profile, and SSO session management.",
         license(name = "MPL-2.0", identifier = "MPL-2.0")
     ),

@@ -239,7 +239,7 @@ pub async fn telegram_widget_login(
 
     #[cfg(feature = "provider-telegram")]
     {
-        let widget_hash_for_replay = req.hash.clone();
+        let widget_hash_for_replay = req.hash.trim().to_ascii_lowercase();
         let widget_payload = TelegramLoginWidgetPayload {
             id: req.id,
             first_name: req.first_name,

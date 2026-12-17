@@ -82,6 +82,7 @@ export function DataTable<TData>({
                   onKeyDown={
                     clickable
                       ? (event) => {
+                          if (event.target !== event.currentTarget) return
                           if (event.key === 'Enter' || event.key === ' ') {
                             event.preventDefault()
                             onRowClick?.(row.original)

@@ -30,7 +30,12 @@ export function readCookie(name: string): string | null {
     if (idx === -1) continue
     const key = raw.slice(0, idx).trim()
     if (key === name) {
-      return decodeURIComponent(raw.slice(idx + 1).trim())
+      const rawValue = raw.slice(idx + 1).trim()
+      try {
+        return decodeURIComponent(rawValue)
+      } catch {
+        return rawValue
+      }
     }
   }
   return null

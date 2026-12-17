@@ -126,6 +126,17 @@ impl PostgresStorage {
             .map_err(|err| map_sqlx_error(&err, "acquire connection for migrations"))?
             .detach();
 
+        // Override pooled request timeouts on the detached migration connection so rolling
+        // deploys wait cleanly for pg_advisory_lock and longer DDL instead of aborting at 5s/15s.
+        sqlx::query("SET lock_timeout = '60s'")
+            .execute(&mut conn)
+            .await
+            .map_err(|err| map_sqlx_error(&err, "set migration lock_timeout"))?;
+        sqlx::query("SET statement_timeout = '0'")
+            .execute(&mut conn)
+            .await
+            .map_err(|err| map_sqlx_error(&err, "set migration statement_timeout"))?;
+
         sqlx::query("SELECT pg_advisory_lock($1)")
             .bind(MIGRATION_ADVISORY_LOCK_KEY)
             .execute(&mut conn)

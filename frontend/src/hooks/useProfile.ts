@@ -37,10 +37,15 @@ export function useLogout() {
 
   return useMutation({
     mutationFn: async () => {
-      await api.POST('/api/v1/auth/logout')
+      const res = await api.POST('/api/v1/auth/logout')
+      if (res.error) {
+        throw normalizeApiError(res.error, res.response.status)
+      }
     },
-    onSettled: () => {
-      queryClient.clear()
+    onSuccess: () => {
+      queryClient.removeQueries({
+        predicate: (query) => query.queryKey[0] !== 'ui-config',
+      })
       void navigate('/login', { replace: true })
     },
   })

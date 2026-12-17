@@ -152,18 +152,19 @@ class SyncJwksCache:
         )
         self._owns_client = http_client is None
         self._client = http_client or httpx.Client(timeout=timeout)
-        self._lock = threading.Lock()
+        self._state_lock = threading.Lock()
+        self._refresh_lock = threading.Lock()
 
     @property
     def jwks_uri(self) -> str:
         return self._state.jwks_uri
 
     def has_key_id(self, kid: str) -> bool:
-        with self._lock:
+        with self._state_lock:
             return self._state.has_key_id(kid)
 
     def clear(self) -> None:
-        with self._lock:
+        with self._state_lock:
             self._state.clear()
 
     def close(self) -> None:
@@ -176,7 +177,7 @@ class SyncJwksCache:
         force_refresh: bool = False,
         reason: str = "expired",
     ) -> list[dict[str, Any]]:
-        with self._lock:
+        with self._state_lock:
             if not force_refresh and self._state.is_fresh() and self._state.keys is not None:
                 return list(self._state.keys)
 
@@ -188,10 +189,24 @@ class SyncJwksCache:
             ):
                 return list(self._state.keys)
 
-            if force_refresh and reason == "unknown_kid":
-                self._state.last_unknown_kid_refresh = self._state.clock()
+        with self._refresh_lock:
+            with self._state_lock:
+                if not force_refresh and self._state.is_fresh() and self._state.keys is not None:
+                    return list(self._state.keys)
 
-            headers = self._state.build_headers()
+                if (
+                    force_refresh
+                    and reason == "unknown_kid"
+                    and self._state.is_unknown_kid_throttled()
+                    and self._state.keys is not None
+                ):
+                    return list(self._state.keys)
+
+                if force_refresh and reason == "unknown_kid":
+                    self._state.last_unknown_kid_refresh = self._state.clock()
+
+                headers = self._state.build_headers()
+
             try:
                 response = self._client.get(self._state.jwks_uri, headers=headers)
             except httpx.HTTPError as exc:
@@ -200,7 +215,8 @@ class SyncJwksCache:
                     "Failed to fetch JWKS endpoint",
                 ) from exc
 
-            return self._state.apply_response(response)
+            with self._state_lock:
+                return self._state.apply_response(response)
 
 
 class AsyncJwksCache:

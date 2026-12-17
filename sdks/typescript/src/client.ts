@@ -71,7 +71,7 @@ export class IdwickClient {
   readonly jwksCache: JwksCache
 
   private readonly audience?: string | string[]
-  private readonly internalApiKey?: string
+  #internalApiKey?: string
   private readonly timeoutMs: number
   private readonly fetchImpl: FetchLike
   private readonly algorithms?: readonly string[]
@@ -86,7 +86,7 @@ export class IdwickClient {
     this.baseUrl = normalizedBase
     this.issuer = (options.issuer ?? normalizedBase).replace(/\/+$/, '')
     this.audience = options.audience
-    this.internalApiKey = options.internalApiKey
+    this.#internalApiKey = options.internalApiKey
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
     this.fetchImpl = options.fetch ?? globalThis.fetch
     this.algorithms = options.algorithms
@@ -207,14 +207,23 @@ export class IdwickClient {
     )
   }
 
+  /** Returns a safe, secret-free JSON representation for structured loggers. */
+  toJSON(): Record<string, unknown> {
+    return {
+      baseUrl: this.baseUrl,
+      issuer: this.issuer,
+      hasInternalApiKey: Boolean(this.#internalApiKey),
+    }
+  }
+
   private async postInternal<TReq, TRes>(path: string, payload: TReq): Promise<TRes> {
-    if (!this.internalApiKey) {
+    if (!this.#internalApiKey) {
       throw new IdwickConfigError('internalApiKey is required to call /internal/* endpoints')
     }
     const response = await this.fetchImpl(`${this.baseUrl}${path}`, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${this.internalApiKey}`,
+        Authorization: `Bearer ${this.#internalApiKey}`,
         'Content-Type': 'application/json',
         Accept: 'application/json',
       },
