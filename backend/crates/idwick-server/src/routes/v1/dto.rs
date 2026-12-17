@@ -1,4 +1,4 @@
-use idwick_core::domain::{AuditLogEntry, OAuthClient, Session, User, UserIdentity};
+use idwick_core::domain::{AuditLogEntry, OAuthClient, Session, TelegramBot, User, UserIdentity};
 use idwick_core::ports::ProviderKind;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -465,6 +465,16 @@ pub struct InternalUsersBatchResponse {
 // UI Branding Config & OIDC Consent DTOs
 // =============================================================================
 
+/// Public Telegram authentication capabilities advertised via `GET /api/v1/ui/config`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct TelegramUiConfigDto {
+    pub enabled: bool,
+    pub oidc_enabled: bool,
+    pub widget_bot_id: Option<String>,
+    pub widget_bot_username: Option<String>,
+    pub otp_enabled: bool,
+}
+
 /// Public branding and runtime metadata returned by `GET /api/v1/ui/config`.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct UiConfigResponse {
@@ -475,6 +485,218 @@ pub struct UiConfigResponse {
     pub issuer: String,
     pub oidc_discovery_url: String,
     pub csrf_cookie_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub telegram: Option<TelegramUiConfigDto>,
+}
+
+// =============================================================================
+// Telegram Authentication & Admin Multi-Bot Registry DTOs
+// =============================================================================
+
+/// Request body for `POST /internal/auth/telegram-miniapp`.
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct InternalTelegramMiniAppRequest {
+    /// Registered Telegram bot identifier matching the bot that issued `init_data`.
+    pub bot_id: String,
+    /// Raw URL-encoded `window.Telegram.WebApp.initData` query string.
+    pub init_data: String,
+}
+
+impl std::fmt::Debug for InternalTelegramMiniAppRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InternalTelegramMiniAppRequest")
+            .field("bot_id", &self.bot_id)
+            .field("init_data", &"[REDACTED]")
+            .finish()
+    }
+}
+
+/// Response body for `POST /internal/auth/telegram-miniapp`.
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct InternalTelegramMiniAppResponse {
+    pub user: ProfileResponse,
+    pub session_id: Uuid,
+    pub session_token: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub session_expires_at: OffsetDateTime,
+    pub created: bool,
+}
+
+impl std::fmt::Debug for InternalTelegramMiniAppResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("InternalTelegramMiniAppResponse")
+            .field("user", &self.user)
+            .field("session_id", &self.session_id)
+            .field("session_token", &"[REDACTED]")
+            .field("session_expires_at", &self.session_expires_at)
+            .field("created", &self.created)
+            .finish()
+    }
+}
+
+/// Request body for `POST /api/v1/auth/telegram/widget`.
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct TelegramLoginWidgetRequest {
+    /// Optional registered bot ID (defaults to `providers.telegram.default_widget_bot_id` or first enabled bot).
+    #[serde(default)]
+    pub bot_id: Option<String>,
+    pub id: i64,
+    pub first_name: String,
+    #[serde(default)]
+    pub last_name: Option<String>,
+    #[serde(default)]
+    pub username: Option<String>,
+    #[serde(default)]
+    pub photo_url: Option<String>,
+    pub auth_date: i64,
+    pub hash: String,
+    /// Optional relative path (e.g. `/oauth/authorize?...`) to continue after sign-in.
+    #[serde(default)]
+    pub return_to: Option<String>,
+}
+
+impl std::fmt::Debug for TelegramLoginWidgetRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TelegramLoginWidgetRequest")
+            .field("bot_id", &self.bot_id)
+            .field("id", &self.id)
+            .field("first_name", &self.first_name)
+            .field("last_name", &self.last_name)
+            .field("username", &self.username)
+            .field("photo_url", &self.photo_url)
+            .field("auth_date", &self.auth_date)
+            .field("hash", &"[REDACTED]")
+            .field("return_to", &self.return_to)
+            .finish()
+    }
+}
+
+/// Response body for `POST /api/v1/auth/telegram/widget` and `POST /api/v1/auth/telegram/otp/verify`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct TelegramAuthResponse {
+    pub user: ProfileResponse,
+    pub session_id: Uuid,
+    pub created: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub redirect_to: Option<String>,
+}
+
+/// Request body for `POST /api/v1/auth/telegram/otp/start`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct TelegramOtpStartRequest {
+    /// Optional registered bot ID (defaults to `default_widget_bot_id` or first enabled bot).
+    #[serde(default)]
+    pub bot_id: Option<String>,
+    /// Numeric Telegram user/chat ID (the user must have previously sent `/start` to the bot).
+    pub telegram_user_id: i64,
+}
+
+/// Response body for `POST /api/v1/auth/telegram/otp/start`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct TelegramOtpStartResponse {
+    pub challenge_id: String,
+    pub expires_in_secs: u64,
+}
+
+/// Request body for `POST /api/v1/auth/telegram/otp/verify`.
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct TelegramOtpVerifyRequest {
+    pub challenge_id: String,
+    pub code: String,
+    /// Optional relative path (e.g. `/oauth/authorize?...`) to continue after sign-in.
+    #[serde(default)]
+    pub return_to: Option<String>,
+}
+
+impl std::fmt::Debug for TelegramOtpVerifyRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TelegramOtpVerifyRequest")
+            .field("challenge_id", &self.challenge_id)
+            .field("code", &"[REDACTED]")
+            .field("return_to", &self.return_to)
+            .finish()
+    }
+}
+
+/// Admin representation of a registered Telegram bot (never exposes bot tokens or ciphertext).
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AdminTelegramBotDto {
+    pub bot_id: String,
+    pub bot_username: String,
+    pub enabled: bool,
+    pub kek_version: i16,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    pub updated_at: OffsetDateTime,
+}
+
+impl From<&TelegramBot> for AdminTelegramBotDto {
+    fn from(bot: &TelegramBot) -> Self {
+        Self {
+            bot_id: bot.bot_id.as_str().to_owned(),
+            bot_username: bot.bot_username.clone(),
+            enabled: bot.enabled,
+            kek_version: bot.kek_version,
+            created_at: bot.created_at,
+            updated_at: bot.updated_at,
+        }
+    }
+}
+
+/// Response body for `GET /api/v1/admin/telegram-bots`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AdminTelegramBotsListResponse {
+    pub bots: Vec<AdminTelegramBotDto>,
+}
+
+/// Request body for `POST /api/v1/admin/telegram-bots`.
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct CreateAdminTelegramBotRequest {
+    pub bot_id: String,
+    pub bot_username: String,
+    pub bot_token: String,
+    #[serde(default)]
+    pub enabled: Option<bool>,
+}
+
+impl std::fmt::Debug for CreateAdminTelegramBotRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CreateAdminTelegramBotRequest")
+            .field("bot_id", &self.bot_id)
+            .field("bot_username", &self.bot_username)
+            .field("bot_token", &"[REDACTED]")
+            .field("enabled", &self.enabled)
+            .finish()
+    }
+}
+
+/// Request body for `PATCH /api/v1/admin/telegram-bots/{bot_id}`.
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct UpdateAdminTelegramBotRequest {
+    #[serde(default)]
+    pub bot_username: Option<String>,
+    #[serde(default)]
+    pub bot_token: Option<String>,
+    #[serde(default)]
+    pub enabled: Option<bool>,
+}
+
+impl std::fmt::Debug for UpdateAdminTelegramBotRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UpdateAdminTelegramBotRequest")
+            .field("bot_username", &self.bot_username)
+            .field("bot_token", &self.bot_token.as_ref().map(|_| "[REDACTED]"))
+            .field("enabled", &self.enabled)
+            .finish()
+    }
+}
+
+/// Response body for `DELETE /api/v1/admin/telegram-bots/{bot_id}`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct DeleteAdminTelegramBotResponse {
+    pub deleted: bool,
+    pub bot_id: String,
 }
 
 /// Pending OIDC consent challenge details returned by `GET /api/v1/oidc/consent/{challenge}`.

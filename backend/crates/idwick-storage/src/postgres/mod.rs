@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use idwick_core::CoreError;
-use idwick_core::domain::{OAuthClient, RetentionCleanupReport};
+use idwick_core::domain::{OAuthClient, RetentionCleanupReport, TelegramBot};
 use idwick_core::ports::{Storage, UnitOfWork};
 use idwick_core::secrets::ExposeSecret;
 use sqlx::migrate::Migrator;
@@ -33,8 +33,8 @@ fn build_connect_options(database_url: &str) -> Result<PgConnectOptions, CoreErr
     ]))
 }
 
-use crate::postgres::repos::UPSERT_OAUTH_CLIENT_SQL;
-use crate::postgres::rows::{OAuthClientRow, map_sqlx_error};
+use crate::postgres::repos::{UPSERT_OAUTH_CLIENT_SQL, UPSERT_TELEGRAM_BOT_SQL};
+use crate::postgres::rows::{OAuthClientRow, TelegramBotRow, map_sqlx_error};
 
 /// Embedded PostgreSQL 16+ SQLx migrations.
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
@@ -50,6 +50,9 @@ pub(crate) const SIGNING_KEYS_ADVISORY_LOCK_KEY: i64 = 0x4944_5749_434B_0003;
 
 /// Stable advisory lock key serializing admin role promotions/demotions (last-admin invariant).
 pub(crate) const ADMIN_ROLE_ADVISORY_LOCK_KEY: i64 = 0x4944_5749_434B_0004;
+
+/// Stable advisory lock key guarding declarative `telegram_bots` startup sync.
+const TELEGRAM_BOTS_SYNC_ADVISORY_LOCK_KEY: i64 = 0x4944_5749_434B_0005;
 
 /// PostgreSQL storage adapter backed by an `sqlx::PgPool`.
 #[derive(Debug, Clone)]
@@ -245,6 +248,48 @@ impl Storage for PostgresStorage {
             "synchronized declarative oauth_clients"
         );
         Ok(clients.len())
+    }
+
+    async fn sync_telegram_bots(&self, bots: &[TelegramBot]) -> Result<usize, CoreError> {
+        if bots.is_empty() {
+            return Ok(0);
+        }
+
+        let mut tx = self
+            .pool
+            .begin()
+            .await
+            .map_err(|err| map_sqlx_error(&err, "begin telegram_bots sync transaction"))?;
+
+        sqlx::query("SELECT pg_advisory_xact_lock($1)")
+            .bind(TELEGRAM_BOTS_SYNC_ADVISORY_LOCK_KEY)
+            .execute(&mut *tx)
+            .await
+            .map_err(|err| map_sqlx_error(&err, "acquire telegram_bots sync advisory lock"))?;
+
+        for bot in bots {
+            sqlx::query_as::<_, TelegramBotRow>(UPSERT_TELEGRAM_BOT_SQL)
+                .bind(bot.bot_id.as_str())
+                .bind(&bot.bot_username)
+                .bind(bot.kek_version)
+                .bind(&bot.bot_token_encrypted)
+                .bind(bot.enabled)
+                .bind(bot.created_at)
+                .bind(bot.updated_at)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(|err| map_sqlx_error(&err, "sync_telegram_bots upsert"))?;
+        }
+
+        tx.commit()
+            .await
+            .map_err(|err| map_sqlx_error(&err, "commit telegram_bots sync transaction"))?;
+
+        tracing::info!(
+            synced_bots = bots.len(),
+            "synchronized declarative telegram_bots"
+        );
+        Ok(bots.len())
     }
 
     async fn cleanup_expired(

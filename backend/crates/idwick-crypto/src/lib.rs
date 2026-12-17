@@ -23,7 +23,7 @@ pub use key_manager::{
 };
 pub use oidc::{
     PKCE_VERIFIER_MAX_LEN, PKCE_VERIFIER_MIN_LEN, compute_at_hash_sha512,
-    compute_pkce_s256_challenge, constant_time_eq, generate_opaque_token, hash_client_secret,
-    is_valid_pkce_s256_challenge, is_valid_pkce_verifier, sha256_hex, verify_client_secret_hash,
-    verify_pkce_s256,
+    compute_pkce_s256_challenge, constant_time_eq, generate_numeric_otp, generate_opaque_token,
+    hash_client_secret, hmac_sha256, is_valid_pkce_s256_challenge, is_valid_pkce_verifier,
+    sha256_bytes, sha256_hex, verify_client_secret_hash, verify_pkce_s256,
 };

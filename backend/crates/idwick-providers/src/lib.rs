@@ -18,3 +18,10 @@ pub use dev::{
 #[cfg(feature = "provider-google")]
 pub use google::{GOOGLE_DEFAULT_DISCOVERY_URL, GoogleOidcConfig, GoogleOidcProvider};
 pub use registry::ProviderRegistry;
+#[cfg(feature = "provider-telegram")]
+pub use telegram::{
+    DEFAULT_TELEGRAM_AUTH_DATE_MAX_AGE_SECS, TELEGRAM_DEFAULT_API_BASE_URL,
+    TELEGRAM_DEFAULT_DISCOVERY_URL, TelegramBotApiClient, TelegramLoginWidgetPayload,
+    TelegramOidcConfig, TelegramOidcProvider, validate_telegram_endpoint_url, verify_login_widget,
+    verify_mini_app_init_data,
+};

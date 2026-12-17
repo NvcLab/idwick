@@ -7,14 +7,23 @@ use anyhow::Context;
 use figment::Figment;
 use figment::providers::{Env, Serialized};
 use idwick_core::clock::Clock;
-use idwick_core::domain::OAuthClient;
-use idwick_core::{ClientId, ExposeSecret, SecretString};
+use idwick_core::domain::{
+    OAuthClient, TelegramBot, validate_telegram_bot_token, validate_telegram_bot_username,
+};
+use idwick_core::ports::KeyCipher;
+use idwick_core::{ClientId, ExposeSecret, SecretString, TelegramBotId};
 use idwick_crypto::{AesGcmCipher, KeyRotationPolicy, SigningAlgorithm};
 use idwick_oidc::{
     DEFAULT_ACCESS_TOKEN_TTL_SECS, DEFAULT_AUTH_CODE_TTL_SECS, DEFAULT_ID_TOKEN_TTL_SECS,
     DEFAULT_REFRESH_TOKEN_TTL_SECS, OidcConfig, validate_redirect_uri_syntax,
 };
 use idwick_providers::ProviderRegistry;
+#[cfg(feature = "provider-telegram")]
+use idwick_providers::{
+    DEFAULT_TELEGRAM_AUTH_DATE_MAX_AGE_SECS, TELEGRAM_DEFAULT_API_BASE_URL,
+    TELEGRAM_DEFAULT_DISCOVERY_URL, TelegramBotApiClient, TelegramOidcConfig, TelegramOidcProvider,
+    validate_telegram_endpoint_url,
+};
 #[cfg(feature = "provider-google")]
 use idwick_providers::{GOOGLE_DEFAULT_DISCOVERY_URL, GoogleOidcConfig, GoogleOidcProvider};
 use ipnet::IpNet;
@@ -238,6 +247,182 @@ pub struct OidcServerConfig {
 pub struct ProvidersConfig {
     #[serde(default)]
     pub google: GoogleProviderServerConfig,
+    #[serde(default)]
+    pub telegram: TelegramProviderServerConfig,
+}
+
+/// Declarative Telegram bot entry synced idempotently under `pg_advisory_lock` at startup.
+#[derive(Clone, Deserialize)]
+pub struct DeclarativeTelegramBotConfig {
+    pub bot_id: String,
+    pub bot_username: String,
+    pub bot_token: SecretString,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+impl std::fmt::Debug for DeclarativeTelegramBotConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DeclarativeTelegramBotConfig")
+            .field("bot_id", &self.bot_id)
+            .field("bot_username", &self.bot_username)
+            .field("bot_token", &"[REDACTED]")
+            .field("enabled", &self.enabled)
+            .finish()
+    }
+}
+
+/// Declarative Telegram OpenID Connect (`oauth.telegram.org`) configuration.
+#[derive(Debug, Clone, Deserialize)]
+pub struct TelegramOidcServerConfig {
+    #[serde(default)]
+    pub client_id: String,
+    #[serde(default)]
+    pub client_secret: SecretString,
+    #[serde(default = "default_telegram_discovery_url")]
+    pub discovery_url: String,
+    #[serde(default = "default_telegram_oidc_scopes")]
+    pub scopes: Vec<String>,
+}
+
+fn default_telegram_discovery_url() -> String {
+    #[cfg(feature = "provider-telegram")]
+    {
+        TELEGRAM_DEFAULT_DISCOVERY_URL.to_owned()
+    }
+    #[cfg(not(feature = "provider-telegram"))]
+    {
+        "https://oauth.telegram.org/.well-known/openid-configuration".to_owned()
+    }
+}
+
+fn default_telegram_oidc_scopes() -> Vec<String> {
+    vec!["openid".to_owned(), "profile".to_owned()]
+}
+
+impl Default for TelegramOidcServerConfig {
+    fn default() -> Self {
+        Self {
+            client_id: String::new(),
+            client_secret: SecretString::from(String::new()),
+            discovery_url: default_telegram_discovery_url(),
+            scopes: default_telegram_oidc_scopes(),
+        }
+    }
+}
+
+/// Declarative Telegram authentication configuration (OIDC, multi-bot Mini App, Login Widget, OTP).
+#[derive(Debug, Clone, Deserialize)]
+pub struct TelegramProviderServerConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_telegram_auth_date_max_age_secs")]
+    pub auth_date_max_age_secs: u64,
+    #[serde(default)]
+    pub default_widget_bot_id: Option<String>,
+    #[serde(default)]
+    pub otp_enabled: bool,
+    #[serde(default = "default_telegram_otp_ttl_secs")]
+    pub otp_ttl_secs: u64,
+    #[serde(default = "default_telegram_otp_max_requests")]
+    pub otp_max_requests: u64,
+    #[serde(default = "default_telegram_otp_window_secs")]
+    pub otp_window_secs: u64,
+    #[serde(default = "default_telegram_api_base_url")]
+    pub api_base_url: String,
+    #[serde(default)]
+    pub oidc: TelegramOidcServerConfig,
+    #[serde(default)]
+    pub bots: Vec<DeclarativeTelegramBotConfig>,
+}
+
+const fn default_telegram_auth_date_max_age_secs() -> u64 {
+    #[cfg(feature = "provider-telegram")]
+    {
+        DEFAULT_TELEGRAM_AUTH_DATE_MAX_AGE_SECS
+    }
+    #[cfg(not(feature = "provider-telegram"))]
+    {
+        300
+    }
+}
+
+const fn default_telegram_otp_ttl_secs() -> u64 {
+    300
+}
+
+const fn default_telegram_otp_max_requests() -> u64 {
+    5
+}
+
+const fn default_telegram_otp_window_secs() -> u64 {
+    300
+}
+
+fn default_telegram_api_base_url() -> String {
+    #[cfg(feature = "provider-telegram")]
+    {
+        TELEGRAM_DEFAULT_API_BASE_URL.to_owned()
+    }
+    #[cfg(not(feature = "provider-telegram"))]
+    {
+        "https://api.telegram.org".to_owned()
+    }
+}
+
+impl Default for TelegramProviderServerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            auth_date_max_age_secs: default_telegram_auth_date_max_age_secs(),
+            default_widget_bot_id: None,
+            otp_enabled: false,
+            otp_ttl_secs: default_telegram_otp_ttl_secs(),
+            otp_max_requests: default_telegram_otp_max_requests(),
+            otp_window_secs: default_telegram_otp_window_secs(),
+            api_base_url: default_telegram_api_base_url(),
+            oidc: TelegramOidcServerConfig::default(),
+            bots: Vec::new(),
+        }
+    }
+}
+
+/// Hot-reloadable runtime settings for Telegram authentication.
+#[derive(Debug, Clone)]
+pub struct TelegramRuntimeConfig {
+    pub enabled: bool,
+    pub oidc_enabled: bool,
+    pub auth_date_max_age_secs: u64,
+    pub default_widget_bot_id: Option<TelegramBotId>,
+    pub otp_enabled: bool,
+    pub otp_ttl_secs: u64,
+    pub otp_max_requests: u64,
+    pub otp_window_secs: u64,
+    pub api_base_url: String,
+    #[cfg(feature = "provider-telegram")]
+    pub bot_api_client: Option<TelegramBotApiClient>,
+}
+
+impl Default for TelegramRuntimeConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            oidc_enabled: false,
+            auth_date_max_age_secs: default_telegram_auth_date_max_age_secs(),
+            default_widget_bot_id: None,
+            otp_enabled: false,
+            otp_ttl_secs: default_telegram_otp_ttl_secs(),
+            otp_max_requests: default_telegram_otp_max_requests(),
+            otp_window_secs: default_telegram_otp_window_secs(),
+            api_base_url: default_telegram_api_base_url(),
+            #[cfg(feature = "provider-telegram")]
+            bot_api_client: None,
+        }
+    }
 }
 
 /// Declarative Google OAuth2/OIDC provider configuration.
@@ -330,6 +515,7 @@ pub struct RuntimeConfig {
     pub forward_auth_allowed_origins: Vec<String>,
     pub internal_api_key: Option<SecretString>,
     pub rate_limit: RateLimitConfig,
+    pub telegram: TelegramRuntimeConfig,
 }
 
 impl RuntimeConfig {
@@ -358,6 +544,7 @@ impl RuntimeConfig {
                 auth_max_requests: 60,
                 auth_window_secs: 60,
             },
+            telegram: TelegramRuntimeConfig::default(),
         })
     }
 }
@@ -818,10 +1005,74 @@ impl AppConfig {
         if let Some(google_hosted_domain) = non_empty_env("GOOGLE_HOSTED_DOMAIN") {
             figment = figment.merge(("providers.google.hosted_domain", google_hosted_domain));
         }
+        if let Some(tg_enabled) = non_empty_env("TELEGRAM_ENABLED") {
+            let parsed = parse_bool_env("TELEGRAM_ENABLED", &tg_enabled)?;
+            figment = figment.merge(("providers.telegram.enabled", parsed));
+        }
+        if let Some(tg_max_age) = non_empty_env("TELEGRAM_AUTH_DATE_MAX_AGE_SECS") {
+            let parsed = tg_max_age.parse::<u64>().with_context(|| {
+                format!("invalid TELEGRAM_AUTH_DATE_MAX_AGE_SECS value: '{tg_max_age}'")
+            })?;
+            figment = figment.merge(("providers.telegram.auth_date_max_age_secs", parsed));
+        }
+        if let Some(tg_widget_bot) = non_empty_env("TELEGRAM_DEFAULT_WIDGET_BOT_ID") {
+            figment = figment.merge(("providers.telegram.default_widget_bot_id", tg_widget_bot));
+        }
+        if let Some(tg_otp_enabled) = non_empty_env("TELEGRAM_OTP_ENABLED") {
+            let parsed = parse_bool_env("TELEGRAM_OTP_ENABLED", &tg_otp_enabled)?;
+            figment = figment.merge(("providers.telegram.otp_enabled", parsed));
+        }
+        if let Some(tg_otp_ttl) = non_empty_env("TELEGRAM_OTP_TTL_SECS") {
+            let parsed = tg_otp_ttl
+                .parse::<u64>()
+                .with_context(|| format!("invalid TELEGRAM_OTP_TTL_SECS value: '{tg_otp_ttl}'"))?;
+            figment = figment.merge(("providers.telegram.otp_ttl_secs", parsed));
+        }
+        if let Some(tg_api_base) = non_empty_env("TELEGRAM_API_BASE_URL") {
+            figment = figment.merge(("providers.telegram.api_base_url", tg_api_base));
+        }
+        if let Some(tg_oidc_id) = non_empty_env("TELEGRAM_OIDC_CLIENT_ID") {
+            figment = figment.merge(("providers.telegram.oidc.client_id", tg_oidc_id));
+        }
+        if let Some(tg_oidc_secret) = non_empty_env("TELEGRAM_OIDC_CLIENT_SECRET") {
+            figment = figment.merge(("providers.telegram.oidc.client_secret", tg_oidc_secret));
+        }
+        if let Some(tg_oidc_discovery) = non_empty_env("TELEGRAM_OIDC_DISCOVERY_URL") {
+            figment = figment.merge(("providers.telegram.oidc.discovery_url", tg_oidc_discovery));
+        }
 
-        let config: Self = figment
+        let mut config: Self = figment
             .extract()
             .context("failed to load idwick configuration")?;
+
+        // Single-bot env shortcut: TELEGRAM_BOT_ID + TELEGRAM_BOT_USERNAME + TELEGRAM_BOT_TOKEN.
+        let env_bot_id = non_empty_env("TELEGRAM_BOT_ID");
+        let env_bot_username = non_empty_env("TELEGRAM_BOT_USERNAME");
+        let env_bot_token = non_empty_env("TELEGRAM_BOT_TOKEN");
+        if env_bot_id.is_some() || env_bot_username.is_some() || env_bot_token.is_some() {
+            let (Some(bot_id), Some(bot_username), Some(bot_token)) =
+                (env_bot_id, env_bot_username, env_bot_token)
+            else {
+                anyhow::bail!(
+                    "TELEGRAM_BOT_ID, TELEGRAM_BOT_USERNAME, and TELEGRAM_BOT_TOKEN must all be set together"
+                );
+            };
+            config
+                .providers
+                .telegram
+                .bots
+                .retain(|b| b.bot_id != bot_id);
+            config
+                .providers
+                .telegram
+                .bots
+                .push(DeclarativeTelegramBotConfig {
+                    bot_id,
+                    bot_username,
+                    bot_token: SecretString::from(bot_token),
+                    enabled: true,
+                });
+        }
 
         config.validate_with_options(require_database, require_valkey, require_crypto)?;
         Ok(config)
@@ -1187,6 +1438,76 @@ impl AppConfig {
             .map(PathBuf::from)
             .unwrap_or_else(default_ui_dir);
 
+        let tg = &self.providers.telegram;
+        let tg_oidc_has_id = !tg.oidc.client_id.trim().is_empty();
+        let tg_oidc_has_secret = !tg.oidc.client_secret.expose_secret().trim().is_empty();
+        if tg_oidc_has_id != tg_oidc_has_secret {
+            anyhow::bail!(
+                "providers.telegram.oidc.client_id and client_secret must both be set when configuring Telegram OIDC"
+            );
+        }
+        let tg_oidc_enabled = tg.enabled && tg_oidc_has_id && tg_oidc_has_secret;
+        if tg.enabled {
+            #[cfg(not(feature = "provider-telegram"))]
+            {
+                anyhow::bail!(
+                    "providers.telegram.enabled is true, but idwick was compiled without the 'provider-telegram' feature"
+                );
+            }
+            #[cfg(feature = "provider-telegram")]
+            {
+                if tg.auth_date_max_age_secs == 0 || tg.auth_date_max_age_secs > 86_400 {
+                    anyhow::bail!(
+                        "providers.telegram.auth_date_max_age_secs must be between 1 and 86400"
+                    );
+                }
+                if tg.otp_ttl_secs < 30 || tg.otp_ttl_secs > 1800 {
+                    anyhow::bail!("providers.telegram.otp_ttl_secs must be between 30 and 1800");
+                }
+                if tg.otp_max_requests == 0 || tg.otp_window_secs == 0 {
+                    anyhow::bail!(
+                        "providers.telegram.otp_max_requests and otp_window_secs must be > 0"
+                    );
+                }
+                validate_telegram_endpoint_url(&tg.api_base_url, "api_base_url")
+                    .map_err(|err| anyhow::anyhow!("{err}"))?;
+                if tg_oidc_enabled {
+                    validate_telegram_endpoint_url(&tg.oidc.discovery_url, "oidc.discovery_url")
+                        .map_err(|err| anyhow::anyhow!("{err}"))?;
+                }
+            }
+        }
+        let default_widget_bot_id = match tg.default_widget_bot_id.as_deref() {
+            Some(raw) if !raw.trim().is_empty() => Some(
+                TelegramBotId::new(raw.trim())
+                    .map_err(|err| anyhow::anyhow!("invalid default_widget_bot_id: {err}"))?,
+            ),
+            _ => None,
+        };
+        #[cfg(feature = "provider-telegram")]
+        let bot_api_client = if tg.enabled {
+            Some(
+                TelegramBotApiClient::new(&tg.api_base_url)
+                    .map_err(|err| anyhow::anyhow!("invalid telegram api_base_url: {err}"))?,
+            )
+        } else {
+            None
+        };
+
+        let telegram_runtime = TelegramRuntimeConfig {
+            enabled: tg.enabled,
+            oidc_enabled: tg_oidc_enabled,
+            auth_date_max_age_secs: tg.auth_date_max_age_secs,
+            default_widget_bot_id,
+            otp_enabled: tg.enabled && tg.otp_enabled,
+            otp_ttl_secs: tg.otp_ttl_secs,
+            otp_max_requests: tg.otp_max_requests,
+            otp_window_secs: tg.otp_window_secs,
+            api_base_url: tg.api_base_url.trim_end_matches('/').to_owned(),
+            #[cfg(feature = "provider-telegram")]
+            bot_api_client,
+        };
+
         Ok(RuntimeConfig {
             oidc,
             serve_ui: self.server.serve_ui,
@@ -1202,6 +1523,7 @@ impl AppConfig {
             forward_auth_allowed_origins,
             internal_api_key,
             rate_limit: self.rate_limit.clone(),
+            telegram: telegram_runtime,
         })
     }
 
@@ -1210,7 +1532,10 @@ impl AppConfig {
         &self,
         clock: Arc<dyn Clock>,
     ) -> anyhow::Result<ProviderRegistry> {
-        #[cfg_attr(not(feature = "provider-google"), allow(unused_mut))]
+        #[cfg_attr(
+            not(any(feature = "provider-google", feature = "provider-telegram")),
+            allow(unused_mut)
+        )]
         let mut registry = ProviderRegistry::new();
 
         if self.providers.google.enabled {
@@ -1226,23 +1551,104 @@ impl AppConfig {
                 }
                 google_cfg.hosted_domain = self.providers.google.hosted_domain.clone();
 
-                let provider = GoogleOidcProvider::new(google_cfg, clock).map_err(|err| {
-                    anyhow::anyhow!("failed to initialize google provider: {err}")
-                })?;
+                let provider =
+                    GoogleOidcProvider::new(google_cfg, Arc::clone(&clock)).map_err(|err| {
+                        anyhow::anyhow!("failed to initialize google provider: {err}")
+                    })?;
                 registry.register(Arc::new(provider));
             }
             #[cfg(not(feature = "provider-google"))]
             {
-                let _ = clock;
                 anyhow::bail!(
                     "providers.google.enabled is true, but idwick was compiled without the 'provider-google' feature"
                 );
             }
-        } else {
-            let _ = clock;
         }
 
+        if self.providers.telegram.enabled
+            && !self.providers.telegram.oidc.client_id.trim().is_empty()
+            && !self
+                .providers
+                .telegram
+                .oidc
+                .client_secret
+                .expose_secret()
+                .trim()
+                .is_empty()
+        {
+            #[cfg(feature = "provider-telegram")]
+            {
+                let mut tg_oidc_cfg = TelegramOidcConfig::new(
+                    self.providers.telegram.oidc.client_id.trim(),
+                    self.providers.telegram.oidc.client_secret.clone(),
+                );
+                tg_oidc_cfg.discovery_url =
+                    self.providers.telegram.oidc.discovery_url.trim().to_owned();
+                if !self.providers.telegram.oidc.scopes.is_empty() {
+                    tg_oidc_cfg.scopes = self.providers.telegram.oidc.scopes.clone();
+                }
+
+                let provider =
+                    TelegramOidcProvider::new(tg_oidc_cfg, Arc::clone(&clock)).map_err(|err| {
+                        anyhow::anyhow!("failed to initialize telegram OIDC provider: {err}")
+                    })?;
+                registry.register(Arc::new(provider));
+            }
+            #[cfg(not(feature = "provider-telegram"))]
+            {
+                anyhow::bail!(
+                    "providers.telegram.enabled is true, but idwick was compiled without the 'provider-telegram' feature"
+                );
+            }
+        }
+
+        let _ = clock;
         Ok(registry)
+    }
+
+    /// Encrypts and converts declaratively configured Telegram bots into domain entities stamped at `now`.
+    pub fn declarative_telegram_bots(
+        &self,
+        cipher: &dyn KeyCipher,
+        now: OffsetDateTime,
+    ) -> anyhow::Result<Vec<TelegramBot>> {
+        let mut bots = Vec::with_capacity(self.providers.telegram.bots.len());
+        let mut seen = HashSet::with_capacity(self.providers.telegram.bots.len());
+        for entry in &self.providers.telegram.bots {
+            let bot_id = TelegramBotId::new(entry.bot_id.trim()).with_context(|| {
+                format!("invalid providers.telegram.bots bot_id '{}'", entry.bot_id)
+            })?;
+            if !seen.insert(bot_id.clone()) {
+                anyhow::bail!(
+                    "duplicate bot_id '{}' in providers.telegram.bots",
+                    bot_id.as_str()
+                );
+            }
+            let bot_username =
+                validate_telegram_bot_username(&entry.bot_username).with_context(|| {
+                    format!(
+                        "invalid bot_username '{}' for telegram bot '{}'",
+                        entry.bot_username,
+                        bot_id.as_str()
+                    )
+                })?;
+            let token = validate_telegram_bot_token(entry.bot_token.expose_secret()).with_context(
+                || format!("invalid bot_token for telegram bot '{}'", bot_id.as_str()),
+            )?;
+            let (kek_version, bot_token_encrypted) = cipher
+                .encrypt(token.as_bytes())
+                .map_err(|err| anyhow::anyhow!("failed to encrypt telegram bot token: {err}"))?;
+            bots.push(TelegramBot {
+                bot_id,
+                bot_username,
+                kek_version,
+                bot_token_encrypted,
+                enabled: entry.enabled,
+                created_at: now,
+                updated_at: now,
+            });
+        }
+        Ok(bots)
     }
 
     /// Converts all declaratively configured OAuth clients into domain entities stamped at `now`.

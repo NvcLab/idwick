@@ -8,10 +8,11 @@ use time::OffsetDateTime;
 use crate::CoreError;
 use crate::domain::{
     AuditLogEntry, OAuthClient, RefreshToken, RetentionCleanupReport, Session, SigningKey,
-    SigningKeyStatus, User, UserCredential, UserIdentity, UserRole,
+    SigningKeyStatus, TelegramBot, User, UserCredential, UserIdentity, UserRole,
 };
 use crate::ids::{
-    ClientId, CredentialId, IdentityId, KeyId, RefreshTokenId, SessionId, TokenFamilyId, UserId,
+    ClientId, CredentialId, IdentityId, KeyId, RefreshTokenId, SessionId, TelegramBotId,
+    TokenFamilyId, UserId,
 };
 use crate::secrets::{SecretBox, SecretString};
 
@@ -219,6 +220,24 @@ pub trait AuditLogRepo: Send {
     ) -> Result<Paginated<AuditLogEntry>, CoreError>;
 }
 
+/// Transactional repository for `telegram_bots`.
+#[async_trait]
+pub trait TelegramBotRepo: Send {
+    async fn create_telegram_bot(&mut self, bot: &TelegramBot) -> Result<TelegramBot, CoreError>;
+    async fn upsert_telegram_bot(&mut self, bot: &TelegramBot) -> Result<TelegramBot, CoreError>;
+    async fn update_telegram_bot(&mut self, bot: &TelegramBot) -> Result<TelegramBot, CoreError>;
+    async fn find_telegram_bot(
+        &mut self,
+        bot_id: &TelegramBotId,
+    ) -> Result<Option<TelegramBot>, CoreError>;
+    async fn find_telegram_bot_for_update(
+        &mut self,
+        bot_id: &TelegramBotId,
+    ) -> Result<Option<TelegramBot>, CoreError>;
+    async fn list_telegram_bots(&mut self) -> Result<Vec<TelegramBot>, CoreError>;
+    async fn delete_telegram_bot(&mut self, bot_id: &TelegramBotId) -> Result<bool, CoreError>;
+}
+
 /// Transactional unit of work ensuring multi-table mutations commit atomically.
 #[async_trait]
 pub trait UnitOfWork:
@@ -230,6 +249,7 @@ pub trait UnitOfWork:
     + RefreshTokenRepo
     + SigningKeyRepo
     + AuditLogRepo
+    + TelegramBotRepo
     + Send
 {
     async fn commit(self: Box<Self>) -> Result<(), CoreError>;
@@ -245,6 +265,8 @@ pub trait Storage: Send + Sync {
     async fn begin(&self) -> Result<Box<dyn UnitOfWork>, CoreError>;
     /// Idempotently synchronizes declaratively configured OAuth clients.
     async fn sync_oauth_clients(&self, clients: &[OAuthClient]) -> Result<usize, CoreError>;
+    /// Idempotently synchronizes declaratively configured Telegram bots.
+    async fn sync_telegram_bots(&self, bots: &[TelegramBot]) -> Result<usize, CoreError>;
     /// Prunes expired `sessions`, expired `refresh_tokens`, and `audit_logs` older than `audit_retention`.
     ///
     /// `audit_retention` must be strictly positive (`> 0`) to prevent accidental full-table wipes.

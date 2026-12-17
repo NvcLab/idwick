@@ -101,7 +101,7 @@ pub(crate) fn verify_jwt_with_decoded_header<T: DeserializeOwned>(
         .map_err(|err| CoreError::Unauthorized(format!("JWT verification failed: {err}")))
 }
 
-/// External upstream JWK entry (supports `RS256` RSA and `EdDSA` Ed25519 verification keys).
+/// External upstream JWK entry (supports `RS256` RSA, `ES256` P-256 EC, and `EdDSA` Ed25519 keys).
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct UpstreamJwk {
     pub kty: String,
@@ -119,6 +119,8 @@ pub struct UpstreamJwk {
     pub crv: Option<String>,
     #[serde(default)]
     pub x: Option<String>,
+    #[serde(default)]
+    pub y: Option<String>,
 }
 
 /// External upstream JWKS document returned by an upstream OIDC provider's `jwks_uri`.
@@ -196,6 +198,31 @@ pub fn verify_upstream_jwt<T: DeserializeOwned>(
                 .map_err(|err| CoreError::Crypto(format!("invalid upstream Ed25519 JWK: {err}")))?;
             (Algorithm::EdDSA, key)
         }
+        Algorithm::ES256 => {
+            if let Some(alg) = jwk.alg.as_deref()
+                && alg != "ES256"
+            {
+                return Err(CoreError::Unauthorized(
+                    "upstream JWK algorithm mismatch for ES256".into(),
+                ));
+            }
+            if jwk.kty != "EC" || jwk.crv.as_deref() != Some("P-256") {
+                return Err(CoreError::Unauthorized(
+                    "upstream JWK must be EC/P-256 for ES256".into(),
+                ));
+            }
+            let x = jwk
+                .x
+                .as_deref()
+                .ok_or_else(|| CoreError::Crypto("upstream EC JWK missing 'x'".into()))?;
+            let y = jwk
+                .y
+                .as_deref()
+                .ok_or_else(|| CoreError::Crypto("upstream EC JWK missing 'y'".into()))?;
+            let key = DecodingKey::from_ec_components(x, y)
+                .map_err(|err| CoreError::Crypto(format!("invalid upstream P-256 JWK: {err}")))?;
+            (Algorithm::ES256, key)
+        }
         other => {
             return Err(CoreError::Unauthorized(format!(
                 "unsupported upstream JWT algorithm: {other:?}"
@@ -241,6 +268,7 @@ mod tests {
             e: None,
             crv: Some("Ed25519".into()),
             x: Some(pub_jwk.x.clone()),
+            y: None,
         };
 
         let validation = Validation {

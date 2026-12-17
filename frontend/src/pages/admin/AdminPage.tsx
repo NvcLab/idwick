@@ -10,12 +10,14 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { AuditLogsTab } from '@/pages/admin/AuditLogsTab'
 import { ClientsTab } from '@/pages/admin/ClientsTab'
 import { OidcTesterTab } from '@/pages/admin/OidcTesterTab'
+import { TelegramBotsTab } from '@/pages/admin/TelegramBotsTab'
 import { UsersTab } from '@/pages/admin/UsersTab'
 
 function tabFromPath(pathname: string): string {
   if (pathname.startsWith('/admin/tester')) return 'tester'
   if (pathname.startsWith('/admin/users')) return 'users'
   if (pathname.startsWith('/admin/audit')) return 'audit'
+  if (pathname.startsWith('/admin/telegram-bots')) return 'telegram-bots'
   return 'clients'
 }
 
@@ -122,6 +124,7 @@ export function AdminPage() {
             <TabsTrigger value="tester">{t('admin.tabs.tester')}</TabsTrigger>
             <TabsTrigger value="users">{t('admin.tabs.users')}</TabsTrigger>
             <TabsTrigger value="audit">{t('admin.tabs.audit')}</TabsTrigger>
+            <TabsTrigger value="telegram-bots">{t('admin.tabs.telegramBots')}</TabsTrigger>
           </TabsList>
 
           <TabsContent value="clients" className="mt-4">
@@ -135,6 +138,9 @@ export function AdminPage() {
           </TabsContent>
           <TabsContent value="audit" className="mt-4">
             <AuditLogsTab />
+          </TabsContent>
+          <TabsContent value="telegram-bots" className="mt-4">
+            <TelegramBotsTab />
           </TabsContent>
         </Tabs>
       </main>

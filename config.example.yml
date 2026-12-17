@@ -106,6 +106,26 @@ providers:
     scopes: ["openid", "email", "profile"]
     # Optional Google Workspace hosted domain (`hd`) restriction, e.g. "example.com".
     hosted_domain: null
+  telegram:
+    enabled: false
+    # Maximum accepted age (seconds) of Telegram Mini App initData / Login Widget auth_date.
+    auth_date_max_age_secs: 300
+    # Optional default bot_id advertised to /api/v1/ui/config for Legacy Login Widget & OTP.
+    default_widget_bot_id: null
+    # Enable Telegram OTP sign-in via Bot API sendMessage (requires at least one enabled bot).
+    otp_enabled: false
+    otp_ttl_secs: 300
+    otp_max_requests: 5
+    otp_window_secs: 300
+    api_base_url: "https://api.telegram.org"
+    # Modern Telegram OpenID Connect (https://oauth.telegram.org) credentials from @BotFather.
+    oidc:
+      client_id: ""
+      client_secret: ""
+      discovery_url: "https://oauth.telegram.org/.well-known/openid-configuration"
+      scopes: ["openid", "profile"]
+    # Optional declarative Telegram bots synced idempotently under pg_advisory_lock at startup.
+    bots: []
 
 # Optional declarative OAuth2/OIDC clients synced idempotently under pg_advisory_lock at startup.
 oauth_clients: []

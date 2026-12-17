@@ -2,12 +2,12 @@ use std::str::FromStr;
 
 use idwick_core::CoreError;
 use idwick_core::domain::{
-    AuditLogEntry, OAuthClient, RefreshToken, Session, SigningKey, SigningKeyStatus, User,
-    UserCredential, UserIdentity, UserRole,
+    AuditLogEntry, OAuthClient, RefreshToken, Session, SigningKey, SigningKeyStatus, TelegramBot,
+    User, UserCredential, UserIdentity, UserRole,
 };
 use idwick_core::ids::{
     AuditLogId, ClientId, CredentialId, IdentityId, KeyId, RefreshTokenId, SessionId,
-    TokenFamilyId, UserId,
+    TelegramBotId, TokenFamilyId, UserId,
 };
 use idwick_core::secrets::{SecretBox, SecretString};
 use serde_json::Value;
@@ -307,5 +307,32 @@ impl From<AuditLogRow> for AuditLogEntry {
             metadata: row.metadata.0,
             created_at: row.created_at,
         }
+    }
+}
+
+#[derive(FromRow)]
+pub(crate) struct TelegramBotRow {
+    pub bot_id: String,
+    pub bot_username: String,
+    pub kek_version: i16,
+    pub bot_token_encrypted: Vec<u8>,
+    pub enabled: bool,
+    pub created_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
+}
+
+impl TryFrom<TelegramBotRow> for TelegramBot {
+    type Error = CoreError;
+
+    fn try_from(row: TelegramBotRow) -> Result<Self, Self::Error> {
+        Ok(Self {
+            bot_id: TelegramBotId::new(row.bot_id)?,
+            bot_username: row.bot_username,
+            kek_version: row.kek_version,
+            bot_token_encrypted: row.bot_token_encrypted,
+            enabled: row.enabled,
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+        })
     }
 }

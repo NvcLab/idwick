@@ -3,6 +3,8 @@ use std::net::SocketAddr;
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{ConnectInfo, Request, State};
+#[cfg(feature = "provider-telegram")]
+use axum::http::header::USER_AGENT;
 use axum::http::header::{AUTHORIZATION, CACHE_CONTROL, PRAGMA};
 use axum::http::{HeaderMap, HeaderValue};
 use axum::middleware::{self, Next};
@@ -11,14 +13,25 @@ use axum::routing::post;
 use axum::{Json, Router};
 use idwick_core::ids::UserId;
 use idwick_core::secrets::ExposeSecret;
+#[cfg(feature = "provider-telegram")]
+use idwick_core::secrets::SecretString;
 use idwick_crypto::{constant_time_eq, sha256_hex};
+#[cfg(feature = "provider-telegram")]
+use idwick_providers::verify_mini_app_init_data;
 
 use crate::http::client_ip::extract_client_ip;
 use crate::http::problem::ApiProblem;
 use crate::http::rate_limit::RateLimitBucket;
+use crate::routes::oidc::OptionalPeerIp;
+#[cfg(feature = "provider-telegram")]
+use crate::routes::v1::auth::resolve_or_create_user_session;
+#[cfg(feature = "provider-telegram")]
+use crate::routes::v1::dto::ProfileResponse;
 use crate::routes::v1::dto::{
-    InternalPublicUserDto, InternalUsersBatchRequest, InternalUsersBatchResponse,
+    InternalPublicUserDto, InternalTelegramMiniAppRequest, InternalTelegramMiniAppResponse,
+    InternalUsersBatchRequest, InternalUsersBatchResponse,
 };
+use crate::routes::v1::telegram::{decrypt_bot_token, resolve_enabled_telegram_bot};
 use crate::state::AppState;
 
 /// Strict upper bound on user UUIDs resolved in a single `POST /internal/users/batch` request.
@@ -157,10 +170,111 @@ pub async fn batch_users(
     }))
 }
 
+/// Verifies Telegram Mini App `initData` for a registered `bot_id`, JIT-provisions or resolves the
+/// user strictly on `("telegram", telegram_user_id)` inside a `UnitOfWork`, and returns verified
+/// user and SSO session data (internal service key required).
+#[utoipa::path(
+    post,
+    path = "/internal/auth/telegram-miniapp",
+    tag = "Internal",
+    security(("internal_bearer" = [])),
+    request_body = InternalTelegramMiniAppRequest,
+    responses(
+        (status = 200, description = "Verified Telegram Mini App user and issued session", body = InternalTelegramMiniAppResponse),
+        (status = 400, description = "Malformed request body or invalid bot_id", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 401, description = "Invalid internal key, forged/expired initData, or disabled bot", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 404, description = "Telegram auth disabled or bot_id not registered", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 429, description = "Rate limit exceeded", body = ApiProblem, content_type = "application/problem+json"),
+    )
+)]
+pub async fn telegram_miniapp_exchange(
+    State(state): State<AppState>,
+    OptionalPeerIp(peer_ip): OptionalPeerIp,
+    headers: HeaderMap,
+    payload: Result<Json<InternalTelegramMiniAppRequest>, JsonRejection>,
+) -> Result<Json<InternalTelegramMiniAppResponse>, ApiProblem> {
+    verify_internal_api_key(&state, &headers)?;
+
+    let runtime = state.runtime_config.load();
+    if !runtime.telegram.enabled {
+        return Err(ApiProblem::not_found(
+            "provider_not_found",
+            "telegram authentication is not enabled",
+        ));
+    }
+
+    let Json(req) = payload
+        .map_err(|_| ApiProblem::bad_request("invalid_json", "request body must be valid JSON"))?;
+
+    if req.bot_id.trim().is_empty() {
+        return Err(ApiProblem::bad_request(
+            "invalid_bot_id",
+            "bot_id must not be empty",
+        ));
+    }
+
+    let bot = resolve_enabled_telegram_bot(&state, Some(&req.bot_id)).await?;
+    let bot_token = decrypt_bot_token(&state, &bot)?;
+
+    #[cfg(not(feature = "provider-telegram"))]
+    {
+        let _ = (bot_token, peer_ip);
+        Err(ApiProblem::not_found(
+            "provider_not_found",
+            "telegram provider support is not compiled in",
+        ))
+    }
+
+    #[cfg(feature = "provider-telegram")]
+    {
+        let init_data = SecretString::from(req.init_data);
+        let external_identity = verify_mini_app_init_data(
+            &init_data,
+            &bot_token,
+            state.clock.as_ref(),
+            runtime.telegram.auth_date_max_age_secs,
+        )
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+        let client_ip = extract_client_ip(
+            peer_ip,
+            &headers,
+            &runtime.trusted_proxies,
+            &runtime.client_ip_header,
+        );
+        let user_agent = headers
+            .get(USER_AGENT)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_owned);
+
+        let (user, identities, session, raw_session_token, created) =
+            resolve_or_create_user_session(
+                &state,
+                &external_identity,
+                runtime.session_ttl,
+                Some(client_ip.to_string()),
+                user_agent,
+            )
+            .await?;
+
+        Ok(Json(InternalTelegramMiniAppResponse {
+            user: ProfileResponse::from_domain(&user, &identities),
+            session_id: session.id.as_uuid(),
+            session_token: raw_session_token.expose_secret().to_owned(),
+            session_expires_at: session.expires_at,
+            created,
+        }))
+    }
+}
+
 /// Assembles all internal service-to-service routes under `/internal/*`.
 pub fn router(state: AppState) -> Router<AppState> {
     Router::new()
         .route("/internal/users/batch", post(batch_users))
+        .route(
+            "/internal/auth/telegram-miniapp",
+            post(telegram_miniapp_exchange),
+        )
         .layer(middleware::from_fn_with_state(
             state,
             internal_guard_middleware,

@@ -158,6 +158,51 @@ impl fmt::Display for KeyId {
     }
 }
 
+/// Maximum allowed byte length of a `TelegramBotId`.
+pub const MAX_TELEGRAM_BOT_ID_LEN: usize = 64;
+
+/// Strongly typed Telegram bot identifier (supports numeric Telegram bot IDs or logical slugs).
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct TelegramBotId(String);
+
+impl TelegramBotId {
+    /// Creates a validated `TelegramBotId` (`1..=64` ASCII `[A-Za-z0-9._-]`).
+    pub fn new(value: impl Into<String>) -> Result<Self, CoreError> {
+        let value = value.into();
+        if value.is_empty() || value.len() > MAX_TELEGRAM_BOT_ID_LEN {
+            return Err(CoreError::InvalidInput(format!(
+                "bot_id must be between 1 and {MAX_TELEGRAM_BOT_ID_LEN} characters"
+            )));
+        }
+        if matches!(value.as_str(), "." | "..") {
+            return Err(CoreError::InvalidInput(
+                "bot_id must not be '.' or '..'".into(),
+            ));
+        }
+        if !value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        {
+            return Err(CoreError::InvalidInput(
+                "bot_id may only contain ASCII letters, digits, '.', '_', and '-'".into(),
+            ));
+        }
+        Ok(Self(value))
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Display for TelegramBotId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {

@@ -414,7 +414,7 @@ pub async fn login_callback(
     Ok(response)
 }
 
-async fn resolve_or_create_user_session(
+pub(crate) async fn resolve_or_create_user_session(
     state: &AppState,
     ext: &ExternalIdentity,
     session_ttl: time::Duration,

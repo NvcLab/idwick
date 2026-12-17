@@ -28,6 +28,19 @@ pub const UI_CSP_HEADER: &str = "default-src 'self'; \
     form-action 'self' https:; \
     object-src 'none'";
 
+/// CSP used only when legacy Telegram Login Widget is enabled (`telegram.enabled && !oidc_enabled`).
+pub const UI_CSP_HEADER_TELEGRAM_WIDGET: &str = "default-src 'self'; \
+    script-src 'self' https://telegram.org; \
+    frame-src https://oauth.telegram.org; \
+    style-src 'self' 'unsafe-inline'; \
+    img-src 'self' https:; \
+    font-src 'self'; \
+    connect-src 'self'; \
+    frame-ancestors 'none'; \
+    base-uri 'self'; \
+    form-action 'self' https:; \
+    object-src 'none'";
+
 /// Mounts the optional bundled React + Vite SPA routes.
 ///
 /// Only called when `runtime.serve_ui == true` and the `bundled-ui` Cargo feature is enabled.
@@ -46,11 +59,15 @@ pub fn router() -> Router<AppState> {
         .route("/manifest.webmanifest", get(serve_static_asset))
 }
 
-fn attach_security_headers(response: &mut Response, cache_control: &'static str) {
+fn attach_security_headers(
+    response: &mut Response,
+    cache_control: &'static str,
+    csp_header: &'static str,
+) {
     let headers = response.headers_mut();
     headers.insert(
         CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(UI_CSP_HEADER),
+        HeaderValue::from_static(csp_header),
     );
     headers.insert(X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
@@ -119,7 +136,11 @@ async fn resolve_safe_asset_path(ui_dir: &Path, uri_path: &str) -> Option<PathBu
     Some(candidate)
 }
 
-async fn serve_file(path: PathBuf, cache_control: &'static str) -> Response {
+async fn serve_file(
+    path: PathBuf,
+    cache_control: &'static str,
+    csp_header: &'static str,
+) -> Response {
     let mime = content_type_for_path(&path);
     match tokio::fs::read(&path).await {
         Ok(bytes) => {
@@ -127,19 +148,25 @@ async fn serve_file(path: PathBuf, cache_control: &'static str) -> Response {
             *resp.status_mut() = StatusCode::OK;
             resp.headers_mut()
                 .insert(CONTENT_TYPE, HeaderValue::from_static(mime));
-            attach_security_headers(&mut resp, cache_control);
+            attach_security_headers(&mut resp, cache_control, csp_header);
             resp
         }
         Err(_) => {
             let mut resp = StatusCode::NOT_FOUND.into_response();
-            attach_security_headers(&mut resp, "no-store");
+            attach_security_headers(&mut resp, "no-store", UI_CSP_HEADER);
             resp
         }
     }
 }
 
 async fn serve_spa_index(State(state): State<AppState>) -> Response {
-    let ui_dir = state.runtime_config.load().ui_dir.clone();
+    let runtime = state.runtime_config.load();
+    let ui_dir = runtime.ui_dir.clone();
+    let csp_header = if runtime.telegram.enabled && !runtime.telegram.oidc_enabled {
+        UI_CSP_HEADER_TELEGRAM_WIDGET
+    } else {
+        UI_CSP_HEADER
+    };
     let Some(index_path) = resolve_safe_asset_path(&ui_dir, "index.html").await else {
         tracing::warn!(
             ui_dir = %ui_dir.display(),
@@ -150,10 +177,10 @@ async fn serve_spa_index(State(state): State<AppState>) -> Response {
             "UI assets are not available; build frontend/dist or configure UI_DIR",
         )
             .into_response();
-        attach_security_headers(&mut resp, "no-store");
+        attach_security_headers(&mut resp, "no-store", UI_CSP_HEADER);
         return resp;
     };
-    serve_file(index_path, "no-cache").await
+    serve_file(index_path, "no-cache", csp_header).await
 }
 
 async fn serve_static_asset(State(state): State<AppState>, uri: Uri) -> Response {
@@ -161,7 +188,7 @@ async fn serve_static_asset(State(state): State<AppState>, uri: Uri) -> Response
     let req_path = uri.path();
     let Some(asset_path) = resolve_safe_asset_path(&ui_dir, req_path).await else {
         let mut resp = StatusCode::NOT_FOUND.into_response();
-        attach_security_headers(&mut resp, "no-store");
+        attach_security_headers(&mut resp, "no-store", UI_CSP_HEADER);
         return resp;
     };
 
@@ -170,5 +197,5 @@ async fn serve_static_asset(State(state): State<AppState>, uri: Uri) -> Response
     } else {
         "public, max-age=3600"
     };
-    serve_file(asset_path, cache_control).await
+    serve_file(asset_path, cache_control, UI_CSP_HEADER).await
 }

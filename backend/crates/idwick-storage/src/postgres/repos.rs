@@ -1,23 +1,24 @@
 use async_trait::async_trait;
 use idwick_core::CoreError;
 use idwick_core::domain::{
-    AuditLogEntry, OAuthClient, RefreshToken, Session, SigningKey, SigningKeyStatus, User,
-    UserCredential, UserIdentity, validate_user_preferences,
+    AuditLogEntry, OAuthClient, RefreshToken, Session, SigningKey, SigningKeyStatus, TelegramBot,
+    User, UserCredential, UserIdentity, validate_user_preferences,
 };
 use idwick_core::ids::{
-    ClientId, CredentialId, IdentityId, KeyId, RefreshTokenId, SessionId, TokenFamilyId, UserId,
+    ClientId, CredentialId, IdentityId, KeyId, RefreshTokenId, SessionId, TelegramBotId,
+    TokenFamilyId, UserId,
 };
 use idwick_core::ports::{
     AuditLogFilter, AuditLogRepo, CredentialRepo, IdentityRepo, OAuthClientRepo, Paginated,
-    RefreshTokenRepo, SessionRepo, SigningKeyRepo, UserListFilter, UserRepo,
+    RefreshTokenRepo, SessionRepo, SigningKeyRepo, TelegramBotRepo, UserListFilter, UserRepo,
 };
 use idwick_core::secrets::ExposeSecret;
 use sqlx::types::Json;
 use time::OffsetDateTime;
 
 use crate::postgres::rows::{
-    AuditLogRow, OAuthClientRow, RefreshTokenRow, SessionRow, SigningKeyRow, UserCredentialRow,
-    UserIdentityRow, UserRow, map_sqlx_error,
+    AuditLogRow, OAuthClientRow, RefreshTokenRow, SessionRow, SigningKeyRow, TelegramBotRow,
+    UserCredentialRow, UserIdentityRow, UserRow, map_sqlx_error,
 };
 use crate::postgres::{ADMIN_ROLE_ADVISORY_LOCK_KEY, PostgresUnitOfWork};
 
@@ -1140,5 +1141,159 @@ impl AuditLogRepo for PostgresUnitOfWork {
             items: rows.into_iter().map(AuditLogEntry::from).collect(),
             total: u64::try_from(total).unwrap_or(0),
         })
+    }
+}
+
+pub(crate) const UPSERT_TELEGRAM_BOT_SQL: &str = r#"
+INSERT INTO telegram_bots (
+    bot_id, bot_username, kek_version, bot_token_encrypted, enabled, created_at, updated_at
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+ON CONFLICT (bot_id) DO UPDATE SET
+    bot_username        = EXCLUDED.bot_username,
+    kek_version         = EXCLUDED.kek_version,
+    bot_token_encrypted = EXCLUDED.bot_token_encrypted,
+    enabled             = EXCLUDED.enabled,
+    updated_at          = EXCLUDED.updated_at
+RETURNING
+    bot_id, bot_username, kek_version, bot_token_encrypted, enabled, created_at, updated_at
+"#;
+
+#[async_trait]
+impl TelegramBotRepo for PostgresUnitOfWork {
+    async fn create_telegram_bot(&mut self, bot: &TelegramBot) -> Result<TelegramBot, CoreError> {
+        let row = sqlx::query_as::<_, TelegramBotRow>(
+            r#"
+            INSERT INTO telegram_bots (
+                bot_id, bot_username, kek_version, bot_token_encrypted, enabled, created_at, updated_at
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7)
+            RETURNING
+                bot_id, bot_username, kek_version, bot_token_encrypted, enabled, created_at, updated_at
+            "#,
+        )
+        .bind(bot.bot_id.as_str())
+        .bind(&bot.bot_username)
+        .bind(bot.kek_version)
+        .bind(&bot.bot_token_encrypted)
+        .bind(bot.enabled)
+        .bind(bot.created_at)
+        .bind(bot.updated_at)
+        .fetch_one(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "create_telegram_bot"))?;
+
+        TelegramBot::try_from(row)
+    }
+
+    async fn upsert_telegram_bot(&mut self, bot: &TelegramBot) -> Result<TelegramBot, CoreError> {
+        let row = sqlx::query_as::<_, TelegramBotRow>(UPSERT_TELEGRAM_BOT_SQL)
+            .bind(bot.bot_id.as_str())
+            .bind(&bot.bot_username)
+            .bind(bot.kek_version)
+            .bind(&bot.bot_token_encrypted)
+            .bind(bot.enabled)
+            .bind(bot.created_at)
+            .bind(bot.updated_at)
+            .fetch_one(self.conn())
+            .await
+            .map_err(|err| map_sqlx_error(&err, "upsert_telegram_bot"))?;
+
+        TelegramBot::try_from(row)
+    }
+
+    async fn update_telegram_bot(&mut self, bot: &TelegramBot) -> Result<TelegramBot, CoreError> {
+        let row = sqlx::query_as::<_, TelegramBotRow>(
+            r#"
+            UPDATE telegram_bots
+            SET bot_username = $2,
+                kek_version = $3,
+                bot_token_encrypted = $4,
+                enabled = $5,
+                updated_at = $6
+            WHERE bot_id = $1
+            RETURNING
+                bot_id, bot_username, kek_version, bot_token_encrypted, enabled, created_at, updated_at
+            "#,
+        )
+        .bind(bot.bot_id.as_str())
+        .bind(&bot.bot_username)
+        .bind(bot.kek_version)
+        .bind(&bot.bot_token_encrypted)
+        .bind(bot.enabled)
+        .bind(bot.updated_at)
+        .fetch_optional(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "update_telegram_bot"))?
+        .ok_or_else(|| CoreError::NotFound("telegram bot not found".into()))?;
+
+        TelegramBot::try_from(row)
+    }
+
+    async fn find_telegram_bot(
+        &mut self,
+        bot_id: &TelegramBotId,
+    ) -> Result<Option<TelegramBot>, CoreError> {
+        let row = sqlx::query_as::<_, TelegramBotRow>(
+            r#"
+            SELECT
+                bot_id, bot_username, kek_version, bot_token_encrypted, enabled, created_at, updated_at
+            FROM telegram_bots
+            WHERE bot_id = $1
+            "#,
+        )
+        .bind(bot_id.as_str())
+        .fetch_optional(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "find_telegram_bot"))?;
+
+        row.map(TelegramBot::try_from).transpose()
+    }
+
+    async fn find_telegram_bot_for_update(
+        &mut self,
+        bot_id: &TelegramBotId,
+    ) -> Result<Option<TelegramBot>, CoreError> {
+        let row = sqlx::query_as::<_, TelegramBotRow>(
+            r#"
+            SELECT
+                bot_id, bot_username, kek_version, bot_token_encrypted, enabled, created_at, updated_at
+            FROM telegram_bots
+            WHERE bot_id = $1
+            FOR UPDATE
+            "#,
+        )
+        .bind(bot_id.as_str())
+        .fetch_optional(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "find_telegram_bot_for_update"))?;
+
+        row.map(TelegramBot::try_from).transpose()
+    }
+
+    async fn list_telegram_bots(&mut self) -> Result<Vec<TelegramBot>, CoreError> {
+        let rows = sqlx::query_as::<_, TelegramBotRow>(
+            r#"
+            SELECT
+                bot_id, bot_username, kek_version, bot_token_encrypted, enabled, created_at, updated_at
+            FROM telegram_bots
+            ORDER BY created_at ASC, bot_id ASC
+            "#,
+        )
+        .fetch_all(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "list_telegram_bots"))?;
+
+        rows.into_iter().map(TelegramBot::try_from).collect()
+    }
+
+    async fn delete_telegram_bot(&mut self, bot_id: &TelegramBotId) -> Result<bool, CoreError> {
+        let res = sqlx::query("DELETE FROM telegram_bots WHERE bot_id = $1")
+            .bind(bot_id.as_str())
+            .execute(self.conn())
+            .await
+            .map_err(|err| map_sqlx_error(&err, "delete_telegram_bot"))?;
+
+        Ok(res.rows_affected() > 0)
     }
 }

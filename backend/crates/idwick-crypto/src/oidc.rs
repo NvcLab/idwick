@@ -2,6 +2,7 @@
 //! constant-time client secret verification, and `at_hash` computation.
 
 use aws_lc_rs::constant_time::verify_slices_are_equal;
+use aws_lc_rs::hmac;
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -31,11 +32,58 @@ pub fn generate_opaque_token(num_bytes: usize) -> Result<SecretString, CoreError
     Ok(SecretString::from(encoded))
 }
 
+/// Computes raw 32-byte SHA-256 digest of `data`.
+#[must_use]
+pub fn sha256_bytes(data: &[u8]) -> [u8; 32] {
+    let digest = Sha256::digest(data);
+    let mut out = [0u8; 32];
+    out.copy_from_slice(digest.as_slice());
+    out
+}
+
 /// Computes lowercase hex-encoded SHA-256 digest of `input`.
 #[must_use]
 pub fn sha256_hex(input: &str) -> String {
     let digest = Sha256::digest(input.as_bytes());
     hex::encode(digest)
+}
+
+/// Computes HMAC-SHA256(`key`, `data`) using `aws-lc-rs`.
+#[must_use]
+pub fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
+    let signing_key = hmac::Key::new(hmac::HMAC_SHA256, key);
+    let tag = hmac::sign(&signing_key, data);
+    let mut out = [0u8; 32];
+    out.copy_from_slice(tag.as_ref());
+    out
+}
+
+/// Generates an unbiased cryptographically secure numeric OTP string of `digits` (`4..=12`) digits.
+pub fn generate_numeric_otp(digits: usize) -> Result<SecretString, CoreError> {
+    if !(4..=12).contains(&digits) {
+        return Err(CoreError::InvalidInput(
+            "OTP length must be between 4 and 12 digits".into(),
+        ));
+    }
+    let rng = SystemRandom::new();
+    let mut out = String::with_capacity(digits);
+    let mut buf = [0u8; 16];
+    while out.len() < digits {
+        rng.fill(&mut buf)
+            .map_err(|_| CoreError::Crypto("system CSPRNG failed to generate OTP".into()))?;
+        for &byte in &buf {
+            // Rejection sampling: 250 is the largest multiple of 10 <= 256.
+            if byte < 250 {
+                let digit = char::from(b'0' + (byte % 10));
+                out.push(digit);
+                if out.len() == digits {
+                    break;
+                }
+            }
+        }
+    }
+    buf.zeroize();
+    Ok(SecretString::from(out))
 }
 
 /// Computes the PKCE `S256` `code_challenge` (`BASE64URL_NO_PAD(SHA256(verifier))`).

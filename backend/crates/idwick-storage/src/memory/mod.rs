@@ -8,16 +8,17 @@ use idwick_core::CoreError;
 use idwick_core::clock::{Clock, SystemClock};
 use idwick_core::domain::{
     AuditLogEntry, OAuthClient, RefreshToken, RetentionCleanupReport, Session, SigningKey,
-    SigningKeyStatus, User, UserCredential, UserIdentity, UserRole, validate_user_preferences,
+    SigningKeyStatus, TelegramBot, User, UserCredential, UserIdentity, UserRole,
+    validate_user_preferences,
 };
 use idwick_core::ids::{
     AuditLogId, ClientId, CredentialId, IdentityId, KeyId, RefreshTokenId, SessionId,
-    TokenFamilyId, UserId,
+    TelegramBotId, TokenFamilyId, UserId,
 };
 use idwick_core::ports::{
     AuditLogFilter, AuditLogRepo, CacheStore, CredentialRepo, IdentityRepo, OAuthClientRepo,
     Paginated, RateLimitOutcome, RefreshTokenRepo, SessionRepo, SigningKeyRepo, Storage,
-    UnitOfWork, UserListFilter, UserRepo,
+    TelegramBotRepo, UnitOfWork, UserListFilter, UserRepo,
 };
 use idwick_core::secrets::ExposeSecret;
 use time::OffsetDateTime;
@@ -33,6 +34,7 @@ struct MemoryDb {
     refresh_tokens: HashMap<RefreshTokenId, RefreshToken>,
     signing_keys: HashMap<KeyId, SigningKey>,
     audit_logs: HashMap<AuditLogId, AuditLogEntry>,
+    telegram_bots: HashMap<TelegramBotId, TelegramBot>,
 }
 
 /// Transactional in-memory `Storage` adapter for fast, Docker-free unit and contract tests.
@@ -802,6 +804,94 @@ impl AuditLogRepo for MemoryUnitOfWork {
     }
 }
 
+fn validate_telegram_bot_record(bot: &TelegramBot) -> Result<(), CoreError> {
+    if bot.bot_username.trim().is_empty() {
+        return Err(CoreError::InvalidInput(
+            "telegram_bots bot_username must not be blank".into(),
+        ));
+    }
+    if bot.kek_version <= 0 {
+        return Err(CoreError::InvalidInput(
+            "telegram_bots_kek_version_check violated".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn upsert_telegram_bot_in_db(
+    db: &mut MemoryDb,
+    bot: &TelegramBot,
+) -> Result<TelegramBot, CoreError> {
+    validate_telegram_bot_record(bot)?;
+    let stored = match db.telegram_bots.get(&bot.bot_id) {
+        Some(existing) => TelegramBot {
+            created_at: existing.created_at,
+            ..bot.clone()
+        },
+        None => bot.clone(),
+    };
+    db.telegram_bots
+        .insert(stored.bot_id.clone(), stored.clone());
+    Ok(stored)
+}
+
+#[async_trait]
+impl TelegramBotRepo for MemoryUnitOfWork {
+    async fn create_telegram_bot(&mut self, bot: &TelegramBot) -> Result<TelegramBot, CoreError> {
+        validate_telegram_bot_record(bot)?;
+        if self.staging.telegram_bots.contains_key(&bot.bot_id) {
+            return Err(CoreError::Conflict("telegram_bots_pkey violated".into()));
+        }
+        self.staging
+            .telegram_bots
+            .insert(bot.bot_id.clone(), bot.clone());
+        Ok(bot.clone())
+    }
+
+    async fn upsert_telegram_bot(&mut self, bot: &TelegramBot) -> Result<TelegramBot, CoreError> {
+        upsert_telegram_bot_in_db(&mut self.staging, bot)
+    }
+
+    async fn update_telegram_bot(&mut self, bot: &TelegramBot) -> Result<TelegramBot, CoreError> {
+        validate_telegram_bot_record(bot)?;
+        let Some(existing) = self.staging.telegram_bots.get(&bot.bot_id) else {
+            return Err(CoreError::NotFound("telegram bot not found".into()));
+        };
+        let updated = TelegramBot {
+            created_at: existing.created_at,
+            ..bot.clone()
+        };
+        self.staging
+            .telegram_bots
+            .insert(updated.bot_id.clone(), updated.clone());
+        Ok(updated)
+    }
+
+    async fn find_telegram_bot(
+        &mut self,
+        bot_id: &TelegramBotId,
+    ) -> Result<Option<TelegramBot>, CoreError> {
+        Ok(self.staging.telegram_bots.get(bot_id).cloned())
+    }
+
+    async fn find_telegram_bot_for_update(
+        &mut self,
+        bot_id: &TelegramBotId,
+    ) -> Result<Option<TelegramBot>, CoreError> {
+        Ok(self.staging.telegram_bots.get(bot_id).cloned())
+    }
+
+    async fn list_telegram_bots(&mut self) -> Result<Vec<TelegramBot>, CoreError> {
+        let mut items: Vec<TelegramBot> = self.staging.telegram_bots.values().cloned().collect();
+        items.sort_by(|a, b| (a.created_at, &a.bot_id).cmp(&(b.created_at, &b.bot_id)));
+        Ok(items)
+    }
+
+    async fn delete_telegram_bot(&mut self, bot_id: &TelegramBotId) -> Result<bool, CoreError> {
+        Ok(self.staging.telegram_bots.remove(bot_id).is_some())
+    }
+}
+
 #[async_trait]
 impl UnitOfWork for MemoryUnitOfWork {
     async fn commit(mut self: Box<Self>) -> Result<(), CoreError> {
@@ -843,6 +933,24 @@ impl Storage for MemoryStorage {
         }
         *guard = staging;
         Ok(clients.len())
+    }
+
+    async fn sync_telegram_bots(&self, bots: &[TelegramBot]) -> Result<usize, CoreError> {
+        if bots.is_empty() {
+            return Ok(0);
+        }
+        if !self.healthy.load(Ordering::SeqCst) {
+            return Err(CoreError::Storage(
+                "in-memory storage marked unhealthy".into(),
+            ));
+        }
+        let mut guard = self.db.lock().await;
+        let mut staging = guard.clone();
+        for bot in bots {
+            upsert_telegram_bot_in_db(&mut staging, bot)?;
+        }
+        *guard = staging;
+        Ok(bots.len())
     }
 
     async fn cleanup_expired(
