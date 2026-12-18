@@ -89,6 +89,9 @@ See the complete milestone breakdown in [`docs/roadmap.md`](docs/roadmap.md) and
 | **`v0.4`** | Passkeys / WebAuthn (`webauthn-rs`), Conditional UI passwordless sign-in | ✅ Released (`v0.4.0`) |
 | **`v0.5`** | Optional Email + Password (`Argon2id` + HIBP), Magic Links, Email OTP, anti-abuse, 2FA (TOTP / WebAuthn / Backup Codes) | 🔄 Up Next |
 | **`v0.6`** | M2M Client Credentials, `/oauth/introspect`, Device Flow, RBAC/Custom Claims, Back-Channel Logout, HMAC Webhooks, OTLP | Planned |
+| **`v0.7`** | Invite-Only / domain allowlist, user suspend/ban, OIDC step-up auth, new-device alerts, `/profile` activity feed, GDPR export/delete | Planned |
+| **`v0.8`** | One-click Admin OIDC presets (Grafana, Forgejo, Immich, Nextcloud), single-file SQLite WAL mode, `keys rotate-kek`, offline GeoIP | Planned |
+| **`v0.9`** | Pushed Authorization Requests (`PAR`, RFC 9126), user Personal Access Tokens (PATs), MCP OAuth 2.1 + Dynamic Client Registration | Planned |
 | **`v1.0`** | Production dogfooding, full docs, RAM/RPS benchmarks, stable public release | Planned |
 
 ---

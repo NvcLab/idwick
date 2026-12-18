@@ -48,6 +48,25 @@
 - PostgreSQL **Outbox** → **OIDC Back-Channel Logout**, HMAC-SHA256 **Webhooks** with retries, and `audit_logs` export (Webhook / Syslog).
 - Optional **OpenTelemetry (`OTLP`)** export and Rust SDK crate (`idwick-sdk`).
 
+## `v0.7` — Account Governance, Security Alerts & Privacy
+
+- **Registration Policies & Moderation:** Invite-Only sign-up (single-use invite codes in `/admin`), email domain allowlist, and **User Suspend / Ban** (reason, optional TTL, instant revocation of sessions & refresh-token families).
+- **Step-Up Authentication:** OIDC `acr_values` & `max_age` enforcement requiring fresh Passkey/2FA confirmation before sensitive actions.
+- **Security Alerts & Activity Feed:** New-device / new-IP login alerts via existing Email (`v0.5`) or Telegram (`v0.3`) with one-click session revoke, plus a personal security **Activity Feed** in `/profile`.
+- **GDPR Self-Service:** One-click JSON personal data export ("Download my data") and self-service account deletion (configurable grace period or immediate cascade).
+
+## `v0.8` — Self-Host Ergonomics, Presets & SQLite Mode
+
+- **Admin App Presets:** One-click OIDC client templates and copy-paste setup guides for popular self-hosted apps (**Grafana, Forgejo/Gitea, Nextcloud/OpenCloud, Immich, Outline, Portainer, Caddy ForwardAuth**).
+- **Zero-Config Single-File Mode:** Optional `idwick-storage::sqlite` (WAL) + built-in in-memory cache/rate-limiter for 1-container deployments with zero external database (~15 MB RAM).
+- **Ops CLI & Offline GeoIP:** Zero-downtime `idwick keys rotate-kek` (re-encrypts signing keys, Telegram bots, and TOTP seeds across `kek_version`), declarative `idwick config export` / `import`, and optional offline MaxMind `.mmdb` GeoIP enrichment (zero outbound network calls).
+
+## `v0.9` — Modern OAuth 2.1, PATs & MCP Auth
+
+- **Pushed Authorization Requests (PAR, RFC 9126):** Server-side `POST /oauth/par` eliminating URL parameter tampering on `/oauth/authorize`.
+- **Personal Access Tokens (PATs):** Self-service scoped, expiring user API keys in `/profile` validated via `/oauth/introspect`.
+- **MCP OAuth 2.1 & Dynamic Client Registration (RFC 7591):** `/.well-known/oauth-protected-resource` + guarded `/oauth/register` so `idwick` acts as a turnkey OAuth 2.1 Authorization Server for self-hosted **MCP (Model Context Protocol)** servers and AI agent tools.
+
 ## `v1.0` — Stable Public Release
 
 - Production dogfooding complete, green `CodeQL` + `cargo-audit` + `cargo-deny` + full security regression suite.
@@ -57,4 +76,4 @@
 
 - **Organizations** (Clerk-style `organizations` + `org_memberships` + context switching layered over unified `users`).
 - `DPoP` (RFC 9449), `Token Exchange` (RFC 8693), `Adaptive MFA` (via `AuthPolicy`), and `ABAC / Actions` (CEL / Lua / Wasm via `ClaimsEnricher` + `AuthPolicy`).
-- Live config Hot Reload (`ArcSwap`), legacy password hash auto-migration (`bcrypt`/`pbkdf2`/`scrypt` → `Argon2id`), CLI migrator (Keycloak / Auth0 / Authentik), and optional `idwick-storage::sqlite` (WAL) adapter.
+- Live config Hot Reload (`ArcSwap`), legacy password hash auto-migration (`bcrypt`/`pbkdf2`/`scrypt` → `Argon2id`), and CLI migrator (Keycloak / Auth0 / Authentik).
