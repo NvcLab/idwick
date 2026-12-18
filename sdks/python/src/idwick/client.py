@@ -26,6 +26,7 @@ from idwick.models import (
     InternalTelegramMiniAppResponse,
     InternalUsersBatchRequest,
     InternalUsersBatchResponse,
+    ProvidersListResponse,
     UiConfigResponse,
 )
 
@@ -206,6 +207,16 @@ class IdwickClient:
             raise _parse_api_error(response)
         return UiConfigResponse.model_validate(response.json())
 
+    def get_auth_providers(self) -> ProvidersListResponse:
+        """Fetch enabled auth providers & Passkey support from `GET /api/v1/auth/providers`."""
+        response = self._client.get(
+            f"{self.base_url}/api/v1/auth/providers",
+            headers={"Accept": "application/json"},
+        )
+        if response.status_code != 200:
+            raise _parse_api_error(response)
+        return ProvidersListResponse.model_validate(response.json())
+
     def get_users_batch(self, user_ids: Sequence[UUID | str]) -> InternalUsersBatchResponse:
         """Resolve public profiles for 1..100 user UUIDs via `POST /internal/users/batch`."""
         uuids = _validate_batch_uuids(user_ids)
@@ -375,6 +386,16 @@ class AsyncIdwickClient:
         if response.status_code != 200:
             raise _parse_api_error(response)
         return UiConfigResponse.model_validate(response.json())
+
+    async def get_auth_providers(self) -> ProvidersListResponse:
+        """Fetch enabled auth providers & Passkey support from `GET /api/v1/auth/providers`."""
+        response = await self._client.get(
+            f"{self.base_url}/api/v1/auth/providers",
+            headers={"Accept": "application/json"},
+        )
+        if response.status_code != 200:
+            raise _parse_api_error(response)
+        return ProvidersListResponse.model_validate(response.json())
 
     async def get_users_batch(self, user_ids: Sequence[UUID | str]) -> InternalUsersBatchResponse:
         """Resolve public profiles for 1..100 user UUIDs via `POST /internal/users/batch`."""

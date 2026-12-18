@@ -67,15 +67,19 @@ const tokens = await exchangeAuthorizationCode({
 })
 ```
 
-### 3. Internal Service Helpers
+### 3. Discovery, Auth Providers (Passkeys) & Internal Service Helpers
 
 ```ts
+// Inspect runtime UI config and enabled login methods (including Passkeys)
+const uiConfig = await idwick.getUiConfig()
+const { providers, passkeys_enabled } = await idwick.getAuthProviders()
+
 // Resolve 1..100 public user profiles by UUID
 const { users } = await idwick.getUsersBatch(['01955555-5555-7555-8555-000000000001'])
 
 // Verify Telegram Mini App initData
 const result = await idwick.exchangeTelegramMiniApp('main-bot', rawInitData)
-console.log(result.user.id, result.created)
+console.log(result.user.id, result.created, uiConfig.brand_name, providers.length, passkeys_enabled)
 ```
 
 ## Development

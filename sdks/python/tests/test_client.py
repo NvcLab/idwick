@@ -8,7 +8,14 @@ from uuid import UUID
 import httpx
 import pytest
 
-from idwick import AsyncIdwickClient, IdwickApiError, IdwickClient, IdwickConfigError
+from idwick import (
+    AsyncIdwickClient,
+    IdwickApiError,
+    IdwickClient,
+    IdwickConfigError,
+    PasskeyDto,
+    __version__,
+)
 
 BASE_URL = "https://auth.example.com"
 USER_UUID = UUID("01955555-5555-7555-8555-000000000001")
@@ -93,6 +100,41 @@ def _make_api_handler(captured: list[dict[str, object]]) -> httpx.MockTransport:
                 },
             )
 
+        if request.url.path == "/api/v1/ui/config":
+            return httpx.Response(
+                200,
+                json={
+                    "brand_name": "idwick",
+                    "logo_url": None,
+                    "primary_color": "#f9631b",
+                    "default_theme": "dark",
+                    "languages": [
+                        {"code": "en", "label": "English"},
+                        {"code": "ru", "label": "Русский"},
+                    ],
+                    "issuer": BASE_URL,
+                    "oidc_discovery_url": f"{BASE_URL}/.well-known/openid-configuration",
+                    "csrf_cookie_name": "idwick_csrf",
+                    "passkeys_enabled": True,
+                },
+            )
+
+        if request.url.path == "/api/v1/auth/providers":
+            return httpx.Response(
+                200,
+                json={
+                    "providers": [
+                        {
+                            "id": "github",
+                            "display_name": "GitHub",
+                            "kind": "oauth2",
+                            "login_url": "/api/v1/auth/github/login",
+                        }
+                    ],
+                    "passkeys_enabled": True,
+                },
+            )
+
         return httpx.Response(404)
 
     return httpx.MockTransport(handler)
@@ -147,3 +189,38 @@ async def test_async_client_batch_and_telegram() -> None:
 
         tg = await client.exchange_telegram_miniapp("main-bot", "query_id=1&hash=abc")
         assert tg.user.id == USER_UUID
+
+        ui_config = await client.get_ui_config()
+        assert ui_config.passkeys_enabled is True
+        assert ui_config.brand_name == "idwick"
+
+        providers = await client.get_auth_providers()
+        assert providers.passkeys_enabled is True
+        assert len(providers.providers) == 1
+        assert providers.providers[0].id == "github"
+
+
+def test_sync_ui_config_auth_providers_and_passkey_models() -> None:
+    assert __version__ == "0.4.0"
+    captured: list[dict[str, object]] = []
+    with IdwickClient(BASE_URL, transport=_make_api_handler(captured)) as client:
+        ui_config = client.get_ui_config()
+        assert ui_config.passkeys_enabled is True
+
+        providers = client.get_auth_providers()
+        assert providers.passkeys_enabled is True
+        assert providers.providers[0].display_name == "GitHub"
+
+    passkey = PasskeyDto.model_validate(
+        {
+            "id": str(USER_UUID),
+            "label": "MacBook Pro",
+            "transports": ["internal", "hybrid"],
+            "backup_eligible": True,
+            "backup_state": True,
+            "created_at": "2026-01-01T00:00:00Z",
+            "last_used_at": None,
+        }
+    )
+    assert passkey.label == "MacBook Pro"
+    assert passkey.backup_state is True

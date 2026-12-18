@@ -196,4 +196,57 @@ describe('OIDC PKCE helpers and IdwickClient internal APIs', () => {
 
     await expect(client.getUsersBatch([])).rejects.toBeInstanceOf(IdwickConfigError)
   })
+
+  it('fetches public /api/v1/ui/config and /api/v1/auth/providers including passkeys_enabled', async () => {
+    const mockFetch: typeof globalThis.fetch = async (input) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url === `${BASE_URL}/api/v1/ui/config`) {
+        return new Response(
+          JSON.stringify({
+            brand_name: 'idwick',
+            logo_url: null,
+            primary_color: '#f9631b',
+            default_theme: 'dark',
+            languages: [
+              { code: 'en', label: 'English' },
+              { code: 'ru', label: 'Русский' },
+            ],
+            issuer: BASE_URL,
+            oidc_discovery_url: `${BASE_URL}/.well-known/openid-configuration`,
+            csrf_cookie_name: 'idwick_csrf',
+            passkeys_enabled: true,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url === `${BASE_URL}/api/v1/auth/providers`) {
+        return new Response(
+          JSON.stringify({
+            providers: [
+              {
+                id: 'github',
+                display_name: 'GitHub',
+                kind: 'oauth2',
+                login_url: '/api/v1/auth/github/login',
+              },
+            ],
+            passkeys_enabled: true,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      return new Response(null, { status: 404 })
+    }
+
+    const client = new IdwickClient({ baseUrl: BASE_URL, fetch: mockFetch })
+
+    const uiConfig = await client.getUiConfig()
+    expect(uiConfig.passkeys_enabled).toBe(true)
+    expect(uiConfig.brand_name).toBe('idwick')
+
+    const authProviders = await client.getAuthProviders()
+    expect(authProviders.passkeys_enabled).toBe(true)
+    expect(authProviders.providers).toHaveLength(1)
+    expect(authProviders.providers[0]?.id).toBe('github')
+  })
 })

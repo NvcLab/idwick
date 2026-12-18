@@ -21,6 +21,19 @@ export type InternalTelegramMiniAppResponse =
 export type ProfileResponse = components['schemas']['ProfileResponse']
 export type LinkedIdentityDto = components['schemas']['LinkedIdentityDto']
 export type UiConfigResponse = components['schemas']['UiConfigResponse']
+export type ProviderInfoDto = components['schemas']['ProviderInfoDto']
+export type ProvidersListResponse = components['schemas']['ProvidersListResponse']
+export type PasskeyDto = components['schemas']['PasskeyDto']
+export type PasskeysListResponse = components['schemas']['PasskeysListResponse']
+export type PasskeyAuthResponse = components['schemas']['PasskeyAuthResponse']
+export type PasskeyLoginStartRequest = components['schemas']['PasskeyLoginStartRequest']
+export type PasskeyLoginStartResponse = components['schemas']['PasskeyLoginStartResponse']
+export type PasskeyLoginFinishRequest = components['schemas']['PasskeyLoginFinishRequest']
+export type PasskeyRegisterStartRequest = components['schemas']['PasskeyRegisterStartRequest']
+export type PasskeyRegisterStartResponse = components['schemas']['PasskeyRegisterStartResponse']
+export type PasskeyRegisterFinishRequest = components['schemas']['PasskeyRegisterFinishRequest']
+export type UpdatePasskeyLabelRequest = components['schemas']['UpdatePasskeyLabelRequest']
+export type DeletePasskeyResponse = components['schemas']['DeletePasskeyResponse']
 
 const DEFAULT_TIMEOUT_MS = 10_000
 export const MAX_INTERNAL_BATCH_SIZE = 100
@@ -164,6 +177,22 @@ export class IdwickClient {
       throw await parseProblemError(response)
     }
     return (await response.json()) as UiConfigResponse
+  }
+
+  /**
+   * Fetches enabled authentication providers and Passkey availability from
+   * `GET /api/v1/auth/providers`.
+   */
+  async getAuthProviders(): Promise<ProvidersListResponse> {
+    const response = await this.fetchImpl(`${this.baseUrl}/api/v1/auth/providers`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      signal: AbortSignal.timeout(this.timeoutMs),
+    })
+    if (!response.ok) {
+      throw await parseProblemError(response)
+    }
+    return (await response.json()) as ProvidersListResponse
   }
 
   /**
