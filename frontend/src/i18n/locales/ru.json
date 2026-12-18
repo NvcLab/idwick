@@ -207,7 +207,14 @@
       "issuerUrl": "Issuer URL",
       "discoveryUrl": "Discovery-документ",
       "jwksUrl": "JWKS-эндпоинт",
-      "openApiUrl": "Документация OpenAPI"
+      "openApiUrl": "Документация OpenAPI",
+      "filterAll": "Все",
+      "filterAuth": "Вход",
+      "filterClients": "Клиенты",
+      "filterSessions": "Сессии",
+      "contextColumn": "Контекст",
+      "inspectEvent": "Подробности события",
+      "emptyFiltered": "Нет недавних событий по выбранному фильтру."
     },
     "clients": {
       "title": "OIDC-клиенты",
@@ -235,7 +242,7 @@
       "rotateSecret": "Ротировать секрет",
       "snippets": "Сниппеты интеграции",
       "snippetsTitle": "Сниппеты интеграции",
-      "secretTitle": "Секрет клиента (показывается один раз)",
+      "secretTitle": "Секрет клиента (одноразовый)",
       "secretWarning": "Сохраните этот секрет сейчас. На сервере хранится только хэш — повторно увидеть его невозможно.",
       "discoveryUrl": "OIDC Discovery URL",
       "envSnippet": "Сниппет .env",
@@ -350,8 +357,8 @@
       "jwtInvalid": "Неверный формат JWT (ожидается header.payload.signature).",
       "jwtValid": "Действителен",
       "jwtExpired": "Истёк",
-      "jwtHeader": "Заголовок (Header)",
-      "jwtPayload": "Полезная нагрузка (Payload)"
+      "jwtHeader": "Header",
+      "jwtPayload": "Payload"
     }
   }
 }

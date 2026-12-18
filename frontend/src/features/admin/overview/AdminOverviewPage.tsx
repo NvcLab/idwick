@@ -1,36 +1,46 @@
+import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import {
-  Activity,
-  AppWindow,
-  ArrowRight,
-  Bot,
-  ExternalLink,
-  FlaskConical,
-  KeyRound,
-  Plus,
-  Users,
-} from 'lucide-react'
+import * as m from 'motion/react-m'
+import { Activity, AppWindow, ArrowRight, Bot, ChevronRight, Eye, Users } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate } from 'react-router'
-import { api, normalizeApiError } from '@/api/client'
+import { api, normalizeApiError, type AuditLogEntryDto } from '@/api/client'
 import { AuditEventBadge } from '@/components/feedback/AuditEventBadge'
 import { EmptyState } from '@/components/feedback/EmptyState'
-import { CopyButton, FadeIn } from '@/components/motion/MotionPrimitives'
+import { FadeIn, StaggerGroup, StaggerItem } from '@/components/motion/MotionPrimitives'
+import { SPRING_SNAPPY } from '@/components/motion/motion-tokens'
 import { buttonVariants } from '@/components/ui/button'
 import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
-import { useClipboard } from '@/hooks/useClipboard'
-import { useBranding } from '@/lib/branding-context'
+import { AuditEventDialog } from '@/features/admin/audit/AuditEventDialog'
 import { formatDateTime, formatRelativeTime } from '@/lib/format'
+import { parseUserAgent } from '@/lib/user-agent'
 import { cn } from '@/lib/utils'
+
+type EventFilter = 'all' | 'auth' | 'clients' | 'sessions'
+
+function matchesEventFilter(eventType: string, filter: EventFilter): boolean {
+  if (filter === 'all') return true
+  const lower = eventType.toLowerCase()
+  if (filter === 'auth') {
+    return /(auth|login|logout|consent|token|oauth|telegram|oidc)/.test(lower)
+  }
+  if (filter === 'clients') {
+    return /(client|bot)/.test(lower)
+  }
+  if (filter === 'sessions') {
+    return /(session|user|role|profile|identity)/.test(lower)
+  }
+  return true
+}
 
 export function AdminOverviewPage() {
   const { t, i18n } = useTranslation()
-  const { config } = useBranding()
-  const clipboard = useClipboard()
   const navigate = useNavigate()
   const locale = i18n.resolvedLanguage
+  const [filter, setFilter] = useState<EventFilter>('all')
+  const [selectedEvent, setSelectedEvent] = useState<AuditLogEntryDto | null>(null)
 
   const clientsQuery = useQuery({
     queryKey: ['admin-clients'],
@@ -65,32 +75,12 @@ export function AdminOverviewPage() {
     queryKey: ['admin-audit-recent'],
     queryFn: async () => {
       const res = await api.GET('/api/v1/admin/audit-logs', {
-        params: { query: { limit: 7, offset: 0 } },
+        params: { query: { limit: 12, offset: 0 } },
       })
       if (res.error || !res.data) throw normalizeApiError(res.error, res.response.status)
       return res.data
     },
   })
-
-  const issuerBase = config.issuer.replace(/\/$/, '')
-  const endpoints = [
-    { key: 'issuer', label: t('admin.overview.issuerUrl'), value: config.issuer },
-    {
-      key: 'discovery',
-      label: t('admin.overview.discoveryUrl'),
-      value: config.oidc_discovery_url,
-    },
-    {
-      key: 'jwks',
-      label: t('admin.overview.jwksUrl'),
-      value: `${issuerBase}/.well-known/jwks.json`,
-    },
-    {
-      key: 'docs',
-      label: t('admin.overview.openApiUrl'),
-      value: `${issuerBase}/docs`,
-    },
-  ]
 
   const metrics = [
     {
@@ -110,14 +100,6 @@ export function AdminOverviewPage() {
       to: '/admin/users',
     },
     {
-      id: 'bots',
-      label: t('admin.tabs.telegramBots'),
-      value: botsQuery.data?.length,
-      loading: botsQuery.isLoading,
-      icon: Bot,
-      to: '/admin/telegram-bots',
-    },
-    {
       id: 'audit',
       label: t('admin.tabs.audit'),
       value: recentAuditQuery.data?.total,
@@ -125,70 +107,48 @@ export function AdminOverviewPage() {
       icon: Activity,
       to: '/admin/audit',
     },
+    {
+      id: 'bots',
+      label: t('admin.tabs.telegramBots'),
+      value: botsQuery.data?.length,
+      loading: botsQuery.isLoading,
+      icon: Bot,
+      to: '/admin/telegram-bots',
+    },
   ]
+
+  const filterTabs: readonly { id: EventFilter; label: string }[] = [
+    { id: 'all', label: t('admin.overview.filterAll') },
+    { id: 'auth', label: t('admin.overview.filterAuth') },
+    { id: 'clients', label: t('admin.overview.filterClients') },
+    { id: 'sessions', label: t('admin.overview.filterSessions') },
+  ]
+
+  const rawEntries = recentAuditQuery.data?.entries
+  const totalRecentCount = rawEntries?.length ?? 0
+  const filteredEntries = useMemo(
+    () => (rawEntries ?? []).filter((entry) => matchesEventFilter(entry.event_type, filter)),
+    [rawEntries, filter],
+  )
 
   return (
     <FadeIn className="flex flex-col gap-5 sm:gap-6 min-w-0">
-      {/* Header Row with Live Issuer Pill */}
-      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-end justify-between gap-4 min-w-0">
-        <div className="min-w-0 flex-1">
-          <div className="flex flex-wrap items-center gap-2.5 sm:gap-3 min-w-0">
-            <h1 className="text-2xl font-semibold tracking-tight text-balance">
-              {t('admin.title')}
-            </h1>
-            <div className="inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-full border bg-muted/35 pl-2.5 pr-1 py-0.5 text-xs text-muted-foreground">
-              <span className="size-1.5 rounded-full bg-success shrink-0" aria-hidden="true" />
-              <code
-                className="font-mono text-[11px] truncate min-w-0 max-w-full sm:max-w-[240px]"
-                translate="no"
-              >
-                {config.issuer}
-              </code>
-              <CopyButton
-                copied={clipboard.isCopied('header-issuer')}
-                onCopy={() => void clipboard.copy('header-issuer', config.issuer, t('common.copied'))}
-                variant="ghost"
-                size="icon-xs"
-                ariaLabel={t('common.copy')}
-                className="shrink-0"
-              />
-            </div>
-          </div>
-          <p className="mt-1 text-sm text-muted-foreground text-pretty">{t('admin.subtitle')}</p>
-        </div>
-
-        <div className="grid grid-cols-2 gap-2 w-full sm:w-auto sm:flex sm:flex-wrap sm:items-center shrink-0">
-          <Link
-            to="/admin/tester"
-            className={cn(
-              buttonVariants({ variant: 'outline', size: 'sm' }),
-              'h-10 sm:h-8 justify-center active:scale-[0.98] transition-[transform,background-color] duration-150',
-            )}
-          >
-            <FlaskConical className="size-3.5 shrink-0" aria-hidden="true" />
-            <span className="truncate">{t('admin.tabs.tester')}</span>
-          </Link>
-          <Link
-            to="/admin/clients?new=1"
-            className={cn(
-              buttonVariants({ size: 'sm' }),
-              'h-10 sm:h-8 justify-center active:scale-[0.98] transition-[transform,background-color] duration-150',
-            )}
-          >
-            <Plus className="size-4 shrink-0" aria-hidden="true" />
-            <span className="truncate">{t('admin.clients.create')}</span>
-          </Link>
-        </div>
+      {/* Clean Page Header */}
+      <div className="min-w-0">
+        <h1 className="text-2xl font-semibold tracking-tight text-balance">{t('admin.title')}</h1>
+        <p className="mt-1 text-sm text-muted-foreground text-pretty">{t('admin.subtitle')}</p>
       </div>
 
-      {/* Hairline-Divided Operational Metrics Grid (2x2 mobile, 4-col desktop) */}
-      <div className="rounded-xl border bg-border overflow-hidden">
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-px">
-          {metrics.map(({ id, label, value, loading, icon: Icon, to }) => (
+      {/* 4-Column Operational Metrics Strip */}
+      <StaggerGroup
+        stagger={0.04}
+        className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 min-w-0"
+      >
+        {metrics.map(({ id, label, value, loading, icon: Icon, to }) => (
+          <StaggerItem key={id} className="min-w-0">
             <Link
-              key={id}
               to={to}
-              className="group flex flex-col justify-between bg-card p-4 sm:p-5 min-w-0 transition-colors hover:bg-muted/30"
+              className="group flex h-full flex-col justify-between rounded-xl border bg-card p-4 sm:p-5 min-w-0 transition-[background-color,border-color,transform] duration-150 hover:border-foreground/20 hover:bg-muted/25 active:scale-[0.99]"
             >
               <div className="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground min-w-0">
                 <span className="flex items-center gap-1.5 sm:gap-2 min-w-0">
@@ -213,149 +173,241 @@ export function AdminOverviewPage() {
                 )}
               </div>
             </Link>
-          ))}
-        </div>
-      </div>
+          </StaggerItem>
+        ))}
+      </StaggerGroup>
 
-      {/* Asymmetric 2-Column Operational Workspace */}
-      <div className="grid grid-cols-1 gap-5 sm:gap-6 lg:grid-cols-12 items-start">
-        {/* Recent Security Activity */}
-        <div className="lg:col-span-7 min-w-0 rounded-xl border bg-card overflow-hidden">
-          <div className="flex items-center justify-between gap-3 px-4 sm:px-5 py-4">
-            <div className="min-w-0">
-              <h2 className="text-sm font-semibold">{t('admin.overview.recentAuditTitle')}</h2>
-              <p className="mt-0.5 text-xs text-muted-foreground text-pretty">
-                {t('admin.overview.recentAuditDesc')}
-              </p>
+      {/* Full-Width Recent Security Events (zero horizontal scroll on desktop & mobile) */}
+      <section className="min-w-0 rounded-xl border bg-card overflow-hidden">
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between px-4 sm:px-5 py-4 min-w-0">
+          <div className="min-w-0">
+            <h2 className="text-sm font-semibold">{t('admin.overview.recentAuditTitle')}</h2>
+            <p className="mt-0.5 text-xs text-muted-foreground text-pretty">
+              {t('admin.overview.recentAuditDesc')}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 sm:gap-3 min-w-0">
+            <div
+              role="tablist"
+              aria-label={t('admin.overview.recentAuditTitle')}
+              className="inline-flex flex-wrap items-center gap-1 rounded-lg border bg-muted/35 p-1 max-w-full"
+            >
+              {filterTabs.map((tab) => {
+                const active = filter === tab.id
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setFilter(tab.id)}
+                    className={cn(
+                      'relative rounded-md px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer',
+                      active
+                        ? 'text-foreground'
+                        : 'text-muted-foreground hover:text-foreground',
+                    )}
+                  >
+                    {active ? (
+                      <m.span
+                        layoutId="overview-audit-filter"
+                        transition={SPRING_SNAPPY}
+                        className="absolute inset-0 rounded-md bg-background border border-border/80 shadow-2xs"
+                      />
+                    ) : null}
+                    <span className="relative z-10">{tab.label}</span>
+                  </button>
+                )
+              })}
             </div>
+
             <Link
               to="/admin/audit"
               className={cn(buttonVariants({ variant: 'ghost', size: 'sm' }), 'shrink-0')}
             >
-              {t('admin.overview.viewAll')}
-              <ArrowRight className="size-3.5" aria-hidden="true" />
+              <span>{t('admin.overview.viewAll')}</span>
+              <ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
             </Link>
           </div>
+        </div>
 
-          <Separator />
+        <Separator />
 
-          {recentAuditQuery.isLoading ? (
-            <div className="p-4 sm:p-5 flex flex-col gap-2.5">
-              <Skeleton className="h-10 w-full rounded-lg" />
-              <Skeleton className="h-10 w-full rounded-lg" />
-              <Skeleton className="h-10 w-full rounded-lg" />
-            </div>
-          ) : !recentAuditQuery.data?.entries.length ? (
-            <div className="p-4 sm:p-5">
-              <EmptyState
-                icon={<Activity className="size-4" aria-hidden="true" />}
-                title={t('admin.audit.empty')}
-              />
-            </div>
-          ) : (
-            <div>
-              <div className="hidden sm:grid sm:grid-cols-[1fr_140px_110px] items-center gap-3 bg-muted/30 px-5 py-2 font-mono text-[10px] font-medium uppercase tracking-wider text-muted-foreground border-b">
-                <span>{t('admin.audit.eventColumn')}</span>
-                <span>{t('admin.audit.ipColumn')}</span>
-                <span className="text-right">{t('admin.audit.timeColumn')}</span>
-              </div>
-              <div className="divide-y">
-                {recentAuditQuery.data.entries.map((event) => (
-                  <div
+        {recentAuditQuery.isLoading ? (
+          <div className="p-4 sm:p-5 flex flex-col gap-2.5">
+            <Skeleton className="h-10 w-full rounded-lg" />
+            <Skeleton className="h-10 w-full rounded-lg" />
+            <Skeleton className="h-10 w-full rounded-lg" />
+            <Skeleton className="h-10 w-full rounded-lg" />
+          </div>
+        ) : filteredEntries.length === 0 ? (
+          <div className="p-4 sm:p-5">
+            <EmptyState
+              icon={<Activity className="size-4" aria-hidden="true" />}
+              title={
+                totalRecentCount === 0
+                  ? t('admin.audit.empty')
+                  : t('admin.overview.emptyFiltered')
+              }
+            />
+          </div>
+        ) : (
+          <>
+            {/* Mobile Stacked Card List (< md) — Zero Horizontal Overflow */}
+            <div className="md:hidden divide-y divide-border/70">
+              {filteredEntries.map((event) => {
+                const parsedUa = parseUserAgent(event.user_agent)
+                return (
+                  <button
                     key={event.id}
-                    className="flex flex-col gap-1.5 sm:grid sm:grid-cols-[1fr_140px_110px] sm:items-center sm:gap-3 px-4 sm:px-5 py-3 text-xs transition-colors hover:bg-muted/25 min-w-0"
+                    type="button"
+                    onClick={() => setSelectedEvent(event)}
+                    className="w-full text-left flex flex-col gap-1.5 px-4 py-3.5 text-xs transition-colors hover:bg-muted/30 active:bg-muted/45 min-w-0 cursor-pointer"
                   >
-                    <div className="min-w-0 flex items-center justify-between gap-2 sm:block">
-                      <AuditEventBadge
-                        eventType={event.event_type}
-                        title={t('admin.audit.clickToFilterEvent')}
-                        onClick={() =>
-                          void navigate(
-                            `/admin/audit?event_type=${encodeURIComponent(event.event_type)}`,
-                          )
-                        }
-                      />
-                      <span className="sm:hidden font-mono text-[11px] text-muted-foreground tabular-nums shrink-0">
+                    <div className="flex items-center justify-between gap-2 min-w-0">
+                      <AuditEventBadge eventType={event.event_type} />
+                      <span className="font-mono text-[11px] text-muted-foreground tabular-nums shrink-0">
                         {formatRelativeTime(event.created_at, locale)}
                       </span>
                     </div>
-                    <span
-                      className="font-mono text-muted-foreground truncate block"
-                      translate="no"
-                    >
-                      {event.ip_address || '—'}
-                    </span>
-                    <div className="hidden sm:flex justify-end">
-                      <Tooltip>
-                        <TooltipTrigger
-                          render={
-                            <span className="font-mono text-muted-foreground tabular-nums shrink-0 cursor-default">
-                              {formatRelativeTime(event.created_at, locale)}
-                            </span>
-                          }
-                        />
-                        <TooltipContent>
-                          {formatDateTime(event.created_at, locale, true)}
-                        </TooltipContent>
-                      </Tooltip>
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground min-w-0">
+                      <span className="truncate min-w-0">
+                        {parsedUa.summary || event.user_id || '—'}
+                      </span>
+                      <span className="flex items-center gap-1.5 shrink-0 font-mono" translate="no">
+                        <span>{event.ip_address || '—'}</span>
+                        <ChevronRight className="size-3.5 text-muted-foreground/70" aria-hidden="true" />
+                      </span>
                     </div>
-                  </div>
-                ))}
-              </div>
+                  </button>
+                )
+              })}
             </div>
-          )}
-        </div>
 
-        {/* OIDC Discovery & Endpoints */}
-        <div className="lg:col-span-5 min-w-0 rounded-xl border bg-card overflow-hidden">
-          <div className="px-4 sm:px-5 py-4">
-            <h2 className="flex items-center gap-2 text-sm font-semibold">
-              <KeyRound className="size-4 text-primary shrink-0" aria-hidden="true" />
-              {t('admin.overview.endpointsTitle')}
-            </h2>
-            <p className="mt-0.5 text-xs text-muted-foreground text-pretty">
-              {t('admin.overview.endpointsDesc')}
-            </p>
-          </div>
-
-          <Separator />
-
-          <div className="p-4 sm:p-5 flex flex-col gap-3">
-            {endpoints.map((ep) => (
-              <div key={ep.key} className="flex flex-col gap-1 min-w-0">
-                <p className="font-mono text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                  {ep.label}
-                </p>
-                <div className="flex items-center justify-between gap-2 rounded-lg border bg-muted/35 px-3 py-2 min-w-0">
-                  <code className="font-mono text-xs text-foreground truncate min-w-0" translate="no">
-                    {ep.value}
-                  </code>
-                  <div className="flex items-center gap-1 shrink-0">
-                    <CopyButton
-                      copied={clipboard.isCopied(ep.key)}
-                      onCopy={() => void clipboard.copy(ep.key, ep.value, t('common.copied'))}
-                      variant="ghost"
-                      size="icon-xs"
-                      ariaLabel={t('common.copy')}
-                    />
-                    {ep.key === 'discovery' || ep.key === 'docs' ? (
-                      <a
-                        href={ep.value}
-                        target="_blank"
-                        rel="noreferrer"
-                        aria-label={ep.label}
-                        className={cn(buttonVariants({ variant: 'ghost', size: 'icon-xs' }))}
+            {/* Desktop Fixed-Layout Full-Width Table (>= md) — Fits 100% Without Horizontal Scroll */}
+            <div className="hidden md:block w-full">
+              <table className="w-full table-fixed border-collapse text-xs">
+                <thead>
+                  <tr className="border-b bg-muted/30 font-mono text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
+                    <th className="w-[28%] px-5 py-2.5 text-left font-medium">
+                      {t('admin.audit.eventColumn')}
+                    </th>
+                    <th className="w-[21%] px-3 py-2.5 text-left font-medium">
+                      {t('admin.audit.userColumn')}
+                    </th>
+                    <th className="w-[20%] px-3 py-2.5 text-left font-medium">
+                      {t('admin.overview.contextColumn')}
+                    </th>
+                    <th className="w-[14%] px-3 py-2.5 text-left font-medium">
+                      {t('admin.audit.ipColumn')}
+                    </th>
+                    <th className="w-[12%] px-3 py-2.5 text-right font-medium">
+                      {t('admin.audit.timeColumn')}
+                    </th>
+                    <th className="w-[5%] pr-4 pl-2 py-2.5 text-right font-medium">
+                      <span className="sr-only">{t('admin.overview.inspectEvent')}</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border/70">
+                  {filteredEntries.map((event) => {
+                    const parsedUa = parseUserAgent(event.user_agent)
+                    return (
+                      <tr
+                        key={event.id}
+                        tabIndex={0}
+                        onClick={() => setSelectedEvent(event)}
+                        onKeyDown={(e) => {
+                          if (e.target !== e.currentTarget) return
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault()
+                            setSelectedEvent(event)
+                          }
+                        }}
+                        className="group cursor-pointer transition-colors hover:bg-muted/30 focus-visible:outline-none focus-visible:bg-accent/50"
                       >
-                        <ExternalLink className="size-3.5" aria-hidden="true" />
-                      </a>
-                    ) : null}
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
+                        <td className="px-5 py-3 min-w-0">
+                          <div className="min-w-0 max-w-full">
+                            <AuditEventBadge
+                              eventType={event.event_type}
+                              title={t('admin.audit.clickToFilterEvent')}
+                              onClick={() =>
+                                void navigate(
+                                  `/admin/audit?event_type=${encodeURIComponent(event.event_type)}`,
+                                )
+                              }
+                            />
+                          </div>
+                        </td>
+                        <td className="px-3 py-3 min-w-0">
+                          <span
+                            title={event.user_id || undefined}
+                            className="block font-mono text-muted-foreground truncate"
+                            translate="no"
+                          >
+                            {event.user_id || '—'}
+                          </span>
+                        </td>
+                        <td className="px-3 py-3 min-w-0">
+                          <span
+                            title={event.user_agent || undefined}
+                            className="block text-muted-foreground truncate"
+                          >
+                            {parsedUa.summary || '—'}
+                          </span>
+                        </td>
+                        <td className="px-3 py-3 min-w-0">
+                          <span
+                            title={event.ip_address || undefined}
+                            className="block font-mono text-muted-foreground truncate"
+                            translate="no"
+                          >
+                            {event.ip_address || '—'}
+                          </span>
+                        </td>
+                        <td className="px-3 py-3 text-right min-w-0">
+                          <Tooltip>
+                            <TooltipTrigger
+                              render={
+                                <span className="block font-mono text-muted-foreground tabular-nums truncate cursor-default">
+                                  {formatRelativeTime(event.created_at, locale)}
+                                </span>
+                              }
+                            />
+                            <TooltipContent>
+                              {formatDateTime(event.created_at, locale, true)}
+                            </TooltipContent>
+                          </Tooltip>
+                        </td>
+                        <td className="pr-4 pl-2 py-3 text-right">
+                          <span
+                            aria-label={t('admin.overview.inspectEvent')}
+                            className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors group-hover:bg-accent group-hover:text-foreground"
+                          >
+                            <Eye className="size-3.5" aria-hidden="true" />
+                          </span>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+      </section>
+
+      <AuditEventDialog
+        event={selectedEvent}
+        onClose={() => setSelectedEvent(null)}
+        onFilterEventType={(eventType) =>
+          void navigate(`/admin/audit?event_type=${encodeURIComponent(eventType)}`)
+        }
+        onFilterUserId={(userId) =>
+          void navigate(`/admin/audit?user_id=${encodeURIComponent(userId)}`)
+        }
+      />
     </FadeIn>
   )
 }

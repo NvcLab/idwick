@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { ColumnDef } from '@tanstack/react-table'
+import * as m from 'motion/react-m'
 import {
   AppWindow,
   Code2,
@@ -22,6 +23,7 @@ import { DataTable } from '@/components/data-table/DataTable'
 import { ConfirmDialog } from '@/components/feedback/ConfirmDialog'
 import { EmptyState } from '@/components/feedback/EmptyState'
 import { FadeIn } from '@/components/motion/MotionPrimitives'
+import { SPRING_SNAPPY } from '@/components/motion/motion-tokens'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -433,13 +435,18 @@ export function ClientsPage() {
                 aria-selected={active}
                 onClick={() => setTypeFilter(option.id)}
                 className={cn(
-                  'flex-1 sm:flex-initial rounded-md px-2.5 sm:px-3 py-1 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer',
-                  active
-                    ? 'bg-background text-foreground shadow-2xs ring-1 ring-border/70'
-                    : 'text-muted-foreground hover:text-foreground',
+                  'relative flex-1 sm:flex-initial rounded-md px-2.5 sm:px-3 py-1 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer',
+                  active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
                 )}
               >
-                {option.label}
+                {active ? (
+                  <m.span
+                    layoutId="clients-type-filter"
+                    transition={SPRING_SNAPPY}
+                    className="absolute inset-0 rounded-md bg-background shadow-2xs ring-1 ring-border/70"
+                  />
+                ) : null}
+                <span className="relative z-10">{option.label}</span>
               </button>
             )
           })}
