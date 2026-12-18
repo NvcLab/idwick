@@ -9,6 +9,7 @@ import {
   FlaskConical,
   LayoutDashboard,
   LogOut,
+  Mail,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
@@ -86,6 +87,13 @@ const ADMIN_NAV_ITEMS: readonly AdminNavItem[] = [
     group: 'integrations',
   },
   {
+    id: 'email',
+    to: '/admin/email',
+    labelKey: 'admin.tabs.emailSmtp',
+    icon: Mail,
+    group: 'integrations',
+  },
+  {
     id: 'audit',
     to: '/admin/audit',
     labelKey: 'admin.tabs.audit',
@@ -114,6 +122,7 @@ function getActiveNavId(pathname: string): string {
   if (pathname.startsWith('/admin/users')) return 'users'
   if (pathname.startsWith('/admin/audit')) return 'audit'
   if (pathname.startsWith('/admin/telegram-bots')) return 'telegram-bots'
+  if (pathname.startsWith('/admin/email')) return 'email'
   if (pathname.startsWith('/admin/tester')) return 'tester'
   return 'overview'
 }

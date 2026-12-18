@@ -1,0 +1,1177 @@
+//! Headless Email Magic Link, Email OTP, and Email Verification endpoints (`/api/v1/auth/email/*`,
+//! `/api/v1/profile/email/verify/start`, `/api/v1/email/verify/confirm`).
+//!
+//! Security invariants:
+//! - Anti-enumeration: `start` endpoints always return uniform `202 Accepted` regardless of whether
+//!   an account exists for the address.
+//! - Single-use atomic consumption via `CacheStore::get_del` (`GETDEL`).
+//! - Bounded OTP retry counter (default max 5 attempts) enforced atomically via `check_rate_limit`.
+//! - Strict per-IP and per-email rate limits.
+//! - Zero silent account merging: email sign-in matches strictly by `("email", normalized_email)`
+//!   in `user_identities`, never auto-merging into unverified OAuth/Telegram accounts.
+
+use std::net::IpAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::Json;
+use axum::extract::State;
+use axum::extract::rejection::JsonRejection;
+use axum::http::header::{ACCEPT_LANGUAGE, CACHE_CONTROL, PRAGMA, SET_COOKIE, USER_AGENT};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
+use idwick_core::domain::{
+    AuditLogEntry, StoredEmailSmtpConfig, UserIdentity, normalize_and_validate_email,
+};
+use idwick_core::ids::{AuditLogId, IdentityId, UserId};
+use idwick_core::ports::{EmailMessage, EmailSender, ExternalIdentity};
+use idwick_core::secrets::ExposeSecret;
+use idwick_crypto::{constant_time_eq, generate_numeric_otp, generate_opaque_token, sha256_hex};
+use idwick_providers::{
+    EmailLocale, render_email_otp, render_email_verification, render_magic_link,
+};
+#[cfg(feature = "email-smtp")]
+use idwick_providers::{SmtpEmailConfig, SmtpEmailSender};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::config::EmailProviderKind;
+use crate::http::client_ip::extract_client_ip;
+use crate::http::problem::ApiProblem;
+use crate::http::rate_limit::normalize_rate_limit_ip;
+use crate::http::session::{
+    AuthenticatedSession, build_csrf_cookie, build_session_cookie, validate_return_to, verify_csrf,
+};
+use crate::routes::oidc::OptionalPeerIp;
+use crate::routes::v1::auth::resolve_or_create_user_session;
+use crate::routes::v1::dto::{
+    EmailActionAcceptedResponse, EmailAuthResponse, EmailAuthStartRequest,
+    EmailMagicLinkVerifyRequest, EmailOtpVerifyRequest, EmailVerifyConfirmRequest,
+    EmailVerifyConfirmResponse, EmailVerifyStartRequest, ProfileResponse,
+};
+use crate::state::AppState;
+
+const EMAIL_PROVIDER_ID: &str = "email";
+const EMAIL_OTP_DIGITS: usize = 6;
+const MAGIC_LINK_CACHE_PREFIX: &str = "email:magic:";
+const EMAIL_OTP_CACHE_PREFIX: &str = "email:otp:";
+const EMAIL_OTP_ATTEMPTS_PREFIX: &str = "email:otp:attempts:";
+const EMAIL_VERIFY_CACHE_PREFIX: &str = "email:verify:";
+
+/// Effective email feature flags exposed by `/api/v1/ui/config` and enforced by handlers.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct EmailCapabilities {
+    pub magic_link_enabled: bool,
+    pub otp_enabled: bool,
+    pub verification_enabled: bool,
+}
+
+/// Effective email delivery runtime resolved from Admin DB override (if present) or env/YAML config.
+pub(crate) struct EffectiveEmailRuntime {
+    pub capabilities: EmailCapabilities,
+    pub sender: Arc<dyn EmailSender>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct StoredMagicLink {
+    email: String,
+    return_to: Option<String>,
+    expires_at_unix: i64,
+}
+
+#[derive(Serialize, Deserialize)]
+struct StoredEmailOtp {
+    challenge_id: String,
+    code_hash: String,
+    return_to: Option<String>,
+    expires_at_unix: i64,
+}
+
+#[derive(Serialize, Deserialize)]
+struct StoredEmailVerification {
+    user_id: UserId,
+    email: String,
+    expires_at_unix: i64,
+}
+
+fn extract_ip_and_ua(
+    state: &AppState,
+    peer_ip: Option<IpAddr>,
+    headers: &HeaderMap,
+) -> (IpAddr, Option<String>) {
+    let runtime = state.runtime_config.load();
+    let client_ip = extract_client_ip(
+        peer_ip,
+        headers,
+        &runtime.trusted_proxies,
+        &runtime.client_ip_header,
+    );
+    let user_agent = headers
+        .get(USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned);
+    (client_ip, user_agent)
+}
+
+fn resolve_locale(explicit: Option<&str>, headers: &HeaderMap) -> EmailLocale {
+    if let Some(hint) = explicit.filter(|s| !s.trim().is_empty()) {
+        return EmailLocale::from_hint(Some(hint));
+    }
+    let header_lang = headers
+        .get(ACCEPT_LANGUAGE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|raw| raw.split(',').next());
+    EmailLocale::from_hint(header_lang)
+}
+
+fn otp_code_hash(challenge_id: &str, code: &str) -> String {
+    sha256_hex(&format!("email-otp:v1:{challenge_id}:{code}"))
+}
+
+async fn check_email_rate_limit(
+    state: &AppState,
+    key: &str,
+    max_requests: u64,
+    window_secs: u64,
+) -> Result<(), ApiProblem> {
+    let outcome = state
+        .cache
+        .check_rate_limit(
+            key,
+            max_requests.max(1),
+            Duration::from_secs(window_secs.max(1)),
+            state.clock.now(),
+        )
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+    if !outcome.allowed {
+        return Err(ApiProblem::too_many_requests(outcome.reset_after_secs));
+    }
+    Ok(())
+}
+
+/// Builds an `SmtpEmailSender` from a persisted `StoredEmailSmtpConfig` by decrypting the password
+/// (if set) under the active `KeyCipher`.
+pub(crate) fn build_sender_from_db_config(
+    state: &AppState,
+    stored: &StoredEmailSmtpConfig,
+) -> Result<Arc<dyn EmailSender>, ApiProblem> {
+    #[cfg(not(feature = "email-smtp"))]
+    {
+        let _ = (state, stored);
+        Err(ApiProblem::not_found(
+            "email_smtp_unsupported",
+            "SMTP email support is not compiled into this binary",
+        ))
+    }
+
+    #[cfg(feature = "email-smtp")]
+    {
+        let password = match (stored.kek_version, stored.password_encrypted.as_deref()) {
+            (Some(kek_version), Some(ciphertext)) => {
+                let decrypted = state
+                    .key_manager
+                    .cipher()
+                    .decrypt(kek_version, ciphertext)
+                    .map_err(|err| ApiProblem::from_core_error(&err))?;
+                let pass_str = std::str::from_utf8(decrypted.expose_secret()).map_err(|_| {
+                    ApiProblem::internal("decrypted SMTP password is not valid UTF-8")
+                })?;
+                Some(idwick_core::SecretString::from(pass_str.to_owned()))
+            }
+            _ => None,
+        };
+
+        let cfg = SmtpEmailConfig {
+            host: stored.host.clone(),
+            port: stored.port,
+            username: stored.username.clone(),
+            password,
+            tls_mode: stored.tls_mode,
+            from_address: stored.from_address.clone(),
+            from_name: stored.from_name.clone(),
+            timeout_secs: stored.timeout_secs,
+        };
+        let sender = SmtpEmailSender::new(&cfg).map_err(|err| ApiProblem::from_core_error(&err))?;
+        Ok(Arc::new(sender))
+    }
+}
+
+/// Lightweight capability check for `GET /api/v1/ui/config` (reads singleton DB override if present,
+/// falling back to env/YAML config).
+pub(crate) async fn resolve_email_capabilities(state: &AppState) -> EmailCapabilities {
+    if let Ok(mut tx) = state.storage.begin().await {
+        let db_cfg = tx.get_email_smtp_config().await.ok().flatten();
+        let _ = tx.commit().await;
+        if let Some(cfg) = db_cfg {
+            return if cfg.enabled {
+                EmailCapabilities {
+                    magic_link_enabled: cfg.magic_link_enabled,
+                    otp_enabled: cfg.otp_enabled,
+                    verification_enabled: true,
+                }
+            } else {
+                EmailCapabilities::default()
+            };
+        }
+    }
+
+    let runtime = state.runtime_config.load();
+    match runtime.email.provider {
+        EmailProviderKind::None => EmailCapabilities::default(),
+        EmailProviderKind::Smtp | EmailProviderKind::DevLog => EmailCapabilities {
+            magic_link_enabled: runtime.email.magic_link_enabled,
+            otp_enabled: runtime.email.otp_enabled,
+            verification_enabled: true,
+        },
+    }
+}
+
+/// Resolves the active `EmailSender` and capabilities (DB Admin override takes precedence over env/YAML).
+pub(crate) async fn resolve_effective_email(
+    state: &AppState,
+) -> Result<EffectiveEmailRuntime, ApiProblem> {
+    let mut tx = state
+        .storage
+        .begin()
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+    let db_cfg = tx
+        .get_email_smtp_config()
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+    tx.commit()
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    if let Some(cfg) = db_cfg {
+        if !cfg.enabled {
+            return Ok(EffectiveEmailRuntime {
+                capabilities: EmailCapabilities::default(),
+                sender: Arc::new(idwick_providers::NoopEmailSender),
+            });
+        }
+        let sender = build_sender_from_db_config(state, &cfg)?;
+        return Ok(EffectiveEmailRuntime {
+            capabilities: EmailCapabilities {
+                magic_link_enabled: cfg.magic_link_enabled,
+                otp_enabled: cfg.otp_enabled,
+                verification_enabled: true,
+            },
+            sender,
+        });
+    }
+
+    let runtime = state.runtime_config.load();
+    match runtime.email.provider {
+        EmailProviderKind::None => Ok(EffectiveEmailRuntime {
+            capabilities: EmailCapabilities::default(),
+            sender: Arc::clone(&runtime.email.sender),
+        }),
+        EmailProviderKind::Smtp | EmailProviderKind::DevLog => Ok(EffectiveEmailRuntime {
+            capabilities: EmailCapabilities {
+                magic_link_enabled: runtime.email.magic_link_enabled,
+                otp_enabled: runtime.email.otp_enabled,
+                verification_enabled: true,
+            },
+            sender: Arc::clone(&runtime.email.sender),
+        }),
+    }
+}
+
+fn build_sso_json_response(
+    state: &AppState,
+    raw_session_token: &idwick_core::SecretString,
+    body: EmailAuthResponse,
+) -> Result<Response, ApiProblem> {
+    let runtime = state.runtime_config.load();
+    let csrf_token = generate_opaque_token(32).map_err(|err| ApiProblem::from_core_error(&err))?;
+    let max_age = runtime.session_ttl.whole_seconds().max(1);
+
+    let session_cookie = build_session_cookie(
+        &runtime.session_cookie_name,
+        raw_session_token,
+        max_age,
+        &runtime.oidc.issuer,
+    )?;
+    let csrf_cookie = build_csrf_cookie(
+        &runtime.csrf_cookie_name,
+        &csrf_token,
+        max_age,
+        &runtime.oidc.issuer,
+    )?;
+
+    let mut response = (StatusCode::OK, Json(body)).into_response();
+    response
+        .headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+        .headers_mut()
+        .insert(PRAGMA, HeaderValue::from_static("no-cache"));
+    response.headers_mut().append(SET_COOKIE, session_cookie);
+    response.headers_mut().append(SET_COOKIE, csrf_cookie);
+    Ok(response)
+}
+
+async fn ensure_email_verified_and_audit(
+    state: &AppState,
+    user_id: UserId,
+    normalized_email: &str,
+    event_type: &str,
+    client_ip: IpAddr,
+    user_agent: Option<String>,
+) -> Result<(), ApiProblem> {
+    let now = state.clock.now();
+    let mut tx = state
+        .storage
+        .begin()
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    if let Some(mut user) = tx
+        .find_user_by_id_for_update(user_id)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?
+        && user.email_verified_at.is_none()
+        && user.email.as_deref() == Some(normalized_email)
+    {
+        user.email_verified_at = Some(now);
+        user.updated_at = now;
+        tx.update_user(&user)
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+    }
+
+    tx.insert_audit_log(&AuditLogEntry {
+        id: AuditLogId::new_at(now),
+        user_id: Some(user_id),
+        event_type: event_type.to_owned(),
+        ip_address: Some(client_ip.to_string()),
+        user_agent,
+        metadata: json!({ "provider": EMAIL_PROVIDER_ID }),
+        created_at: now,
+    })
+    .await
+    .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    tx.commit()
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+    Ok(())
+}
+
+/// Sends a single-use Magic Link email and returns a uniform `202 Accepted` response
+/// to prevent email address enumeration.
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/email/magic-link/start",
+    tag = "Auth",
+    request_body = EmailAuthStartRequest,
+    responses(
+        (status = 202, description = "Magic Link request accepted", body = EmailActionAcceptedResponse),
+        (status = 400, description = "Invalid email or return_to", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 404, description = "Email Magic Link authentication disabled", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 429, description = "Rate limit exceeded", body = ApiProblem, content_type = "application/problem+json"),
+    )
+)]
+pub async fn email_magic_link_start(
+    State(state): State<AppState>,
+    OptionalPeerIp(peer_ip): OptionalPeerIp,
+    headers: HeaderMap,
+    payload: Result<Json<EmailAuthStartRequest>, JsonRejection>,
+) -> Result<(StatusCode, Json<EmailActionAcceptedResponse>), ApiProblem> {
+    let effective = resolve_effective_email(&state).await?;
+    if !effective.capabilities.magic_link_enabled {
+        return Err(ApiProblem::not_found(
+            "email_magic_link_disabled",
+            "email Magic Link authentication is not enabled",
+        ));
+    }
+
+    let Json(req) = payload
+        .map_err(|_| ApiProblem::bad_request("invalid_json", "request body must be valid JSON"))?;
+
+    let email = normalize_and_validate_email(&req.email)
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+    let return_to = match req.return_to.as_deref() {
+        Some(raw) if !raw.trim().is_empty() => Some(validate_return_to(raw)?),
+        _ => None,
+    };
+
+    let runtime = state.runtime_config.load();
+    let (client_ip, _) = extract_ip_and_ua(&state, peer_ip, &headers);
+    let norm_ip = normalize_rate_limit_ip(client_ip);
+    let email_hash = sha256_hex(&email);
+
+    check_email_rate_limit(
+        &state,
+        &format!("rl:email:magic:start:ip:{norm_ip}"),
+        runtime.email.rate_limit_max_requests,
+        runtime.email.rate_limit_window_secs,
+    )
+    .await?;
+    check_email_rate_limit(
+        &state,
+        &format!("rl:email:magic:start:email:{email_hash}"),
+        runtime.email.rate_limit_max_requests,
+        runtime.email.rate_limit_window_secs,
+    )
+    .await?;
+
+    let raw_token = generate_opaque_token(32).map_err(|err| ApiProblem::from_core_error(&err))?;
+    let token_hash = sha256_hex(raw_token.expose_secret());
+    let cache_key = format!("{MAGIC_LINK_CACHE_PREFIX}{token_hash}");
+
+    let ttl_secs = runtime.email.magic_link_ttl_secs;
+    let expires_at_unix = state
+        .clock
+        .now()
+        .unix_timestamp()
+        .saturating_add(i64::try_from(ttl_secs).unwrap_or(600));
+    let stored = StoredMagicLink {
+        email: email.clone(),
+        return_to,
+        expires_at_unix,
+    };
+    let serialized = serde_json::to_string(&stored)
+        .map_err(|_| ApiProblem::internal("failed to serialize magic link challenge"))?;
+    state
+        .cache
+        .set_ex(&cache_key, &serialized, Duration::from_secs(ttl_secs))
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    let action_url = format!(
+        "{}?token={}",
+        runtime.oidc.endpoint("/login/magic-link"),
+        raw_token.expose_secret()
+    );
+    let locale = resolve_locale(req.locale.as_deref(), &headers);
+    let rendered = render_magic_link(
+        locale,
+        &runtime.branding.name,
+        &action_url,
+        (ttl_secs / 60).max(1),
+    );
+
+    if let Err(err) = effective
+        .sender
+        .send(EmailMessage {
+            to: email,
+            subject: rendered.subject,
+            text_body: rendered.text_body,
+            html_body: Some(rendered.html_body),
+        })
+        .await
+    {
+        let _ = state.cache.delete(&cache_key).await;
+        return Err(ApiProblem::from_core_error(&err));
+    }
+
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(EmailActionAcceptedResponse {
+            status: "accepted".to_owned(),
+            expires_in_secs: ttl_secs,
+        }),
+    ))
+}
+
+/// Atomically consumes a Magic Link token via `GETDEL`, resolves/creates the `("email", email)`
+/// identity (without silent account merging), and issues an SSO session.
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/email/magic-link/verify",
+    tag = "Auth",
+    request_body = EmailMagicLinkVerifyRequest,
+    responses(
+        (status = 200, description = "Magic Link verified and SSO session issued", body = EmailAuthResponse),
+        (status = 400, description = "Malformed request or invalid return_to", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 401, description = "Invalid, expired, or already-used Magic Link token", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 404, description = "Email Magic Link authentication disabled", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 429, description = "Rate limit exceeded", body = ApiProblem, content_type = "application/problem+json"),
+    )
+)]
+pub async fn email_magic_link_verify(
+    State(state): State<AppState>,
+    OptionalPeerIp(peer_ip): OptionalPeerIp,
+    headers: HeaderMap,
+    payload: Result<Json<EmailMagicLinkVerifyRequest>, JsonRejection>,
+) -> Result<Response, ApiProblem> {
+    let effective = resolve_effective_email(&state).await?;
+    if !effective.capabilities.magic_link_enabled {
+        return Err(ApiProblem::not_found(
+            "email_magic_link_disabled",
+            "email Magic Link authentication is not enabled",
+        ));
+    }
+
+    let Json(req) = payload
+        .map_err(|_| ApiProblem::bad_request("invalid_json", "request body must be valid JSON"))?;
+    let raw_token = req.token.trim();
+    if raw_token.is_empty() || raw_token.len() > 256 {
+        return Err(ApiProblem::bad_request(
+            "invalid_magic_link_token",
+            "token must not be empty",
+        ));
+    }
+    let override_return_to = match req.return_to.as_deref() {
+        Some(raw) if !raw.trim().is_empty() => Some(validate_return_to(raw)?),
+        _ => None,
+    };
+
+    let runtime = state.runtime_config.load();
+    let (client_ip, user_agent) = extract_ip_and_ua(&state, peer_ip, &headers);
+    let norm_ip = normalize_rate_limit_ip(client_ip);
+
+    check_email_rate_limit(
+        &state,
+        &format!("rl:email:magic:verify:ip:{norm_ip}"),
+        runtime.email.rate_limit_max_requests.saturating_mul(2),
+        runtime.email.rate_limit_window_secs,
+    )
+    .await?;
+
+    let cache_key = format!("{MAGIC_LINK_CACHE_PREFIX}{}", sha256_hex(raw_token));
+    let raw_stored = state
+        .cache
+        .get_del(&cache_key)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?
+        .ok_or_else(|| {
+            ApiProblem::unauthorized(
+                "magic_link_invalid",
+                "invalid, expired, or already used Magic Link",
+            )
+        })?;
+
+    let stored: StoredMagicLink = serde_json::from_str(&raw_stored)
+        .map_err(|_| ApiProblem::internal("corrupted magic link cache entry"))?;
+    if state.clock.now().unix_timestamp() > stored.expires_at_unix {
+        return Err(ApiProblem::unauthorized(
+            "magic_link_invalid",
+            "invalid, expired, or already used Magic Link",
+        ));
+    }
+
+    let external_identity = ExternalIdentity {
+        provider: EMAIL_PROVIDER_ID.to_owned(),
+        provider_user_id: stored.email.clone(),
+        email: Some(stored.email.clone()),
+        email_verified: true,
+        display_name: None,
+        avatar_url: None,
+        locale: None,
+        metadata: json!({ "method": "magic_link" }),
+    };
+
+    let (mut user, identities, session, raw_session_token, created) =
+        resolve_or_create_user_session(
+            &state,
+            &external_identity,
+            runtime.session_ttl,
+            Some(client_ip.to_string()),
+            user_agent.clone(),
+        )
+        .await?;
+
+    ensure_email_verified_and_audit(
+        &state,
+        user.id,
+        &stored.email,
+        "auth.email_magic_link_login",
+        client_ip,
+        user_agent,
+    )
+    .await?;
+    if user.email_verified_at.is_none() && user.email.as_deref() == Some(stored.email.as_str()) {
+        user.email_verified_at = Some(state.clock.now());
+    }
+
+    let redirect_to = override_return_to.or(stored.return_to);
+    build_sso_json_response(
+        &state,
+        &raw_session_token,
+        EmailAuthResponse {
+            user: ProfileResponse::from_domain(&user, &identities),
+            session_id: session.id.as_uuid(),
+            created,
+            redirect_to,
+        },
+    )
+}
+
+/// Generates a 6-digit CSPRNG Email OTP, stores its hash in `CacheStore`, sends it via `EmailSender`,
+/// and returns a uniform `202 Accepted` response.
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/email/otp/start",
+    tag = "Auth",
+    request_body = EmailAuthStartRequest,
+    responses(
+        (status = 202, description = "Email OTP request accepted", body = EmailActionAcceptedResponse),
+        (status = 400, description = "Invalid email or return_to", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 404, description = "Email OTP authentication disabled", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 429, description = "Rate limit exceeded", body = ApiProblem, content_type = "application/problem+json"),
+    )
+)]
+pub async fn email_otp_start(
+    State(state): State<AppState>,
+    OptionalPeerIp(peer_ip): OptionalPeerIp,
+    headers: HeaderMap,
+    payload: Result<Json<EmailAuthStartRequest>, JsonRejection>,
+) -> Result<(StatusCode, Json<EmailActionAcceptedResponse>), ApiProblem> {
+    let effective = resolve_effective_email(&state).await?;
+    if !effective.capabilities.otp_enabled {
+        return Err(ApiProblem::not_found(
+            "email_otp_disabled",
+            "email OTP authentication is not enabled",
+        ));
+    }
+
+    let Json(req) = payload
+        .map_err(|_| ApiProblem::bad_request("invalid_json", "request body must be valid JSON"))?;
+
+    let email = normalize_and_validate_email(&req.email)
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+    let return_to = match req.return_to.as_deref() {
+        Some(raw) if !raw.trim().is_empty() => Some(validate_return_to(raw)?),
+        _ => None,
+    };
+
+    let runtime = state.runtime_config.load();
+    let (client_ip, _) = extract_ip_and_ua(&state, peer_ip, &headers);
+    let norm_ip = normalize_rate_limit_ip(client_ip);
+    let email_hash = sha256_hex(&email);
+
+    check_email_rate_limit(
+        &state,
+        &format!("rl:email:otp:start:ip:{norm_ip}"),
+        runtime.email.rate_limit_max_requests,
+        runtime.email.rate_limit_window_secs,
+    )
+    .await?;
+    check_email_rate_limit(
+        &state,
+        &format!("rl:email:otp:start:email:{email_hash}"),
+        runtime.email.rate_limit_max_requests,
+        runtime.email.rate_limit_window_secs,
+    )
+    .await?;
+
+    let otp_code =
+        generate_numeric_otp(EMAIL_OTP_DIGITS).map_err(|err| ApiProblem::from_core_error(&err))?;
+    let challenge_id = generate_opaque_token(16)
+        .map_err(|err| ApiProblem::from_core_error(&err))?
+        .expose_secret()
+        .to_owned();
+
+    let ttl_secs = runtime.email.otp_ttl_secs;
+    let expires_at_unix = state
+        .clock
+        .now()
+        .unix_timestamp()
+        .saturating_add(i64::try_from(ttl_secs).unwrap_or(600));
+    let stored = StoredEmailOtp {
+        code_hash: otp_code_hash(&challenge_id, otp_code.expose_secret()),
+        challenge_id,
+        return_to,
+        expires_at_unix,
+    };
+    let serialized = serde_json::to_string(&stored)
+        .map_err(|_| ApiProblem::internal("failed to serialize email OTP challenge"))?;
+
+    let cache_key = format!("{EMAIL_OTP_CACHE_PREFIX}{email_hash}");
+    state
+        .cache
+        .set_ex(&cache_key, &serialized, Duration::from_secs(ttl_secs))
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    let locale = resolve_locale(req.locale.as_deref(), &headers);
+    let rendered = render_email_otp(
+        locale,
+        &runtime.branding.name,
+        otp_code.expose_secret(),
+        (ttl_secs / 60).max(1),
+    );
+
+    if let Err(err) = effective
+        .sender
+        .send(EmailMessage {
+            to: email,
+            subject: rendered.subject,
+            text_body: rendered.text_body,
+            html_body: Some(rendered.html_body),
+        })
+        .await
+    {
+        let _ = state.cache.delete(&cache_key).await;
+        return Err(ApiProblem::from_core_error(&err));
+    }
+
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(EmailActionAcceptedResponse {
+            status: "accepted".to_owned(),
+            expires_in_secs: ttl_secs,
+        }),
+    ))
+}
+
+/// Verifies a 6-digit Email OTP with an atomic bounded retry counter (default max 5 attempts)
+/// and atomic `GETDEL` single-use consumption, then issues an SSO session.
+#[utoipa::path(
+    post,
+    path = "/api/v1/auth/email/otp/verify",
+    tag = "Auth",
+    request_body = EmailOtpVerifyRequest,
+    responses(
+        (status = 200, description = "Email OTP verified and SSO session issued", body = EmailAuthResponse),
+        (status = 400, description = "Malformed request or invalid return_to", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 401, description = "Invalid, expired, or already-used OTP code", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 404, description = "Email OTP authentication disabled", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 429, description = "Rate limit or max OTP attempts exceeded", body = ApiProblem, content_type = "application/problem+json"),
+    )
+)]
+pub async fn email_otp_verify(
+    State(state): State<AppState>,
+    OptionalPeerIp(peer_ip): OptionalPeerIp,
+    headers: HeaderMap,
+    payload: Result<Json<EmailOtpVerifyRequest>, JsonRejection>,
+) -> Result<Response, ApiProblem> {
+    let effective = resolve_effective_email(&state).await?;
+    if !effective.capabilities.otp_enabled {
+        return Err(ApiProblem::not_found(
+            "email_otp_disabled",
+            "email OTP authentication is not enabled",
+        ));
+    }
+
+    let Json(req) = payload
+        .map_err(|_| ApiProblem::bad_request("invalid_json", "request body must be valid JSON"))?;
+    let email = normalize_and_validate_email(&req.email)
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+    let code = req.code.trim();
+    if code.len() != EMAIL_OTP_DIGITS || !code.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(ApiProblem::bad_request(
+            "invalid_otp_code",
+            "code must be a 6-digit numeric string",
+        ));
+    }
+    let override_return_to = match req.return_to.as_deref() {
+        Some(raw) if !raw.trim().is_empty() => Some(validate_return_to(raw)?),
+        _ => None,
+    };
+
+    let runtime = state.runtime_config.load();
+    let (client_ip, user_agent) = extract_ip_and_ua(&state, peer_ip, &headers);
+    let norm_ip = normalize_rate_limit_ip(client_ip);
+    let email_hash = sha256_hex(&email);
+
+    check_email_rate_limit(
+        &state,
+        &format!("rl:email:otp:verify:ip:{norm_ip}"),
+        runtime.email.rate_limit_max_requests.saturating_mul(3),
+        runtime.email.rate_limit_window_secs,
+    )
+    .await?;
+    check_email_rate_limit(
+        &state,
+        &format!("rl:email:otp:verify:email:{email_hash}"),
+        runtime.email.rate_limit_max_requests.saturating_mul(2),
+        runtime.email.rate_limit_window_secs,
+    )
+    .await?;
+
+    let cache_key = format!("{EMAIL_OTP_CACHE_PREFIX}{email_hash}");
+    let raw_stored = state
+        .cache
+        .get(&cache_key)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?
+        .ok_or_else(|| {
+            ApiProblem::unauthorized(
+                "email_otp_invalid",
+                "invalid, expired, or already used email OTP code",
+            )
+        })?;
+    let stored: StoredEmailOtp = serde_json::from_str(&raw_stored)
+        .map_err(|_| ApiProblem::internal("corrupted email OTP cache entry"))?;
+    if state.clock.now().unix_timestamp() > stored.expires_at_unix {
+        let _ = state.cache.delete(&cache_key).await;
+        return Err(ApiProblem::unauthorized(
+            "email_otp_invalid",
+            "invalid, expired, or already used email OTP code",
+        ));
+    }
+
+    // Atomic per-challenge attempt counter (max `otp_max_attempts`, default 5).
+    let attempts_key = format!("{EMAIL_OTP_ATTEMPTS_PREFIX}{}", stored.challenge_id);
+    let attempt_outcome = state
+        .cache
+        .check_rate_limit(
+            &attempts_key,
+            runtime.email.otp_max_attempts.max(1),
+            Duration::from_secs(runtime.email.otp_ttl_secs.max(60)),
+            state.clock.now(),
+        )
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    if !attempt_outcome.allowed {
+        let _ = state.cache.delete(&cache_key).await;
+        return Err(ApiProblem::too_many_requests(
+            attempt_outcome.reset_after_secs,
+        ));
+    }
+
+    let provided_hash = otp_code_hash(&stored.challenge_id, code);
+    if !constant_time_eq(provided_hash.as_bytes(), stored.code_hash.as_bytes()) {
+        if attempt_outcome.remaining == 0 {
+            let _ = state.cache.delete(&cache_key).await;
+        }
+        return Err(ApiProblem::unauthorized(
+            "email_otp_invalid",
+            "invalid, expired, or already used email OTP code",
+        ));
+    }
+
+    // Atomic single-use consumption via GETDEL to defeat concurrent replay races.
+    let consumed_raw = state
+        .cache
+        .get_del(&cache_key)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?
+        .ok_or_else(|| {
+            ApiProblem::unauthorized(
+                "email_otp_invalid",
+                "invalid, expired, or already used email OTP code",
+            )
+        })?;
+    let consumed: StoredEmailOtp = serde_json::from_str(&consumed_raw)
+        .map_err(|_| ApiProblem::internal("corrupted email OTP cache entry"))?;
+    if consumed.challenge_id != stored.challenge_id {
+        return Err(ApiProblem::unauthorized(
+            "email_otp_invalid",
+            "invalid, expired, or already used email OTP code",
+        ));
+    }
+    let _ = state.cache.delete(&attempts_key).await;
+
+    let external_identity = ExternalIdentity {
+        provider: EMAIL_PROVIDER_ID.to_owned(),
+        provider_user_id: email.clone(),
+        email: Some(email.clone()),
+        email_verified: true,
+        display_name: None,
+        avatar_url: None,
+        locale: None,
+        metadata: json!({ "method": "email_otp" }),
+    };
+
+    let (mut user, identities, session, raw_session_token, created) =
+        resolve_or_create_user_session(
+            &state,
+            &external_identity,
+            runtime.session_ttl,
+            Some(client_ip.to_string()),
+            user_agent.clone(),
+        )
+        .await?;
+
+    ensure_email_verified_and_audit(
+        &state,
+        user.id,
+        &email,
+        "auth.email_otp_login",
+        client_ip,
+        user_agent,
+    )
+    .await?;
+    if user.email_verified_at.is_none() && user.email.as_deref() == Some(email.as_str()) {
+        user.email_verified_at = Some(state.clock.now());
+    }
+
+    let redirect_to = override_return_to.or(consumed.return_to);
+    build_sso_json_response(
+        &state,
+        &raw_session_token,
+        EmailAuthResponse {
+            user: ProfileResponse::from_domain(&user, &identities),
+            session_id: session.id.as_uuid(),
+            created,
+            redirect_to,
+        },
+    )
+}
+
+/// Sends a single-use email verification link for the authenticated user's email address
+/// (or a newly specified email address). Requires valid session + CSRF token.
+#[utoipa::path(
+    post,
+    path = "/api/v1/profile/email/verify/start",
+    tag = "Profile",
+    security(("cookie_auth" = [], "csrf_token" = [])),
+    request_body = EmailVerifyStartRequest,
+    responses(
+        (status = 202, description = "Verification email dispatched", body = EmailActionAcceptedResponse),
+        (status = 400, description = "Missing or invalid email address", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 403, description = "CSRF verification failed", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 404, description = "Email delivery is not enabled", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 409, description = "Email is already verified", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 429, description = "Rate limit exceeded", body = ApiProblem, content_type = "application/problem+json"),
+    )
+)]
+pub async fn profile_email_verify_start(
+    State(state): State<AppState>,
+    OptionalPeerIp(peer_ip): OptionalPeerIp,
+    auth: AuthenticatedSession,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> Result<(StatusCode, Json<EmailActionAcceptedResponse>), ApiProblem> {
+    verify_csrf(&state, &headers)?;
+
+    let effective = resolve_effective_email(&state).await?;
+    if !effective.capabilities.verification_enabled {
+        return Err(ApiProblem::not_found(
+            "email_disabled",
+            "transactional email delivery is not enabled",
+        ));
+    }
+
+    let req: EmailVerifyStartRequest = if body.is_empty() {
+        EmailVerifyStartRequest::default()
+    } else {
+        serde_json::from_slice(&body).map_err(|_| {
+            ApiProblem::bad_request("invalid_json", "request body must be valid JSON")
+        })?
+    };
+
+    let raw_email = req
+        .email
+        .as_deref()
+        .or(auth.user.email.as_deref())
+        .ok_or_else(|| {
+            ApiProblem::bad_request(
+                "missing_email",
+                "user has no email address; provide an email in the request body",
+            )
+        })?;
+    let email =
+        normalize_and_validate_email(raw_email).map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    if auth.user.email.as_deref() == Some(email.as_str()) && auth.user.email_verified_at.is_some() {
+        return Err(ApiProblem::conflict(
+            "email_already_verified",
+            "this email address is already verified",
+        ));
+    }
+
+    let runtime = state.runtime_config.load();
+    let (client_ip, _) = extract_ip_and_ua(&state, peer_ip, &headers);
+    let norm_ip = normalize_rate_limit_ip(client_ip);
+
+    check_email_rate_limit(
+        &state,
+        &format!("rl:email:verify:start:ip:{norm_ip}"),
+        runtime.email.rate_limit_max_requests,
+        runtime.email.rate_limit_window_secs,
+    )
+    .await?;
+    check_email_rate_limit(
+        &state,
+        &format!("rl:email:verify:start:user:{}", auth.user.id.as_uuid()),
+        runtime.email.rate_limit_max_requests,
+        runtime.email.rate_limit_window_secs,
+    )
+    .await?;
+
+    let raw_token = generate_opaque_token(32).map_err(|err| ApiProblem::from_core_error(&err))?;
+    let token_hash = sha256_hex(raw_token.expose_secret());
+    let cache_key = format!("{EMAIL_VERIFY_CACHE_PREFIX}{token_hash}");
+
+    let ttl_secs = runtime.email.verification_ttl_secs;
+    let expires_at_unix = state
+        .clock
+        .now()
+        .unix_timestamp()
+        .saturating_add(i64::try_from(ttl_secs).unwrap_or(3600));
+    let stored = StoredEmailVerification {
+        user_id: auth.user.id,
+        email: email.clone(),
+        expires_at_unix,
+    };
+    let serialized = serde_json::to_string(&stored)
+        .map_err(|_| ApiProblem::internal("failed to serialize email verification challenge"))?;
+    state
+        .cache
+        .set_ex(&cache_key, &serialized, Duration::from_secs(ttl_secs))
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    let action_url = format!(
+        "{}?token={}",
+        runtime.oidc.endpoint("/verify-email"),
+        raw_token.expose_secret()
+    );
+    let locale = resolve_locale(auth.user.locale.as_deref(), &headers);
+    let rendered = render_email_verification(
+        locale,
+        &runtime.branding.name,
+        &action_url,
+        (ttl_secs / 60).max(1),
+    );
+
+    if let Err(err) = effective
+        .sender
+        .send(EmailMessage {
+            to: email,
+            subject: rendered.subject,
+            text_body: rendered.text_body,
+            html_body: Some(rendered.html_body),
+        })
+        .await
+    {
+        let _ = state.cache.delete(&cache_key).await;
+        return Err(ApiProblem::from_core_error(&err));
+    }
+
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(EmailActionAcceptedResponse {
+            status: "accepted".to_owned(),
+            expires_in_secs: ttl_secs,
+        }),
+    ))
+}
+
+/// Atomically consumes an email verification token via `GETDEL`, sets `users.email` and
+/// `users.email_verified_at`, links `("email", email)` if unclaimed, and records an audit log entry.
+#[utoipa::path(
+    post,
+    path = "/api/v1/email/verify/confirm",
+    tag = "Profile",
+    request_body = EmailVerifyConfirmRequest,
+    responses(
+        (status = 200, description = "Email address verified", body = EmailVerifyConfirmResponse),
+        (status = 400, description = "Malformed request", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 401, description = "Invalid, expired, or already-used verification token", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 429, description = "Rate limit exceeded", body = ApiProblem, content_type = "application/problem+json"),
+    )
+)]
+pub async fn email_verify_confirm(
+    State(state): State<AppState>,
+    OptionalPeerIp(peer_ip): OptionalPeerIp,
+    headers: HeaderMap,
+    payload: Result<Json<EmailVerifyConfirmRequest>, JsonRejection>,
+) -> Result<Json<EmailVerifyConfirmResponse>, ApiProblem> {
+    let Json(req) = payload
+        .map_err(|_| ApiProblem::bad_request("invalid_json", "request body must be valid JSON"))?;
+    let raw_token = req.token.trim();
+    if raw_token.is_empty() || raw_token.len() > 256 {
+        return Err(ApiProblem::bad_request(
+            "invalid_verification_token",
+            "token must not be empty",
+        ));
+    }
+
+    let runtime = state.runtime_config.load();
+    let (client_ip, user_agent) = extract_ip_and_ua(&state, peer_ip, &headers);
+    let norm_ip = normalize_rate_limit_ip(client_ip);
+
+    check_email_rate_limit(
+        &state,
+        &format!("rl:email:verify:confirm:ip:{norm_ip}"),
+        runtime.email.rate_limit_max_requests.saturating_mul(2),
+        runtime.email.rate_limit_window_secs,
+    )
+    .await?;
+
+    let cache_key = format!("{EMAIL_VERIFY_CACHE_PREFIX}{}", sha256_hex(raw_token));
+    let raw_stored = state
+        .cache
+        .get_del(&cache_key)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?
+        .ok_or_else(|| {
+            ApiProblem::unauthorized(
+                "email_verification_invalid",
+                "invalid, expired, or already used email verification token",
+            )
+        })?;
+    let stored: StoredEmailVerification = serde_json::from_str(&raw_stored)
+        .map_err(|_| ApiProblem::internal("corrupted email verification cache entry"))?;
+    if state.clock.now().unix_timestamp() > stored.expires_at_unix {
+        return Err(ApiProblem::unauthorized(
+            "email_verification_invalid",
+            "invalid, expired, or already used email verification token",
+        ));
+    }
+
+    let now = state.clock.now();
+    let mut tx = state
+        .storage
+        .begin()
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    let Some(mut user) = tx
+        .find_user_by_id_for_update(stored.user_id)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?
+    else {
+        let _ = tx.rollback().await;
+        return Err(ApiProblem::unauthorized(
+            "email_verification_invalid",
+            "user account no longer exists",
+        ));
+    };
+
+    user.email = Some(stored.email.clone());
+    user.email_verified_at = Some(now);
+    user.updated_at = now;
+    tx.update_user(&user)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    // Explicitly link ("email", normalized_email) if no other user owns it (never merge accounts).
+    let existing_identity = tx
+        .find_identity_by_provider(EMAIL_PROVIDER_ID, &stored.email)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+    if existing_identity.is_none() {
+        tx.create_identity(&UserIdentity {
+            id: IdentityId::new_at(now),
+            user_id: user.id,
+            provider: EMAIL_PROVIDER_ID.to_owned(),
+            provider_user_id: stored.email.clone(),
+            metadata: json!({ "verified_via": "profile_email_verification" }),
+            linked_at: now,
+        })
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+    }
+
+    tx.insert_audit_log(&AuditLogEntry {
+        id: AuditLogId::new_at(now),
+        user_id: Some(user.id),
+        event_type: "user.email_verified".to_owned(),
+        ip_address: Some(client_ip.to_string()),
+        user_agent,
+        metadata: json!({ "email_verified": true }),
+        created_at: now,
+    })
+    .await
+    .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    tx.commit()
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    Ok(Json(EmailVerifyConfirmResponse {
+        verified: true,
+        email: stored.email,
+    }))
+}

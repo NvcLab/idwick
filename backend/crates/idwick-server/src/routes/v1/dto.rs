@@ -517,6 +517,9 @@ pub struct UiConfigResponse {
     pub oidc_discovery_url: String,
     pub csrf_cookie_name: String,
     pub passkeys_enabled: bool,
+    pub email_magic_link_enabled: bool,
+    pub email_otp_enabled: bool,
+    pub email_verification_enabled: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub telegram: Option<TelegramUiConfigDto>,
 }
@@ -918,4 +921,193 @@ pub struct PasskeyAuthResponse {
     pub session_id: Uuid,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub redirect_to: Option<String>,
+}
+
+// =============================================================================
+// Email Magic Link, Email OTP, Email Verification & Admin SMTP DTOs
+// =============================================================================
+
+/// Request body for `POST /api/v1/auth/email/magic-link/start` and `POST /api/v1/auth/email/otp/start`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct EmailAuthStartRequest {
+    pub email: String,
+    /// Optional relative path (e.g. `/oauth/authorize?...`) to continue after sign-in.
+    #[serde(default)]
+    pub return_to: Option<String>,
+    /// Optional locale hint (`en`, `ru`) for the outgoing email template.
+    #[serde(default)]
+    pub locale: Option<String>,
+}
+
+/// Uniform anti-enumeration `202 Accepted` response returned by email start endpoints.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct EmailActionAcceptedResponse {
+    pub status: String,
+    pub expires_in_secs: u64,
+}
+
+/// Request body for `POST /api/v1/auth/email/magic-link/verify`.
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct EmailMagicLinkVerifyRequest {
+    pub token: String,
+    /// Optional relative path (e.g. `/oauth/authorize?...`) overriding any stored `return_to`.
+    #[serde(default)]
+    pub return_to: Option<String>,
+}
+
+impl std::fmt::Debug for EmailMagicLinkVerifyRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EmailMagicLinkVerifyRequest")
+            .field("token", &"[REDACTED]")
+            .field("return_to", &self.return_to)
+            .finish()
+    }
+}
+
+/// Request body for `POST /api/v1/auth/email/otp/verify`.
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct EmailOtpVerifyRequest {
+    pub email: String,
+    pub code: String,
+    /// Optional relative path (e.g. `/oauth/authorize?...`) overriding any stored `return_to`.
+    #[serde(default)]
+    pub return_to: Option<String>,
+}
+
+impl std::fmt::Debug for EmailOtpVerifyRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EmailOtpVerifyRequest")
+            .field("email", &self.email)
+            .field("code", &"[REDACTED]")
+            .field("return_to", &self.return_to)
+            .finish()
+    }
+}
+
+/// Response body for `POST /api/v1/auth/email/magic-link/verify` and `POST /api/v1/auth/email/otp/verify`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct EmailAuthResponse {
+    pub user: ProfileResponse,
+    pub session_id: Uuid,
+    pub created: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub redirect_to: Option<String>,
+}
+
+/// Request body for `POST /api/v1/profile/email/verify/start`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+pub struct EmailVerifyStartRequest {
+    /// Optional email address to verify (defaults to the authenticated user's current `email`).
+    #[serde(default)]
+    pub email: Option<String>,
+}
+
+/// Request body for `POST /api/v1/email/verify/confirm`.
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct EmailVerifyConfirmRequest {
+    pub token: String,
+}
+
+impl std::fmt::Debug for EmailVerifyConfirmRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EmailVerifyConfirmRequest")
+            .field("token", &"[REDACTED]")
+            .finish()
+    }
+}
+
+/// Response body for `POST /api/v1/email/verify/confirm`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct EmailVerifyConfirmResponse {
+    pub verified: bool,
+    pub email: String,
+}
+
+/// Admin view of the effective SMTP configuration (`GET /api/v1/admin/email/smtp`).
+/// Never exposes plaintext SMTP passwords.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AdminEmailSmtpConfigResponse {
+    /// Effective configuration source: `"database"`, `"config"`, `"dev_log"`, or `"none"`.
+    pub source: String,
+    pub enabled: bool,
+    pub host: String,
+    pub port: u16,
+    pub username: Option<String>,
+    pub has_password: bool,
+    /// Transport security mode: `"starttls"`, `"smtps"`, or `"none"`.
+    pub tls_mode: String,
+    pub from_address: String,
+    pub from_name: Option<String>,
+    pub timeout_secs: u64,
+    pub magic_link_enabled: bool,
+    pub otp_enabled: bool,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub updated_at: Option<OffsetDateTime>,
+}
+
+/// Request body for `PUT /api/v1/admin/email/smtp`.
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct UpsertAdminEmailSmtpRequest {
+    pub enabled: bool,
+    pub host: String,
+    pub port: u16,
+    #[serde(default)]
+    pub username: Option<String>,
+    /// Optional SMTP password. Omit to keep the existing encrypted password; pass `""` with `clear_password: true` to clear.
+    #[serde(default)]
+    pub password: Option<String>,
+    /// Set to `true` to remove the stored SMTP password (e.g. for unauthenticated local Mailpit).
+    #[serde(default)]
+    pub clear_password: bool,
+    /// Transport security mode: `"starttls"`, `"smtps"`, or `"none"`.
+    pub tls_mode: String,
+    pub from_address: String,
+    #[serde(default)]
+    pub from_name: Option<String>,
+    #[serde(default)]
+    pub timeout_secs: Option<u64>,
+    #[serde(default)]
+    pub magic_link_enabled: Option<bool>,
+    #[serde(default)]
+    pub otp_enabled: Option<bool>,
+}
+
+impl std::fmt::Debug for UpsertAdminEmailSmtpRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UpsertAdminEmailSmtpRequest")
+            .field("enabled", &self.enabled)
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("username", &self.username)
+            .field("password", &self.password.as_ref().map(|_| "[REDACTED]"))
+            .field("clear_password", &self.clear_password)
+            .field("tls_mode", &self.tls_mode)
+            .field("from_address", &self.from_address)
+            .field("from_name", &self.from_name)
+            .field("timeout_secs", &self.timeout_secs)
+            .field("magic_link_enabled", &self.magic_link_enabled)
+            .field("otp_enabled", &self.otp_enabled)
+            .finish()
+    }
+}
+
+/// Response body for `DELETE /api/v1/admin/email/smtp`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct DeleteAdminEmailSmtpResponse {
+    pub deleted: bool,
+}
+
+/// Request body for `POST /api/v1/admin/email/smtp/test`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct TestAdminEmailSmtpRequest {
+    pub to: String,
+    #[serde(default)]
+    pub locale: Option<String>,
+}
+
+/// Response body for `POST /api/v1/admin/email/smtp/test`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct TestAdminEmailSmtpResponse {
+    pub sent: bool,
+    pub to: String,
 }

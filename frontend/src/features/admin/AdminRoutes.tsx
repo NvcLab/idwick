@@ -3,6 +3,7 @@ import { AdminShell } from '@/components/layout/AdminShell'
 import { ProtectedRoute } from '@/components/layout/ProtectedRoute'
 import { AuditLogsPage } from '@/features/admin/audit/AuditLogsPage'
 import { ClientsPage } from '@/features/admin/clients/ClientsPage'
+import { EmailSmtpPage } from '@/features/admin/email/EmailSmtpPage'
 import { AdminOverviewPage } from '@/features/admin/overview/AdminOverviewPage'
 import { TelegramBotsPage } from '@/features/admin/telegram-bots/TelegramBotsPage'
 import { OidcTesterPage } from '@/features/admin/tester/OidcTesterPage'
@@ -19,6 +20,7 @@ export function AdminRoutes() {
             <Route path="users" element={<UsersPage />} />
             <Route path="audit" element={<AuditLogsPage />} />
             <Route path="telegram-bots" element={<TelegramBotsPage />} />
+            <Route path="email" element={<EmailSmtpPage />} />
             <Route path="tester" element={<OidcTesterPage />} />
             <Route path="*" element={<Navigate to="/admin" replace />} />
           </Routes>

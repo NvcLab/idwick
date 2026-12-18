@@ -1,0 +1,389 @@
+//! Clean, privacy-first HTML + plain-text transactional email templates (EN/RU).
+//!
+//! Zero external images, fonts, stylesheets, or tracking pixels. All dynamic inputs are
+//! strictly HTML-escaped before interpolation.
+
+/// Supported email template locales.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EmailLocale {
+    #[default]
+    En,
+    Ru,
+}
+
+impl EmailLocale {
+    /// Resolves a locale hint (e.g. `"ru"`, `"ru-RU"`, `"en-US"`) to a supported template locale.
+    #[must_use]
+    pub fn from_hint(raw: Option<&str>) -> Self {
+        let Some(value) = raw else {
+            return Self::En;
+        };
+        let lower = value.trim().to_ascii_lowercase();
+        if lower == "ru" || lower.starts_with("ru-") || lower.starts_with("ru_") {
+            Self::Ru
+        } else {
+            Self::En
+        }
+    }
+}
+
+/// Rendered subject, plain-text body, and HTML body ready for `EmailMessage`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct RenderedEmail {
+    pub subject: String,
+    pub text_body: String,
+    pub html_body: String,
+}
+
+impl std::fmt::Debug for RenderedEmail {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RenderedEmail")
+            .field("subject", &self.subject)
+            .field("text_body", &"[REDACTED]")
+            .field("html_body", &"[REDACTED]")
+            .finish()
+    }
+}
+
+fn escape_html(input: &str) -> String {
+    let mut out = String::with_capacity(input.len());
+    for ch in input.chars() {
+        match ch {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#x27;"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn wrap_html(brand: &str, heading: &str, body_html: &str, footer: &str) -> String {
+    let brand_esc = escape_html(brand);
+    let heading_esc = escape_html(heading);
+    let footer_esc = escape_html(footer);
+    format!(
+        r#"<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head>
+<body style="margin:0;padding:24px;background-color:#f8fafc;color:#0f172a;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;line-height:1.5;">
+  <div style="max-width:520px;margin:0 auto;background:#ffffff;border:1px solid #e2e8f0;border-radius:12px;padding:32px;">
+    <div style="font-size:14px;font-weight:600;color:#475569;margin-bottom:16px;">{brand_esc}</div>
+    <h1 style="font-size:20px;font-weight:600;margin:0 0 12px 0;color:#0f172a;">{heading_esc}</h1>
+    {body_html}
+    <hr style="border:none;border-top:1px solid #e2e8f0;margin:24px 0 16px 0;">
+    <p style="font-size:12px;color:#64748b;margin:0;">{footer_esc}</p>
+  </div>
+</body>
+</html>"#
+    )
+}
+
+/// Renders a Magic Link sign-in email.
+#[must_use]
+pub fn render_magic_link(
+    locale: EmailLocale,
+    brand: &str,
+    action_url: &str,
+    ttl_mins: u64,
+) -> RenderedEmail {
+    let ttl_mins = ttl_mins.max(1);
+    let url_esc = escape_html(action_url);
+    match locale {
+        EmailLocale::En => {
+            let subject = format!("Sign in to {brand}");
+            let text_body = format!(
+                "Sign in to {brand}\n\nOpen the link below to sign in:\n{action_url}\n\nThis single-use link expires in {ttl_mins} minutes.\nIf you did not request this email, you can safely ignore it."
+            );
+            let body_html = format!(
+                r#"<p style="font-size:14px;color:#334155;margin:0 0 20px 0;">Click the button below to sign in to your account. This single-use link expires in <strong>{ttl_mins} minutes</strong>.</p>
+    <p style="margin:0 0 20px 0;"><a href="{url_esc}" style="display:inline-block;background:#0f172a;color:#ffffff;text-decoration:none;padding:12px 20px;border-radius:8px;font-size:14px;font-weight:600;">Sign in</a></p>
+    <p style="font-size:12px;color:#64748b;word-break:break-all;margin:0;">Or copy this URL: {url_esc}</p>"#
+            );
+            let html_body = wrap_html(
+                brand,
+                "Sign in with Magic Link",
+                &body_html,
+                "If you did not request this sign-in link, you can safely ignore this email.",
+            );
+            RenderedEmail {
+                subject,
+                text_body,
+                html_body,
+            }
+        }
+        EmailLocale::Ru => {
+            let subject = format!("Вход в {brand}");
+            let text_body = format!(
+                "Вход в {brand}\n\nПерейдите по ссылке ниже для входа:\n{action_url}\n\nОдноразовая ссылка действительна {ttl_mins} мин.\nЕсли вы не запрашивали вход, просто проигнорируйте это письмо."
+            );
+            let body_html = format!(
+                r#"<p style="font-size:14px;color:#334155;margin:0 0 20px 0;">Нажмите кнопку ниже, чтобы войти в аккаунт. Одноразовая ссылка действительна <strong>{ttl_mins} мин.</strong></p>
+    <p style="margin:0 0 20px 0;"><a href="{url_esc}" style="display:inline-block;background:#0f172a;color:#ffffff;text-decoration:none;padding:12px 20px;border-radius:8px;font-size:14px;font-weight:600;">Войти</a></p>
+    <p style="font-size:12px;color:#64748b;word-break:break-all;margin:0;">Или скопируйте ссылку: {url_esc}</p>"#
+            );
+            let html_body = wrap_html(
+                brand,
+                "Вход по одноразовой ссылке",
+                &body_html,
+                "Если вы не запрашивали вход, просто проигнорируйте это письмо.",
+            );
+            RenderedEmail {
+                subject,
+                text_body,
+                html_body,
+            }
+        }
+    }
+}
+
+/// Renders a 6-digit Email OTP sign-in email.
+#[must_use]
+pub fn render_email_otp(
+    locale: EmailLocale,
+    brand: &str,
+    code: &str,
+    ttl_mins: u64,
+) -> RenderedEmail {
+    let ttl_mins = ttl_mins.max(1);
+    let code_esc = escape_html(code);
+    match locale {
+        EmailLocale::En => {
+            let subject = format!("Your {brand} sign-in code");
+            let text_body = format!(
+                "Your {brand} sign-in code is: {code}\n\nThis code expires in {ttl_mins} minutes. Do not share it with anyone.\nIf you did not request this code, you can safely ignore this email."
+            );
+            let body_html = format!(
+                r#"<p style="font-size:14px;color:#334155;margin:0 0 16px 0;">Use the one-time code below to sign in. It expires in <strong>{ttl_mins} minutes</strong>.</p>
+    <div style="font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:28px;font-weight:700;letter-spacing:6px;background:#f1f5f9;border:1px solid #cbd5e1;border-radius:8px;padding:14px 20px;text-align:center;color:#0f172a;margin:0 0 16px 0;">{code_esc}</div>"#
+            );
+            let html_body = wrap_html(
+                brand,
+                "Your sign-in code",
+                &body_html,
+                "Do not share this code. If you did not request it, you can safely ignore this email.",
+            );
+            RenderedEmail {
+                subject,
+                text_body,
+                html_body,
+            }
+        }
+        EmailLocale::Ru => {
+            let subject = format!("Код входа в {brand}");
+            let text_body = format!(
+                "Ваш код для входа в {brand}: {code}\n\nКод действителен {ttl_mins} мин. Никому не сообщайте его.\nЕсли вы не запрашивали код, просто проигнорируйте это письмо."
+            );
+            let body_html = format!(
+                r#"<p style="font-size:14px;color:#334155;margin:0 0 16px 0;">Используйте одноразовый код ниже для входа. Код действителен <strong>{ttl_mins} мин.</strong></p>
+    <div style="font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:28px;font-weight:700;letter-spacing:6px;background:#f1f5f9;border:1px solid #cbd5e1;border-radius:8px;padding:14px 20px;text-align:center;color:#0f172a;margin:0 0 16px 0;">{code_esc}</div>"#
+            );
+            let html_body = wrap_html(
+                brand,
+                "Одноразовый код входа",
+                &body_html,
+                "Никому не передавайте этот код. Если вы его не запрашивали, просто проигнорируйте письмо.",
+            );
+            RenderedEmail {
+                subject,
+                text_body,
+                html_body,
+            }
+        }
+    }
+}
+
+/// Renders an email address verification email.
+#[must_use]
+pub fn render_email_verification(
+    locale: EmailLocale,
+    brand: &str,
+    action_url: &str,
+    ttl_mins: u64,
+) -> RenderedEmail {
+    let ttl_mins = ttl_mins.max(1);
+    let url_esc = escape_html(action_url);
+    match locale {
+        EmailLocale::En => {
+            let subject = format!("Verify your email for {brand}");
+            let text_body = format!(
+                "Verify your email address for {brand}\n\nOpen the link below to confirm your email:\n{action_url}\n\nThis link expires in {ttl_mins} minutes.\nIf you did not request this, you can safely ignore this email."
+            );
+            let body_html = format!(
+                r#"<p style="font-size:14px;color:#334155;margin:0 0 20px 0;">Confirm your email address by clicking the button below. This link expires in <strong>{ttl_mins} minutes</strong>.</p>
+    <p style="margin:0 0 20px 0;"><a href="{url_esc}" style="display:inline-block;background:#0f172a;color:#ffffff;text-decoration:none;padding:12px 20px;border-radius:8px;font-size:14px;font-weight:600;">Verify email</a></p>
+    <p style="font-size:12px;color:#64748b;word-break:break-all;margin:0;">Or copy this URL: {url_esc}</p>"#
+            );
+            let html_body = wrap_html(
+                brand,
+                "Verify your email address",
+                &body_html,
+                "If you did not request email verification, you can safely ignore this message.",
+            );
+            RenderedEmail {
+                subject,
+                text_body,
+                html_body,
+            }
+        }
+        EmailLocale::Ru => {
+            let subject = format!("Подтверждение email в {brand}");
+            let text_body = format!(
+                "Подтвердите ваш адрес электронной почты в {brand}\n\nПерейдите по ссылке ниже:\n{action_url}\n\nСсылка действительна {ttl_mins} мин.\nЕсли вы не запрашивали подтверждение, просто проигнорируйте это письмо."
+            );
+            let body_html = format!(
+                r#"<p style="font-size:14px;color:#334155;margin:0 0 20px 0;">Нажмите кнопку ниже, чтобы подтвердить адрес электронной почты. Ссылка действительна <strong>{ttl_mins} мин.</strong></p>
+    <p style="margin:0 0 20px 0;"><a href="{url_esc}" style="display:inline-block;background:#0f172a;color:#ffffff;text-decoration:none;padding:12px 20px;border-radius:8px;font-size:14px;font-weight:600;">Подтвердить email</a></p>
+    <p style="font-size:12px;color:#64748b;word-break:break-all;margin:0;">Или скопируйте ссылку: {url_esc}</p>"#
+            );
+            let html_body = wrap_html(
+                brand,
+                "Подтверждение адреса электронной почты",
+                &body_html,
+                "Если вы не запрашивали подтверждение, просто проигнорируйте это письмо.",
+            );
+            RenderedEmail {
+                subject,
+                text_body,
+                html_body,
+            }
+        }
+    }
+}
+
+/// Renders a password reset email (ready for password credential flows).
+#[must_use]
+pub fn render_password_reset(
+    locale: EmailLocale,
+    brand: &str,
+    action_url: &str,
+    ttl_mins: u64,
+) -> RenderedEmail {
+    let ttl_mins = ttl_mins.max(1);
+    let url_esc = escape_html(action_url);
+    match locale {
+        EmailLocale::En => {
+            let subject = format!("Reset your {brand} password");
+            let text_body = format!(
+                "Reset your {brand} password\n\nOpen the link below to set a new password:\n{action_url}\n\nThis single-use link expires in {ttl_mins} minutes.\nIf you did not request a password reset, you can safely ignore this email."
+            );
+            let body_html = format!(
+                r#"<p style="font-size:14px;color:#334155;margin:0 0 20px 0;">Click the button below to reset your password. This single-use link expires in <strong>{ttl_mins} minutes</strong>.</p>
+    <p style="margin:0 0 20px 0;"><a href="{url_esc}" style="display:inline-block;background:#0f172a;color:#ffffff;text-decoration:none;padding:12px 20px;border-radius:8px;font-size:14px;font-weight:600;">Reset password</a></p>
+    <p style="font-size:12px;color:#64748b;word-break:break-all;margin:0;">Or copy this URL: {url_esc}</p>"#
+            );
+            let html_body = wrap_html(
+                brand,
+                "Reset your password",
+                &body_html,
+                "If you did not request a password reset, you can safely ignore this email.",
+            );
+            RenderedEmail {
+                subject,
+                text_body,
+                html_body,
+            }
+        }
+        EmailLocale::Ru => {
+            let subject = format!("Сброс пароля в {brand}");
+            let text_body = format!(
+                "Сброс пароля в {brand}\n\nПерейдите по ссылке ниже, чтобы задать новый пароль:\n{action_url}\n\nОдноразовая ссылка действительна {ttl_mins} мин.\nЕсли вы не запрашивали сброс пароля, просто проигнорируйте это письмо."
+            );
+            let body_html = format!(
+                r#"<p style="font-size:14px;color:#334155;margin:0 0 20px 0;">Нажмите кнопку ниже, чтобы задать новый пароль. Одноразовая ссылка действительна <strong>{ttl_mins} мин.</strong></p>
+    <p style="margin:0 0 20px 0;"><a href="{url_esc}" style="display:inline-block;background:#0f172a;color:#ffffff;text-decoration:none;padding:12px 20px;border-radius:8px;font-size:14px;font-weight:600;">Сбросить пароль</a></p>
+    <p style="font-size:12px;color:#64748b;word-break:break-all;margin:0;">Или скопируйте ссылку: {url_esc}</p>"#
+            );
+            let html_body = wrap_html(
+                brand,
+                "Сброс пароля",
+                &body_html,
+                "Если вы не запрашивали сброс пароля, просто проигнорируйте это письмо.",
+            );
+            RenderedEmail {
+                subject,
+                text_body,
+                html_body,
+            }
+        }
+    }
+}
+
+/// Renders an Admin SMTP connectivity test email.
+#[must_use]
+pub fn render_smtp_test(locale: EmailLocale, brand: &str) -> RenderedEmail {
+    match locale {
+        EmailLocale::En => {
+            let subject = format!("{brand} SMTP test email");
+            let text_body = format!(
+                "This is a test email from {brand}.\n\nYour SMTP configuration is working properly."
+            );
+            let body_html = r#"<p style="font-size:14px;color:#334155;margin:0;">Your SMTP configuration is working properly.</p>"#;
+            let html_body = wrap_html(
+                brand,
+                "SMTP test successful",
+                body_html,
+                "Sent from the idwick Admin console.",
+            );
+            RenderedEmail {
+                subject,
+                text_body,
+                html_body,
+            }
+        }
+        EmailLocale::Ru => {
+            let subject = format!("Тестовое письмо SMTP от {brand}");
+            let text_body =
+                format!("Это тестовое письмо от {brand}.\n\nНастройки SMTP работают корректно.");
+            let body_html = r#"<p style="font-size:14px;color:#334155;margin:0;">Настройки SMTP работают корректно.</p>"#;
+            let html_body = wrap_html(
+                brand,
+                "Проверка SMTP прошла успешно",
+                body_html,
+                "Отправлено из панели администратора idwick.",
+            );
+            RenderedEmail {
+                subject,
+                text_body,
+                html_body,
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn templates_escape_html_and_have_zero_external_assets() {
+        let rendered = render_magic_link(
+            EmailLocale::En,
+            "Acme <script>alert(1)</script>",
+            "https://auth.example.com/login/magic-link?token=abc&x=1",
+            10,
+        );
+        assert!(!rendered.html_body.contains("<script>"));
+        assert!(rendered.html_body.contains("&lt;script&gt;"));
+        assert!(!rendered.html_body.contains("<img"));
+        assert!(!rendered.html_body.contains("@import"));
+    }
+
+    #[test]
+    fn locale_resolves_ru_and_defaults_to_en() {
+        assert_eq!(EmailLocale::from_hint(Some("ru-RU")), EmailLocale::Ru);
+        assert_eq!(EmailLocale::from_hint(Some("RU")), EmailLocale::Ru);
+        assert_eq!(EmailLocale::from_hint(Some("en-US")), EmailLocale::En);
+        assert_eq!(EmailLocale::from_hint(None), EmailLocale::En);
+    }
+
+    #[test]
+    fn rendered_email_debug_redacts_bodies() {
+        let rendered = render_email_otp(EmailLocale::Ru, "idwick", "123456", 5);
+        let dbg = format!("{rendered:?}");
+        assert!(!dbg.contains("123456"));
+        assert!(dbg.contains("[REDACTED]"));
+    }
+}

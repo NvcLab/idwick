@@ -482,3 +482,135 @@ pub struct RetentionCleanupReport {
     pub expired_refresh_tokens: u64,
     pub expired_audit_logs: u64,
 }
+
+/// Maximum allowed byte length for an email address (RFC 5321).
+pub const MAX_EMAIL_LEN: usize = 254;
+/// Maximum allowed byte length for the local-part of an email address (RFC 5321).
+pub const MAX_EMAIL_LOCAL_LEN: usize = 64;
+
+/// Normalizes (`trim` + ASCII lowercase) and validates an email address,
+/// rejecting control characters (CRLF header injection), whitespace, and malformed domains.
+pub fn normalize_and_validate_email(raw: &str) -> Result<String, CoreError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > MAX_EMAIL_LEN {
+        return Err(CoreError::InvalidInput(format!(
+            "email must be between 1 and {MAX_EMAIL_LEN} characters"
+        )));
+    }
+    if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(CoreError::InvalidInput(
+            "email must not contain whitespace or control characters".into(),
+        ));
+    }
+    let normalized = trimmed.to_ascii_lowercase();
+    let Some((local, domain)) = normalized.split_once('@') else {
+        return Err(CoreError::InvalidInput(
+            "email must contain a single '@' separator".into(),
+        ));
+    };
+    if local.is_empty()
+        || local.len() > MAX_EMAIL_LOCAL_LEN
+        || domain.is_empty()
+        || domain.contains('@')
+        || !domain.contains('.')
+        || domain.starts_with('.')
+        || domain.ends_with('.')
+        || domain.contains("..")
+    {
+        return Err(CoreError::InvalidInput(
+            "email address has an invalid format".into(),
+        ));
+    }
+    if !domain
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+    {
+        return Err(CoreError::InvalidInput(
+            "email domain contains invalid characters".into(),
+        ));
+    }
+    Ok(normalized)
+}
+
+/// Transport security mode for outbound SMTP connections.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SmtpTlsMode {
+    #[default]
+    Starttls,
+    Smtps,
+    None,
+}
+
+impl SmtpTlsMode {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Starttls => "starttls",
+            Self::Smtps => "smtps",
+            Self::None => "none",
+        }
+    }
+}
+
+impl fmt::Display for SmtpTlsMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for SmtpTlsMode {
+    type Err = CoreError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "starttls" => Ok(Self::Starttls),
+            "smtps" | "tls" => Ok(Self::Smtps),
+            "none" | "plain" => Ok(Self::None),
+            other => Err(CoreError::InvalidInput(format!(
+                "unknown SMTP TLS mode: '{other}' (expected starttls, smtps, or none)"
+            ))),
+        }
+    }
+}
+
+/// Admin-managed SMTP configuration persisted with an optional KEK-encrypted password.
+#[derive(Clone, PartialEq, Eq)]
+pub struct StoredEmailSmtpConfig {
+    pub enabled: bool,
+    pub host: String,
+    pub port: u16,
+    pub username: Option<String>,
+    pub kek_version: Option<i16>,
+    pub password_encrypted: Option<Vec<u8>>,
+    pub tls_mode: SmtpTlsMode,
+    pub from_address: String,
+    pub from_name: Option<String>,
+    pub timeout_secs: u64,
+    pub magic_link_enabled: bool,
+    pub otp_enabled: bool,
+    pub updated_at: OffsetDateTime,
+}
+
+impl fmt::Debug for StoredEmailSmtpConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StoredEmailSmtpConfig")
+            .field("enabled", &self.enabled)
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("username", &self.username)
+            .field("kek_version", &self.kek_version)
+            .field(
+                "password_encrypted",
+                &self.password_encrypted.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("tls_mode", &self.tls_mode)
+            .field("from_address", &self.from_address)
+            .field("from_name", &self.from_name)
+            .field("timeout_secs", &self.timeout_secs)
+            .field("magic_link_enabled", &self.magic_link_enabled)
+            .field("otp_enabled", &self.otp_enabled)
+            .field("updated_at", &self.updated_at)
+            .finish()
+    }
+}

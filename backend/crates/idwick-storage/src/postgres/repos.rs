@@ -1,24 +1,26 @@
 use async_trait::async_trait;
 use idwick_core::CoreError;
 use idwick_core::domain::{
-    AuditLogEntry, OAuthClient, RefreshToken, Session, SigningKey, SigningKeyStatus, TelegramBot,
-    User, UserCredential, UserIdentity, validate_user_preferences,
+    AuditLogEntry, OAuthClient, RefreshToken, Session, SigningKey, SigningKeyStatus,
+    StoredEmailSmtpConfig, TelegramBot, User, UserCredential, UserIdentity,
+    validate_user_preferences,
 };
 use idwick_core::ids::{
     ClientId, CredentialId, IdentityId, KeyId, RefreshTokenId, SessionId, TelegramBotId,
     TokenFamilyId, UserId,
 };
 use idwick_core::ports::{
-    AuditLogFilter, AuditLogRepo, CredentialRepo, IdentityRepo, OAuthClientRepo, Paginated,
-    RefreshTokenRepo, SessionRepo, SigningKeyRepo, TelegramBotRepo, UserListFilter, UserRepo,
+    AuditLogFilter, AuditLogRepo, CredentialRepo, EmailSmtpConfigRepo, IdentityRepo,
+    OAuthClientRepo, Paginated, RefreshTokenRepo, SessionRepo, SigningKeyRepo, TelegramBotRepo,
+    UserListFilter, UserRepo,
 };
 use idwick_core::secrets::ExposeSecret;
 use sqlx::types::Json;
 use time::OffsetDateTime;
 
 use crate::postgres::rows::{
-    AuditLogRow, OAuthClientRow, RefreshTokenRow, SessionRow, SigningKeyRow, TelegramBotRow,
-    UserCredentialRow, UserIdentityRow, UserRow, map_sqlx_error,
+    AuditLogRow, EmailSmtpConfigRow, OAuthClientRow, RefreshTokenRow, SessionRow, SigningKeyRow,
+    TelegramBotRow, UserCredentialRow, UserIdentityRow, UserRow, map_sqlx_error,
 };
 use crate::postgres::{ADMIN_ROLE_ADVISORY_LOCK_KEY, PostgresUnitOfWork};
 
@@ -1404,6 +1406,89 @@ impl TelegramBotRepo for PostgresUnitOfWork {
             .execute(self.conn())
             .await
             .map_err(|err| map_sqlx_error(&err, "delete_telegram_bot"))?;
+
+        Ok(res.rows_affected() > 0)
+    }
+}
+
+#[async_trait]
+impl EmailSmtpConfigRepo for PostgresUnitOfWork {
+    async fn get_email_smtp_config(&mut self) -> Result<Option<StoredEmailSmtpConfig>, CoreError> {
+        let row = sqlx::query_as::<_, EmailSmtpConfigRow>(
+            r#"
+            SELECT
+                enabled, host, port, username, kek_version, password_encrypted, tls_mode,
+                from_address, from_name, timeout_secs, magic_link_enabled, otp_enabled, updated_at
+            FROM email_smtp_config
+            WHERE id = 'default'
+            "#,
+        )
+        .fetch_optional(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "get_email_smtp_config"))?;
+
+        row.map(StoredEmailSmtpConfig::try_from).transpose()
+    }
+
+    async fn upsert_email_smtp_config(
+        &mut self,
+        config: &StoredEmailSmtpConfig,
+    ) -> Result<StoredEmailSmtpConfig, CoreError> {
+        let port = i32::from(config.port);
+        let timeout_secs = i32::try_from(config.timeout_secs).map_err(|_| {
+            CoreError::InvalidInput("SMTP timeout_secs exceeds allowed range".into())
+        })?;
+        let row = sqlx::query_as::<_, EmailSmtpConfigRow>(
+            r#"
+            INSERT INTO email_smtp_config (
+                id, enabled, host, port, username, kek_version, password_encrypted, tls_mode,
+                from_address, from_name, timeout_secs, magic_link_enabled, otp_enabled, updated_at
+            )
+            VALUES ('default', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+            ON CONFLICT (id) DO UPDATE SET
+                enabled = EXCLUDED.enabled,
+                host = EXCLUDED.host,
+                port = EXCLUDED.port,
+                username = EXCLUDED.username,
+                kek_version = EXCLUDED.kek_version,
+                password_encrypted = EXCLUDED.password_encrypted,
+                tls_mode = EXCLUDED.tls_mode,
+                from_address = EXCLUDED.from_address,
+                from_name = EXCLUDED.from_name,
+                timeout_secs = EXCLUDED.timeout_secs,
+                magic_link_enabled = EXCLUDED.magic_link_enabled,
+                otp_enabled = EXCLUDED.otp_enabled,
+                updated_at = EXCLUDED.updated_at
+            RETURNING
+                enabled, host, port, username, kek_version, password_encrypted, tls_mode,
+                from_address, from_name, timeout_secs, magic_link_enabled, otp_enabled, updated_at
+            "#,
+        )
+        .bind(config.enabled)
+        .bind(&config.host)
+        .bind(port)
+        .bind(&config.username)
+        .bind(config.kek_version)
+        .bind(&config.password_encrypted)
+        .bind(config.tls_mode.as_str())
+        .bind(&config.from_address)
+        .bind(&config.from_name)
+        .bind(timeout_secs)
+        .bind(config.magic_link_enabled)
+        .bind(config.otp_enabled)
+        .bind(config.updated_at)
+        .fetch_one(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "upsert_email_smtp_config"))?;
+
+        StoredEmailSmtpConfig::try_from(row)
+    }
+
+    async fn delete_email_smtp_config(&mut self) -> Result<bool, CoreError> {
+        let res = sqlx::query("DELETE FROM email_smtp_config WHERE id = 'default'")
+            .execute(self.conn())
+            .await
+            .map_err(|err| map_sqlx_error(&err, "delete_email_smtp_config"))?;
 
         Ok(res.rows_affected() > 0)
     }

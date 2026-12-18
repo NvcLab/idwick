@@ -1,0 +1,372 @@
+import { useEffect, useState, type FormEvent } from 'react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Loader2, Mail, RotateCcw, Save, Send } from 'lucide-react'
+import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
+import { api, normalizeApiError, type NormalizedApiError } from '@/api/client'
+import { PageSkeleton } from '@/components/feedback/PageSkeleton'
+import { ProblemAlert } from '@/components/ProblemAlert'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { Separator } from '@/components/ui/separator'
+import { Switch } from '@/components/ui/switch'
+
+const ADMIN_EMAIL_SMTP_QUERY_KEY = ['admin-email-smtp'] as const
+
+export function EmailSmtpPage() {
+  const { t, i18n } = useTranslation()
+  const queryClient = useQueryClient()
+
+  const smtpQuery = useQuery({
+    queryKey: ADMIN_EMAIL_SMTP_QUERY_KEY,
+    queryFn: async () => {
+      const res = await api.GET('/api/v1/admin/email/smtp')
+      if (res.error || !res.data) {
+        throw normalizeApiError(res.error, res.response.status)
+      }
+      return res.data
+    },
+  })
+
+  const [enabled, setEnabled] = useState(false)
+  const [host, setHost] = useState('')
+  const [port, setPort] = useState('587')
+  const [tlsMode, setTlsMode] = useState('starttls')
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
+  const [clearPassword, setClearPassword] = useState(false)
+  const [fromAddress, setFromAddress] = useState('')
+  const [fromName, setFromName] = useState('')
+  const [timeoutSecs, setTimeoutSecs] = useState('10')
+  const [magicLinkEnabled, setMagicLinkEnabled] = useState(true)
+  const [otpEnabled, setOtpEnabled] = useState(true)
+  const [testRecipient, setTestRecipient] = useState('')
+  const [actionError, setActionError] = useState<NormalizedApiError | null>(null)
+
+  useEffect(() => {
+    const data = smtpQuery.data
+    if (!data) return
+    setEnabled(data.enabled)
+    setHost(data.host)
+    setPort(String(data.port))
+    setTlsMode(data.tls_mode)
+    setUsername(data.username ?? '')
+    setPassword('')
+    setClearPassword(false)
+    setFromAddress(data.from_address)
+    setFromName(data.from_name ?? '')
+    setTimeoutSecs(String(data.timeout_secs))
+    setMagicLinkEnabled(data.magic_link_enabled)
+    setOtpEnabled(data.otp_enabled)
+  }, [smtpQuery.data])
+
+  const saveMutation = useMutation({
+    mutationFn: async () => {
+      const res = await api.PUT('/api/v1/admin/email/smtp', {
+        body: {
+          enabled,
+          host: host.trim(),
+          port: Number(port) || 587,
+          username: username.trim() || null,
+          password: password ? password : null,
+          clear_password: clearPassword,
+          tls_mode: tlsMode,
+          from_address: fromAddress.trim(),
+          from_name: fromName.trim() || null,
+          timeout_secs: Number(timeoutSecs) || 10,
+          magic_link_enabled: magicLinkEnabled,
+          otp_enabled: otpEnabled,
+        },
+      })
+      if (res.error || !res.data) {
+        throw normalizeApiError(res.error, res.response.status)
+      }
+      return res.data
+    },
+    onSuccess: (saved) => {
+      setActionError(null)
+      setPassword('')
+      setClearPassword(false)
+      queryClient.setQueryData(ADMIN_EMAIL_SMTP_QUERY_KEY, saved)
+      toast.success(t('admin.email.saved'))
+    },
+    onError: (err) => setActionError(normalizeApiError(err)),
+  })
+
+  const deleteMutation = useMutation({
+    mutationFn: async () => {
+      const res = await api.DELETE('/api/v1/admin/email/smtp')
+      if (res.error || !res.data) {
+        throw normalizeApiError(res.error, res.response.status)
+      }
+      return res.data
+    },
+    onSuccess: () => {
+      setActionError(null)
+      void queryClient.invalidateQueries({ queryKey: ADMIN_EMAIL_SMTP_QUERY_KEY })
+      toast.success(t('admin.email.resetSuccess'))
+    },
+    onError: (err) => setActionError(normalizeApiError(err)),
+  })
+
+  const testMutation = useMutation({
+    mutationFn: async (to: string) => {
+      const res = await api.POST('/api/v1/admin/email/smtp/test', {
+        body: { to: to.trim(), locale: i18n.language },
+      })
+      if (res.error || !res.data) {
+        throw normalizeApiError(res.error, res.response.status)
+      }
+      return res.data
+    },
+    onSuccess: (res) => {
+      setActionError(null)
+      toast.success(t('admin.email.testSent', { email: res.to }))
+    },
+    onError: (err) => setActionError(normalizeApiError(err)),
+  })
+
+  if (smtpQuery.isLoading) {
+    return <PageSkeleton />
+  }
+
+  const current = smtpQuery.data
+
+  const handleSave = (e: FormEvent) => {
+    e.preventDefault()
+    saveMutation.mutate()
+  }
+
+  const handleTest = (e: FormEvent) => {
+    e.preventDefault()
+    if (!testRecipient.trim()) return
+    testMutation.mutate(testRecipient)
+  }
+
+  return (
+    <div className="flex flex-col gap-6 max-w-3xl">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">{t('admin.email.title')}</h1>
+          <p className="mt-1 text-sm text-muted-foreground">{t('admin.email.subtitle')}</p>
+        </div>
+        {current ? (
+          <Badge variant="secondary" className="font-mono text-xs">
+            {t('admin.email.sourceLabel')}: {current.source}
+          </Badge>
+        ) : null}
+      </div>
+
+      <ProblemAlert
+        error={
+          actionError ?? (smtpQuery.error ? normalizeApiError(smtpQuery.error) : null)
+        }
+      />
+
+      <form onSubmit={handleSave} className="rounded-xl border bg-card p-5 sm:p-6 flex flex-col gap-5">
+        <div className="flex items-center justify-between gap-4">
+          <div className="flex flex-col gap-0.5">
+            <Label htmlFor="smtp-enabled" className="text-sm font-medium">
+              {t('admin.email.enableSmtp')}
+            </Label>
+            <p className="text-xs text-muted-foreground">{t('admin.email.enableSmtpHint')}</p>
+          </div>
+          <Switch id="smtp-enabled" checked={enabled} onCheckedChange={setEnabled} />
+        </div>
+
+        <Separator />
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div className="sm:col-span-2 flex flex-col gap-1.5">
+            <Label htmlFor="smtp-host">{t('admin.email.host')}</Label>
+            <Input
+              id="smtp-host"
+              required
+              placeholder="smtp.example.com"
+              value={host}
+              onChange={(e) => setHost(e.target.value)}
+            />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="smtp-port">{t('admin.email.port')}</Label>
+            <Input
+              id="smtp-port"
+              type="number"
+              min={1}
+              max={65535}
+              required
+              value={port}
+              onChange={(e) => setPort(e.target.value)}
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="smtp-tls">{t('admin.email.tlsMode')}</Label>
+            <Select
+              value={tlsMode}
+              onValueChange={(v) => {
+                if (v) setTlsMode(v)
+              }}
+            >
+              <SelectTrigger id="smtp-tls">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="starttls">STARTTLS (587)</SelectItem>
+                <SelectItem value="smtps">SMTPS / TLS (465)</SelectItem>
+                <SelectItem value="none">{t('admin.email.tlsNone')}</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="smtp-timeout">{t('admin.email.timeoutSecs')}</Label>
+            <Input
+              id="smtp-timeout"
+              type="number"
+              min={1}
+              max={120}
+              value={timeoutSecs}
+              onChange={(e) => setTimeoutSecs(e.target.value)}
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="smtp-username">{t('admin.email.username')}</Label>
+            <Input
+              id="smtp-username"
+              autoComplete="off"
+              placeholder="resend"
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+            />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between">
+              <Label htmlFor="smtp-password">{t('admin.email.password')}</Label>
+              {current?.has_password ? (
+                <span className="text-[11px] text-muted-foreground">
+                  {t('admin.email.passwordStored')}
+                </span>
+              ) : null}
+            </div>
+            <Input
+              id="smtp-password"
+              type="password"
+              autoComplete="new-password"
+              placeholder={current?.has_password ? '••••••••••••' : ''}
+              value={password}
+              onChange={(e) => {
+                setPassword(e.target.value)
+                if (e.target.value) setClearPassword(false)
+              }}
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="smtp-from-address">{t('admin.email.fromAddress')}</Label>
+            <Input
+              id="smtp-from-address"
+              type="email"
+              required
+              placeholder="noreply@example.com"
+              value={fromAddress}
+              onChange={(e) => setFromAddress(e.target.value)}
+            />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="smtp-from-name">{t('admin.email.fromName')}</Label>
+            <Input
+              id="smtp-from-name"
+              placeholder="idwick"
+              value={fromName}
+              onChange={(e) => setFromName(e.target.value)}
+            />
+          </div>
+        </div>
+
+        <Separator />
+
+        <div className="flex flex-col gap-3">
+          <div className="flex items-center justify-between gap-4">
+            <Label htmlFor="smtp-magic-link">{t('admin.email.magicLinkEnabled')}</Label>
+            <Switch
+              id="smtp-magic-link"
+              checked={magicLinkEnabled}
+              onCheckedChange={setMagicLinkEnabled}
+            />
+          </div>
+          <div className="flex items-center justify-between gap-4">
+            <Label htmlFor="smtp-otp">{t('admin.email.otpEnabled')}</Label>
+            <Switch id="smtp-otp" checked={otpEnabled} onCheckedChange={setOtpEnabled} />
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+          <Button type="submit" disabled={saveMutation.isPending}>
+            {saveMutation.isPending ? (
+              <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <Save className="size-4" aria-hidden="true" />
+            )}
+            {t('common.save')}
+          </Button>
+          {current?.source === 'database' ? (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={deleteMutation.isPending}
+              onClick={() => deleteMutation.mutate()}
+            >
+              <RotateCcw className="size-4" aria-hidden="true" />
+              {t('admin.email.resetToEnv')}
+            </Button>
+          ) : null}
+        </div>
+      </form>
+
+      <form
+        onSubmit={handleTest}
+        className="rounded-xl border bg-card p-5 sm:p-6 flex flex-col gap-3"
+      >
+        <div className="flex items-center gap-2">
+          <Mail className="size-4 text-muted-foreground" aria-hidden="true" />
+          <h2 className="text-base font-semibold">{t('admin.email.testTitle')}</h2>
+        </div>
+        <p className="text-xs text-muted-foreground">{t('admin.email.testHint')}</p>
+        <div className="flex flex-col sm:flex-row gap-2">
+          <Input
+            type="email"
+            required
+            placeholder="admin@example.com"
+            value={testRecipient}
+            onChange={(e) => setTestRecipient(e.target.value)}
+            className="flex-1"
+          />
+          <Button type="submit" variant="secondary" disabled={testMutation.isPending}>
+            {testMutation.isPending ? (
+              <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <Send className="size-4" aria-hidden="true" />
+            )}
+            {t('admin.email.sendTest')}
+          </Button>
+        </div>
+      </form>
+    </div>
+  )
+}
