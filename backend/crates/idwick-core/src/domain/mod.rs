@@ -205,6 +205,123 @@ pub struct UserIdentity {
 /// Canonical `user_credentials.kind` value for FIDO2 / WebAuthn Passkeys.
 pub const CREDENTIAL_KIND_PASSKEY: &str = "passkey";
 
+/// Canonical `user_credentials.kind` value for Argon2id password credentials.
+pub const CREDENTIAL_KIND_PASSWORD: &str = "password";
+
+/// Minimum allowed password length in Unicode scalar values (OWASP ASVS recommendation).
+pub const PASSWORD_MIN_LEN: usize = 12;
+
+/// Maximum allowed password length in Unicode scalar values.
+pub const PASSWORD_MAX_LEN: usize = 128;
+
+/// Hard upper bound in UTF-8 bytes to prevent oversized-input DoS before hashing.
+pub const PASSWORD_MAX_BYTES: usize = 512;
+
+/// Validates a plaintext password against idwick's length bounds (`12..=128` characters, `<= 512` bytes,
+/// no NUL byte). Never trims whitespace (spaces are valid passphrase characters per NIST SP 800-63B).
+pub fn validate_password_policy(raw: &str) -> Result<(), CoreError> {
+    if raw.contains('\0') {
+        return Err(CoreError::InvalidInput(
+            "password must not contain NUL bytes".to_owned(),
+        ));
+    }
+    if raw.len() > PASSWORD_MAX_BYTES {
+        return Err(CoreError::InvalidInput(format!(
+            "password must be between {PASSWORD_MIN_LEN} and {PASSWORD_MAX_LEN} characters"
+        )));
+    }
+    let char_count = raw.chars().count();
+    if !(PASSWORD_MIN_LEN..=PASSWORD_MAX_LEN).contains(&char_count) {
+        return Err(CoreError::InvalidInput(format!(
+            "password must be between {PASSWORD_MIN_LEN} and {PASSWORD_MAX_LEN} characters"
+        )));
+    }
+    Ok(())
+}
+
+/// Curated built-in list of high-volume disposable / temporary email domains.
+pub const BUILTIN_DISPOSABLE_EMAIL_DOMAINS: &[&str] = &[
+    "10minutemail.com",
+    "10minutemail.net",
+    "burnermail.io",
+    "dispostable.com",
+    "dropmail.me",
+    "emailondeck.com",
+    "fakeinbox.com",
+    "getairmail.com",
+    "getnada.com",
+    "guerrillamail.biz",
+    "guerrillamail.com",
+    "guerrillamail.de",
+    "guerrillamail.info",
+    "guerrillamail.net",
+    "guerrillamail.org",
+    "harakirimail.com",
+    "inboxbear.com",
+    "mailcatch.com",
+    "maildrop.cc",
+    "mailinator.com",
+    "mailnesia.com",
+    "mailsac.com",
+    "mintemail.com",
+    "mohmal.com",
+    "mytemp.email",
+    "sharklasers.com",
+    "spam4.me",
+    "temp-mail.io",
+    "temp-mail.org",
+    "tempail.com",
+    "tempinbox.com",
+    "tempmail.com",
+    "tempmail.net",
+    "tempmailo.com",
+    "throwawaymail.com",
+    "trashmail.com",
+    "trashmail.me",
+    "trashmail.net",
+    "yopmail.com",
+    "yopmail.fr",
+    "yopmail.net",
+];
+
+/// Returns `true` if `email` belongs to a disposable email domain (exact match or subdomain match
+/// against `BUILTIN_DISPOSABLE_EMAIL_DOMAINS` and/or caller-supplied `extra_blocked` domains).
+#[must_use]
+pub fn is_disposable_email_domain(
+    email: &str,
+    use_builtin: bool,
+    extra_blocked: &[String],
+) -> bool {
+    let Some((_, raw_domain)) = email.rsplit_once('@') else {
+        return false;
+    };
+    let domain = raw_domain.trim().trim_end_matches('.').to_ascii_lowercase();
+    if domain.is_empty() {
+        return false;
+    }
+
+    let matches_domain = |blocked: &str| {
+        let candidate = blocked.trim().trim_start_matches('.').to_ascii_lowercase();
+        if candidate.is_empty() {
+            return false;
+        }
+        domain == candidate
+            || (domain.len() > candidate.len()
+                && domain.ends_with(&candidate)
+                && domain.as_bytes()[domain.len() - candidate.len() - 1] == b'.')
+    };
+
+    if use_builtin
+        && BUILTIN_DISPOSABLE_EMAIL_DOMAINS
+            .iter()
+            .any(|d| matches_domain(d))
+    {
+        return true;
+    }
+
+    extra_blocked.iter().any(|d| matches_domain(d))
+}
+
 /// Maximum length (in Unicode scalar values) for a user-assigned passkey label.
 pub const MAX_PASSKEY_LABEL_CHARS: usize = 64;
 

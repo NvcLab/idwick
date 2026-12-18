@@ -1021,6 +1021,23 @@ impl RefreshTokenRepo for PostgresUnitOfWork {
 
         Ok(res.rows_affected())
     }
+
+    async fn revoke_all_user_refresh_tokens(
+        &mut self,
+        user_id: UserId,
+        revoked_at: OffsetDateTime,
+    ) -> Result<u64, CoreError> {
+        let res = sqlx::query(
+            "UPDATE refresh_tokens SET revoked_at = $2 WHERE user_id = $1 AND revoked_at IS NULL",
+        )
+        .bind(user_id.as_uuid())
+        .bind(revoked_at)
+        .execute(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "revoke_all_user_refresh_tokens"))?;
+
+        Ok(res.rows_affected())
+    }
 }
 
 #[async_trait]

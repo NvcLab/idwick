@@ -11,6 +11,7 @@ use axum::http::{HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 
+use crate::config::{AntiAbuseProviderKind, RuntimeConfig};
 use crate::state::AppState;
 
 const PERMISSIONS_POLICY: HeaderName = HeaderName::from_static("permissions-policy");
@@ -51,6 +52,7 @@ pub fn router() -> Router<AppState> {
         .route("/login", get(serve_spa_index))
         .route("/login/magic-link", get(serve_spa_index))
         .route("/verify-email", get(serve_spa_index))
+        .route("/reset-password", get(serve_spa_index))
         .route("/consent", get(serve_spa_index))
         .route("/profile", get(serve_spa_index))
         .route("/admin", get(serve_spa_index))
@@ -61,16 +63,69 @@ pub fn router() -> Router<AppState> {
         .route("/manifest.webmanifest", get(serve_static_asset))
 }
 
-fn attach_security_headers(
-    response: &mut Response,
-    cache_control: &'static str,
-    csp_header: &'static str,
-) {
+/// Builds a strict Content-Security-Policy header tailored to the enabled UI widgets.
+///
+/// Zero `unsafe-inline` scripts or `unsafe-eval`. External origins are added ONLY when the
+/// corresponding widget (legacy Telegram Widget, Cloudflare Turnstile, or hCaptcha) is enabled.
+pub fn build_ui_csp_header(runtime: &RuntimeConfig) -> String {
+    let telegram_widget = runtime.telegram.enabled && !runtime.telegram.oidc_enabled;
+    let anti_abuse = runtime.anti_abuse.provider;
+
+    if !telegram_widget
+        && matches!(
+            anti_abuse,
+            AntiAbuseProviderKind::None | AntiAbuseProviderKind::Pow
+        )
+    {
+        return UI_CSP_HEADER.to_owned();
+    }
+
+    let mut script_src = vec!["'self'"];
+    let mut frame_src: Vec<&str> = Vec::new();
+    let mut style_src = vec!["'self'", "'unsafe-inline'"];
+    let mut connect_src = vec!["'self'"];
+
+    if telegram_widget {
+        script_src.push("https://telegram.org");
+        frame_src.push("https://oauth.telegram.org");
+    }
+
+    match anti_abuse {
+        AntiAbuseProviderKind::Turnstile => {
+            script_src.push("https://challenges.cloudflare.com");
+            frame_src.push("https://challenges.cloudflare.com");
+        }
+        AntiAbuseProviderKind::Hcaptcha => {
+            script_src.push("https://js.hcaptcha.com");
+            frame_src.push("https://newassets.hcaptcha.com");
+            frame_src.push("https://hcaptcha.com");
+            frame_src.push("https://*.hcaptcha.com");
+            style_src.push("https://newassets.hcaptcha.com");
+            connect_src.push("https://hcaptcha.com");
+            connect_src.push("https://*.hcaptcha.com");
+        }
+        AntiAbuseProviderKind::None | AntiAbuseProviderKind::Pow => {}
+    }
+
+    let frame_clause = if frame_src.is_empty() {
+        String::new()
+    } else {
+        format!("frame-src {}; ", frame_src.join(" "))
+    };
+
+    format!(
+        "default-src 'self'; script-src {}; {frame_clause}style-src {}; img-src 'self' https:; font-src 'self'; connect-src {}; frame-ancestors 'none'; base-uri 'self'; form-action 'self' https:; object-src 'none'",
+        script_src.join(" "),
+        style_src.join(" "),
+        connect_src.join(" "),
+    )
+}
+
+fn attach_security_headers(response: &mut Response, cache_control: &'static str, csp_header: &str) {
     let headers = response.headers_mut();
-    headers.insert(
-        CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static(csp_header),
-    );
+    let csp_value = HeaderValue::from_str(csp_header)
+        .unwrap_or_else(|_| HeaderValue::from_static(UI_CSP_HEADER));
+    headers.insert(CONTENT_SECURITY_POLICY, csp_value);
     headers.insert(X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     headers.insert(
@@ -138,11 +193,7 @@ async fn resolve_safe_asset_path(ui_dir: &Path, uri_path: &str) -> Option<PathBu
     Some(candidate)
 }
 
-async fn serve_file(
-    path: PathBuf,
-    cache_control: &'static str,
-    csp_header: &'static str,
-) -> Response {
+async fn serve_file(path: PathBuf, cache_control: &'static str, csp_header: &str) -> Response {
     let mime = content_type_for_path(&path);
     match tokio::fs::read(&path).await {
         Ok(bytes) => {
@@ -164,11 +215,7 @@ async fn serve_file(
 async fn serve_spa_index(State(state): State<AppState>) -> Response {
     let runtime = state.runtime_config.load();
     let ui_dir = runtime.ui_dir.clone();
-    let csp_header = if runtime.telegram.enabled && !runtime.telegram.oidc_enabled {
-        UI_CSP_HEADER_TELEGRAM_WIDGET
-    } else {
-        UI_CSP_HEADER
-    };
+    let csp_header = build_ui_csp_header(&runtime);
     let Some(index_path) = resolve_safe_asset_path(&ui_dir, "index.html").await else {
         tracing::warn!(
             ui_dir = %ui_dir.display(),
@@ -182,7 +229,7 @@ async fn serve_spa_index(State(state): State<AppState>) -> Response {
         attach_security_headers(&mut resp, "no-store", UI_CSP_HEADER);
         return resp;
     };
-    serve_file(index_path, "no-cache", csp_header).await
+    serve_file(index_path, "no-cache", &csp_header).await
 }
 
 async fn serve_static_asset(State(state): State<AppState>, uri: Uri) -> Response {

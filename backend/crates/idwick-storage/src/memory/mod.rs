@@ -705,6 +705,21 @@ impl RefreshTokenRepo for MemoryUnitOfWork {
         }
         Ok(count)
     }
+
+    async fn revoke_all_user_refresh_tokens(
+        &mut self,
+        user_id: UserId,
+        revoked_at: OffsetDateTime,
+    ) -> Result<u64, CoreError> {
+        let mut count = 0u64;
+        for token in self.staging.refresh_tokens.values_mut() {
+            if token.user_id == user_id && token.revoked_at.is_none() {
+                token.revoked_at = Some(revoked_at);
+                count += 1;
+            }
+        }
+        Ok(count)
+    }
 }
 
 #[async_trait]

@@ -64,6 +64,7 @@ idwick-providers = { workspace = true, default-features = false }
 idwick-storage.workspace = true
 ipnet.workspace = true
 prometheus-client.workspace = true
+reqwest.workspace = true
 sentry = { workspace = true, optional = true }
 serde.workspace = true
 serde-saphyr.workspace = true

@@ -219,6 +219,23 @@ export interface paths {
         patch: operations["update_user_role"];
         trace?: never;
     };
+    "/api/v1/auth/anti-abuse/pow/challenge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Issues a single-use SHA-256 Proof-of-Work challenge when `anti_abuse.provider = "pow"`. */
+        post: operations["create_pow_challenge"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/email/magic-link/start": {
         parameters: {
             query?: never;
@@ -375,6 +392,83 @@ export interface paths {
          *     challenge in `CacheStore` with TTL.
          */
         post: operations["login_passkey_start"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/password/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Authenticates an existing Email + Password user with constant-work dummy Argon2id verification
+         *     for unknown emails and per-IP + per-account exponential backoff.
+         */
+        post: operations["password_login"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/password/register": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Registers a new Email + Password account using OWASP Argon2id hashing, optional HIBP
+         *     k-Anonymity breach check, anti-abuse verification, and optional disposable-email blocking.
+         */
+        post: operations["password_register"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/password/reset/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Completes a password reset by atomically consuming the single-use `GETDEL` token, updating the
+         *     Argon2id hash, and revoking ALL active sessions and refresh-token families in one transaction.
+         */
+        post: operations["password_reset_finish"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/password/reset/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Initiates a password reset flow (always returns uniform `202 Accepted` to prevent enumeration). */
+        post: operations["password_reset_start"];
         delete?: never;
         options?: never;
         head?: never;
@@ -682,6 +776,30 @@ export interface paths {
         patch: operations["rename_passkey"];
         trace?: never;
     };
+    "/api/v1/profile/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sets or changes the authenticated user's password (CSRF-protected; revokes all other sessions
+         *     inside the same `UnitOfWork` transaction).
+         */
+        post: operations["set_or_change_password"];
+        /**
+         * Removes the authenticated user's password credential while enforcing unified last-login-method
+         *     lockout protection (`409 Conflict` if no other identity or passkey remains).
+         */
+        delete: operations["delete_password"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions": {
         parameters: {
             query?: never;
@@ -887,6 +1005,22 @@ export interface components {
             /** Format: int64 */
             total: number;
             users: components["schemas"]["AdminUserSummaryDto"][];
+        };
+        /** @description Optional anti-abuse verification proof attached to public auth requests. */
+        AntiAbusePayloadDto: {
+            /** @description Issued SHA-256 Proof-of-Work challenge. */
+            pow_challenge?: string | null;
+            /** @description Client-computed SHA-256 Proof-of-Work nonce. */
+            pow_nonce?: string | null;
+            /** @description CAPTCHA token returned by Cloudflare Turnstile or hCaptcha. */
+            token?: string | null;
+        };
+        /** @description Public anti-abuse configuration advertised via `GET /api/v1/ui/config` (never includes secrets). */
+        AntiAbuseUiConfigDto: {
+            /** @description Active provider: `"none"`, `"turnstile"`, `"hcaptcha"`, or `"pow"`. */
+            provider: string;
+            /** @description Public site key for Turnstile / hCaptcha (never the secret key). */
+            site_key?: string | null;
         };
         /** @description RFC 9457 Problem Details payload returned for all `/api/v1/*` errors. */
         ApiProblem: {
@@ -1186,6 +1320,58 @@ export interface components {
         PasskeysListResponse: {
             passkeys: components["schemas"]["PasskeyDto"][];
         };
+        /** @description Request body for `POST /api/v1/auth/password/login`. */
+        PasswordLoginRequest: {
+            email: string;
+            password: string;
+            return_to?: string | null;
+        };
+        /** @description Response body for `POST /api/v1/auth/password/login`. */
+        PasswordLoginResponse: {
+            redirect_to?: string | null;
+            user: components["schemas"]["ProfileResponse"];
+        };
+        /** @description Request body for `POST /api/v1/auth/password/register`. */
+        PasswordRegisterRequest: {
+            anti_abuse?: null | components["schemas"]["AntiAbusePayloadDto"];
+            display_name?: string | null;
+            email: string;
+            locale?: string | null;
+            password: string;
+            return_to?: string | null;
+        };
+        /** @description Response body for `POST /api/v1/auth/password/register`. */
+        PasswordRegisterResponse: {
+            email_verification_sent: boolean;
+            redirect_to?: string | null;
+            /**
+             * @description `"authenticated"` when a session cookie was issued, or `"verification_required"` when
+             *     email verification is required before signing in.
+             */
+            status: string;
+            user?: null | components["schemas"]["ProfileResponse"];
+        };
+        /** @description Request body for `POST /api/v1/auth/password/reset/finish`. */
+        PasswordResetFinishRequest: {
+            new_password: string;
+            token: string;
+        };
+        /** @description Response body for `POST /api/v1/auth/password/reset/finish`. */
+        PasswordResetFinishResponse: {
+            reset: boolean;
+        };
+        /** @description Request body for `POST /api/v1/auth/password/reset/start`. */
+        PasswordResetStartRequest: {
+            anti_abuse?: null | components["schemas"]["AntiAbusePayloadDto"];
+            email: string;
+            locale?: string | null;
+        };
+        /** @description Uniform anti-enumeration response body for `POST /api/v1/auth/password/reset/start`. */
+        PasswordResetStartResponse: {
+            /** Format: int64 */
+            expires_in_secs: number;
+            status: string;
+        };
         /**
          * @description Request body for `PATCH /api/v1/profile`.
          *
@@ -1200,6 +1386,34 @@ export interface components {
             username?: string | null;
             zoneinfo?: string | null;
         };
+        /** @description Response body for `POST /api/v1/auth/anti-abuse/pow/challenge`. */
+        PowChallengeResponse: {
+            challenge: string;
+            /** Format: int32 */
+            difficulty_bits: number;
+            /** Format: int64 */
+            expires_in_secs: number;
+        };
+        /** @description Request body for `DELETE /api/v1/profile/password`. */
+        ProfilePasswordDeleteRequest: {
+            current_password: string;
+        };
+        /** @description Response body for `DELETE /api/v1/profile/password`. */
+        ProfilePasswordDeleteResponse: {
+            has_password: boolean;
+        };
+        /** @description Request body for `POST /api/v1/profile/password` (set or change password). */
+        ProfilePasswordRequest: {
+            /** @description Required when the user already has a password credential set. */
+            current_password?: string | null;
+            new_password: string;
+        };
+        /** @description Response body for `POST /api/v1/profile/password`. */
+        ProfilePasswordResponse: {
+            has_password: boolean;
+            /** Format: int64 */
+            revoked_other_sessions: number;
+        };
         /** @description Authenticated user profile DTO returned by `GET /api/v1/profile` and `PATCH /api/v1/profile`. */
         ProfileResponse: {
             avatar_url?: string | null;
@@ -1208,6 +1422,7 @@ export interface components {
             display_name?: string | null;
             email?: string | null;
             email_verified: boolean;
+            has_password: boolean;
             /** Format: uuid */
             id: string;
             identities: components["schemas"]["LinkedIdentityDto"][];
@@ -1333,6 +1548,7 @@ export interface components {
         };
         /** @description Public branding and runtime metadata returned by `GET /api/v1/ui/config`. */
         UiConfigResponse: {
+            anti_abuse: components["schemas"]["AntiAbuseUiConfigDto"];
             brand_name: string;
             csrf_cookie_name: string;
             default_theme: string;
@@ -1344,6 +1560,8 @@ export interface components {
             logo_url?: string | null;
             oidc_discovery_url: string;
             passkeys_enabled: boolean;
+            password_enabled: boolean;
+            password_registration_enabled: boolean;
             primary_color: string;
             telegram?: null | components["schemas"]["TelegramUiConfigDto"];
         };
@@ -2520,6 +2738,44 @@ export interface operations {
             };
         };
     };
+    create_pow_challenge: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Issued single-use SHA-256 PoW challenge */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PowChallengeResponse"];
+                };
+            };
+            /** @description PoW anti-abuse provider is not active */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
     email_magic_link_start: {
         parameters: {
             query?: never;
@@ -2939,6 +3195,246 @@ export interface operations {
                 };
             };
             /** @description Passkey authentication is disabled */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    password_login: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordLoginRequest"];
+            };
+        };
+        responses: {
+            /** @description Authenticated with Email + Password */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasswordLoginResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Invalid email or password */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Email verification required before sign-in */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Password authentication is disabled */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Rate limit or exponential backoff active */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    password_register: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordRegisterRequest"];
+            };
+        };
+        responses: {
+            /** @description Account created and authenticated */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasswordRegisterResponse"];
+                };
+            };
+            /** @description Registration accepted; email verification required before sign-in */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasswordRegisterResponse"];
+                };
+            };
+            /** @description Validation, breached password, disposable email, or anti-abuse error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Password authentication or registration is disabled */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Email is already registered for password authentication */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    password_reset_finish: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordResetFinishRequest"];
+            };
+        };
+        responses: {
+            /** @description Password reset completed and all sessions/refresh tokens revoked */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasswordResetFinishResponse"];
+                };
+            };
+            /** @description Invalid password, breached password, or invalid/expired token */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Password authentication is disabled */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    password_reset_start: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordResetStartRequest"];
+            };
+        };
+        responses: {
+            /** @description Reset request accepted (uniform anti-enumeration response) */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasswordResetStartResponse"];
+                };
+            };
+            /** @description Validation or anti-abuse error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Password authentication is disabled */
             404: {
                 headers: {
                     [name: string]: unknown;
@@ -4184,6 +4680,162 @@ export interface operations {
             };
             /** @description Passkey not found for current user */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    set_or_change_password: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfilePasswordRequest"];
+            };
+        };
+        responses: {
+            /** @description Password set or updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfilePasswordResponse"];
+                };
+            };
+            /** @description Validation error, breached password, or missing account email */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Not authenticated or current password is incorrect */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description CSRF verification failed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Password authentication is disabled */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Account email is already bound to another password credential */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    delete_password: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProfilePasswordDeleteRequest"];
+            };
+        };
+        responses: {
+            /** @description Password removed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfilePasswordDeleteResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Not authenticated or current password is incorrect */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description CSRF verification failed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Password authentication is disabled or user has no password */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Cannot remove last remaining login method */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

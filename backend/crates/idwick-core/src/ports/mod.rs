@@ -206,6 +206,13 @@ pub trait RefreshTokenRepo: Send {
         family_id: TokenFamilyId,
         revoked_at: OffsetDateTime,
     ) -> Result<u64, CoreError>;
+    /// Revokes every unrevoked refresh token owned by `user_id` across all token families
+    /// (used on password reset or full account lockout/revocation).
+    async fn revoke_all_user_refresh_tokens(
+        &mut self,
+        user_id: UserId,
+        revoked_at: OffsetDateTime,
+    ) -> Result<u64, CoreError>;
 }
 
 /// Transactional repository for `signing_keys`.
@@ -492,6 +499,55 @@ impl std::fmt::Debug for EmailMessage {
 #[async_trait]
 pub trait EmailSender: Send + Sync {
     async fn send(&self, message: EmailMessage) -> Result<(), CoreError>;
+}
+
+/// Request payload passed to an `AntiAbuseGuard` adapter.
+#[derive(Clone, Copy)]
+pub struct AntiAbuseVerificationRequest<'a> {
+    /// Captcha response token (Cloudflare Turnstile or hCaptcha).
+    pub token: Option<&'a str>,
+    /// Issued SHA-256 Proof-of-Work challenge string.
+    pub pow_challenge: Option<&'a str>,
+    /// Client-computed SHA-256 Proof-of-Work nonce.
+    pub pow_nonce: Option<&'a str>,
+    /// Client IP address (forwarded to Turnstile/hCaptcha `remoteip` when available).
+    pub client_ip: Option<std::net::IpAddr>,
+    /// Logical action name (e.g., `"password_register"`, `"password_reset"`, `"email_auth"`).
+    pub action: &'a str,
+}
+
+impl std::fmt::Debug for AntiAbuseVerificationRequest<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AntiAbuseVerificationRequest")
+            .field("token", &self.token.map(|_| "[REDACTED]"))
+            .field("pow_challenge", &self.pow_challenge)
+            .field("pow_nonce", &self.pow_nonce)
+            .field("client_ip", &self.client_ip)
+            .field("action", &self.action)
+            .finish()
+    }
+}
+
+/// Pluggable anti-abuse verification port (None, Cloudflare Turnstile, hCaptcha, or built-in PoW).
+#[async_trait]
+pub trait AntiAbuseGuard: Send + Sync {
+    fn provider_id(&self) -> &'static str;
+    async fn verify(&self, req: &AntiAbuseVerificationRequest<'_>) -> Result<(), CoreError>;
+}
+
+/// Default no-op `AntiAbuseGuard` used when anti-abuse protection is disabled (`provider = "none"`).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NoopAntiAbuseGuard;
+
+#[async_trait]
+impl AntiAbuseGuard for NoopAntiAbuseGuard {
+    fn provider_id(&self) -> &'static str {
+        "none"
+    }
+
+    async fn verify(&self, _req: &AntiAbuseVerificationRequest<'_>) -> Result<(), CoreError> {
+        Ok(())
+    }
 }
 
 /// Context passed to `ClaimsEnricher` when minting OIDC tokens.

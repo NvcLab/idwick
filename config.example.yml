@@ -205,5 +205,41 @@ email:
     tls_mode: "starttls"
     timeout_secs: 10
 
+# Optional Email + Password authentication (Argon2id + HIBP k-Anonymity, disabled by default).
+password:
+  enabled: false
+  registration_enabled: true
+  # When true, registration returns 202 Accepted (anti-enumeration) and sign-in requires a verified email.
+  require_email_verification: false
+  # OWASP Argon2id defaults (19 MiB, 2 iterations, 1 lane).
+  argon2_memory_kib: 19456
+  argon2_iterations: 2
+  argon2_parallelism: 1
+  reset_token_ttl_secs: 1800
+  login_max_failures: 5
+  login_backoff_base_secs: 2
+  login_backoff_max_secs: 300
+  login_backoff_window_secs: 900
+  hibp:
+    # Sends ONLY the 5-char uppercase SHA-1 prefix with Add-Padding: true.
+    enabled: true
+    api_base_url: "https://api.pwnedpasswords.com/range"
+    timeout_secs: 3
+    fail_open: true
+
+# Pluggable anti-abuse verification & disposable-email filtering.
+anti_abuse:
+  # Provider: "none" | "turnstile" | "hcaptcha" | "pow" (built-in zero-dependency SHA-256 PoW).
+  provider: "none"
+  site_key: null
+  secret_key: null
+  timeout_secs: 5
+  pow_difficulty_bits: 18
+  pow_challenge_ttl_secs: 300
+  # Optional disposable-email domain filter applied to password registration, Magic Link, and Email OTP.
+  disposable_email_blocking: false
+  disposable_email_use_builtin: true
+  disposable_email_domains: []
+
 # Optional declarative OAuth2/OIDC clients synced idempotently under pg_advisory_lock at startup.
 oauth_clients: []

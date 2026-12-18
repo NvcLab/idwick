@@ -2,7 +2,9 @@ use axum::Json;
 use axum::extract::State;
 
 use crate::http::problem::ApiProblem;
-use crate::routes::v1::dto::{LanguageOptionDto, TelegramUiConfigDto, UiConfigResponse};
+use crate::routes::v1::dto::{
+    AntiAbuseUiConfigDto, LanguageOptionDto, TelegramUiConfigDto, UiConfigResponse,
+};
 use crate::routes::v1::email::resolve_email_capabilities;
 use crate::routes::v1::telegram::resolve_enabled_telegram_bot;
 use crate::state::AppState;
@@ -63,6 +65,13 @@ pub async fn get_ui_config(State(state): State<AppState>) -> Json<UiConfigRespon
         email_magic_link_enabled: email_caps.magic_link_enabled,
         email_otp_enabled: email_caps.otp_enabled,
         email_verification_enabled: email_caps.verification_enabled,
+        password_enabled: runtime.password.enabled,
+        password_registration_enabled: runtime.password.enabled
+            && runtime.password.registration_enabled,
+        anti_abuse: AntiAbuseUiConfigDto {
+            provider: runtime.anti_abuse.provider.as_str().to_owned(),
+            site_key: runtime.anti_abuse.site_key.clone(),
+        },
         telegram,
     })
 }

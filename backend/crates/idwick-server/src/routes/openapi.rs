@@ -7,8 +7,8 @@ use utoipa::{Modify, OpenApi};
 use crate::http::problem::ApiProblem;
 use crate::routes::internal;
 use crate::routes::v1::{
-    admin, admin_email, admin_telegram, auth, consent, dto, email, forward, profile, sessions,
-    telegram, ui_config, webauthn,
+    admin, admin_email, admin_telegram, auth, consent, dto, email, forward, password, profile,
+    sessions, telegram, ui_config, webauthn,
 };
 
 struct SecurityAddon;
@@ -68,6 +68,13 @@ impl Modify for SecurityAddon {
         email::email_otp_verify,
         email::profile_email_verify_start,
         email::email_verify_confirm,
+        password::create_pow_challenge,
+        password::password_register,
+        password::password_login,
+        password::password_reset_start,
+        password::password_reset_finish,
+        password::set_or_change_password,
+        password::delete_password,
         forward::forward_auth,
         profile::get_profile,
         profile::patch_profile,
@@ -182,6 +189,21 @@ impl Modify for SecurityAddon {
             dto::DeleteAdminEmailSmtpResponse,
             dto::TestAdminEmailSmtpRequest,
             dto::TestAdminEmailSmtpResponse,
+            dto::AntiAbuseUiConfigDto,
+            dto::PowChallengeResponse,
+            dto::AntiAbusePayloadDto,
+            dto::PasswordRegisterRequest,
+            dto::PasswordRegisterResponse,
+            dto::PasswordLoginRequest,
+            dto::PasswordLoginResponse,
+            dto::PasswordResetStartRequest,
+            dto::PasswordResetStartResponse,
+            dto::PasswordResetFinishRequest,
+            dto::PasswordResetFinishResponse,
+            dto::ProfilePasswordRequest,
+            dto::ProfilePasswordResponse,
+            dto::ProfilePasswordDeleteRequest,
+            dto::ProfilePasswordDeleteResponse,
         )
     ),
     tags(

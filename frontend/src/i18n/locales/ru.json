@@ -61,7 +61,16 @@
     "magic_link_invalid": "Ссылка для входа недействительна, истекла или уже была использована.",
     "email_otp_invalid": "Одноразовый код неверен, истёк или уже был использован.",
     "email_verification_invalid": "Ссылка подтверждения email недействительна, истекла или уже была использована.",
-    "email_already_verified": "Этот адрес электронной почты уже подтверждён."
+    "email_already_verified": "Этот адрес электронной почты уже подтверждён.",
+    "invalid_credentials": "Неверный email или пароль.",
+    "password_breached": "Этот пароль найден в известных утечках данных. Пожалуйста, выберите другой пароль.",
+    "disposable_email_blocked": "Одноразовые или временные адреса электронной почты запрещены.",
+    "anti_abuse_failed": "Проверка защиты от ботов не пройдена. Попробуйте снова.",
+    "email_already_registered": "Аккаунт с этим email уже существует.",
+    "email_not_verified": "Подтвердите адрес электронной почты перед входом.",
+    "invalid_reset_token": "Ссылка для сброса пароля недействительна, истекла или уже была использована.",
+    "current_password_required": "Введите текущий пароль.",
+    "email_required_for_password": "Для установки пароля к аккаунту должен быть привязан email."
   },
   "login": {
     "title": "Вход в {{brand}}",
@@ -109,6 +118,34 @@
       "magicLinkFailed": "Не удалось войти по ссылке",
       "verifyEmailFailed": "Не удалось подтвердить email",
       "backToLogin": "Вернуться ко входу"
+    },
+    "password": {
+      "signInTab": "Вход",
+      "registerTab": "Регистрация",
+      "resetTab": "Сброс пароля",
+      "passwordLabel": "Пароль",
+      "forgotPassword": "Забыли пароль?",
+      "signInButton": "Войти по паролю",
+      "displayNameLabel": "Отображаемое имя (опционально)",
+      "displayNamePlaceholder": "Ваше имя",
+      "lengthHint": "От 12 до 128 символов. Приватно проверяется по базе утечек.",
+      "registerButton": "Создать аккаунт",
+      "verificationRequiredTitle": "Подтвердите почту",
+      "verificationRequiredDesc": "Проверьте входящие письма и перейдите по ссылке подтверждения перед входом.",
+      "sendResetButton": "Отправить ссылку для сброса",
+      "resetSentTitle": "Проверьте почту",
+      "resetSentDesc": "Если аккаунт с этим email существует, мы отправили одноразовую ссылку для сброса пароля.",
+      "backToSignIn": "Вернуться ко входу",
+      "powNotice": "Защищено встроенной проверкой SHA-256 Proof-of-Work.",
+      "resetPageTitle": "Новый пароль",
+      "resetPageSubtitle": "Задайте надёжный новый пароль. Все активные сессии будут завершены.",
+      "resetTokenLabel": "Токен сброса",
+      "newPasswordLabel": "Новый пароль",
+      "confirmPasswordLabel": "Подтвердите новый пароль",
+      "passwordsMismatch": "Пароли не совпадают.",
+      "resetSubmitButton": "Сбросить пароль",
+      "resetSuccessTitle": "Пароль обновлён",
+      "resetSuccessDesc": "Пароль успешно изменён, все предыдущие сессии отозваны."
     }
   },
   "consent": {
@@ -226,6 +263,22 @@
       "deleteConfirmTitle": "Удалить этот Passkey?",
       "deleteConfirmDesc": "Вход с помощью «{{name}}» станет невозможен.",
       "deletedToast": "Passkey удалён."
+    },
+    "password": {
+      "title": "Пароль",
+      "subtitle": "Управление входом по Email и паролю. Смена пароля завершает все остальные сессии.",
+      "statusSet": "Установлен",
+      "statusNotSet": "Не задан",
+      "emailRequiredNote": "Привяжите адрес электронной почты к аккаунту, чтобы установить пароль.",
+      "currentPasswordLabel": "Текущий пароль",
+      "setButton": "Установить пароль",
+      "changeButton": "Изменить пароль",
+      "removeButton": "Удалить пароль",
+      "removeWarning": "Удаление пароля возможно только при наличии другого способа входа (OAuth или Passkey).",
+      "confirmRemoveButton": "Подтвердить удаление",
+      "setSuccess": "Пароль успешно установлен.",
+      "changedSuccess": "Пароль обновлён, остальные сессии завершены.",
+      "removedSuccess": "Пароль удалён."
     }
   },
   "admin": {

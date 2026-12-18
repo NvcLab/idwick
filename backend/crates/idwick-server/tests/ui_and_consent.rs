@@ -241,6 +241,7 @@ async fn serve_ui_true_serves_spa_routes_with_strict_csp_and_blocks_traversal() 
         "/login",
         "/login/magic-link",
         "/verify-email",
+        "/reset-password",
         "/consent",
         "/profile",
         "/admin",

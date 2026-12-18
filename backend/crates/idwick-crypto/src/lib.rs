@@ -9,6 +9,7 @@ pub mod jwk;
 pub mod jwt;
 pub mod key_manager;
 pub mod oidc;
+pub mod password;
 
 pub use cipher::{AesGcmCipher, KEK_LEN_BYTES, KekFormat, generate_master_key, parse_master_key};
 pub use idwick_core::ports::KeyCipher;
@@ -26,4 +27,9 @@ pub use oidc::{
     compute_pkce_s256_challenge, constant_time_eq, generate_numeric_otp, generate_opaque_token,
     hash_client_secret, hmac_sha256, is_valid_pkce_s256_challenge, is_valid_pkce_verifier,
     sha256_bytes, sha256_hex, verify_client_secret_hash, verify_pkce_s256,
+};
+pub use password::{
+    Argon2Params, DEFAULT_ARGON2_ITERATIONS, DEFAULT_ARGON2_MEMORY_KIB, DEFAULT_ARGON2_PARALLELISM,
+    generate_dummy_password_hash, hash_password, hash_password_sync, sha1_hex_upper,
+    verify_password, verify_password_sync, verify_pow_solution,
 };

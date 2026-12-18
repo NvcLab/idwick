@@ -85,6 +85,7 @@ def _make_api_handler(captured: list[dict[str, object]]) -> httpx.MockTransport:
                         "avatar_url": None,
                         "email": None,
                         "email_verified": False,
+                        "has_password": False,
                         "role": "user",
                         "locale": "en",
                         "zoneinfo": None,
@@ -119,6 +120,9 @@ def _make_api_handler(captured: list[dict[str, object]]) -> httpx.MockTransport:
                     "email_magic_link_enabled": True,
                     "email_otp_enabled": True,
                     "email_verification_enabled": True,
+                    "password_enabled": True,
+                    "password_registration_enabled": True,
+                    "anti_abuse": {"provider": "pow"},
                 },
             )
 

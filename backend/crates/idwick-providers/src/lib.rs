@@ -55,6 +55,11 @@ pub use google::{GOOGLE_DEFAULT_DISCOVERY_URL, GoogleOidcConfig, GoogleOidcProvi
 pub use oidc::{
     CustomOidcConfig, CustomOidcProvider, RESERVED_PROVIDER_IDS, validate_custom_oidc_provider_id,
 };
+#[cfg(feature = "provider-password")]
+pub use password::{
+    HIBP_DEFAULT_API_BASE_URL, HIBP_DEFAULT_TIMEOUT_SECS, HibpCheckOutcome, HibpClient, HibpConfig,
+    PasswordProvider, find_hibp_suffix_count,
+};
 pub use registry::ProviderRegistry;
 #[cfg(feature = "provider-telegram")]
 pub use telegram::{
