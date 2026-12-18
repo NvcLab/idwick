@@ -129,11 +129,12 @@ export function PasskeysSection({
     setIsRegistering(true)
 
     try {
-      const { challenge_id, options } = await startPasskeyRegister()
+      const trimmedLabel = newLabel.trim() || undefined
+      const { challenge_id, options } = await startPasskeyRegister(trimmedLabel)
       const credential = await performPasskeyRegistration(options)
       await finishPasskeyRegister({
         challenge_id,
-        label: newLabel.trim() || undefined,
+        label: trimmedLabel,
         credential,
       })
       setAddOpen(false)
@@ -351,7 +352,7 @@ export function PasskeysSection({
                 id="passkey-new-label"
                 value={newLabel}
                 onChange={(e) => setNewLabel(e.target.value)}
-                maxLength={100}
+                maxLength={64}
                 disabled={isRegistering}
                 placeholder={t('profile.passkeys.labelPlaceholder')}
               />
@@ -409,7 +410,7 @@ export function PasskeysSection({
                 id="passkey-rename-label"
                 value={renameValue}
                 onChange={(e) => setRenameValue(e.target.value)}
-                maxLength={100}
+                maxLength={64}
                 required
                 disabled={renameMutation.isPending}
                 placeholder={t('profile.passkeys.labelPlaceholder')}

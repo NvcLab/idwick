@@ -77,10 +77,7 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
   const passkeysQuery = useQuery({
     queryKey: PASSKEYS_QUERY_KEY,
     enabled: passkeysEnabled,
-    queryFn: async () => {
-      const data = await listPasskeys()
-      return data.passkeys
-    },
+    queryFn: listPasskeys,
   })
 
   useEffect(() => {
@@ -194,7 +191,11 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
                     onNavigateSection={setActiveSection}
                   />
                 ) : activeSection === 'accounts' ? (
-                  <ConnectedAccountsSection profile={profile} initialError={linkError} />
+                  <ConnectedAccountsSection
+                    profile={profile}
+                    initialError={linkError}
+                    passkeysCount={passkeysQuery.data?.length ?? 0}
+                  />
                 ) : activeSection === 'passkeys' && passkeysEnabled ? (
                   <PasskeysSection
                     passkeys={passkeysQuery.data}

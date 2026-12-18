@@ -18,11 +18,13 @@ import { formatDateTime, formatRelativeTime } from '@/lib/format'
 interface ConnectedAccountsSectionProps {
   profile: ProfileResponse
   initialError?: NormalizedApiError | null
+  passkeysCount?: number
 }
 
 export function ConnectedAccountsSection({
   profile,
   initialError = null,
+  passkeysCount = 0,
 }: ConnectedAccountsSectionProps) {
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
@@ -85,7 +87,7 @@ export function ConnectedAccountsSection({
   const linkedProviderNames = new Set(
     profile.identities.map((id) => id.provider.trim().toLowerCase()),
   )
-  const isLastIdentity = profile.identities.length <= 1
+  const isLastIdentity = profile.identities.length <= 1 && passkeysCount === 0
   const locale = i18n.resolvedLanguage
 
   return (

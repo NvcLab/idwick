@@ -35,7 +35,7 @@ export function PasskeyAuthSection({ returnTo, onAuthenticated }: PasskeyAuthSec
       setConditionalSupported(true)
 
       try {
-        const { challenge_id, options } = await startPasskeyLogin()
+        const { challenge_id, options } = await startPasskeyLogin({ returnTo })
         if (cancelled || explicitActiveRef.current) return
 
         const credential = await performPasskeyAuthentication(options, true)
@@ -77,7 +77,10 @@ export function PasskeyAuthSection({ returnTo, onAuthenticated }: PasskeyAuthSec
     setIsPending(true)
 
     try {
-      const { challenge_id, options } = await startPasskeyLogin(usernameHint || undefined)
+      const { challenge_id, options } = await startPasskeyLogin({
+        username: usernameHint || undefined,
+        returnTo,
+      })
       const credential = await performPasskeyAuthentication(options, false)
       const result = await finishPasskeyLogin({
         challenge_id,
