@@ -1,6 +1,6 @@
 {
   "name": "@idwick/sdk",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Thin OpenAPI-backed TypeScript SDK for idwick (OIDC, EdDSA JWT/JWKS verification, PKCE, and internal APIs)",
   "license": "MPL-2.0",
   "type": "module",
