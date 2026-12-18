@@ -8,6 +8,7 @@ pub mod profile;
 pub mod sessions;
 pub mod telegram;
 pub mod ui_config;
+pub mod webauthn;
 
 use std::net::SocketAddr;
 
@@ -83,6 +84,14 @@ pub fn router(state: AppState) -> Router<AppState> {
             "/api/v1/auth/telegram/otp/verify",
             post(telegram::telegram_otp_verify),
         )
+        .route(
+            "/api/v1/auth/passkey/login/start",
+            post(webauthn::login_passkey_start),
+        )
+        .route(
+            "/api/v1/auth/passkey/login/finish",
+            post(webauthn::login_passkey_finish),
+        )
         .route("/api/v1/auth/{provider}/login", get(auth::login_start))
         .route(
             "/api/v1/auth/{provider}/callback",
@@ -101,6 +110,19 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(
             "/api/v1/profile/identities/{identity_id}",
             delete(profile::unlink_identity),
+        )
+        .route("/api/v1/profile/passkeys", get(webauthn::list_passkeys))
+        .route(
+            "/api/v1/profile/passkeys/register/start",
+            post(webauthn::register_passkey_start),
+        )
+        .route(
+            "/api/v1/profile/passkeys/register/finish",
+            post(webauthn::register_passkey_finish),
+        )
+        .route(
+            "/api/v1/profile/passkeys/{id}",
+            patch(webauthn::rename_passkey).delete(webauthn::delete_passkey),
         )
         .route(
             "/api/v1/sessions",

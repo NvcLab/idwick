@@ -8,6 +8,7 @@ use crate::http::problem::ApiProblem;
 use crate::routes::internal;
 use crate::routes::v1::{
     admin, admin_telegram, auth, consent, dto, forward, profile, sessions, telegram, ui_config,
+    webauthn,
 };
 
 struct SecurityAddon;
@@ -59,11 +60,18 @@ impl Modify for SecurityAddon {
         telegram::telegram_widget_login,
         telegram::telegram_otp_start,
         telegram::telegram_otp_verify,
+        webauthn::login_passkey_start,
+        webauthn::login_passkey_finish,
         forward::forward_auth,
         profile::get_profile,
         profile::patch_profile,
         profile::start_link_identity,
         profile::unlink_identity,
+        webauthn::list_passkeys,
+        webauthn::register_passkey_start,
+        webauthn::register_passkey_finish,
+        webauthn::rename_passkey,
+        webauthn::delete_passkey,
         sessions::list_sessions,
         sessions::revoke_session,
         sessions::revoke_other_sessions,
@@ -140,6 +148,17 @@ impl Modify for SecurityAddon {
             dto::ConsentChallengeResponse,
             dto::ConsentDecisionRequest,
             dto::ConsentDecisionResponse,
+            dto::PasskeyDto,
+            dto::PasskeysListResponse,
+            dto::PasskeyRegisterStartRequest,
+            dto::PasskeyRegisterStartResponse,
+            dto::PasskeyRegisterFinishRequest,
+            dto::UpdatePasskeyLabelRequest,
+            dto::DeletePasskeyResponse,
+            dto::PasskeyLoginStartRequest,
+            dto::PasskeyLoginStartResponse,
+            dto::PasskeyLoginFinishRequest,
+            dto::PasskeyAuthResponse,
         )
     ),
     tags(

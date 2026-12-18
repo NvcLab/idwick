@@ -1,4 +1,6 @@
-use idwick_core::domain::{AuditLogEntry, OAuthClient, Session, TelegramBot, User, UserIdentity};
+use idwick_core::domain::{
+    AuditLogEntry, OAuthClient, Session, TelegramBot, User, UserCredential, UserIdentity,
+};
 use idwick_core::ports::ProviderKind;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -43,6 +45,7 @@ impl ProviderInfoDto {
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ProvidersListResponse {
     pub providers: Vec<ProviderInfoDto>,
+    pub passkeys_enabled: bool,
 }
 
 /// Linked external identity summary exposed inside `ProfileResponse`.
@@ -513,6 +516,7 @@ pub struct UiConfigResponse {
     pub issuer: String,
     pub oidc_discovery_url: String,
     pub csrf_cookie_name: String,
+    pub passkeys_enabled: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub telegram: Option<TelegramUiConfigDto>,
 }
@@ -750,4 +754,168 @@ pub struct ConsentDecisionRequest {
 pub struct ConsentDecisionResponse {
     /// Validated OAuth2/OIDC `redirect_uri` carrying either `code` or `error=access_denied`.
     pub redirect_to: String,
+}
+
+// =============================================================================
+// WebAuthn / Passkey Management & Passwordless Sign-In DTOs
+// =============================================================================
+
+/// Non-secret metadata for a registered Passkey (never exposes raw credential blobs).
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct PasskeyDto {
+    pub id: Uuid,
+    pub label: Option<String>,
+    pub transports: Vec<String>,
+    pub backup_eligible: bool,
+    pub backup_state: bool,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339::option")]
+    pub last_used_at: Option<OffsetDateTime>,
+}
+
+impl From<&UserCredential> for PasskeyDto {
+    fn from(cred: &UserCredential) -> Self {
+        Self {
+            id: cred.id.as_uuid(),
+            label: cred.label.clone(),
+            transports: cred.transports.clone(),
+            backup_eligible: cred.backup_eligible.unwrap_or(false),
+            backup_state: cred.backup_state.unwrap_or(false),
+            created_at: cred.created_at,
+            last_used_at: cred.last_used_at,
+        }
+    }
+}
+
+/// Response body for `GET /api/v1/profile/passkeys`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct PasskeysListResponse {
+    pub passkeys: Vec<PasskeyDto>,
+}
+
+/// Optional request body for `POST /api/v1/profile/passkeys/register/start`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+pub struct PasskeyRegisterStartRequest {
+    /// Optional friendly label for this passkey (1..=64 printable characters).
+    #[serde(default)]
+    pub label: Option<String>,
+}
+
+/// Response body for `POST /api/v1/profile/passkeys/register/start`.
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct PasskeyRegisterStartResponse {
+    pub challenge_id: String,
+    /// WebAuthn `PublicKeyCredentialCreationOptions` envelope (`{ publicKey: ... }`) for `navigator.credentials.create()`.
+    #[schema(value_type = Object)]
+    pub options: Value,
+    pub expires_in_secs: u64,
+}
+
+impl std::fmt::Debug for PasskeyRegisterStartResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PasskeyRegisterStartResponse")
+            .field("challenge_id", &self.challenge_id)
+            .field("options", &"[REDACTED]")
+            .field("expires_in_secs", &self.expires_in_secs)
+            .finish()
+    }
+}
+
+/// Request body for `POST /api/v1/profile/passkeys/register/finish`.
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct PasskeyRegisterFinishRequest {
+    pub challenge_id: String,
+    /// Optional friendly label overriding any label provided at `register/start` (1..=64 printable chars).
+    #[serde(default)]
+    pub label: Option<String>,
+    /// WebAuthn `RegisterPublicKeyCredential` JSON payload returned by `navigator.credentials.create()`.
+    #[schema(value_type = Object)]
+    pub credential: Value,
+}
+
+impl std::fmt::Debug for PasskeyRegisterFinishRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PasskeyRegisterFinishRequest")
+            .field("challenge_id", &self.challenge_id)
+            .field("label", &self.label)
+            .field("credential", &"[REDACTED]")
+            .finish()
+    }
+}
+
+/// Request body for `PATCH /api/v1/profile/passkeys/{id}`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct UpdatePasskeyLabelRequest {
+    /// New friendly label for the passkey (1..=64 printable characters).
+    pub label: String,
+}
+
+/// Response body for `DELETE /api/v1/profile/passkeys/{id}`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct DeletePasskeyResponse {
+    pub deleted: bool,
+    pub credential_id: Uuid,
+}
+
+/// Optional request body for `POST /api/v1/auth/passkey/login/start`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+pub struct PasskeyLoginStartRequest {
+    /// Optional username hint for non-discoverable passkey sign-in; omitted for discoverable / Conditional UI login.
+    #[serde(default)]
+    pub username: Option<String>,
+    /// Optional relative path (e.g. `/oauth/authorize?...`) to continue after sign-in.
+    #[serde(default)]
+    pub return_to: Option<String>,
+}
+
+/// Response body for `POST /api/v1/auth/passkey/login/start`.
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct PasskeyLoginStartResponse {
+    pub challenge_id: String,
+    /// WebAuthn `PublicKeyCredentialRequestOptions` envelope (`{ publicKey: ... }`) for `navigator.credentials.get()`.
+    #[schema(value_type = Object)]
+    pub options: Value,
+    pub expires_in_secs: u64,
+}
+
+impl std::fmt::Debug for PasskeyLoginStartResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PasskeyLoginStartResponse")
+            .field("challenge_id", &self.challenge_id)
+            .field("options", &"[REDACTED]")
+            .field("expires_in_secs", &self.expires_in_secs)
+            .finish()
+    }
+}
+
+/// Request body for `POST /api/v1/auth/passkey/login/finish`.
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct PasskeyLoginFinishRequest {
+    pub challenge_id: String,
+    /// WebAuthn `PublicKeyCredential` assertion JSON returned by `navigator.credentials.get()`.
+    #[schema(value_type = Object)]
+    pub credential: Value,
+    /// Optional relative path (e.g. `/oauth/authorize?...`) overriding any `return_to` passed at `login/start`.
+    #[serde(default)]
+    pub return_to: Option<String>,
+}
+
+impl std::fmt::Debug for PasskeyLoginFinishRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PasskeyLoginFinishRequest")
+            .field("challenge_id", &self.challenge_id)
+            .field("credential", &"[REDACTED]")
+            .field("return_to", &self.return_to)
+            .finish()
+    }
+}
+
+/// Response body for `POST /api/v1/auth/passkey/login/finish`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct PasskeyAuthResponse {
+    pub user: ProfileResponse,
+    pub session_id: Uuid,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub redirect_to: Option<String>,
 }

@@ -178,11 +178,17 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
         tx.rollback().await.unwrap();
     }
 
-    // 5. Credentials CRUD + redacted Debug.
+    // 5. Credentials CRUD, WebAuthn metadata/lookup, partial uniqueness, and redacted Debug.
+    let ext_id = format!("cred-ext-{suffix}");
     let credential = UserCredential {
         id: CredentialId::new_at(now),
         user_id: user.id,
         kind: "passkey".into(),
+        external_id: Some(ext_id.clone()),
+        label: Some("YubiKey 5".into()),
+        transports: vec!["usb".into(), "nfc".into()],
+        backup_eligible: Some(false),
+        backup_state: Some(false),
         secret_data: SecretBox::new(b"opaque-passkey-material".to_vec().into_boxed_slice()),
         created_at: now,
         last_used_at: None,
@@ -196,14 +202,108 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
                 .await
                 .unwrap()
         );
+        let found_ext = tx
+            .find_credential_by_external_id("passkey", &ext_id)
+            .await
+            .unwrap()
+            .expect("credential should be found by (kind, external_id)");
+        assert_eq!(found_ext.id, credential.id);
+        assert_eq!(found_ext.label.as_deref(), Some("YubiKey 5"));
+        assert_eq!(found_ext.transports, vec!["usb", "nfc"]);
+        assert_eq!(found_ext.backup_eligible, Some(false));
+        assert_eq!(found_ext.backup_state, Some(false));
+
+        let locked = tx
+            .find_credential_by_id_for_update(credential.id)
+            .await
+            .unwrap()
+            .expect("credential should be found for update");
+        assert_eq!(locked.id, credential.id);
+
+        let updated_time = now + Duration::seconds(25);
+        assert!(
+            tx.update_credential_secret_and_last_used(
+                credential.id,
+                b"updated-passkey-material",
+                Some(true),
+                Some(true),
+                updated_time,
+            )
+            .await
+            .unwrap()
+        );
+
+        let renamed = tx
+            .update_credential_label(credential.id, Some("Work YubiKey"))
+            .await
+            .unwrap()
+            .expect("credential should be returned after label update");
+        assert_eq!(renamed.label.as_deref(), Some("Work YubiKey"));
+
         let creds = tx.list_credentials_for_user(user.id).await.unwrap();
         assert_eq!(creds.len(), 1);
         assert_eq!(
             creds[0].secret_data.expose_secret(),
-            b"opaque-passkey-material"
+            b"updated-passkey-material"
         );
-        assert_eq!(creds[0].last_used_at, Some(now + Duration::seconds(10)));
+        assert_eq!(creds[0].backup_eligible, Some(true));
+        assert_eq!(creds[0].backup_state, Some(true));
+        assert_eq!(creds[0].last_used_at, Some(updated_time));
+        assert_eq!(creds[0].label.as_deref(), Some("Work YubiKey"));
+
+        // Multiple NULL external_id credentials are allowed (partial unique index).
+        let null_ext_1 = UserCredential {
+            id: CredentialId::new_at(now + Duration::milliseconds(1)),
+            user_id: user.id,
+            kind: "totp".into(),
+            external_id: None,
+            label: None,
+            transports: Vec::new(),
+            backup_eligible: None,
+            backup_state: None,
+            secret_data: SecretBox::new(b"totp-1".to_vec().into_boxed_slice()),
+            created_at: now + Duration::milliseconds(1),
+            last_used_at: None,
+        };
+        let null_ext_2 = UserCredential {
+            id: CredentialId::new_at(now + Duration::milliseconds(2)),
+            user_id: user.id,
+            kind: "totp".into(),
+            external_id: None,
+            label: None,
+            transports: Vec::new(),
+            backup_eligible: None,
+            backup_state: None,
+            secret_data: SecretBox::new(b"totp-2".to_vec().into_boxed_slice()),
+            created_at: now + Duration::milliseconds(2),
+            last_used_at: None,
+        };
+        tx.create_credential(&null_ext_1).await.unwrap();
+        tx.create_credential(&null_ext_2).await.unwrap();
         tx.commit().await.unwrap();
+    }
+    // Duplicate (kind, external_id) must fail with Conflict.
+    {
+        let mut tx = storage.begin().await.unwrap();
+        let dup_ext = UserCredential {
+            id: CredentialId::new_at(now + Duration::milliseconds(3)),
+            user_id: user.id,
+            kind: "passkey".into(),
+            external_id: Some(ext_id.clone()),
+            label: Some("Dup".into()),
+            transports: Vec::new(),
+            backup_eligible: Some(false),
+            backup_state: Some(false),
+            secret_data: SecretBox::new(b"dup".to_vec().into_boxed_slice()),
+            created_at: now + Duration::milliseconds(3),
+            last_used_at: None,
+        };
+        let err = tx.create_credential(&dup_ext).await.unwrap_err();
+        assert!(
+            matches!(err, CoreError::Conflict(_)),
+            "expected Conflict on duplicate (kind, external_id), got {err:?}"
+        );
+        tx.rollback().await.unwrap();
     }
 
     // 6. Idempotent declarative oauth_clients sync.

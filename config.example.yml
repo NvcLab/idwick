@@ -167,5 +167,16 @@ providers:
   # and either `issuer_url` or explicit `discovery_url`.
   custom_oidc: []
 
+# WebAuthn / Passkey (FIDO2) Relying Party configuration (disabled by default).
+# Overridden by WEBAUTHN_ENABLED, WEBAUTHN_RP_ID, WEBAUTHN_RP_ORIGIN, WEBAUTHN_RP_NAME, WEBAUTHN_CHALLENGE_TTL_SECS.
+webauthn:
+  enabled: false
+  # Effective domain of rp_origin (e.g. "auth.example.com" or "localhost" in --dev).
+  rp_id: ""
+  # Canonical HTTPS origin (http://localhost:<port> is only permitted in --dev).
+  rp_origin: ""
+  rp_name: "idwick"
+  challenge_ttl_secs: 300
+
 # Optional declarative OAuth2/OIDC clients synced idempotently under pg_advisory_lock at startup.
 oauth_clients: []

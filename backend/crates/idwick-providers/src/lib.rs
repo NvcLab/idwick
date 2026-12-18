@@ -55,3 +55,12 @@ pub use telegram::{
     TelegramOidcConfig, TelegramOidcProvider, validate_telegram_endpoint_url, verify_login_widget,
     verify_mini_app_init_data,
 };
+#[cfg(feature = "provider-webauthn")]
+pub use webauthn::{
+    PasskeyMetadata, WebAuthnAuthenticationResult, WebAuthnConfig,
+    WebAuthnCreationChallengeResponse, WebAuthnCredentialId, WebAuthnDiscoverableAuthentication,
+    WebAuthnPasskey, WebAuthnPasskeyAuthentication, WebAuthnPasskeyRegistration, WebAuthnProvider,
+    WebAuthnPublicKeyCredential, WebAuthnRegisterPublicKeyCredential,
+    WebAuthnRequestChallengeResponse, decode_credential_id, deserialize_passkey,
+    encode_credential_id, extract_passkey_metadata, serialize_passkey,
+};
