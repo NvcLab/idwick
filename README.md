@@ -11,7 +11,7 @@
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/backend-Rust%20%28Axum%29-000000.svg?logo=rust" alt="Rust (Axum)" /></a>
 </p>
 
-**idwick** is a lightweight, modular, headless-first **OpenID Connect (OIDC) Identity Provider** and user account portal written in **Rust**, designed for self-hosting with a minimal memory footprint (~25–35 MB RAM), zero Node.js runtime in production, and zero phone-home telemetry.
+**idwick** is a lightweight, modular, headless-first **OpenID Connect (OIDC) Identity Provider** and user account portal written in **Rust**, designed for self-hosting with a minimal memory footprint (~18 MB RSS, ~3–6 MB container working set), zero Node.js runtime in production, and zero phone-home telemetry.
 
 > [!WARNING]
 > ### Status: `v0.3.0` (`v0.x` Work in Progress)

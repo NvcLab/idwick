@@ -1,7 +1,7 @@
 # idwick Roadmap
 
 > **Status:** `v0.3.0` released (`v0.x WIP`) — incremental milestones toward a stable `v1.0.0` release.
-> Scope may evolve during early dogfooding while keeping the core minimal (~25–35 MB RAM) and auditable.
+> Scope may evolve during early dogfooding while keeping the core minimal (~18 MB RSS) and auditable.
 
 ---
 
