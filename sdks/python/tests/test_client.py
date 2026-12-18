@@ -201,7 +201,7 @@ async def test_async_client_batch_and_telegram() -> None:
 
 
 def test_sync_ui_config_auth_providers_and_passkey_models() -> None:
-    assert __version__ == "0.4.0"
+    assert __version__ == "0.4.1"
     captured: list[dict[str, object]] = []
     with IdwickClient(BASE_URL, transport=_make_api_handler(captured)) as client:
         ui_config = client.get_ui_config()
