@@ -14,6 +14,9 @@ export type AdminTelegramBotDto = components['schemas']['AdminTelegramBotDto']
 export type AdminUserSummaryDto = components['schemas']['AdminUserSummaryDto']
 export type AdminUserDetailResponse = components['schemas']['AdminUserDetailResponse']
 export type AuditLogEntryDto = components['schemas']['AuditLogEntryDto']
+export type PasskeyDto = components['schemas']['PasskeyDto']
+export type PasskeyAuthResponse = components['schemas']['PasskeyAuthResponse']
+export type DeletePasskeyResponse = components['schemas']['DeletePasskeyResponse']
 
 let csrfCookieName = 'idwick_csrf'
 

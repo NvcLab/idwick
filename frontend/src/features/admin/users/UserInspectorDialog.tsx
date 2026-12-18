@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Activity,
+  Fingerprint,
   Laptop,
   Shield,
   ShieldOff,
@@ -112,6 +113,10 @@ export function UserInspectorDialog({ userId, onClose }: UserInspectorDialogProp
   })
 
   const detail = detailQuery.data
+  const passkeyCount =
+    detail && 'passkey_count' in detail.user && typeof detail.user.passkey_count === 'number'
+      ? detail.user.passkey_count
+      : null
   const displayName =
     detail?.user.display_name || detail?.user.username || detail?.user.email || t('common.user')
   const avatarSrc = safeHttpsUrl(detail?.user.avatar_url)
@@ -155,6 +160,12 @@ export function UserInspectorDialog({ userId, onClose }: UserInspectorDialogProp
                         defaultValue: detail.user.role,
                       })}
                     </Badge>
+                    {passkeyCount !== null ? (
+                      <Badge variant="outline" className="text-[11px] shrink-0 gap-1 font-mono">
+                        <Fingerprint className="size-3 text-primary" aria-hidden="true" />
+                        <span>{t('admin.users.passkeyCount', { count: passkeyCount })}</span>
+                      </Badge>
+                    ) : null}
                   </div>
                   {detail.user.email ? (
                     <p className="text-xs text-muted-foreground truncate mt-0.5">

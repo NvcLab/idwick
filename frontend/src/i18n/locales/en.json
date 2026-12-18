@@ -79,7 +79,11 @@
     "telegramOtpCodeSent": "Enter the 6-digit code sent to your Telegram account.",
     "telegramOtpCodeLabel": "6-digit code",
     "telegramOtpVerify": "Verify and sign in",
-    "telegramOtpInvalidId": "Enter a valid positive numeric Telegram User ID."
+    "telegramOtpInvalidId": "Enter a valid positive numeric Telegram User ID.",
+    "passkeySignIn": "Sign in with a Passkey",
+    "passkeyConfirmOnDevice": "Confirm on your device…",
+    "passkeyAutofillPlaceholder": "Username (optional, for passkey autofill)",
+    "orDivider": "or"
   },
   "consent": {
     "showcaseTitle": "Authorize application access.",
@@ -106,7 +110,8 @@
     "sections": {
       "general": "General",
       "accounts": "Connected Accounts",
-      "security": "Security & Sessions"
+      "security": "Security & Sessions",
+      "passkeys": "Passkeys"
     },
     "saved": "Profile updated.",
     "verifiedBadge": "Verified",
@@ -160,7 +165,38 @@
     "revokeOthersTitle": "Revoke all other sessions?",
     "revokeOthersDesc": "This will sign out {{count}} other active session(s) immediately.",
     "sessionRevoked": "Session revoked.",
-    "otherSessionsRevoked": "All other sessions revoked."
+    "otherSessionsRevoked": "All other sessions revoked.",
+    "passkeys": {
+      "title": "Passkeys",
+      "description": "Sign in without a password using Face ID, Touch ID, Windows Hello, or a hardware security key.",
+      "addButton": "Add Passkey",
+      "addFirst": "Add your first Passkey",
+      "unsupportedTitle": "Passkeys are not supported in this browser",
+      "unsupportedDesc": "Use a modern browser or device with WebAuthn support to register and sign in with Passkeys.",
+      "emptyTitle": "No passkeys registered yet",
+      "emptyDesc": "Add a passkey for faster, phishing-resistant passwordless sign-in.",
+      "unnamed": "Unnamed Passkey",
+      "syncedBadge": "Synced",
+      "deviceBoundBadge": "Device-bound",
+      "addedAt": "Added {{date}}",
+      "lastUsedAt": "Last used {{date}}",
+      "neverUsed": "Never used",
+      "renameButton": "Rename",
+      "deleteButton": "Delete",
+      "lastMethodTooltip": "You cannot remove your last remaining sign-in method.",
+      "addDialogTitle": "Add a new Passkey",
+      "addDialogDesc": "Give this device or security key a recognizable name, then follow your browser prompt.",
+      "labelField": "Device name",
+      "labelPlaceholder": "e.g. MacBook Pro, YubiKey 5C",
+      "waitingForAuthenticator": "Touch your sensor or security key…",
+      "addedToast": "Passkey registered.",
+      "renameDialogTitle": "Rename Passkey",
+      "renameDialogDesc": "Update the display name for this passkey.",
+      "renamedToast": "Passkey renamed.",
+      "deleteConfirmTitle": "Remove this Passkey?",
+      "deleteConfirmDesc": "You will no longer be able to sign in with \"{{name}}\".",
+      "deletedToast": "Passkey removed."
+    }
   },
   "admin": {
     "title": "Control Center",
@@ -287,7 +323,8 @@
       "role": {
         "admin": "Admin",
         "user": "User"
-      }
+      },
+      "passkeyCount": "{{count}} passkeys"
     },
     "audit": {
       "title": "Audit Logs",
@@ -307,7 +344,14 @@
       "metadata": "Event Metadata",
       "eventFilterPlaceholder": "Event type (e.g. login.success)",
       "userFilterPlaceholder": "User ID (UUID)",
-      "empty": "No audit log entries match the current filter."
+      "empty": "No audit log entries match the current filter.",
+      "events": {
+        "passkey.registered": "Passkey registered",
+        "passkey.renamed": "Passkey renamed",
+        "passkey.deleted": "Passkey deleted",
+        "passkey.login_succeeded": "Passkey sign-in succeeded",
+        "passkey.login_failed": "Passkey sign-in failed"
+      }
     },
     "telegramBots": {
       "title": "Telegram Bots",

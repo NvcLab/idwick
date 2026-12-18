@@ -5,15 +5,24 @@ type EventTone = 'success' | 'danger' | 'warning' | 'neutral'
 
 function classifyEventTone(eventType: string): EventTone {
   const lower = eventType.toLowerCase()
+  if (lower === 'passkey.deleted' || lower === 'passkey.login_failed') {
+    return 'danger'
+  }
+  if (lower === 'passkey.renamed') {
+    return 'warning'
+  }
+  if (lower === 'passkey.registered' || lower === 'passkey.login_succeeded') {
+    return 'success'
+  }
   if (
     /(fail|denied|error|reject|revoke|delete|remove|invalid|blocked|reuse|expired)/.test(lower)
   ) {
     return 'danger'
   }
-  if (/(rotate|update|change|promote|demote|link|unlink|config|consent)/.test(lower)) {
+  if (/(rotate|rename|update|change|promote|demote|link|unlink|config|consent)/.test(lower)) {
     return 'warning'
   }
-  if (/(success|login|created|issued|register|verified|approved|start)/.test(lower)) {
+  if (/(success|succeeded|login|created|issued|register|verified|approved|start)/.test(lower)) {
     return 'success'
   }
   return 'neutral'
