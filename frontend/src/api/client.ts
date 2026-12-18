@@ -23,6 +23,10 @@ export function setCsrfCookieName(name: string): void {
   }
 }
 
+export function getCsrfToken(): string | null {
+  return readCookie(csrfCookieName)
+}
+
 export function readCookie(name: string): string | null {
   const cookies = document.cookie.split(';')
   for (const raw of cookies) {

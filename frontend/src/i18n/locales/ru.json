@@ -79,7 +79,11 @@
     "telegramOtpCodeSent": "Введите 6-значный код, отправленный в ваш Telegram.",
     "telegramOtpCodeLabel": "6-значный код",
     "telegramOtpVerify": "Подтвердить и войти",
-    "telegramOtpInvalidId": "Введите корректный положительный числовой Telegram User ID."
+    "telegramOtpInvalidId": "Введите корректный положительный числовой Telegram User ID.",
+    "passkeySignIn": "Войти с помощью Passkey",
+    "passkeyConfirmOnDevice": "Подтвердите на устройстве…",
+    "passkeyAutofillPlaceholder": "Имя пользователя (для автозаполнения Passkey)",
+    "orDivider": "или"
   },
   "consent": {
     "showcaseTitle": "Подтвердите доступ приложения.",
@@ -106,7 +110,8 @@
     "sections": {
       "general": "Основное",
       "accounts": "Подключённые аккаунты",
-      "security": "Безопасность и сессии"
+      "security": "Безопасность и сессии",
+      "passkeys": "Passkeys"
     },
     "saved": "Профиль сохранён.",
     "verifiedBadge": "Подтверждён",
@@ -160,7 +165,38 @@
     "revokeOthersTitle": "Завершить все остальные сессии?",
     "revokeOthersDesc": "Будет немедленно завершено других сессий: {{count}}.",
     "sessionRevoked": "Сессия завершена.",
-    "otherSessionsRevoked": "Все остальные сессии завершены."
+    "otherSessionsRevoked": "Все остальные сессии завершены.",
+    "passkeys": {
+      "title": "Passkeys",
+      "description": "Вход без пароля по Face ID, Touch ID, Windows Hello или аппаратному ключу (YubiKey).",
+      "addButton": "Добавить Passkey",
+      "addFirst": "Добавить первый Passkey",
+      "unsupportedTitle": "Браузер не поддерживает Passkeys",
+      "unsupportedDesc": "Используйте современный браузер с поддержкой WebAuthn для регистрации и входа по Passkey.",
+      "emptyTitle": "Passkeys пока не добавлены",
+      "emptyDesc": "Добавьте Passkey для быстрого и защищённого от фишинга входа без пароля.",
+      "unnamed": "Passkey без названия",
+      "syncedBadge": "Синхронизирован",
+      "deviceBoundBadge": "Локальный ключ",
+      "addedAt": "Добавлен {{date}}",
+      "lastUsedAt": "Последний вход {{date}}",
+      "neverUsed": "Ещё не использовался",
+      "renameButton": "Переименовать",
+      "deleteButton": "Удалить",
+      "lastMethodTooltip": "Нельзя удалить последний оставшийся способ входа.",
+      "addDialogTitle": "Добавить Passkey",
+      "addDialogDesc": "Укажите понятное имя устройства или ключа безопасности, затем подтвердите действие в браузере.",
+      "labelField": "Название устройства",
+      "labelPlaceholder": "Например: MacBook Pro, YubiKey 5C",
+      "waitingForAuthenticator": "Коснитесь датчика или ключа…",
+      "addedToast": "Passkey добавлен.",
+      "renameDialogTitle": "Переименовать Passkey",
+      "renameDialogDesc": "Измените отображаемое название этого ключа.",
+      "renamedToast": "Passkey переименован.",
+      "deleteConfirmTitle": "Удалить этот Passkey?",
+      "deleteConfirmDesc": "Вход с помощью «{{name}}» станет невозможен.",
+      "deletedToast": "Passkey удалён."
+    }
   },
   "admin": {
     "title": "Центр управления",
@@ -280,7 +316,8 @@
       "role": {
         "admin": "Админ",
         "user": "Пользователь"
-      }
+      },
+      "passkeyCount": "Passkeys: {{count}}"
     },
     "audit": {
       "title": "Журнал аудита",
@@ -300,7 +337,14 @@
       "metadata": "Метаданные события",
       "eventFilterPlaceholder": "Тип события (напр. login.success)",
       "userFilterPlaceholder": "ID пользователя (UUID)",
-      "empty": "По текущему фильтру записей не найдено."
+      "empty": "По текущему фильтру записей не найдено.",
+      "events": {
+        "passkey.registered": "Passkey зарегистрирован",
+        "passkey.renamed": "Passkey переименован",
+        "passkey.deleted": "Passkey удалён",
+        "passkey.login_succeeded": "Успешный вход по Passkey",
+        "passkey.login_failed": "Ошибка входа по Passkey"
+      }
     },
     "telegramBots": {
       "title": "Telegram-боты",

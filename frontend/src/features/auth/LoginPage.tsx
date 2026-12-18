@@ -1,17 +1,21 @@
+import { useCallback } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { ExternalLink, ShieldCheck } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate, useSearchParams } from 'react-router'
 import { api, normalizeApiError, type NormalizedApiError } from '@/api/client'
+import { isPasskeysEnabled } from '@/api/passkeys'
 import { AuthSplitShell } from '@/components/layout/AuthSplitShell'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { Separator } from '@/components/ui/separator'
 import { AlreadySignedInCard } from '@/features/auth/AlreadySignedInCard'
 import { OAuthProviderList } from '@/features/auth/OAuthProviderList'
+import { PasskeyAuthSection } from '@/features/auth/PasskeyAuthSection'
 import { TelegramAuthSection } from '@/features/auth/TelegramAuthSection'
 import { useOptionalProfile } from '@/hooks/useProfile'
 import { useBranding } from '@/lib/branding-context'
 import { safeReturnTo } from '@/lib/security'
+import { isWebAuthnSupported } from '@/lib/webauthn'
 
 export function LoginPage() {
   const { t } = useTranslation()
@@ -36,14 +40,17 @@ export function LoginPage() {
 
   const profileQuery = useOptionalProfile()
 
-  const completeRedirect = (redirectTo?: string | null) => {
-    const safe = safeReturnTo(redirectTo ?? returnTo)
-    if (safe) {
-      window.location.assign(safe)
-    } else {
-      void navigate('/profile')
-    }
-  }
+  const completeRedirect = useCallback(
+    (redirectTo?: string | null) => {
+      const safe = safeReturnTo(redirectTo ?? returnTo)
+      if (safe) {
+        window.location.assign(safe)
+      } else {
+        void navigate('/profile')
+      }
+    },
+    [navigate, returnTo],
+  )
 
   const queryError: NormalizedApiError | null = queryErrorCode
     ? {
@@ -59,6 +66,8 @@ export function LoginPage() {
       ((config.telegram.widget_bot_username && !config.telegram.oidc_enabled) ||
         config.telegram.otp_enabled),
   )
+  const hasPasskeys = isPasskeysEnabled(config) && isWebAuthnSupported()
+  const hasOAuthProviders = Boolean(providersQuery.data && providersQuery.data.length > 0)
 
   return (
     <AuthSplitShell>
@@ -90,11 +99,26 @@ export function LoginPage() {
               <AlreadySignedInCard profile={profileQuery.data} returnTo={returnTo} />
             ) : null}
 
+            {hasPasskeys ? (
+              <>
+                <PasskeyAuthSection returnTo={returnTo} onAuthenticated={completeRedirect} />
+                {hasOAuthProviders || hasTelegram ? (
+                  <div className="relative flex items-center py-1">
+                    <Separator className="flex-1" />
+                    <span className="px-3 font-mono text-[11px] uppercase tracking-wider text-muted-foreground text-center">
+                      {t('login.orDivider')}
+                    </span>
+                    <Separator className="flex-1" />
+                  </div>
+                ) : null}
+              </>
+            ) : null}
+
             <OAuthProviderList
               providers={providersQuery.data}
               isLoading={providersQuery.isLoading}
               returnTo={returnTo}
-              hasFallbackAuth={hasTelegram}
+              hasFallbackAuth={hasTelegram || hasPasskeys}
             />
 
             {hasTelegram ? (

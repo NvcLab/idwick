@@ -2,36 +2,46 @@ import { useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { AnimatePresence } from 'motion/react'
 import * as m from 'motion/react-m'
-import { Link2, Shield, User as UserIcon } from 'lucide-react'
+import { Fingerprint, Link2, Shield, User as UserIcon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import { api, normalizeApiError, type NormalizedApiError, type ProfileResponse } from '@/api/client'
+import { isPasskeysEnabled, listPasskeys, PASSKEYS_QUERY_KEY } from '@/api/passkeys'
 import { AppShell } from '@/components/layout/AppShell'
 import { ProtectedRoute } from '@/components/layout/ProtectedRoute'
 import { FadeIn } from '@/components/motion/MotionPrimitives'
 import { ConnectedAccountsSection } from '@/features/profile/ConnectedAccountsSection'
+import { PasskeysSection } from '@/features/profile/PasskeysSection'
 import { ProfileDetailsSection } from '@/features/profile/ProfileDetailsSection'
 import { SecuritySessionsSection } from '@/features/profile/SecuritySessionsSection'
 import { PROFILE_QUERY_KEY } from '@/hooks/useProfile'
+import { useBranding } from '@/lib/branding-context'
 import { cn } from '@/lib/utils'
 
-type ProfileSection = 'general' | 'accounts' | 'security'
+type ProfileSection = 'general' | 'accounts' | 'passkeys' | 'security'
 
-const SECTIONS: readonly {
+const ALL_SECTIONS: readonly {
   id: ProfileSection
   labelKey: string
   icon: typeof UserIcon
 }[] = [
   { id: 'general', labelKey: 'profile.sections.general', icon: UserIcon },
   { id: 'accounts', labelKey: 'profile.sections.accounts', icon: Link2 },
+  { id: 'passkeys', labelKey: 'profile.sections.passkeys', icon: Fingerprint },
   { id: 'security', labelKey: 'profile.sections.security', icon: Shield },
 ]
 
 function ProfileContent({ profile }: { profile: ProfileResponse }) {
   const { t } = useTranslation()
+  const { config } = useBranding()
   const queryClient = useQueryClient()
   const [searchParams, setSearchParams] = useSearchParams()
+  const passkeysEnabled = isPasskeysEnabled(config)
+
+  const sections = passkeysEnabled
+    ? ALL_SECTIONS
+    : ALL_SECTIONS.filter((section) => section.id !== 'passkeys')
 
   const initialLinked = searchParams.get('linked')
   const initialLinkError = searchParams.get('link_error')
@@ -64,6 +74,15 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
     },
   })
 
+  const passkeysQuery = useQuery({
+    queryKey: PASSKEYS_QUERY_KEY,
+    enabled: passkeysEnabled,
+    queryFn: async () => {
+      const data = await listPasskeys()
+      return data.passkeys
+    },
+  })
+
   useEffect(() => {
     const linked = searchParams.get('linked')
     const err = searchParams.get('link_error')
@@ -82,6 +101,7 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
 
   const sectionCounts: Partial<Record<ProfileSection, number>> = {
     accounts: profile.identities.length,
+    passkeys: passkeysQuery.data?.length,
     security: sessionsQuery.data?.length,
   }
 
@@ -101,7 +121,7 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
             aria-label={t('profile.title')}
             className="flex lg:flex-col gap-1.5 lg:gap-1 min-w-0 w-full max-w-full overflow-x-auto no-scrollbar lg:overflow-visible pb-0.5 lg:pb-0 lg:sticky lg:top-20"
           >
-            {SECTIONS.map(({ id, labelKey, icon: Icon }) => {
+            {sections.map(({ id, labelKey, icon: Icon }) => {
               const isActive = activeSection === id
               const count = sectionCounts[id]
               return (
@@ -175,6 +195,13 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
                   />
                 ) : activeSection === 'accounts' ? (
                   <ConnectedAccountsSection profile={profile} initialError={linkError} />
+                ) : activeSection === 'passkeys' && passkeysEnabled ? (
+                  <PasskeysSection
+                    passkeys={passkeysQuery.data}
+                    isLoading={passkeysQuery.isLoading}
+                    error={passkeysQuery.error ? normalizeApiError(passkeysQuery.error) : null}
+                    linkedIdentitiesCount={profile.identities.length}
+                  />
                 ) : (
                   <SecuritySessionsSection />
                 )}

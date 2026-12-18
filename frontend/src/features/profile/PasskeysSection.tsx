@@ -1,0 +1,458 @@
+import { useState } from 'react'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import {
+  Cloud,
+  Fingerprint,
+  HardDrive,
+  Info,
+  Laptop,
+  Loader2,
+  Pencil,
+  Plus,
+  Smartphone,
+  Trash2,
+  Usb,
+} from 'lucide-react'
+import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
+import { normalizeApiError, type NormalizedApiError } from '@/api/client'
+import {
+  deletePasskey,
+  finishPasskeyRegister,
+  PASSKEYS_QUERY_KEY,
+  renamePasskey,
+  startPasskeyRegister,
+  type PasskeyDto,
+} from '@/api/passkeys'
+import { ConfirmDialog } from '@/components/feedback/ConfirmDialog'
+import { EmptyState } from '@/components/feedback/EmptyState'
+import { ProblemAlert } from '@/components/ProblemAlert'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Separator } from '@/components/ui/separator'
+import { Skeleton } from '@/components/ui/skeleton'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { formatDateTime, formatRelativeTime } from '@/lib/format'
+import {
+  isWebAuthnCancellationError,
+  isWebAuthnSupported,
+  performPasskeyRegistration,
+  suggestPasskeyLabel,
+} from '@/lib/webauthn'
+
+interface PasskeysSectionProps {
+  passkeys: PasskeyDto[] | undefined
+  isLoading: boolean
+  error: NormalizedApiError | null
+  linkedIdentitiesCount: number
+}
+
+function PasskeyTransportIcon({ transports }: { transports: string[] }) {
+  const lower = transports.map((item) => item.toLowerCase())
+  if (lower.includes('usb')) {
+    return <Usb className="size-4 text-primary shrink-0" aria-hidden="true" />
+  }
+  if (lower.includes('hybrid') || lower.includes('nfc') || lower.includes('ble')) {
+    return <Smartphone className="size-4 text-primary shrink-0" aria-hidden="true" />
+  }
+  return <Laptop className="size-4 text-primary shrink-0" aria-hidden="true" />
+}
+
+export function PasskeysSection({
+  passkeys,
+  isLoading,
+  error,
+  linkedIdentitiesCount,
+}: PasskeysSectionProps) {
+  const { t, i18n } = useTranslation()
+  const queryClient = useQueryClient()
+  const locale = i18n.resolvedLanguage
+  const webAuthnSupported = isWebAuthnSupported()
+
+  const [actionError, setActionError] = useState<NormalizedApiError | null>(null)
+  const [addOpen, setAddOpen] = useState(false)
+  const [newLabel, setNewLabel] = useState('')
+  const [isRegistering, setIsRegistering] = useState(false)
+  const [addError, setAddError] = useState<NormalizedApiError | null>(null)
+
+  const [renameTarget, setRenameTarget] = useState<PasskeyDto | null>(null)
+  const [renameValue, setRenameValue] = useState('')
+  const [renameError, setRenameError] = useState<NormalizedApiError | null>(null)
+
+  const [deleteTarget, setDeleteTarget] = useState<PasskeyDto | null>(null)
+
+  const renameMutation = useMutation({
+    mutationFn: ({ id, label }: { id: string; label: string }) => renamePasskey(id, label),
+    onSuccess: () => {
+      setRenameError(null)
+      setRenameTarget(null)
+      toast.success(t('profile.passkeys.renamedToast'))
+      void queryClient.invalidateQueries({ queryKey: PASSKEYS_QUERY_KEY })
+    },
+    onError: (err) => setRenameError(normalizeApiError(err)),
+  })
+
+  const deleteMutation = useMutation({
+    mutationFn: (id: string) => deletePasskey(id),
+    onSuccess: () => {
+      setActionError(null)
+      setDeleteTarget(null)
+      toast.success(t('profile.passkeys.deletedToast'))
+      void queryClient.invalidateQueries({ queryKey: PASSKEYS_QUERY_KEY })
+    },
+    onError: (err) => {
+      setDeleteTarget(null)
+      setActionError(normalizeApiError(err))
+    },
+  })
+
+  const openAddDialog = () => {
+    setAddError(null)
+    setNewLabel(suggestPasskeyLabel())
+    setAddOpen(true)
+  }
+
+  const handleRegister = async (event: React.FormEvent) => {
+    event.preventDefault()
+    setAddError(null)
+    setIsRegistering(true)
+
+    try {
+      const { challenge_id, options } = await startPasskeyRegister()
+      const credential = await performPasskeyRegistration(options)
+      await finishPasskeyRegister({
+        challenge_id,
+        label: newLabel.trim() || undefined,
+        credential,
+      })
+      setAddOpen(false)
+      setNewLabel('')
+      toast.success(t('profile.passkeys.addedToast'))
+      void queryClient.invalidateQueries({ queryKey: PASSKEYS_QUERY_KEY })
+    } catch (err) {
+      if (!isWebAuthnCancellationError(err)) {
+        setAddError(normalizeApiError(err))
+      }
+    } finally {
+      setIsRegistering(false)
+    }
+  }
+
+  const handleRenameSubmit = (event: React.FormEvent) => {
+    event.preventDefault()
+    if (!renameTarget) return
+    const trimmed = renameValue.trim()
+    if (!trimmed) return
+    renameMutation.mutate({ id: renameTarget.id, label: trimmed })
+  }
+
+  const items = passkeys ?? []
+  const isLastLoginMethod = linkedIdentitiesCount === 0 && items.length <= 1
+  const activeError = actionError ?? error
+
+  return (
+    <div className="flex flex-col gap-5 min-w-0">
+      <ProblemAlert error={activeError} />
+
+      <div className="rounded-xl border bg-card overflow-hidden min-w-0">
+        <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between px-4 sm:px-6 py-4 sm:py-5 min-w-0">
+          <div className="min-w-0 flex-1">
+            <h2 className="flex items-center gap-2 text-base font-semibold tracking-tight">
+              <Fingerprint className="size-4 text-primary shrink-0" aria-hidden="true" />
+              <span>{t('profile.passkeys.title')}</span>
+            </h2>
+            <p className="mt-1 text-xs sm:text-sm text-muted-foreground text-pretty">
+              {t('profile.passkeys.description')}
+            </p>
+          </div>
+
+          {webAuthnSupported ? (
+            <Button
+              type="button"
+              size="sm"
+              onClick={openAddDialog}
+              className="w-full sm:w-auto shrink-0 gap-1.5"
+            >
+              <Plus className="size-4 shrink-0" aria-hidden="true" />
+              <span>{t('profile.passkeys.addButton')}</span>
+            </Button>
+          ) : null}
+        </div>
+
+        <Separator />
+
+        {!webAuthnSupported ? (
+          <div className="p-4 sm:p-6">
+            <Alert>
+              <Info className="size-4" aria-hidden="true" />
+              <AlertTitle>{t('profile.passkeys.unsupportedTitle')}</AlertTitle>
+              <AlertDescription>{t('profile.passkeys.unsupportedDesc')}</AlertDescription>
+            </Alert>
+          </div>
+        ) : isLoading ? (
+          <div className="p-4 sm:p-6 flex flex-col gap-3">
+            <Skeleton className="h-16 w-full rounded-lg" />
+            <Skeleton className="h-16 w-full rounded-lg" />
+          </div>
+        ) : items.length === 0 ? (
+          <div className="p-4 sm:p-6">
+            <EmptyState
+              icon={<Fingerprint className="size-5" aria-hidden="true" />}
+              title={t('profile.passkeys.emptyTitle')}
+              description={t('profile.passkeys.emptyDesc')}
+              action={
+                <Button type="button" size="sm" onClick={openAddDialog} className="gap-1.5">
+                  <Plus className="size-4 shrink-0" aria-hidden="true" />
+                  <span>{t('profile.passkeys.addFirst')}</span>
+                </Button>
+              }
+            />
+          </div>
+        ) : (
+          <div className="divide-y divide-border/70">
+            {items.map((pk) => {
+              const displayLabel = pk.label?.trim() || t('profile.passkeys.unnamed')
+              const deleteButton = (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  disabled={isLastLoginMethod || deleteMutation.isPending}
+                  onClick={() => setDeleteTarget(pk)}
+                  aria-label={t('profile.passkeys.deleteButton')}
+                  className="text-muted-foreground hover:text-destructive"
+                >
+                  <Trash2 className="size-4" aria-hidden="true" />
+                </Button>
+              )
+
+              return (
+                <div
+                  key={pk.id}
+                  className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between px-4 sm:px-6 py-4 min-w-0 transition-colors hover:bg-muted/20"
+                >
+                  <div className="flex items-start gap-3 min-w-0 flex-1">
+                    <div className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg border bg-muted/40">
+                      <PasskeyTransportIcon transports={pk.transports} />
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2 min-w-0">
+                        <span className="text-sm font-medium text-foreground truncate max-w-full">
+                          {displayLabel}
+                        </span>
+                        {pk.backup_state ? (
+                          <Badge
+                            variant="outline"
+                            className="border-success/35 bg-success/10 text-success gap-1 text-[11px]"
+                          >
+                            <Cloud className="size-3 shrink-0" aria-hidden="true" />
+                            <span>{t('profile.passkeys.syncedBadge')}</span>
+                          </Badge>
+                        ) : (
+                          <Badge variant="secondary" className="gap-1 text-[11px]">
+                            <HardDrive className="size-3 shrink-0" aria-hidden="true" />
+                            <span>{t('profile.passkeys.deviceBoundBadge')}</span>
+                          </Badge>
+                        )}
+                      </div>
+
+                      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+                        <span title={formatDateTime(pk.created_at, locale, true)}>
+                          {t('profile.passkeys.addedAt', {
+                            date: formatRelativeTime(pk.created_at, locale),
+                          })}
+                        </span>
+                        <span aria-hidden="true" className="text-border">
+                          •
+                        </span>
+                        <span
+                          title={
+                            pk.last_used_at
+                              ? formatDateTime(pk.last_used_at, locale, true)
+                              : undefined
+                          }
+                        >
+                          {pk.last_used_at
+                            ? t('profile.passkeys.lastUsedAt', {
+                                date: formatRelativeTime(pk.last_used_at, locale),
+                              })
+                            : t('profile.passkeys.neverUsed')}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-end gap-1 shrink-0">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      onClick={() => {
+                        setRenameError(null)
+                        setRenameValue(pk.label ?? '')
+                        setRenameTarget(pk)
+                      }}
+                      aria-label={t('profile.passkeys.renameButton')}
+                      title={t('profile.passkeys.renameButton')}
+                      className="text-muted-foreground hover:text-foreground"
+                    >
+                      <Pencil className="size-4" aria-hidden="true" />
+                    </Button>
+
+                    {isLastLoginMethod ? (
+                      <Tooltip>
+                        <TooltipTrigger render={<span className="inline-flex">{deleteButton}</span>} />
+                        <TooltipContent>{t('profile.passkeys.lastMethodTooltip')}</TooltipContent>
+                      </Tooltip>
+                    ) : (
+                      deleteButton
+                    )}
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Add Passkey Dialog */}
+      <Dialog
+        open={addOpen}
+        onOpenChange={(open) => {
+          if (!isRegistering) setAddOpen(open)
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <form onSubmit={(e) => void handleRegister(e)} className="flex flex-col gap-4">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2">
+                <Fingerprint className="size-4 text-primary" aria-hidden="true" />
+                <span>{t('profile.passkeys.addDialogTitle')}</span>
+              </DialogTitle>
+              <DialogDescription>{t('profile.passkeys.addDialogDesc')}</DialogDescription>
+            </DialogHeader>
+
+            <ProblemAlert error={addError} />
+
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="passkey-new-label">{t('profile.passkeys.labelField')}</Label>
+              <Input
+                id="passkey-new-label"
+                value={newLabel}
+                onChange={(e) => setNewLabel(e.target.value)}
+                maxLength={100}
+                disabled={isRegistering}
+                placeholder={t('profile.passkeys.labelPlaceholder')}
+              />
+            </div>
+
+            <DialogFooter className="gap-2 sm:gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isRegistering}
+                onClick={() => setAddOpen(false)}
+              >
+                {t('common.cancel')}
+              </Button>
+              <Button type="submit" disabled={isRegistering} className="gap-2">
+                {isRegistering ? (
+                  <>
+                    <Loader2 className="size-4 animate-spin shrink-0" aria-hidden="true" />
+                    <span>{t('profile.passkeys.waitingForAuthenticator')}</span>
+                  </>
+                ) : (
+                  <>
+                    <Fingerprint className="size-4 shrink-0" aria-hidden="true" />
+                    <span>{t('profile.passkeys.addButton')}</span>
+                  </>
+                )}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Rename Passkey Dialog */}
+      <Dialog
+        open={Boolean(renameTarget)}
+        onOpenChange={(open) => {
+          if (!open && !renameMutation.isPending) {
+            setRenameTarget(null)
+            setRenameError(null)
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-md">
+          <form onSubmit={handleRenameSubmit} className="flex flex-col gap-4">
+            <DialogHeader>
+              <DialogTitle>{t('profile.passkeys.renameDialogTitle')}</DialogTitle>
+              <DialogDescription>{t('profile.passkeys.renameDialogDesc')}</DialogDescription>
+            </DialogHeader>
+
+            <ProblemAlert error={renameError} />
+
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="passkey-rename-label">{t('profile.passkeys.labelField')}</Label>
+              <Input
+                id="passkey-rename-label"
+                value={renameValue}
+                onChange={(e) => setRenameValue(e.target.value)}
+                maxLength={100}
+                required
+                disabled={renameMutation.isPending}
+                placeholder={t('profile.passkeys.labelPlaceholder')}
+              />
+            </div>
+
+            <DialogFooter className="gap-2 sm:gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                disabled={renameMutation.isPending}
+                onClick={() => setRenameTarget(null)}
+              >
+                {t('common.cancel')}
+              </Button>
+              <Button type="submit" disabled={renameMutation.isPending || !renameValue.trim()}>
+                {t('common.save')}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Delete Passkey Confirm Dialog */}
+      <ConfirmDialog
+        open={Boolean(deleteTarget)}
+        onOpenChange={(open) => {
+          if (!open && !deleteMutation.isPending) setDeleteTarget(null)
+        }}
+        title={t('profile.passkeys.deleteConfirmTitle')}
+        description={t('profile.passkeys.deleteConfirmDesc', {
+          name: deleteTarget?.label?.trim() || t('profile.passkeys.unnamed'),
+        })}
+        confirmLabel={t('profile.passkeys.deleteButton')}
+        cancelLabel={t('common.cancel')}
+        variant="destructive"
+        isPending={deleteMutation.isPending}
+        onConfirm={() => {
+          if (deleteTarget) {
+            deleteMutation.mutate(deleteTarget.id)
+          }
+        }}
+      />
+    </div>
+  )
+}
