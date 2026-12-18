@@ -239,10 +239,13 @@ async fn serve_ui_true_serves_spa_routes_with_strict_csp_and_blocks_traversal() 
     for path in [
         "/",
         "/login",
+        "/login/magic-link",
+        "/verify-email",
         "/consent",
         "/profile",
         "/admin",
         "/admin/users",
+        "/admin/email",
     ] {
         let resp = harness
             .app
