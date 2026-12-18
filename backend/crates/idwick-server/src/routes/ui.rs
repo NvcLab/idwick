@@ -49,6 +49,8 @@ pub fn router() -> Router<AppState> {
     Router::new()
         .route("/", get(serve_spa_index))
         .route("/login", get(serve_spa_index))
+        .route("/login/magic-link", get(serve_spa_index))
+        .route("/verify-email", get(serve_spa_index))
         .route("/consent", get(serve_spa_index))
         .route("/profile", get(serve_spa_index))
         .route("/admin", get(serve_spa_index))
