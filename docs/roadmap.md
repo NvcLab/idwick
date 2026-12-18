@@ -1,6 +1,6 @@
 # idwick Roadmap
 
-> **Status:** `v0.3.0` released (`v0.x WIP`) — incremental milestones toward a stable `v1.0.0` release.
+> **Status:** `v0.4.0` released (`v0.x WIP`) — incremental milestones toward a stable `v1.0.0` release.
 > Scope may evolve during early dogfooding while keeping the core minimal (~18 MB RSS) and auditable.
 
 ---
@@ -29,12 +29,12 @@
 - [x] Additional external OAuth2/OIDC providers (GitHub, Discord, Apple, generic custom OIDC IdP).
 - [x] First official thin SDKs (OpenAPI-generated core + ergonomic helpers): **Python (`idwick[fastapi]`)** and **TypeScript (`@idwick/sdk`)**.
 
-## `v0.4` — Passkeys (WebAuthn / FIDO2) *(Up Next)*
+## `v0.4` — Passkeys (WebAuthn / FIDO2) ✅ *(Released as `v0.4.0`)*
 
-- Passkey / YubiKey registration and management in `/profile` (`webauthn-rs`).
-- Passwordless sign-in (Conditional UI / discoverable credentials) and WebAuthn security test suite.
+- [x] Passkey / YubiKey registration and management in `/profile` (`webauthn-rs`).
+- [x] Passwordless sign-in (Conditional UI / discoverable credentials) and WebAuthn security test suite.
 
-## `v0.5` — Email, Password, Magic Links & 2FA
+## `v0.5` — Email, Password, Magic Links & 2FA *(Up Next)*
 
 - Optional Email + Password (`Argon2id`, disabled by default) with **Have I Been Pwned** k-Anonymity breach check.
 - Pluggable `EmailSender` (SMTP / HTTP API), **Magic Links**, **Email OTP**, email verification, and password reset.
