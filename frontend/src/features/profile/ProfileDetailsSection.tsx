@@ -143,25 +143,27 @@ export function ProfileDetailsSection({
   return (
     <div className="rounded-xl border bg-card">
       {/* Clean Clerk / Google Account Identity Header (zero decorative cover banner) */}
-      <div className="p-6 flex flex-col gap-4">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-center gap-4 min-w-0">
-            <Avatar className="size-14 shrink-0 border border-border bg-secondary">
+      <div className="p-4 sm:p-6 flex flex-col gap-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3.5 sm:gap-4">
+          <div className="flex items-center gap-3.5 sm:gap-4 min-w-0">
+            <Avatar className="size-13 sm:size-14 shrink-0 border border-border bg-secondary">
               {previewAvatar ? <AvatarImage src={previewAvatar} alt={displayName} /> : null}
               <AvatarFallback className="text-base font-semibold bg-secondary text-foreground">
                 {initials}
               </AvatarFallback>
             </Avatar>
 
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-base font-semibold tracking-tight truncate">{displayName}</h2>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <h2 className="text-base font-semibold tracking-tight truncate max-w-full">
+                  {displayName}
+                </h2>
                 <Badge
                   variant={profile.role === 'admin' ? 'default' : 'secondary'}
                   className={
                     profile.role === 'admin'
-                      ? 'bg-primary/14 text-primary border border-primary/25 hover:bg-primary/14 text-[11px]'
-                      : 'text-[11px]'
+                      ? 'bg-primary/14 text-primary border border-primary/25 hover:bg-primary/14 text-[11px] shrink-0'
+                      : 'text-[11px] shrink-0'
                   }
                 >
                   {profile.role === 'admin' ? (
@@ -172,10 +174,10 @@ export function ProfileDetailsSection({
               </div>
 
               {profile.email ? (
-                <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                  <span className="truncate">{profile.email}</span>
+                <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground min-w-0">
+                  <span className="truncate max-w-full">{profile.email}</span>
                   {profile.email_verified ? (
-                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-success">
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-success shrink-0">
                       <CheckCircle2 className="size-3" aria-hidden="true" />
                       {t('profile.verifiedBadge')}
                     </span>
@@ -185,20 +187,23 @@ export function ProfileDetailsSection({
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 self-start sm:self-center rounded-lg border bg-muted/35 px-2.5 py-1">
-            <span className="text-[11px] text-muted-foreground">ID</span>
-            <code
-              className="font-mono text-xs text-foreground truncate max-w-[148px]"
-              translate="no"
-            >
-              {profile.id}
-            </code>
+          <div className="flex items-center justify-between sm:justify-start gap-2 w-full sm:w-auto max-w-full min-w-0 rounded-lg border bg-muted/35 px-3 py-1.5 sm:px-2.5 sm:py-1">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <span className="font-mono text-[11px] text-muted-foreground shrink-0">ID</span>
+              <code
+                className="font-mono text-xs text-foreground truncate sm:max-w-[148px]"
+                translate="no"
+              >
+                {profile.id}
+              </code>
+            </div>
             <CopyButton
               copied={clipboard.isCopied('user-id')}
               onCopy={() => void clipboard.copy('user-id', profile.id, t('common.copied'))}
               variant="ghost"
               size="icon-xs"
               ariaLabel={t('common.copy')}
+              className="shrink-0"
             />
           </div>
         </div>
@@ -254,42 +259,48 @@ export function ProfileDetailsSection({
       {/* Hairline-Divided Two-Column Settings Form (Clerk / Linear style) */}
       <form onSubmit={form.handleSubmit((values) => updateMutation.mutate(values))}>
         {activeError ? (
-          <div className="px-6 pt-5">
+          <div className="px-4 sm:px-6 pt-4 sm:pt-5">
             <ProblemAlert error={activeError} />
           </div>
         ) : null}
 
         {/* Row Group 1: Personal Information */}
-        <div className="grid gap-6 p-6 md:grid-cols-12">
-          <div className="md:col-span-4">
+        <div className="grid grid-cols-1 gap-5 sm:gap-6 p-4 sm:p-6 md:grid-cols-12">
+          <div className="md:col-span-4 min-w-0">
             <h3 className="text-sm font-medium text-foreground">{t('profile.detailsTitle')}</h3>
             <p className="mt-1 text-xs text-muted-foreground text-pretty leading-relaxed">
               {t('profile.detailsDesc')}
             </p>
           </div>
-          <div className="md:col-span-8 grid gap-4 sm:grid-cols-2">
-            <div className="flex flex-col gap-1.5">
+          <div className="md:col-span-8 min-w-0 grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="flex flex-col gap-1.5 min-w-0">
               <Label htmlFor="display_name">{t('profile.displayName')}</Label>
-              <Input id="display_name" autoComplete="name" {...form.register('display_name')} />
+              <Input
+                id="display_name"
+                autoComplete="name"
+                className="h-10 sm:h-9"
+                {...form.register('display_name')}
+              />
             </div>
 
-            <div className="flex flex-col gap-1.5">
+            <div className="flex flex-col gap-1.5 min-w-0">
               <Label htmlFor="username">{t('profile.username')}</Label>
               <Input
                 id="username"
                 autoComplete="username"
-                className="font-mono"
+                className="h-10 sm:h-9 font-mono"
                 {...form.register('username')}
               />
             </div>
 
-            <div className="flex flex-col gap-1.5 sm:col-span-2">
+            <div className="flex flex-col gap-1.5 sm:col-span-2 min-w-0">
               <Label htmlFor="avatar_url">{t('profile.avatarUrl')}</Label>
               <Input
                 id="avatar_url"
                 type="url"
                 placeholder="https://example.com/avatar.png"
                 aria-invalid={Boolean(form.formState.errors.avatar_url)}
+                className="h-10 sm:h-9"
                 {...form.register('avatar_url')}
               />
               {form.formState.errors.avatar_url ? (
@@ -302,14 +313,14 @@ export function ProfileDetailsSection({
         <Separator />
 
         {/* Row Group 2: Regional Preferences */}
-        <div className="grid gap-6 p-6 md:grid-cols-12">
-          <div className="md:col-span-4">
+        <div className="grid grid-cols-1 gap-5 sm:gap-6 p-4 sm:p-6 md:grid-cols-12">
+          <div className="md:col-span-4 min-w-0">
             <h3 className="text-sm font-medium text-foreground">{t('profile.regionalTitle')}</h3>
             <p className="mt-1 text-xs text-muted-foreground text-pretty leading-relaxed">
               {t('profile.regionalDesc')}
             </p>
           </div>
-          <div className="md:col-span-8 grid gap-4 sm:grid-cols-2">
+          <div className="md:col-span-8 min-w-0 grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="locale">{t('profile.locale')}</Label>
               <Controller
@@ -371,7 +382,7 @@ export function ProfileDetailsSection({
         </div>
 
         {/* Footer Action Bar */}
-        <div className="border-t bg-muted/20 px-6 py-3.5 rounded-b-xl">
+        <div className="border-t bg-muted/20 px-4 sm:px-6 py-3.5 rounded-b-xl">
           <AnimatePresence mode="wait" initial={false}>
             {isDirty ? (
               <m.div
@@ -380,17 +391,18 @@ export function ProfileDetailsSection({
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -4 }}
                 transition={{ duration: 0.16 }}
-                className="flex flex-wrap items-center justify-between gap-3"
+                className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3"
               >
                 <span className="inline-flex items-center gap-2 text-xs font-medium text-foreground">
-                  <span className="size-2 rounded-full bg-primary" aria-hidden="true" />
+                  <span className="size-2 rounded-full bg-primary shrink-0" aria-hidden="true" />
                   {t('profile.unsavedChanges')}
                 </span>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
                   <Button
                     type="button"
                     variant="ghost"
                     size="sm"
+                    className="h-10 sm:h-8 w-full sm:w-auto"
                     disabled={updateMutation.isPending}
                     onClick={() => form.reset()}
                   >
@@ -401,7 +413,7 @@ export function ProfileDetailsSection({
                     type="submit"
                     size="sm"
                     disabled={updateMutation.isPending}
-                    className="active:scale-[0.98] transition-[transform,background-color] duration-150"
+                    className="h-10 sm:h-8 w-full sm:w-auto active:scale-[0.98] transition-[transform,background-color] duration-150"
                   >
                     <Check className="size-4" aria-hidden="true" />
                     {updateMutation.isPending ? t('common.loading') : t('profile.save')}
@@ -415,10 +427,16 @@ export function ProfileDetailsSection({
                 animate={{ opacity: 1 }}
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.12 }}
-                className="flex items-center justify-between gap-3"
+                className="flex flex-wrap items-center justify-between gap-2.5"
               >
                 <span className="text-xs text-muted-foreground">{t('profile.allSavedHint')}</span>
-                <Button type="submit" size="sm" variant="secondary" disabled>
+                <Button
+                  type="submit"
+                  size="sm"
+                  variant="secondary"
+                  disabled
+                  className="h-9 sm:h-8 w-full sm:w-auto"
+                >
                   <Check className="size-4" aria-hidden="true" />
                   {t('profile.save')}
                 </Button>

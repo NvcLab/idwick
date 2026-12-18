@@ -45,8 +45,8 @@ export function AuditEventDialog({
   return (
     <Sheet open={Boolean(event)} onOpenChange={(open) => !open && onClose()}>
       <SheetContent side="right" className="w-full sm:max-w-lg p-0 flex flex-col">
-        <SheetHeader className="p-6 pb-4 border-b">
-          <SheetTitle className="flex flex-wrap items-center gap-2 pr-6">
+        <SheetHeader className="p-4 sm:p-6 pb-4 border-b">
+          <SheetTitle className="flex flex-wrap items-center gap-2 pr-8 min-w-0">
             <span>{t('admin.audit.detailTitle')}</span>
             {event ? <AuditEventBadge eventType={event.event_type} /> : null}
           </SheetTitle>
@@ -58,7 +58,7 @@ export function AuditEventDialog({
         </SheetHeader>
 
         {event ? (
-          <div className="flex-1 overflow-y-auto p-6 flex flex-col gap-5">
+          <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-6 flex flex-col gap-5 min-w-0">
             {/* Quick Cross-Filter Actions */}
             <div className="flex flex-wrap items-center gap-2">
               {onFilterEventType ? (
@@ -93,11 +93,13 @@ export function AuditEventDialog({
               ) : null}
             </div>
 
-            <div className="divide-y rounded-xl border bg-muted/25 text-xs overflow-hidden">
-              <div className="flex items-center justify-between gap-2 px-4 py-3">
-                <span className="text-muted-foreground">{t('admin.audit.userColumn')}</span>
+            <div className="divide-y rounded-xl border bg-muted/25 text-xs overflow-hidden min-w-0">
+              <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between px-3.5 sm:px-4 py-3 min-w-0">
+                <span className="text-muted-foreground shrink-0">
+                  {t('admin.audit.userColumn')}
+                </span>
                 <div className="flex items-center gap-1 min-w-0">
-                  <code className="font-mono truncate max-w-[240px]" translate="no">
+                  <code className="font-mono break-all sm:truncate" translate="no">
                     {event.user_id || '—'}
                   </code>
                   {event.user_id ? (
@@ -113,15 +115,17 @@ export function AuditEventDialog({
                   ) : null}
                 </div>
               </div>
-              <div className="flex items-center justify-between gap-2 px-4 py-3">
-                <span className="text-muted-foreground">{t('admin.audit.ipColumn')}</span>
-                <code className="font-mono" translate="no">
+              <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between px-3.5 sm:px-4 py-3 min-w-0">
+                <span className="text-muted-foreground shrink-0">{t('admin.audit.ipColumn')}</span>
+                <code className="font-mono break-all" translate="no">
                   {event.ip_address || '—'}
                 </code>
               </div>
-              <div className="flex flex-col gap-1.5 px-4 py-3">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-muted-foreground">{t('admin.audit.userAgent')}</span>
+              <div className="flex flex-col gap-1.5 px-3.5 sm:px-4 py-3 min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-muted-foreground shrink-0">
+                    {t('admin.audit.userAgent')}
+                  </span>
                   {parsedUa.summary ? (
                     <span className="inline-flex items-center gap-1.5 font-medium text-foreground">
                       <DeviceIcon device={parsedUa.device} />
@@ -137,9 +141,9 @@ export function AuditEventDialog({
 
             <Separator />
 
-            <div className="flex flex-col gap-2">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-muted-foreground">
+            <div className="flex flex-col gap-2 min-w-0">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
                   {t('admin.audit.metadata')}
                 </span>
                 <CopyButton
@@ -151,7 +155,7 @@ export function AuditEventDialog({
                 />
               </div>
               <pre
-                className="rounded-xl border bg-muted/40 p-4 font-mono text-xs leading-relaxed overflow-x-auto"
+                className="w-full max-w-full min-w-0 rounded-xl border bg-muted/40 p-3.5 sm:p-4 font-mono text-xs leading-relaxed overflow-x-auto"
                 translate="no"
               >
                 {metadataJson}

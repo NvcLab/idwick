@@ -102,21 +102,21 @@ export function TelegramBotFormDialog({
           <DialogTitle>
             {editingBot ? t('admin.telegramBots.editTitle') : t('admin.telegramBots.createTitle')}
           </DialogTitle>
-          <DialogDescription>
+          <DialogDescription className="break-all">
             {editingBot ? `@${editingBot.bot_username}` : t('admin.telegramBots.subtitle')}
           </DialogDescription>
         </DialogHeader>
 
         <ProblemAlert error={error} />
 
-        <form className="flex flex-col gap-4" onSubmit={handleSubmit}>
+        <form className="flex flex-col gap-4 min-w-0" onSubmit={handleSubmit}>
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="tg_bot_id">{t('admin.telegramBots.botId')}</Label>
             <Input
               id="tg_bot_id"
               disabled={Boolean(editingBot)}
               placeholder="main-bot"
-              className="font-mono"
+              className="font-mono h-10 sm:h-9"
               aria-invalid={Boolean(form.formState.errors.bot_id)}
               {...form.register('bot_id')}
             />
@@ -128,7 +128,7 @@ export function TelegramBotFormDialog({
             <Input
               id="tg_bot_username"
               placeholder="my_idwick_bot"
-              className="font-mono"
+              className="font-mono h-10 sm:h-9"
               aria-invalid={Boolean(form.formState.errors.bot_username)}
               {...form.register('bot_username')}
             />
@@ -146,7 +146,7 @@ export function TelegramBotFormDialog({
                   ? t('admin.telegramBots.tokenKeepPlaceholder')
                   : '123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11'
               }
-              className="font-mono text-xs"
+              className="font-mono text-xs h-10 sm:h-9"
               aria-invalid={Boolean(form.formState.errors.bot_token)}
               {...form.register('bot_token')}
             />

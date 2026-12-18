@@ -216,15 +216,22 @@ export function TelegramBotsPage() {
   return (
     <FadeIn className="flex flex-col gap-5">
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-balance">
-            {t('admin.telegramBots.title')}
-          </h1>
+        <div className="min-w-0">
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-2xl font-semibold tracking-tight text-balance">
+              {t('admin.telegramBots.title')}
+            </h1>
+            {botsQuery.data ? (
+              <Badge variant="secondary" className="font-mono text-xs tabular-nums">
+                {botsQuery.data.length}
+              </Badge>
+            ) : null}
+          </div>
           <p className="mt-1 text-sm text-muted-foreground text-pretty">
             {t('admin.telegramBots.subtitle')}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
             variant="outline"
@@ -259,6 +266,75 @@ export function TelegramBotsPage() {
         data={botsQuery.data ?? []}
         isLoading={botsQuery.isLoading}
         getRowId={(row) => row.bot_id}
+        renderMobileCard={(bot) => (
+          <div className="flex flex-col gap-3 min-w-0">
+            <div className="flex items-start justify-between gap-2 min-w-0">
+              <div className="min-w-0 flex-1">
+                <code className="block font-mono text-sm font-medium truncate" translate="no">
+                  {bot.bot_id}
+                </code>
+                <code
+                  className="block font-mono text-xs text-muted-foreground truncate mt-0.5"
+                  translate="no"
+                >
+                  @{bot.bot_username}
+                </code>
+              </div>
+              <Badge
+                variant={bot.enabled ? 'secondary' : 'outline'}
+                className={
+                  bot.enabled
+                    ? 'bg-success/15 text-success border-success/25 text-[11px] shrink-0'
+                    : 'text-muted-foreground text-[11px] shrink-0'
+                }
+              >
+                {bot.enabled ? t('admin.telegramBots.enabled') : t('admin.telegramBots.disabled')}
+              </Badge>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border/60">
+              <div className="flex items-center gap-2 text-xs text-muted-foreground min-w-0">
+                <Badge
+                  variant="outline"
+                  className="font-mono text-[10px] tabular-nums shrink-0"
+                  translate="no"
+                >
+                  KEK v{bot.kek_version}
+                </Badge>
+                <span className="font-mono text-[11px] tabular-nums truncate">
+                  {formatDateTime(bot.updated_at)}
+                </span>
+              </div>
+              <div className="flex items-center gap-1 shrink-0">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  title={t('common.edit')}
+                  aria-label={t('common.edit')}
+                  onClick={() => {
+                    setEditingBot(bot)
+                    setFormError(null)
+                    setFormOpen(true)
+                  }}
+                >
+                  <Pencil className="size-4" aria-hidden="true" />
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  title={t('common.delete')}
+                  aria-label={t('common.delete')}
+                  className="text-muted-foreground hover:text-destructive"
+                  onClick={() => setDeleteTarget(bot)}
+                >
+                  <Trash2 className="size-4" aria-hidden="true" />
+                </Button>
+              </div>
+            </div>
+          </div>
+        )}
         emptyState={
           <EmptyState
             icon={<Bot className="size-5" aria-hidden="true" />}

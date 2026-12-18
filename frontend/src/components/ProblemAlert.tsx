@@ -19,10 +19,10 @@ export function ProblemAlert({ error, className }: ProblemAlertProps) {
     <Alert variant="destructive" role="alert" aria-live="polite" className={className}>
       <AlertCircle aria-hidden="true" />
       <AlertTitle>{error.title}</AlertTitle>
-      <AlertDescription className="flex flex-col gap-1">
-        <p>{description}</p>
+      <AlertDescription className="flex flex-col gap-1 min-w-0">
+        <p className="break-words">{description}</p>
         {error.code && error.code !== 'unknown_error' ? (
-          <p className="font-mono text-xs opacity-75" translate="no">
+          <p className="font-mono text-xs opacity-75 break-all" translate="no">
             {error.code}
           </p>
         ) : null}

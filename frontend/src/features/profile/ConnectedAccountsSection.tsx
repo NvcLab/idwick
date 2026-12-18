@@ -91,7 +91,7 @@ export function ConnectedAccountsSection({
   return (
     <>
       <div className="rounded-xl border bg-card overflow-hidden">
-        <div className="p-6">
+        <div className="p-4 sm:p-6">
           <h2 className="text-base font-semibold tracking-tight">{t('profile.identitiesTitle')}</h2>
           <p className="mt-1 text-xs text-muted-foreground text-pretty">
             {t('profile.identitiesDesc')}
@@ -99,7 +99,7 @@ export function ConnectedAccountsSection({
         </div>
 
         {actionError ? (
-          <div className="px-6 pb-4">
+          <div className="px-4 sm:px-6 pb-4">
             <ProblemAlert error={actionError} />
           </div>
         ) : null}
@@ -107,7 +107,7 @@ export function ConnectedAccountsSection({
         <Separator />
 
         {profile.identities.length === 0 ? (
-          <div className="p-6">
+          <div className="p-4 sm:p-6">
             <EmptyState
               icon={<Link2 className="size-4" aria-hidden="true" />}
               title={t('profile.noIdentities')}
@@ -139,13 +139,13 @@ export function ConnectedAccountsSection({
               return (
                 <div
                   key={identity.id}
-                  className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 transition-colors hover:bg-muted/20"
+                  className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3 px-4 sm:px-6 py-4 transition-colors hover:bg-muted/20"
                 >
                   <div className="flex items-center gap-3.5 min-w-0">
                     <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border bg-muted/35">
                       <ProviderIcon provider={identity.provider} className="size-4" />
                     </div>
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm font-medium capitalize" translate="no">
                           {identity.provider}
@@ -155,8 +155,8 @@ export function ConnectedAccountsSection({
                           {t('profile.connectedBadge')}
                         </span>
                       </div>
-                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-muted-foreground">
-                        <code className="font-mono truncate max-w-[200px]" translate="no">
+                      <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-muted-foreground min-w-0">
+                        <code className="font-mono truncate max-w-full sm:max-w-[200px]" translate="no">
                           {identity.provider_user_id}
                         </code>
                         <span aria-hidden="true" className="text-border">
@@ -199,7 +199,7 @@ export function ConnectedAccountsSection({
         {providersQuery.data && providersQuery.data.length > 0 ? (
           <>
             <Separator />
-            <div className="bg-muted/25 px-6 py-2.5 text-[11px] font-medium text-muted-foreground">
+            <div className="bg-muted/25 px-4 sm:px-6 py-2.5 text-[11px] font-medium text-muted-foreground">
               {t('profile.availableProviders')}
             </div>
             <div className="divide-y">
@@ -208,7 +208,7 @@ export function ConnectedAccountsSection({
                 return (
                   <div
                     key={provider.id}
-                    className="flex items-center justify-between gap-3 px-6 py-3.5"
+                    className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-3.5"
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <ProviderIcon provider={provider.id} className="size-4" />

@@ -77,7 +77,7 @@ export function AdminCommandPalette({ open, onOpenChange }: AdminCommandPaletteP
     >
       <Command>
         <CommandInput placeholder={t('admin.command.placeholder')} />
-        <CommandList className="max-h-[360px]">
+        <CommandList className="max-h-[min(360px,55dvh)]">
           <CommandEmpty>{t('admin.command.empty')}</CommandEmpty>
 
           <CommandGroup heading={t('admin.command.groupNavigate')}>
@@ -130,7 +130,7 @@ export function AdminCommandPalette({ open, onOpenChange }: AdminCommandPaletteP
                     <AppWindow className="size-4 text-primary" aria-hidden="true" />
                     <span className="truncate">{client.name}</span>
                     <code
-                      className="ml-auto font-mono text-[11px] text-muted-foreground"
+                      className="ml-auto max-w-[110px] sm:max-w-[180px] truncate font-mono text-[11px] text-muted-foreground"
                       translate="no"
                     >
                       {client.client_id}

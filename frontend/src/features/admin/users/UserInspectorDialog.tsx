@@ -131,25 +131,77 @@ export function UserInspectorDialog({ userId, onClose }: UserInspectorDialogProp
         }}
       >
         <SheetContent side="right" className="w-full sm:max-w-lg p-0 flex flex-col">
-          <SheetHeader className="p-6 pb-4 border-b">
-            <SheetTitle>{t('admin.users.inspectTitle')}</SheetTitle>
-            <SheetDescription className="flex items-center gap-1.5 pr-6">
-              <code className="font-mono text-xs truncate" translate="no">
-                {userId}
-              </code>
-              {userId ? (
-                <CopyButton
-                  copied={clipboard.isCopied('uid')}
-                  onCopy={() => void clipboard.copy('uid', userId, t('common.copied'))}
-                  variant="ghost"
-                  size="icon-xs"
-                  ariaLabel={t('common.copy')}
-                />
-              ) : null}
-            </SheetDescription>
+          <SheetHeader className="p-4 sm:p-6 pb-4 border-b">
+            {detail ? (
+              <div className="flex items-start gap-3 pr-8 min-w-0">
+                <Avatar className="size-11 shrink-0 border border-border bg-secondary">
+                  {avatarSrc ? <AvatarImage src={avatarSrc} alt={displayName} /> : null}
+                  <AvatarFallback className="text-sm font-medium">
+                    {displayName.slice(0, 2).toUpperCase()}
+                  </AvatarFallback>
+                </Avatar>
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <SheetTitle className="truncate text-base">{displayName}</SheetTitle>
+                    <Badge
+                      variant={detail.user.role === 'admin' ? 'default' : 'secondary'}
+                      className={cn(
+                        'text-[11px] shrink-0',
+                        detail.user.role === 'admin' &&
+                          'bg-primary/14 text-primary border border-primary/25 hover:bg-primary/14',
+                      )}
+                    >
+                      {t(`admin.users.role.${detail.user.role}`, {
+                        defaultValue: detail.user.role,
+                      })}
+                    </Badge>
+                  </div>
+                  {detail.user.email ? (
+                    <p className="text-xs text-muted-foreground truncate mt-0.5">
+                      {detail.user.email}
+                    </p>
+                  ) : null}
+                  <SheetDescription className="mt-1.5 flex items-center gap-1.5 min-w-0">
+                    <code
+                      className="rounded border bg-muted/40 px-1.5 py-0.5 font-mono text-[11px] truncate max-w-full"
+                      translate="no"
+                    >
+                      {userId}
+                    </code>
+                    {userId ? (
+                      <CopyButton
+                        copied={clipboard.isCopied('uid')}
+                        onCopy={() => void clipboard.copy('uid', userId, t('common.copied'))}
+                        variant="ghost"
+                        size="icon-xs"
+                        ariaLabel={t('common.copy')}
+                      />
+                    ) : null}
+                  </SheetDescription>
+                </div>
+              </div>
+            ) : (
+              <>
+                <SheetTitle className="pr-8">{t('admin.users.inspectTitle')}</SheetTitle>
+                <SheetDescription className="flex items-center gap-1.5 pr-8 min-w-0">
+                  <code className="font-mono text-xs truncate" translate="no">
+                    {userId}
+                  </code>
+                  {userId ? (
+                    <CopyButton
+                      copied={clipboard.isCopied('uid')}
+                      onCopy={() => void clipboard.copy('uid', userId, t('common.copied'))}
+                      variant="ghost"
+                      size="icon-xs"
+                      ariaLabel={t('common.copy')}
+                    />
+                  ) : null}
+                </SheetDescription>
+              </>
+            )}
           </SheetHeader>
 
-          <div className="flex-1 overflow-y-auto p-6 flex flex-col gap-5">
+          <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-6 flex flex-col gap-5 min-w-0">
             <ProblemAlert error={activeError} />
 
             {detailQuery.isLoading ? (
@@ -159,84 +211,57 @@ export function UserInspectorDialog({ userId, onClose }: UserInspectorDialogProp
               </div>
             ) : detail ? (
               <>
-                {/* Identity Summary */}
-                <div className="flex items-center gap-3.5 min-w-0">
-                  <Avatar className="size-12 border border-border bg-secondary">
-                    {avatarSrc ? <AvatarImage src={avatarSrc} alt={displayName} /> : null}
-                    <AvatarFallback className="text-sm font-medium">
-                      {displayName.slice(0, 2).toUpperCase()}
-                    </AvatarFallback>
-                  </Avatar>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-semibold text-base truncate">{displayName}</span>
-                      <Badge
-                        variant={detail.user.role === 'admin' ? 'default' : 'secondary'}
-                        className={cn(
-                          'text-[11px]',
-                          detail.user.role === 'admin' &&
-                            'bg-primary/14 text-primary border border-primary/25 hover:bg-primary/14',
-                        )}
+                {/* Structured 2+1 Action Bar */}
+                <div className="flex flex-col gap-2">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <Link
+                      to={`/admin/audit?user_id=${encodeURIComponent(detail.user.id)}`}
+                      onClick={onClose}
+                      className={cn(
+                        buttonVariants({ variant: 'secondary', size: 'sm' }),
+                        'h-9 w-full justify-center active:scale-[0.98] transition-[transform,background-color] duration-150',
+                      )}
+                    >
+                      <Activity className="size-3.5 text-primary shrink-0" aria-hidden="true" />
+                      <span className="truncate">{t('admin.users.viewAudit')}</span>
+                    </Link>
+
+                    {detail.user.role === 'admin' ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-9 w-full justify-center"
+                        disabled={roleMutation.isPending}
+                        onClick={() => roleMutation.mutate({ id: detail.user.id, role: 'user' })}
                       >
-                        {t(`admin.users.role.${detail.user.role}`, {
-                          defaultValue: detail.user.role,
-                        })}
-                      </Badge>
-                    </div>
-                    {detail.user.email ? (
-                      <p className="text-xs text-muted-foreground truncate mt-0.5">
-                        {detail.user.email}
-                      </p>
-                    ) : null}
-                  </div>
-                </div>
-
-                {/* Action Strip */}
-                <div className="flex flex-wrap items-center gap-2">
-                  <Link
-                    to={`/admin/audit?user_id=${encodeURIComponent(detail.user.id)}`}
-                    onClick={onClose}
-                    className={cn(
-                      buttonVariants({ variant: 'secondary', size: 'sm' }),
-                      'active:scale-[0.98] transition-[transform,background-color] duration-150',
+                        <ShieldOff className="size-3.5 shrink-0" aria-hidden="true" />
+                        <span className="truncate">{t('admin.users.demote')}</span>
+                      </Button>
+                    ) : (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-9 w-full justify-center"
+                        disabled={roleMutation.isPending}
+                        onClick={() => roleMutation.mutate({ id: detail.user.id, role: 'admin' })}
+                      >
+                        <Shield className="size-3.5 shrink-0" aria-hidden="true" />
+                        <span className="truncate">{t('admin.users.promote')}</span>
+                      </Button>
                     )}
-                  >
-                    <Activity className="size-3.5 text-primary" aria-hidden="true" />
-                    {t('admin.users.viewAudit')}
-                  </Link>
-
-                  {detail.user.role === 'admin' ? (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={roleMutation.isPending}
-                      onClick={() => roleMutation.mutate({ id: detail.user.id, role: 'user' })}
-                    >
-                      <ShieldOff className="size-3.5" aria-hidden="true" />
-                      {t('admin.users.demote')}
-                    </Button>
-                  ) : (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={roleMutation.isPending}
-                      onClick={() => roleMutation.mutate({ id: detail.user.id, role: 'admin' })}
-                    >
-                      <Shield className="size-3.5" aria-hidden="true" />
-                      {t('admin.users.promote')}
-                    </Button>
-                  )}
+                  </div>
 
                   <Button
                     type="button"
                     variant="destructive"
                     size="sm"
+                    className="h-9 w-full justify-center"
                     disabled={revokeAllMutation.isPending || detail.sessions.length === 0}
                     onClick={() => setConfirmRevoke(true)}
                   >
-                    <Trash2 className="size-3.5" aria-hidden="true" />
+                    <Trash2 className="size-3.5 shrink-0" aria-hidden="true" />
                     {t('admin.users.revokeSessions')}
                   </Button>
                 </div>
@@ -244,9 +269,9 @@ export function UserInspectorDialog({ userId, onClose }: UserInspectorDialogProp
                 <Separator />
 
                 {/* Sessions List */}
-                <div className="flex flex-col gap-3">
+                <div className="flex flex-col gap-3 min-w-0">
                   <div className="flex items-center justify-between">
-                    <p className="text-xs font-medium text-muted-foreground">
+                    <p className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
                       {t('admin.users.sessionsHeading')}
                     </p>
                     <span className="font-mono text-xs text-muted-foreground tabular-nums">
@@ -269,7 +294,7 @@ export function UserInspectorDialog({ userId, onClose }: UserInspectorDialogProp
                         return (
                           <div
                             key={session.id}
-                            className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-3 text-xs"
+                            className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-3.5 py-3 text-xs min-w-0"
                           >
                             <div className="flex items-start gap-2.5 min-w-0 flex-1">
                               <div className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md border bg-card text-muted-foreground">
@@ -281,8 +306,8 @@ export function UserInspectorDialog({ userId, onClose }: UserInspectorDialogProp
                                     session.user_agent ??
                                     t('profile.unknownBrowser')}
                                 </p>
-                                <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-muted-foreground">
-                                  <code className="font-mono" translate="no">
+                                <div className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-muted-foreground">
+                                  <code className="font-mono break-all" translate="no">
                                     {session.ip_address || '—'}
                                   </code>
                                   <span aria-hidden="true" className="text-border">
@@ -305,7 +330,7 @@ export function UserInspectorDialog({ userId, onClose }: UserInspectorDialogProp
                             </div>
                             <span
                               className={cn(
-                                'inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-medium',
+                                'inline-flex shrink-0 self-start sm:self-center items-center gap-1.5 rounded-full px-2 py-0.5 text-[10px] font-medium',
                                 isActive
                                   ? 'bg-success/12 text-success'
                                   : 'bg-destructive/12 text-destructive',

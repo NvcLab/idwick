@@ -216,6 +216,7 @@
       "createTitle": "Create OIDC Client",
       "editTitle": "Edit OIDC Client",
       "searchPlaceholder": "Filter by client ID or name…",
+      "filterAll": "All",
       "clientId": "Client ID",
       "name": "Display Name",
       "type": "Type",

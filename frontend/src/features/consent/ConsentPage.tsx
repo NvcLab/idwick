@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { CheckCircle2, ExternalLink, ShieldAlert, XCircle } from 'lucide-react'
+import { CheckCircle2, ExternalLink, ShieldAlert, ShieldCheck, XCircle } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router'
 import { api, normalizeApiError } from '@/api/client'
@@ -116,33 +116,55 @@ export function ConsentPage() {
             </div>
           ) : challengeQuery.data ? (
             <>
-              <div className="rounded-xl border bg-muted/35 p-3.5 flex flex-col gap-2.5 text-sm">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs text-muted-foreground">{t('consent.signedInAs')}</span>
-                  <span className="font-medium truncate min-w-0">
-                    {challengeQuery.data.user_display_name ??
-                      challengeQuery.data.user_email ??
-                      t('common.user')}
+              <div className="rounded-xl border bg-muted/35 px-3.5 divide-y divide-border/50 text-sm">
+                <div className="flex flex-col gap-1 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
+                  <span className="text-xs text-muted-foreground shrink-0">
+                    {t('consent.signedInAs')}
+                  </span>
+                  <span className="inline-flex items-center gap-1.5 font-medium min-w-0">
+                    <span
+                      aria-hidden="true"
+                      className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/15 font-mono text-[10px] font-semibold text-primary"
+                    >
+                      {(
+                        challengeQuery.data.user_display_name ??
+                        challengeQuery.data.user_email ??
+                        'U'
+                      )
+                        .slice(0, 2)
+                        .toUpperCase()}
+                    </span>
+                    <span className="truncate min-w-0">
+                      {challengeQuery.data.user_display_name ??
+                        challengeQuery.data.user_email ??
+                        t('common.user')}
+                    </span>
                   </span>
                 </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs text-muted-foreground" translate="no">
+                <div className="flex flex-col gap-1 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
+                  <span className="text-xs text-muted-foreground shrink-0" translate="no">
                     Client ID
                   </span>
-                  <Badge variant="secondary" className="font-mono text-xs" translate="no">
+                  <Badge
+                    variant="secondary"
+                    className="font-mono text-xs max-w-full truncate w-fit"
+                    translate="no"
+                  >
                     {challengeQuery.data.client_id}
                   </Badge>
                 </div>
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs text-muted-foreground">
+                <div className="flex flex-col gap-1 py-2.5 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
+                  <span className="text-xs text-muted-foreground shrink-0">
                     {t('consent.redirectTarget')}
                   </span>
                   <span
-                    className="font-mono text-xs truncate max-w-[220px] flex items-center gap-1 text-foreground"
+                    className="font-mono text-xs min-w-0 flex items-center gap-1 text-foreground"
                     translate="no"
                   >
                     <ExternalLink className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
-                    {formatRedirectHost(challengeQuery.data.redirect_uri)}
+                    <span className="truncate">
+                      {formatRedirectHost(challengeQuery.data.redirect_uri)}
+                    </span>
                   </span>
                 </div>
               </div>
@@ -163,7 +185,7 @@ export function ConsentPage() {
                         />
                         <div className="min-w-0">
                           <span
-                            className="font-mono text-xs font-semibold block text-foreground"
+                            className="font-mono text-xs font-semibold block text-foreground break-all"
                             translate="no"
                           >
                             {scope}
@@ -182,13 +204,13 @@ export function ConsentPage() {
         </CardContent>
 
         {challengeQuery.data ? (
-          <CardFooter className="flex items-center justify-end gap-2.5 pt-2">
+          <CardFooter className="flex flex-col-reverse sm:grid sm:grid-cols-2 gap-2.5 pt-2">
             <Button
               type="button"
               variant="outline"
               disabled={decisionMutation.isPending}
               onClick={() => decisionMutation.mutate('deny')}
-              className="active:scale-[0.98] transition-[transform,background-color] duration-150"
+              className="h-11 sm:h-9 w-full active:scale-[0.98] transition-[transform,background-color] duration-150"
             >
               <XCircle className="size-4" aria-hidden="true" />
               {t('consent.deny')}
@@ -197,7 +219,7 @@ export function ConsentPage() {
               type="button"
               disabled={decisionMutation.isPending}
               onClick={() => decisionMutation.mutate('approve')}
-              className="active:scale-[0.98] transition-[transform,background-color] duration-150"
+              className="h-11 sm:h-9 w-full active:scale-[0.98] transition-[transform,background-color] duration-150"
             >
               <CheckCircle2 className="size-4" aria-hidden="true" />
               {t('consent.approve')}
@@ -205,6 +227,11 @@ export function ConsentPage() {
           </CardFooter>
         ) : null}
       </Card>
+
+      <p className="mt-4 flex items-center justify-center sm:justify-start gap-1.5 text-xs text-muted-foreground/80">
+        <ShieldCheck className="size-3.5 text-muted-foreground shrink-0" aria-hidden="true" />
+        <span className="text-pretty">{t('login.securityCaption')}</span>
+      </p>
     </AuthSplitShell>
   )
 }

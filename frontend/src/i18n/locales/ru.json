@@ -216,6 +216,7 @@
       "createTitle": "Создать OIDC-клиент",
       "editTitle": "Редактировать OIDC-клиент",
       "searchPlaceholder": "Поиск по Client ID или названию…",
+      "filterAll": "Все",
       "clientId": "Client ID",
       "name": "Название",
       "type": "Тип",

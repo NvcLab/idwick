@@ -95,11 +95,11 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
           <p className="mt-1 text-sm text-muted-foreground text-pretty">{t('profile.subtitle')}</p>
         </div>
 
-        <div className="grid gap-6 lg:grid-cols-[260px_1fr] items-start">
+        <div className="grid grid-cols-1 gap-5 sm:gap-6 lg:grid-cols-[260px_1fr] items-start">
           {/* Section Rail (Desktop vertical / Mobile horizontal pills) */}
           <nav
             aria-label={t('profile.title')}
-            className="flex lg:flex-col gap-1 overflow-x-auto lg:overflow-visible p-1 -m-1 lg:sticky lg:top-20"
+            className="flex lg:flex-col gap-1.5 lg:gap-1 min-w-0 w-full max-w-full overflow-x-auto no-scrollbar lg:overflow-visible pb-0.5 lg:pb-0 lg:sticky lg:top-20"
           >
             {SECTIONS.map(({ id, labelKey, icon: Icon }) => {
               const isActive = activeSection === id
@@ -111,17 +111,17 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
                   onClick={() => setActiveSection(id)}
                   aria-current={isActive ? 'page' : undefined}
                   className={cn(
-                    'relative flex shrink-0 lg:w-full items-center justify-between gap-2.5 rounded-lg px-3 py-2 text-sm font-medium whitespace-nowrap transition-colors duration-150',
+                    'relative flex shrink-0 lg:w-full items-center justify-between gap-2 rounded-xl lg:rounded-lg px-3.5 lg:px-3 min-h-[42px] lg:min-h-0 py-2 text-sm font-medium whitespace-nowrap transition-colors duration-150',
                     isActive
                       ? 'text-foreground'
-                      : 'text-muted-foreground hover:bg-muted/60 hover:text-foreground',
+                      : 'text-muted-foreground border border-border/70 lg:border-transparent bg-card/50 lg:bg-transparent hover:bg-muted/60 hover:text-foreground',
                   )}
                 >
                   {isActive ? (
                     <m.span
                       layoutId="profile-section-pill"
                       transition={{ type: 'spring', stiffness: 420, damping: 34 }}
-                      className="absolute inset-0 rounded-lg bg-secondary border border-border/80"
+                      className="absolute inset-0 rounded-xl lg:rounded-lg bg-secondary border border-border/80"
                     />
                   ) : null}
                   <span className="relative z-10 flex items-center gap-2.5 min-w-0">

@@ -131,6 +131,7 @@ export function AdminShell({ profile, children }: AdminShellProps) {
       <div
         className={cn(
           'flex h-14 items-center border-b border-sidebar-border px-3',
+          onItemClick && 'pr-11',
           isCompact ? 'justify-center' : 'justify-between',
         )}
       >
@@ -158,7 +159,7 @@ export function AdminShell({ profile, children }: AdminShellProps) {
           return (
             <div key={group.id} className="space-y-1">
               {group.labelKey && !isCompact ? (
-                <p className="px-2.5 pb-1 text-[11px] font-medium text-muted-foreground/80">
+                <p className="px-2.5 pb-1 font-mono text-[10px] font-medium uppercase tracking-wider text-muted-foreground/75">
                   {t(group.labelKey)}
                 </p>
               ) : null}
@@ -307,8 +308,8 @@ export function AdminShell({ profile, children }: AdminShellProps) {
 
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-3 border-b bg-background/85 px-4 backdrop-blur-md sm:px-6">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-2 sm:gap-3 border-b bg-background/85 px-3 backdrop-blur-md sm:px-6">
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
             {/* Mobile Drawer Trigger */}
             <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
               <SheetTrigger
@@ -317,14 +318,14 @@ export function AdminShell({ profile, children }: AdminShellProps) {
                     type="button"
                     variant="ghost"
                     size="icon-sm"
-                    className="lg:hidden"
+                    className="lg:hidden size-9 shrink-0"
                     aria-label={t('admin.nav.openMenu')}
                   />
                 }
               >
                 <Menu className="size-4" aria-hidden="true" />
               </SheetTrigger>
-              <SheetContent side="left" className="w-[264px] p-0 bg-sidebar">
+              <SheetContent side="left" className="w-[264px] max-w-[85vw] p-0 bg-sidebar">
                 <SheetHeader className="sr-only">
                   <SheetTitle>{t('admin.title')}</SheetTitle>
                   <SheetDescription>{t('admin.subtitle')}</SheetDescription>
@@ -337,24 +338,27 @@ export function AdminShell({ profile, children }: AdminShellProps) {
             <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-sm min-w-0">
               <Link
                 to="/admin"
-                className="text-muted-foreground hover:text-foreground transition-colors shrink-0"
+                className="hidden sm:inline text-muted-foreground hover:text-foreground transition-colors shrink-0"
               >
                 {t('common.admin')}
               </Link>
-              <ChevronRight className="size-3.5 text-muted-foreground/60 shrink-0" aria-hidden="true" />
+              <ChevronRight
+                className="hidden sm:block size-3.5 text-muted-foreground/60 shrink-0"
+                aria-hidden="true"
+              />
               <span className="font-medium text-foreground truncate">
                 {activeItem ? t(activeItem.labelKey) : t('admin.nav.overview')}
               </span>
             </nav>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <Button
               type="button"
               variant="outline"
               size="sm"
               onClick={() => setCommandOpen(true)}
-              className="h-8 gap-2 px-2.5 text-xs text-muted-foreground bg-muted/35 hover:bg-muted/70 hover:text-foreground border-border/80"
+              className="size-9 sm:h-8 sm:w-auto gap-2 px-0 sm:px-2.5 text-xs text-muted-foreground bg-muted/35 hover:bg-muted/70 hover:text-foreground border-border/80"
               aria-label={t('admin.command.trigger')}
             >
               <Search className="size-3.5 shrink-0" aria-hidden="true" />
@@ -363,13 +367,14 @@ export function AdminShell({ profile, children }: AdminShellProps) {
                 ⌘K
               </kbd>
             </Button>
+            <span className="hidden sm:block h-4 w-px bg-border" aria-hidden="true" />
             <ThemeLangMenu />
           </div>
         </header>
 
         <main
           id="main-content"
-          className="flex-1 mx-auto w-full max-w-7xl px-4 py-6 sm:px-6 sm:py-8"
+          className="flex-1 mx-auto w-full max-w-7xl min-w-0 px-3 py-5 sm:px-6 sm:py-8"
         >
           {children}
         </main>

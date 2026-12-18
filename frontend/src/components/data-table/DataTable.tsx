@@ -6,6 +6,7 @@ import {
   type ColumnDef,
 } from '@tanstack/react-table'
 import { TableRowsSkeleton } from '@/components/feedback/PageSkeleton'
+import { Skeleton } from '@/components/ui/skeleton'
 import {
   Table,
   TableBody,
@@ -24,6 +25,9 @@ interface DataTableProps<TData> {
   emptyState: ReactNode
   onRowClick?: (row: TData) => void
   getRowId?: (row: TData) => string
+  selectedRowId?: string | null
+  renderMobileCard?: (row: TData, isSelected: boolean) => ReactNode
+  footer?: ReactNode
   className?: string
 }
 
@@ -35,6 +39,9 @@ export function DataTable<TData>({
   emptyState,
   onRowClick,
   getRowId,
+  selectedRowId,
+  renderMobileCard,
+  footer,
   className,
 }: DataTableProps<TData>) {
   const table = useReactTable({
@@ -49,63 +56,125 @@ export function DataTable<TData>({
   }
 
   return (
-    <div className={cn('rounded-xl border bg-card overflow-x-auto', className)}>
-      <Table>
-        <TableHeader>
-          {table.getHeaderGroups().map((headerGroup) => (
-            <TableRow key={headerGroup.id} className="bg-muted/35 hover:bg-muted/35">
-              {headerGroup.headers.map((header) => (
-                <TableHead
-                  key={header.id}
-                  className="text-xs font-medium text-muted-foreground whitespace-nowrap"
-                >
-                  {header.isPlaceholder
-                    ? null
-                    : flexRender(header.column.columnDef.header, header.getContext())}
-                </TableHead>
-              ))}
-            </TableRow>
-          ))}
-        </TableHeader>
-        <TableBody>
+    <div className={cn('rounded-xl border bg-card min-w-0 w-full overflow-hidden', className)}>
+      {renderMobileCard ? (
+        <div className="md:hidden divide-y divide-border/70">
           {isLoading ? (
-            <TableRowsSkeleton columns={columns.length} rows={skeletonRows} />
+            <div className="p-4 space-y-3">
+              {Array.from({ length: skeletonRows }).map((_, idx) => (
+                <div key={idx} className="space-y-2 rounded-lg border p-3.5">
+                  <Skeleton className="h-4 w-40" />
+                  <Skeleton className="h-3 w-56" />
+                </div>
+              ))}
+            </div>
           ) : (
             table.getRowModel().rows.map((row) => {
-              const clickable = Boolean(onRowClick)
+              const isSelected = Boolean(selectedRowId && row.id === selectedRowId)
+              if (!onRowClick) {
+                return (
+                  <div
+                    key={row.id}
+                    className={cn(
+                      'p-4 transition-colors duration-150 min-w-0',
+                      isSelected && 'bg-primary/[0.06] border-l-2 border-l-primary',
+                    )}
+                  >
+                    {renderMobileCard(row.original, isSelected)}
+                  </div>
+                )
+              }
               return (
-                <TableRow
+                <div
                   key={row.id}
-                  tabIndex={clickable ? 0 : undefined}
-                  role={clickable ? 'button' : undefined}
-                  onClick={clickable ? () => onRowClick?.(row.original) : undefined}
-                  onKeyDown={
-                    clickable
-                      ? (event) => {
-                          if (event.target !== event.currentTarget) return
-                          if (event.key === 'Enter' || event.key === ' ') {
-                            event.preventDefault()
-                            onRowClick?.(row.original)
-                          }
-                        }
-                      : undefined
-                  }
+                  tabIndex={0}
+                  role="button"
+                  onClick={() => onRowClick(row.original)}
+                  onKeyDown={(event) => {
+                    if (event.target !== event.currentTarget) return
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault()
+                      onRowClick(row.original)
+                    }
+                  }}
                   className={cn(
-                    'transition-colors duration-150',
-                    clickable && 'cursor-pointer focus-visible:outline-none focus-visible:bg-accent/60',
+                    'p-4 transition-colors duration-150 min-w-0 cursor-pointer hover:bg-muted/35 active:bg-muted/50 focus-visible:outline-none focus-visible:bg-accent/60',
+                    isSelected && 'bg-primary/[0.06] border-l-2 border-l-primary',
                   )}
                 >
-                  {row.getVisibleCells().map((cell) => (
-                    <TableCell key={cell.id}>
-                      {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                    </TableCell>
-                  ))}
-                </TableRow>
+                  {renderMobileCard(row.original, isSelected)}
+                </div>
               )
             })
           )}
-        </TableBody>
-      </Table>
+        </div>
+      ) : null}
+
+      <div className={cn('overflow-x-auto', renderMobileCard && 'hidden md:block')}>
+        <Table>
+          <TableHeader>
+            {table.getHeaderGroups().map((headerGroup) => (
+              <TableRow key={headerGroup.id} className="bg-muted/35 hover:bg-muted/35">
+                {headerGroup.headers.map((header) => (
+                  <TableHead
+                    key={header.id}
+                    className="font-mono text-[11px] font-medium uppercase tracking-wider text-muted-foreground whitespace-nowrap"
+                  >
+                    {header.isPlaceholder
+                      ? null
+                      : flexRender(header.column.columnDef.header, header.getContext())}
+                  </TableHead>
+                ))}
+              </TableRow>
+            ))}
+          </TableHeader>
+          <TableBody>
+            {isLoading ? (
+              <TableRowsSkeleton columns={columns.length} rows={skeletonRows} />
+            ) : (
+              table.getRowModel().rows.map((row) => {
+                const clickable = Boolean(onRowClick)
+                const isSelected = Boolean(selectedRowId && row.id === selectedRowId)
+                return (
+                  <TableRow
+                    key={row.id}
+                    tabIndex={clickable ? 0 : undefined}
+                    role={clickable ? 'button' : undefined}
+                    onClick={clickable ? () => onRowClick?.(row.original) : undefined}
+                    onKeyDown={
+                      clickable
+                        ? (event) => {
+                            if (event.target !== event.currentTarget) return
+                            if (event.key === 'Enter' || event.key === ' ') {
+                              event.preventDefault()
+                              onRowClick?.(row.original)
+                            }
+                          }
+                        : undefined
+                    }
+                    className={cn(
+                      'transition-colors duration-150',
+                      clickable &&
+                        'cursor-pointer focus-visible:outline-none focus-visible:bg-accent/60',
+                      isSelected && 'bg-primary/[0.07] hover:bg-primary/[0.09] border-l-2 border-l-primary',
+                    )}
+                  >
+                    {row.getVisibleCells().map((cell) => (
+                      <TableCell key={cell.id}>
+                        {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                      </TableCell>
+                    ))}
+                  </TableRow>
+                )
+              })
+            )}
+          </TableBody>
+        </Table>
+      </div>
+
+      {footer ? (
+        <div className="border-t bg-muted/20 px-4 py-3">{footer}</div>
+      ) : null}
     </div>
   )
 }

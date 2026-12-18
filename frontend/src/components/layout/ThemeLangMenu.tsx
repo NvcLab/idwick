@@ -54,7 +54,7 @@ export function ThemeLangMenu() {
     theme === 'light' ? Sun : theme === 'dark' ? Moon : Monitor
 
   return (
-    <div className="flex items-center gap-1.5">
+    <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
       <Select
         value={selectedCode}
         onValueChange={(value) => {
@@ -67,10 +67,15 @@ export function ThemeLangMenu() {
           size="sm"
           aria-label={t('common.language')}
           title={t('common.language')}
-          className="h-8 gap-1.5 border-transparent bg-transparent px-2 text-xs font-medium shadow-none hover:bg-accent hover:text-accent-foreground"
+          className="h-9 sm:h-8 gap-1 sm:gap-1.5 border-transparent bg-transparent px-1.5 sm:px-2 text-xs font-medium shadow-none hover:bg-accent hover:text-accent-foreground"
         >
-          <Globe className="size-3.5 text-muted-foreground" aria-hidden="true" />
-          <SelectValue>{selectedLang?.label ?? selectedCode.toUpperCase()}</SelectValue>
+          <Globe className="size-3.5 text-muted-foreground shrink-0" aria-hidden="true" />
+          <SelectValue>
+            <span className="sm:hidden uppercase font-mono text-[11px]">{selectedCode}</span>
+            <span className="hidden sm:inline">
+              {selectedLang?.label ?? selectedCode.toUpperCase()}
+            </span>
+          </SelectValue>
         </SelectTrigger>
         <SelectContent align="end" alignItemWithTrigger={false}>
           <SelectGroup>
@@ -92,7 +97,7 @@ export function ThemeLangMenu() {
               size="icon-sm"
               aria-label={t(`common.theme.${theme}`)}
               title={t(`common.theme.${theme}`)}
-              className="size-8"
+              className="size-9 sm:size-8"
             />
           }
         >

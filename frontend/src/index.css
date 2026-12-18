@@ -156,10 +156,25 @@
         @apply font-sans;
         -webkit-font-smoothing: antialiased;
         -moz-osx-font-smoothing: grayscale;
+        overflow-x: clip;
     }
     body {
         @apply bg-background text-foreground selection:bg-primary/20 selection:text-foreground;
+        overflow-x: clip;
     }
+    #root {
+        min-height: 100dvh;
+        overflow-x: clip;
+    }
+}
+
+.no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+    display: none;
 }
 
 .tabular-nums {

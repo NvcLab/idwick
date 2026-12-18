@@ -108,7 +108,7 @@ export function ClientFormDialog({
           <DialogTitle>
             {editingClient ? t('admin.clients.editTitle') : t('admin.clients.createTitle')}
           </DialogTitle>
-          <DialogDescription>
+          <DialogDescription className="break-all">
             {editingClient ? editingClient.client_id : t('admin.clients.subtitle')}
           </DialogDescription>
         </DialogHeader>
@@ -124,7 +124,7 @@ export function ClientFormDialog({
                 control={form.control}
                 name="is_public"
                 render={({ field }) => (
-                  <div className="grid grid-cols-2 gap-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <button
                       type="button"
                       onClick={() => field.onChange(true)}
@@ -184,7 +184,7 @@ export function ClientFormDialog({
             </div>
           ) : null}
 
-          <div className="grid gap-4 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="client_id">{t('admin.clients.clientId')}</Label>
               <Input

@@ -90,7 +90,7 @@ export function SecuritySessionsSection() {
     return (
       <div
         key={session.id}
-        className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 transition-colors hover:bg-muted/20"
+        className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 sm:px-6 py-4 transition-colors hover:bg-muted/20"
       >
         <div className="flex items-start gap-3.5 min-w-0 flex-1">
           <div
@@ -122,8 +122,8 @@ export function SecuritySessionsSection() {
                 {session.user_agent}
               </p>
             ) : null}
-            <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-muted-foreground">
-              <code className="font-mono" translate="no">
+            <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-muted-foreground min-w-0">
+              <code className="font-mono break-all" translate="no">
                 {session.ip_address || '—'}
               </code>
               <span aria-hidden="true" className="text-border">
@@ -165,7 +165,7 @@ export function SecuritySessionsSection() {
   return (
     <>
       <div className="rounded-xl border bg-card overflow-hidden">
-        <div className="p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
             <h2 className="text-base font-semibold tracking-tight">{t('profile.sessionsTitle')}</h2>
             <p className="mt-1 text-xs text-muted-foreground text-pretty">
@@ -178,7 +178,7 @@ export function SecuritySessionsSection() {
             size="sm"
             disabled={otherSessions.length === 0 || revokeOthersMutation.isPending}
             onClick={() => setConfirmRevokeAll(true)}
-            className="self-start sm:self-center shrink-0 hover:border-destructive/40 hover:text-destructive transition-colors"
+            className="w-full sm:w-auto sm:self-center shrink-0 hover:border-destructive/40 hover:text-destructive transition-colors"
           >
             <Trash2 className="size-3.5" aria-hidden="true" />
             {t('profile.revokeOthers')}
@@ -186,7 +186,7 @@ export function SecuritySessionsSection() {
         </div>
 
         {activeError ? (
-          <div className="px-6 pb-4">
+          <div className="px-4 sm:px-6 pb-4">
             <ProblemAlert error={activeError} />
           </div>
         ) : null}
@@ -194,12 +194,12 @@ export function SecuritySessionsSection() {
         <Separator />
 
         {sessionsQuery.isLoading ? (
-          <div className="p-6 flex flex-col gap-3">
+          <div className="p-4 sm:p-6 flex flex-col gap-3">
             <Skeleton className="h-16 w-full rounded-lg" />
             <Skeleton className="h-16 w-full rounded-lg" />
           </div>
         ) : sessions.length === 0 ? (
-          <div className="p-6">
+          <div className="p-4 sm:p-6">
             <EmptyState
               icon={<Laptop className="size-4" aria-hidden="true" />}
               title={t('profile.noSessions')}
@@ -209,7 +209,7 @@ export function SecuritySessionsSection() {
           <div>
             {currentSession ? (
               <div>
-                <div className="bg-muted/30 px-6 py-2 text-[11px] font-medium text-muted-foreground">
+                <div className="bg-muted/30 px-4 sm:px-6 py-2 text-[11px] font-medium text-muted-foreground">
                   {t('profile.currentDeviceHeading')}
                 </div>
                 {renderSessionRow(currentSession)}
@@ -219,13 +219,13 @@ export function SecuritySessionsSection() {
             {otherSessions.length > 0 ? (
               <>
                 <Separator />
-                <div className="bg-muted/30 px-6 py-2 text-[11px] font-medium text-muted-foreground">
+                <div className="bg-muted/30 px-4 sm:px-6 py-2 text-[11px] font-medium text-muted-foreground">
                   {t('profile.otherDevicesHeading', { count: otherSessions.length })}
                 </div>
                 <div className="divide-y">{otherSessions.map(renderSessionRow)}</div>
               </>
             ) : currentSession ? (
-              <div className="border-t bg-muted/15 px-6 py-3 text-xs text-muted-foreground">
+              <div className="border-t bg-muted/15 px-4 sm:px-6 py-3 text-xs text-muted-foreground">
                 {t('profile.noOtherSessions')}
               </div>
             ) : null}

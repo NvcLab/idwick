@@ -8,6 +8,7 @@ interface DataTablePaginationProps {
   total: number
   onOffsetChange: (nextOffset: number) => void
   isFetching?: boolean
+  embedded?: boolean
 }
 
 export function DataTablePagination({
@@ -16,6 +17,7 @@ export function DataTablePagination({
   total,
   onOffsetChange,
   isFetching = false,
+  embedded = false,
 }: DataTablePaginationProps) {
   const { t } = useTranslation()
 
@@ -28,7 +30,13 @@ export function DataTablePagination({
   const canNext = offset + limit < total
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 pt-2 text-xs text-muted-foreground">
+    <div
+      className={
+        embedded
+          ? 'flex flex-wrap items-center justify-between gap-2.5 text-xs text-muted-foreground'
+          : 'flex flex-wrap items-center justify-between gap-2.5 pt-2 text-xs text-muted-foreground'
+      }
+    >
       <div className="tabular-nums">
         {t('common.paginationRange', {
           from: rangeStart,
@@ -45,6 +53,7 @@ export function DataTablePagination({
             type="button"
             variant="outline"
             size="icon-sm"
+            className="size-8 sm:size-7"
             disabled={!canPrev || isFetching}
             onClick={() => onOffsetChange(Math.max(0, offset - limit))}
             aria-label={t('common.previousPage')}
@@ -55,6 +64,7 @@ export function DataTablePagination({
             type="button"
             variant="outline"
             size="icon-sm"
+            className="size-8 sm:size-7"
             disabled={!canNext || isFetching}
             onClick={() => onOffsetChange(offset + limit)}
             aria-label={t('common.nextPage')}

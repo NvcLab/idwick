@@ -71,7 +71,7 @@ export function AuditEventBadge({
   )
 
   const sharedClasses = cn(
-    'group/evt inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 font-mono text-[11px] font-medium transition-[background-color,border-color,transform,box-shadow] duration-150',
+    'group/evt inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-md border px-2 py-0.5 font-mono text-[11px] font-medium transition-[background-color,border-color,transform,box-shadow] duration-150',
     TONE_CLASSES[tone],
     active && 'ring-2 ring-primary/40 ring-offset-1 ring-offset-background',
     className,
