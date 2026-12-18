@@ -207,7 +207,14 @@
       "issuerUrl": "Issuer URL",
       "discoveryUrl": "Discovery Document",
       "jwksUrl": "JWKS Endpoint",
-      "openApiUrl": "OpenAPI Docs"
+      "openApiUrl": "OpenAPI Docs",
+      "filterAll": "All",
+      "filterAuth": "Auth",
+      "filterClients": "Clients",
+      "filterSessions": "Sessions",
+      "contextColumn": "Context",
+      "inspectEvent": "Inspect event",
+      "emptyFiltered": "No recent events match this filter."
     },
     "clients": {
       "title": "OIDC Clients",

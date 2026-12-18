@@ -3,6 +3,7 @@ import { AnimatePresence } from 'motion/react'
 import * as m from 'motion/react-m'
 import { Check, Copy } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { EASE_PRECISION } from '@/components/motion/motion-tokens'
 import { cn } from '@/lib/utils'
 
 interface FadeInProps {
@@ -17,7 +18,7 @@ export function FadeIn({ children, className, delay = 0, y = 8 }: FadeInProps) {
     <m.div
       initial={{ opacity: 0, y }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.24, delay, ease: [0.22, 1, 0.36, 1] }}
+      transition={{ duration: 0.22, delay, ease: EASE_PRECISION }}
       className={className}
     >
       {children}

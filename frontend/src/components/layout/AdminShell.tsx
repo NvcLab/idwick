@@ -1,4 +1,5 @@
-import { useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { AnimatePresence } from 'motion/react'
 import * as m from 'motion/react-m'
 import {
   Activity,
@@ -21,6 +22,7 @@ import type { ProfileResponse } from '@/api/client'
 import { BrandMark } from '@/components/branding/BrandMark'
 import { AdminCommandPalette } from '@/components/command/AdminCommandPalette'
 import { ThemeLangMenu } from '@/components/layout/ThemeLangMenu'
+import { SPRING_SNAPPY } from '@/components/motion/motion-tokens'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
 import {
@@ -35,6 +37,16 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useLogout } from '@/hooks/useProfile'
 import { safeHttpsUrl } from '@/lib/security'
 import { cn } from '@/lib/utils'
+
+const SIDEBAR_STORAGE_KEY = 'idwick_admin_sidebar_collapsed'
+
+function readStoredSidebarCollapsed(): boolean {
+  try {
+    return window.localStorage.getItem(SIDEBAR_STORAGE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
 
 interface AdminNavItem {
   id: string
@@ -115,9 +127,41 @@ export function AdminShell({ profile, children }: AdminShellProps) {
   const { t } = useTranslation()
   const location = useLocation()
   const logoutMutation = useLogout()
-  const [collapsed, setCollapsed] = useState(false)
+  const [collapsed, setCollapsed] = useState<boolean>(readStoredSidebarCollapsed)
   const [mobileOpen, setMobileOpen] = useState(false)
   const [commandOpen, setCommandOpen] = useState(false)
+
+  const toggleSidebar = useCallback(() => {
+    setCollapsed((prev) => {
+      const next = !prev
+      try {
+        window.localStorage.setItem(SIDEBAR_STORAGE_KEY, next ? '1' : '0')
+      } catch {
+        // Ignore storage errors in restricted browsing modes.
+      }
+      return next
+    })
+  }, [])
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'b') {
+        const target = event.target as HTMLElement | null
+        if (
+          target &&
+          (target.tagName === 'INPUT' ||
+            target.tagName === 'TEXTAREA' ||
+            target.isContentEditable)
+        ) {
+          return
+        }
+        event.preventDefault()
+        toggleSidebar()
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [toggleSidebar])
 
   const activeId = getActiveNavId(location.pathname)
   const activeItem = ADMIN_NAV_ITEMS.find((item) => item.id === activeId) ?? ADMIN_NAV_ITEMS[0]
@@ -125,12 +169,15 @@ export function AdminShell({ profile, children }: AdminShellProps) {
   const displayName = profile.display_name || profile.username || profile.email || t('common.user')
   const initials = displayName.slice(0, 2).toUpperCase()
   const avatarSrc = safeHttpsUrl(profile.avatar_url)
+  const sidebarToggleLabel = collapsed
+    ? t('admin.nav.expandSidebar')
+    : t('admin.nav.collapseSidebar')
 
   const renderNavContent = (isCompact: boolean, onItemClick?: () => void) => (
-    <div className="flex h-full flex-col">
+    <div className="flex h-full flex-col overflow-hidden">
       <div
         className={cn(
-          'flex h-14 items-center border-b border-sidebar-border px-3',
+          'flex h-14 items-center border-b border-sidebar-border px-3 shrink-0',
           onItemClick && 'pr-11',
           isCompact ? 'justify-center' : 'justify-between',
         )}
@@ -138,28 +185,18 @@ export function AdminShell({ profile, children }: AdminShellProps) {
         <Link to="/admin" onClick={onItemClick} className="min-w-0">
           <BrandMark size="sm" showName={!isCompact} badge={isCompact ? undefined : 'Admin'} />
         </Link>
-        {!isCompact && !onItemClick ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-xs"
-            onClick={() => setCollapsed(true)}
-            aria-label={t('admin.nav.collapseSidebar')}
-            title={t('admin.nav.collapseSidebar')}
-            className="text-muted-foreground hover:text-foreground"
-          >
-            <PanelLeftClose className="size-4" aria-hidden="true" />
-          </Button>
-        ) : null}
       </div>
 
-      <nav aria-label="Admin navigation" className="flex-1 overflow-y-auto px-2.5 py-4 space-y-5">
+      <nav
+        aria-label="Admin navigation"
+        className="flex-1 overflow-y-auto overflow-x-hidden px-2.5 py-4 space-y-5"
+      >
         {NAV_GROUPS.map((group) => {
           const items = ADMIN_NAV_ITEMS.filter((item) => item.group === group.id)
           return (
             <div key={group.id} className="space-y-1">
               {group.labelKey && !isCompact ? (
-                <p className="px-2.5 pb-1 font-mono text-[10px] font-medium uppercase tracking-wider text-muted-foreground/75">
+                <p className="px-2.5 pb-1 font-mono text-[10px] font-medium uppercase tracking-wider text-muted-foreground/75 truncate">
                   {t(group.labelKey)}
                 </p>
               ) : null}
@@ -183,14 +220,17 @@ export function AdminShell({ profile, children }: AdminShellProps) {
                     {isActive ? (
                       <m.span
                         layoutId={onItemClick ? 'admin-nav-mobile' : 'admin-nav-desktop'}
-                        transition={{ type: 'spring', stiffness: 420, damping: 34 }}
+                        transition={SPRING_SNAPPY}
                         className="absolute inset-0 rounded-lg bg-sidebar-accent border border-border/70"
                       />
                     ) : null}
                     {isActive ? (
                       <span
                         aria-hidden="true"
-                        className="relative z-10 -ml-1 h-4 w-0.5 rounded-full bg-primary"
+                        className={cn(
+                          'relative z-10 h-4 w-0.5 rounded-full bg-primary shrink-0',
+                          !isCompact && '-ml-1',
+                        )}
                       />
                     ) : null}
                     <Icon
@@ -222,38 +262,38 @@ export function AdminShell({ profile, children }: AdminShellProps) {
         })}
       </nav>
 
-      <div className="border-t border-sidebar-border p-2.5 space-y-1.5">
-        {isCompact && !onItemClick ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon-sm"
-            onClick={() => setCollapsed(false)}
-            aria-label={t('admin.nav.expandSidebar')}
-            title={t('admin.nav.expandSidebar')}
-            className="w-full text-muted-foreground hover:text-foreground"
+      <div className="border-t border-sidebar-border p-2.5 space-y-1.5 shrink-0">
+        {isCompact ? (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Link
+                  to="/profile"
+                  onClick={onItemClick}
+                  aria-label={t('admin.backToProfile')}
+                  className="flex items-center justify-center rounded-lg py-2 text-xs font-medium text-muted-foreground hover:bg-sidebar-accent hover:text-foreground transition-colors"
+                >
+                  <UserIcon className="size-4 shrink-0" aria-hidden="true" />
+                </Link>
+              }
+            />
+            <TooltipContent side="right">{t('admin.backToProfile')}</TooltipContent>
+          </Tooltip>
+        ) : (
+          <Link
+            to="/profile"
+            onClick={onItemClick}
+            className="flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium text-muted-foreground hover:bg-sidebar-accent hover:text-foreground transition-colors"
           >
-            <PanelLeftOpen className="size-4" aria-hidden="true" />
-          </Button>
-        ) : null}
-
-        <Link
-          to="/profile"
-          onClick={onItemClick}
-          className={cn(
-            'flex items-center gap-2.5 rounded-lg px-2.5 py-2 text-xs font-medium text-muted-foreground hover:bg-sidebar-accent hover:text-foreground transition-colors',
-            isCompact && 'justify-center px-0',
-          )}
-          title={t('admin.backToProfile')}
-        >
-          <UserIcon className="size-4 shrink-0" aria-hidden="true" />
-          {!isCompact ? <span className="truncate">{t('admin.backToProfile')}</span> : null}
-        </Link>
+            <UserIcon className="size-4 shrink-0" aria-hidden="true" />
+            <span className="truncate">{t('admin.backToProfile')}</span>
+          </Link>
+        )}
 
         <div
           className={cn(
             'flex items-center gap-2.5 rounded-lg bg-muted/45 p-2',
-            isCompact && 'justify-center p-1.5',
+            isCompact && 'flex-col justify-center gap-1.5 p-1.5',
           )}
         >
           <Avatar className="size-7 shrink-0 ring-1 ring-border">
@@ -268,7 +308,26 @@ export function AdminShell({ profile, children }: AdminShellProps) {
               ) : null}
             </div>
           ) : null}
-          {!isCompact ? (
+          {isCompact ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-xs"
+                    disabled={logoutMutation.isPending}
+                    onClick={() => logoutMutation.mutate()}
+                    aria-label={t('common.signOut')}
+                    className="shrink-0 text-muted-foreground hover:text-destructive"
+                  >
+                    <LogOut className="size-3.5" aria-hidden="true" />
+                  </Button>
+                }
+              />
+              <TooltipContent side="right">{t('common.signOut')}</TooltipContent>
+            </Tooltip>
+          ) : (
             <Button
               type="button"
               variant="ghost"
@@ -281,7 +340,7 @@ export function AdminShell({ profile, children }: AdminShellProps) {
             >
               <LogOut className="size-3.5" aria-hidden="true" />
             </Button>
-          ) : null}
+          )}
         </div>
       </div>
     </div>
@@ -296,15 +355,15 @@ export function AdminShell({ profile, children }: AdminShellProps) {
         {t('common.skipToContent')}
       </a>
 
-      {/* Desktop Collapsible Sidebar */}
-      <aside
-        className={cn(
-          'hidden lg:flex shrink-0 flex-col border-r border-sidebar-border bg-sidebar transition-[width] duration-200 ease-out sticky top-0 h-[100dvh]',
-          collapsed ? 'w-[68px]' : 'w-[248px]',
-        )}
+      {/* Desktop Collapsible Sidebar (smooth spring width) */}
+      <m.aside
+        initial={false}
+        animate={{ width: collapsed ? 68 : 252 }}
+        transition={SPRING_SNAPPY}
+        className="hidden lg:flex shrink-0 flex-col border-r border-sidebar-border bg-sidebar sticky top-0 h-[100dvh] overflow-hidden"
       >
         {renderNavContent(collapsed)}
-      </aside>
+      </m.aside>
 
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col">
@@ -333,6 +392,57 @@ export function AdminShell({ profile, children }: AdminShellProps) {
                 {renderNavContent(false, () => setMobileOpen(false))}
               </SheetContent>
             </Sheet>
+
+            {/* Desktop Persistent Sidebar Toggle (icon morphs + clear tooltip + ⌘B) */}
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon-sm"
+                    onClick={toggleSidebar}
+                    aria-label={sidebarToggleLabel}
+                    aria-expanded={!collapsed}
+                    className="hidden lg:inline-flex size-8 shrink-0 border-border/80 bg-muted/30 text-muted-foreground hover:bg-muted/70 hover:text-foreground active:scale-[0.96] transition-[transform,background-color,color] duration-150"
+                  />
+                }
+              >
+                <AnimatePresence mode="wait" initial={false}>
+                  {collapsed ? (
+                    <m.span
+                      key="expand"
+                      initial={{ opacity: 0, scale: 0.8 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.8 }}
+                      transition={{ duration: 0.14 }}
+                      className="inline-flex"
+                    >
+                      <PanelLeftOpen className="size-4" aria-hidden="true" />
+                    </m.span>
+                  ) : (
+                    <m.span
+                      key="collapse"
+                      initial={{ opacity: 0, scale: 0.8 }}
+                      animate={{ opacity: 1, scale: 1 }}
+                      exit={{ opacity: 0, scale: 0.8 }}
+                      transition={{ duration: 0.14 }}
+                      className="inline-flex"
+                    >
+                      <PanelLeftClose className="size-4" aria-hidden="true" />
+                    </m.span>
+                  )}
+                </AnimatePresence>
+              </TooltipTrigger>
+              <TooltipContent side="bottom" align="start" className="flex items-center gap-2">
+                <span>{sidebarToggleLabel}</span>
+                <kbd className="rounded border border-border/70 bg-background/60 px-1 py-0.5 font-mono text-[10px] text-muted-foreground">
+                  ⌘B
+                </kbd>
+              </TooltipContent>
+            </Tooltip>
+
+            <span className="hidden lg:block h-4 w-px bg-border shrink-0" aria-hidden="true" />
 
             {/* Breadcrumbs */}
             <nav aria-label="Breadcrumb" className="flex items-center gap-1.5 text-sm min-w-0">
