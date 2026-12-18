@@ -45,7 +45,7 @@ from idwick.models import (
     UpdatePasskeyLabelRequest,
 )
 
-__version__ = "0.4.0"
+__version__ = "0.4.1"
 
 __all__ = [
     "DEFAULT_ALLOWED_ALGORITHMS",
