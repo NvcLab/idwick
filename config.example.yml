@@ -178,5 +178,32 @@ webauthn:
   rp_name: "idwick"
   challenge_ttl_secs: 300
 
+# Pluggable transactional email delivery (disabled by default: provider: "none").
+# Supported providers: "none" | "smtp" | "dev_log" ("dev_log" is only allowed in `idwick serve --dev`).
+# SMTP can also be configured/overridden at runtime via the Admin UI (/admin/email) or Admin API (/api/v1/admin/email/smtp).
+# Local Mailpit example: provider: "smtp", from_address: "noreply@localhost.test", smtp.host: "127.0.0.1", smtp.port: 1025, smtp.tls_mode: "none".
+email:
+  provider: "none"
+  from_address: ""
+  from_name: "idwick"
+  magic_link_enabled: true
+  magic_link_ttl_secs: 600
+  otp_enabled: true
+  otp_ttl_secs: 600
+  otp_max_attempts: 5
+  verification_ttl_secs: 3600
+  rate_limit_max_requests: 5
+  rate_limit_window_secs: 300
+  smtp:
+    # Works with any standard SMTP relay (Mailpit, Resend SMTP smtp.resend.com, Postmark, AWS SES, etc.).
+    # Prefer passing SMTP_PASSWORD via environment variable or the encrypted Admin UI.
+    host: ""
+    port: 587
+    username: null
+    password: null
+    # Transport security mode: "starttls" (port 587) | "smtps" (port 465) | "none" (local Mailpit only).
+    tls_mode: "starttls"
+    timeout_secs: 10
+
 # Optional declarative OAuth2/OIDC clients synced idempotently under pg_advisory_lock at startup.
 oauth_clients: []

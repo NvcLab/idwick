@@ -2,8 +2,8 @@ use std::str::FromStr;
 
 use idwick_core::CoreError;
 use idwick_core::domain::{
-    AuditLogEntry, OAuthClient, RefreshToken, Session, SigningKey, SigningKeyStatus, TelegramBot,
-    User, UserCredential, UserIdentity, UserRole,
+    AuditLogEntry, OAuthClient, RefreshToken, Session, SigningKey, SigningKeyStatus, SmtpTlsMode,
+    StoredEmailSmtpConfig, TelegramBot, User, UserCredential, UserIdentity, UserRole,
 };
 use idwick_core::ids::{
     AuditLogId, ClientId, CredentialId, IdentityId, KeyId, RefreshTokenId, SessionId,
@@ -342,6 +342,50 @@ impl TryFrom<TelegramBotRow> for TelegramBot {
             bot_token_encrypted: row.bot_token_encrypted,
             enabled: row.enabled,
             created_at: row.created_at,
+            updated_at: row.updated_at,
+        })
+    }
+}
+
+#[derive(FromRow)]
+pub(crate) struct EmailSmtpConfigRow {
+    pub enabled: bool,
+    pub host: String,
+    pub port: i32,
+    pub username: Option<String>,
+    pub kek_version: Option<i16>,
+    pub password_encrypted: Option<Vec<u8>>,
+    pub tls_mode: String,
+    pub from_address: String,
+    pub from_name: Option<String>,
+    pub timeout_secs: i32,
+    pub magic_link_enabled: bool,
+    pub otp_enabled: bool,
+    pub updated_at: OffsetDateTime,
+}
+
+impl TryFrom<EmailSmtpConfigRow> for StoredEmailSmtpConfig {
+    type Error = CoreError;
+
+    fn try_from(row: EmailSmtpConfigRow) -> Result<Self, Self::Error> {
+        let port = u16::try_from(row.port)
+            .map_err(|_| CoreError::Storage("invalid SMTP port stored in database".into()))?;
+        let timeout_secs = u64::try_from(row.timeout_secs).map_err(|_| {
+            CoreError::Storage("invalid SMTP timeout_secs stored in database".into())
+        })?;
+        Ok(Self {
+            enabled: row.enabled,
+            host: row.host,
+            port,
+            username: row.username,
+            kek_version: row.kek_version,
+            password_encrypted: row.password_encrypted,
+            tls_mode: SmtpTlsMode::from_str(&row.tls_mode)?,
+            from_address: row.from_address,
+            from_name: row.from_name,
+            timeout_secs,
+            magic_link_enabled: row.magic_link_enabled,
+            otp_enabled: row.otp_enabled,
             updated_at: row.updated_at,
         })
     }

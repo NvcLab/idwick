@@ -116,6 +116,9 @@ def _make_api_handler(captured: list[dict[str, object]]) -> httpx.MockTransport:
                     "oidc_discovery_url": f"{BASE_URL}/.well-known/openid-configuration",
                     "csrf_cookie_name": "idwick_csrf",
                     "passkeys_enabled": True,
+                    "email_magic_link_enabled": True,
+                    "email_otp_enabled": True,
+                    "email_verification_enabled": True,
                 },
             )
 

@@ -7,8 +7,8 @@ use utoipa::{Modify, OpenApi};
 use crate::http::problem::ApiProblem;
 use crate::routes::internal;
 use crate::routes::v1::{
-    admin, admin_telegram, auth, consent, dto, forward, profile, sessions, telegram, ui_config,
-    webauthn,
+    admin, admin_email, admin_telegram, auth, consent, dto, email, forward, profile, sessions,
+    telegram, ui_config, webauthn,
 };
 
 struct SecurityAddon;
@@ -62,6 +62,12 @@ impl Modify for SecurityAddon {
         telegram::telegram_otp_verify,
         webauthn::login_passkey_start,
         webauthn::login_passkey_finish,
+        email::email_magic_link_start,
+        email::email_magic_link_verify,
+        email::email_otp_start,
+        email::email_otp_verify,
+        email::profile_email_verify_start,
+        email::email_verify_confirm,
         forward::forward_auth,
         profile::get_profile,
         profile::patch_profile,
@@ -91,6 +97,10 @@ impl Modify for SecurityAddon {
         admin_telegram::create_telegram_bot,
         admin_telegram::update_telegram_bot,
         admin_telegram::delete_telegram_bot,
+        admin_email::get_admin_email_smtp,
+        admin_email::upsert_admin_email_smtp,
+        admin_email::delete_admin_email_smtp,
+        admin_email::test_admin_email_smtp,
         internal::batch_users,
         internal::telegram_miniapp_exchange,
     ),
@@ -159,6 +169,19 @@ impl Modify for SecurityAddon {
             dto::PasskeyLoginStartResponse,
             dto::PasskeyLoginFinishRequest,
             dto::PasskeyAuthResponse,
+            dto::EmailAuthStartRequest,
+            dto::EmailActionAcceptedResponse,
+            dto::EmailMagicLinkVerifyRequest,
+            dto::EmailOtpVerifyRequest,
+            dto::EmailAuthResponse,
+            dto::EmailVerifyStartRequest,
+            dto::EmailVerifyConfirmRequest,
+            dto::EmailVerifyConfirmResponse,
+            dto::AdminEmailSmtpConfigResponse,
+            dto::UpsertAdminEmailSmtpRequest,
+            dto::DeleteAdminEmailSmtpResponse,
+            dto::TestAdminEmailSmtpRequest,
+            dto::TestAdminEmailSmtpResponse,
         )
     ),
     tags(

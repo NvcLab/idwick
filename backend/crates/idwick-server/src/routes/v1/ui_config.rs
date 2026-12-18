@@ -3,6 +3,7 @@ use axum::extract::State;
 
 use crate::http::problem::ApiProblem;
 use crate::routes::v1::dto::{LanguageOptionDto, TelegramUiConfigDto, UiConfigResponse};
+use crate::routes::v1::email::resolve_email_capabilities;
 use crate::routes::v1::telegram::resolve_enabled_telegram_bot;
 use crate::state::AppState;
 
@@ -47,6 +48,8 @@ pub async fn get_ui_config(State(state): State<AppState>) -> Json<UiConfigRespon
         })
         .collect();
 
+    let email_caps = resolve_email_capabilities(&state).await;
+
     Json(UiConfigResponse {
         brand_name: runtime.branding.name.clone(),
         logo_url: runtime.branding.logo_url.clone(),
@@ -57,6 +60,9 @@ pub async fn get_ui_config(State(state): State<AppState>) -> Json<UiConfigRespon
         oidc_discovery_url: runtime.oidc.endpoint("/.well-known/openid-configuration"),
         csrf_cookie_name: runtime.csrf_cookie_name.clone(),
         passkeys_enabled: runtime.webauthn.enabled,
+        email_magic_link_enabled: email_caps.magic_link_enabled,
+        email_otp_enabled: email_caps.otp_enabled,
+        email_verification_enabled: email_caps.verification_enabled,
         telegram,
     })
 }

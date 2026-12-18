@@ -8,7 +8,8 @@ use time::OffsetDateTime;
 use crate::CoreError;
 use crate::domain::{
     AuditLogEntry, OAuthClient, RefreshToken, RetentionCleanupReport, Session, SigningKey,
-    SigningKeyStatus, TelegramBot, User, UserCredential, UserIdentity, UserRole,
+    SigningKeyStatus, StoredEmailSmtpConfig, TelegramBot, User, UserCredential, UserIdentity,
+    UserRole,
 };
 use crate::ids::{
     ClientId, CredentialId, IdentityId, KeyId, RefreshTokenId, SessionId, TelegramBotId,
@@ -262,6 +263,17 @@ pub trait TelegramBotRepo: Send {
     async fn delete_telegram_bot(&mut self, bot_id: &TelegramBotId) -> Result<bool, CoreError>;
 }
 
+/// Transactional repository for Admin-managed singleton `email_smtp_config`.
+#[async_trait]
+pub trait EmailSmtpConfigRepo: Send {
+    async fn get_email_smtp_config(&mut self) -> Result<Option<StoredEmailSmtpConfig>, CoreError>;
+    async fn upsert_email_smtp_config(
+        &mut self,
+        config: &StoredEmailSmtpConfig,
+    ) -> Result<StoredEmailSmtpConfig, CoreError>;
+    async fn delete_email_smtp_config(&mut self) -> Result<bool, CoreError>;
+}
+
 /// Transactional unit of work ensuring multi-table mutations commit atomically.
 #[async_trait]
 pub trait UnitOfWork:
@@ -274,6 +286,7 @@ pub trait UnitOfWork:
     + SigningKeyRepo
     + AuditLogRepo
     + TelegramBotRepo
+    + EmailSmtpConfigRepo
     + Send
 {
     async fn commit(self: Box<Self>) -> Result<(), CoreError>;
@@ -454,12 +467,25 @@ pub trait CredentialFactor: Send + Sync {
 }
 
 /// Outbound email message passed to pluggable `EmailSender` adapters.
-#[derive(Debug, Clone, PartialEq, Eq)]
+///
+/// Custom `Debug` redacts message bodies so Magic Link tokens and OTP codes never leak to logs.
+#[derive(Clone, PartialEq, Eq)]
 pub struct EmailMessage {
     pub to: String,
     pub subject: String,
     pub text_body: String,
     pub html_body: Option<String>,
+}
+
+impl std::fmt::Debug for EmailMessage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EmailMessage")
+            .field("to", &self.to)
+            .field("subject", &self.subject)
+            .field("text_body", &"[REDACTED]")
+            .field("html_body", &self.html_body.as_ref().map(|_| "[REDACTED]"))
+            .finish()
+    }
 }
 
 /// Pluggable transactional email sender port (SMTP, Resend, SES, or no-op/memory in tests).

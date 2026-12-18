@@ -30,6 +30,7 @@ default = [
     "provider-telegram",
     "provider-webauthn",
     "provider-password",
+    "email-smtp",
     "obs-sentry",
     "obs-otlp",
     "bundled-ui",
@@ -42,6 +43,7 @@ provider-oidc = ["idwick-providers/provider-oidc"]
 provider-telegram = ["idwick-providers/provider-telegram"]
 provider-webauthn = ["idwick-providers/provider-webauthn"]
 provider-password = ["idwick-providers/provider-password"]
+email-smtp = ["idwick-providers/email-smtp"]
 obs-sentry = ["dep:sentry"]
 obs-otlp = []
 bundled-ui = []

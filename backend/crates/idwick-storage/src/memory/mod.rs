@@ -8,17 +8,17 @@ use idwick_core::CoreError;
 use idwick_core::clock::{Clock, SystemClock};
 use idwick_core::domain::{
     AuditLogEntry, OAuthClient, RefreshToken, RetentionCleanupReport, Session, SigningKey,
-    SigningKeyStatus, TelegramBot, User, UserCredential, UserIdentity, UserRole,
-    validate_user_preferences,
+    SigningKeyStatus, StoredEmailSmtpConfig, TelegramBot, User, UserCredential, UserIdentity,
+    UserRole, validate_user_preferences,
 };
 use idwick_core::ids::{
     AuditLogId, ClientId, CredentialId, IdentityId, KeyId, RefreshTokenId, SessionId,
     TelegramBotId, TokenFamilyId, UserId,
 };
 use idwick_core::ports::{
-    AuditLogFilter, AuditLogRepo, CacheStore, CredentialRepo, IdentityRepo, OAuthClientRepo,
-    Paginated, RateLimitOutcome, RefreshTokenRepo, SessionRepo, SigningKeyRepo, Storage,
-    TelegramBotRepo, UnitOfWork, UserListFilter, UserRepo,
+    AuditLogFilter, AuditLogRepo, CacheStore, CredentialRepo, EmailSmtpConfigRepo, IdentityRepo,
+    OAuthClientRepo, Paginated, RateLimitOutcome, RefreshTokenRepo, SessionRepo, SigningKeyRepo,
+    Storage, TelegramBotRepo, UnitOfWork, UserListFilter, UserRepo,
 };
 use idwick_core::secrets::ExposeSecret;
 use time::OffsetDateTime;
@@ -35,6 +35,7 @@ struct MemoryDb {
     signing_keys: HashMap<KeyId, SigningKey>,
     audit_logs: HashMap<AuditLogId, AuditLogEntry>,
     telegram_bots: HashMap<TelegramBotId, TelegramBot>,
+    email_smtp_config: Option<StoredEmailSmtpConfig>,
 }
 
 /// Transactional in-memory `Storage` adapter for fast, Docker-free unit and contract tests.
@@ -951,6 +952,40 @@ impl TelegramBotRepo for MemoryUnitOfWork {
 
     async fn delete_telegram_bot(&mut self, bot_id: &TelegramBotId) -> Result<bool, CoreError> {
         Ok(self.staging.telegram_bots.remove(bot_id).is_some())
+    }
+}
+
+#[async_trait]
+impl EmailSmtpConfigRepo for MemoryUnitOfWork {
+    async fn get_email_smtp_config(&mut self) -> Result<Option<StoredEmailSmtpConfig>, CoreError> {
+        Ok(self.staging.email_smtp_config.clone())
+    }
+
+    async fn upsert_email_smtp_config(
+        &mut self,
+        config: &StoredEmailSmtpConfig,
+    ) -> Result<StoredEmailSmtpConfig, CoreError> {
+        if config.host.trim().is_empty() || config.from_address.trim().is_empty() {
+            return Err(CoreError::InvalidInput(
+                "SMTP host and from_address must not be empty".into(),
+            ));
+        }
+        if config.port == 0 || config.timeout_secs == 0 || config.timeout_secs > 120 {
+            return Err(CoreError::InvalidInput(
+                "SMTP port or timeout_secs out of range".into(),
+            ));
+        }
+        if config.password_encrypted.is_some() != config.kek_version.is_some() {
+            return Err(CoreError::InvalidInput(
+                "SMTP password_encrypted and kek_version must be set together".into(),
+            ));
+        }
+        self.staging.email_smtp_config = Some(config.clone());
+        Ok(config.clone())
+    }
+
+    async fn delete_email_smtp_config(&mut self) -> Result<bool, CoreError> {
+        Ok(self.staging.email_smtp_config.take().is_some())
     }
 }
 

@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { AnimatePresence } from 'motion/react'
@@ -8,6 +8,8 @@ import {
   CheckCircle2,
   Clock,
   Link2,
+  Loader2,
+  Mail,
   RotateCcw,
   Shield,
   ShieldCheck,
@@ -73,6 +75,29 @@ export function ProfileDetailsSection({
   const { config } = useBranding()
   const queryClient = useQueryClient()
   const clipboard = useClipboard()
+  const [verifyEmailInput, setVerifyEmailInput] = useState(profile.email ?? '')
+  const [verifySent, setVerifySent] = useState(false)
+
+  const verifyEmailMutation = useMutation({
+    mutationFn: async (targetEmail?: string) => {
+      const trimmed = targetEmail?.trim()
+      const res = await api.POST('/api/v1/profile/email/verify/start', {
+        body: trimmed ? { email: trimmed } : {},
+      })
+      if (res.error || !res.data) {
+        throw normalizeApiError(res.error, res.response.status)
+      }
+      return res.data
+    },
+    onSuccess: () => {
+      setVerifySent(true)
+      toast.success(t('profile.verifyEmailSent'))
+    },
+    onError: (err) => {
+      const normalized = normalizeApiError(err)
+      toast.error(normalized.detail)
+    },
+  })
 
   const serverLanguages = useMemo(
     () =>
@@ -207,6 +232,45 @@ export function ProfileDetailsSection({
             />
           </div>
         </div>
+
+        {config.email_verification_enabled && !profile.email_verified ? (
+          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <Mail className="size-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="text-xs min-w-0">
+                <p className="font-medium text-foreground">{t('profile.verifyEmailTitle')}</p>
+                <p className="text-muted-foreground">
+                  {verifySent ? t('profile.verifyEmailSent') : t('profile.verifyEmailDesc')}
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {!profile.email ? (
+                <Input
+                  type="email"
+                  placeholder="you@example.com"
+                  value={verifyEmailInput}
+                  onChange={(e) => setVerifyEmailInput(e.target.value)}
+                  className="h-8 w-44 text-xs bg-background"
+                />
+              ) : null}
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={verifyEmailMutation.isPending || (!profile.email && !verifyEmailInput.trim())}
+                onClick={() =>
+                  verifyEmailMutation.mutate(profile.email ? undefined : verifyEmailInput)
+                }
+              >
+                {verifyEmailMutation.isPending ? (
+                  <Loader2 className="size-3.5 animate-spin" aria-hidden="true" />
+                ) : null}
+                {t('profile.verifyEmailAction')}
+              </Button>
+            </div>
+          </div>
+        ) : null}
 
         {/* Quiet Inline Posture Summary (real data only) */}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-3 border-t border-border/60 text-xs text-muted-foreground">

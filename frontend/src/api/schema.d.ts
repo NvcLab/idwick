@@ -75,6 +75,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/email/smtp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Returns the effective SMTP email configuration (never exposes plaintext passwords). */
+        get: operations["get_admin_email_smtp"];
+        /**
+         * Creates or updates the database-backed SMTP configuration (encrypting any SMTP password
+         *     with the active KEK). Immediately takes precedence over env/YAML defaults without restart.
+         */
+        put: operations["upsert_admin_email_smtp"];
+        post?: never;
+        /** Removes the database-backed SMTP override so idwick falls back to env/YAML defaults. */
+        delete: operations["delete_admin_email_smtp"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/email/smtp/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sends a test email using the currently active email configuration to verify SMTP connectivity. */
+        post: operations["test_admin_email_smtp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/telegram-bots": {
         parameters: {
             query?: never;
@@ -178,6 +217,86 @@ export interface paths {
         head?: never;
         /** Updates a user's RBAC role with last-admin and self-demotion protection (admin only). */
         patch: operations["update_user_role"];
+        trace?: never;
+    };
+    "/api/v1/auth/email/magic-link/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sends a single-use Magic Link email and returns a uniform `202 Accepted` response
+         *     to prevent email address enumeration.
+         */
+        post: operations["email_magic_link_start"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/email/magic-link/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Atomically consumes a Magic Link token via `GETDEL`, resolves/creates the `("email", email)`
+         *     identity (without silent account merging), and issues an SSO session.
+         */
+        post: operations["email_magic_link_verify"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/email/otp/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Generates a 6-digit CSPRNG Email OTP, stores its hash in `CacheStore`, sends it via `EmailSender`,
+         *     and returns a uniform `202 Accepted` response.
+         */
+        post: operations["email_otp_start"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/email/otp/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verifies a 6-digit Email OTP with an atomic bounded retry counter (default max 5 attempts)
+         *     and atomic `GETDEL` single-use consumption, then issues an SSO session.
+         */
+        post: operations["email_otp_verify"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/auth/forward": {
@@ -369,6 +488,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/email/verify/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Atomically consumes an email verification token via `GETDEL`, sets `users.email` and
+         *     `users.email_verified_at`, links `("email", email)` if unclaimed, and records an audit log entry.
+         */
+        post: operations["email_verify_confirm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/oidc/consent/{challenge}": {
         parameters: {
             query?: never;
@@ -403,6 +542,26 @@ export interface paths {
         head?: never;
         /** Partially updates the authenticated user's profile fields and JSONB `preferences`. */
         patch: operations["patch_profile"];
+        trace?: never;
+    };
+    "/api/v1/profile/email/verify/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sends a single-use email verification link for the authenticated user's email address
+         *     (or a newly specified email address). Requires valid session + CSRF token.
+         */
+        post: operations["profile_email_verify_start"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/profile/identities/{identity_id}": {
@@ -639,6 +798,30 @@ export interface components {
         AdminClientsListResponse: {
             clients: components["schemas"]["AdminClientDto"][];
         };
+        /**
+         * @description Admin view of the effective SMTP configuration (`GET /api/v1/admin/email/smtp`).
+         *     Never exposes plaintext SMTP passwords.
+         */
+        AdminEmailSmtpConfigResponse: {
+            enabled: boolean;
+            from_address: string;
+            from_name?: string | null;
+            has_password: boolean;
+            host: string;
+            magic_link_enabled: boolean;
+            otp_enabled: boolean;
+            /** Format: int32 */
+            port: number;
+            /** @description Effective configuration source: `"database"`, `"config"`, `"dev_log"`, or `"none"`. */
+            source: string;
+            /** Format: int64 */
+            timeout_secs: number;
+            /** @description Transport security mode: `"starttls"`, `"smtps"`, or `"none"`. */
+            tls_mode: string;
+            /** Format: date-time */
+            updated_at?: string | null;
+            username?: string | null;
+        };
         /** @description Response body for `POST /api/v1/admin/users/{id}/revoke-sessions`. */
         AdminRevokeUserSessionsResponse: {
             /** Format: int64 */
@@ -803,6 +986,10 @@ export interface components {
             client_id: string;
             deleted: boolean;
         };
+        /** @description Response body for `DELETE /api/v1/admin/email/smtp`. */
+        DeleteAdminEmailSmtpResponse: {
+            deleted: boolean;
+        };
         /** @description Response body for `DELETE /api/v1/admin/telegram-bots/{bot_id}`. */
         DeleteAdminTelegramBotResponse: {
             bot_id: string;
@@ -813,6 +1000,55 @@ export interface components {
             /** Format: uuid */
             credential_id: string;
             deleted: boolean;
+        };
+        /** @description Uniform anti-enumeration `202 Accepted` response returned by email start endpoints. */
+        EmailActionAcceptedResponse: {
+            /** Format: int64 */
+            expires_in_secs: number;
+            status: string;
+        };
+        /** @description Response body for `POST /api/v1/auth/email/magic-link/verify` and `POST /api/v1/auth/email/otp/verify`. */
+        EmailAuthResponse: {
+            created: boolean;
+            redirect_to?: string | null;
+            /** Format: uuid */
+            session_id: string;
+            user: components["schemas"]["ProfileResponse"];
+        };
+        /** @description Request body for `POST /api/v1/auth/email/magic-link/start` and `POST /api/v1/auth/email/otp/start`. */
+        EmailAuthStartRequest: {
+            email: string;
+            /** @description Optional locale hint (`en`, `ru`) for the outgoing email template. */
+            locale?: string | null;
+            /** @description Optional relative path (e.g. `/oauth/authorize?...`) to continue after sign-in. */
+            return_to?: string | null;
+        };
+        /** @description Request body for `POST /api/v1/auth/email/magic-link/verify`. */
+        EmailMagicLinkVerifyRequest: {
+            /** @description Optional relative path (e.g. `/oauth/authorize?...`) overriding any stored `return_to`. */
+            return_to?: string | null;
+            token: string;
+        };
+        /** @description Request body for `POST /api/v1/auth/email/otp/verify`. */
+        EmailOtpVerifyRequest: {
+            code: string;
+            email: string;
+            /** @description Optional relative path (e.g. `/oauth/authorize?...`) overriding any stored `return_to`. */
+            return_to?: string | null;
+        };
+        /** @description Request body for `POST /api/v1/email/verify/confirm`. */
+        EmailVerifyConfirmRequest: {
+            token: string;
+        };
+        /** @description Response body for `POST /api/v1/email/verify/confirm`. */
+        EmailVerifyConfirmResponse: {
+            email: string;
+            verified: boolean;
+        };
+        /** @description Request body for `POST /api/v1/profile/email/verify/start`. */
+        EmailVerifyStartRequest: {
+            /** @description Optional email address to verify (defaults to the authenticated user's current `email`). */
+            email?: string | null;
         };
         /** @description Minimal public profile fields returned by `POST /internal/users/batch`. */
         InternalPublicUserDto: {
@@ -1085,11 +1321,24 @@ export interface components {
             widget_bot_id?: string | null;
             widget_bot_username?: string | null;
         };
+        /** @description Request body for `POST /api/v1/admin/email/smtp/test`. */
+        TestAdminEmailSmtpRequest: {
+            locale?: string | null;
+            to: string;
+        };
+        /** @description Response body for `POST /api/v1/admin/email/smtp/test`. */
+        TestAdminEmailSmtpResponse: {
+            sent: boolean;
+            to: string;
+        };
         /** @description Public branding and runtime metadata returned by `GET /api/v1/ui/config`. */
         UiConfigResponse: {
             brand_name: string;
             csrf_cookie_name: string;
             default_theme: string;
+            email_magic_link_enabled: boolean;
+            email_otp_enabled: boolean;
+            email_verification_enabled: boolean;
             issuer: string;
             languages: components["schemas"]["LanguageOptionDto"][];
             logo_url?: string | null;
@@ -1131,6 +1380,26 @@ export interface components {
         /** @description Response body for `PATCH /api/v1/admin/users/{id}/role`. */
         UpdateUserRoleResponse: {
             user: components["schemas"]["AdminUserSummaryDto"];
+        };
+        /** @description Request body for `PUT /api/v1/admin/email/smtp`. */
+        UpsertAdminEmailSmtpRequest: {
+            /** @description Set to `true` to remove the stored SMTP password (e.g. for unauthenticated local Mailpit). */
+            clear_password?: boolean;
+            enabled: boolean;
+            from_address: string;
+            from_name?: string | null;
+            host: string;
+            magic_link_enabled?: boolean | null;
+            otp_enabled?: boolean | null;
+            /** @description Optional SMTP password. Omit to keep the existing encrypted password; pass `""` with `clear_password: true` to clear. */
+            password?: string | null;
+            /** Format: int32 */
+            port: number;
+            /** Format: int64 */
+            timeout_secs?: number | null;
+            /** @description Transport security mode: `"starttls"`, `"smtps"`, or `"none"`. */
+            tls_mode: string;
+            username?: string | null;
         };
     };
     responses: never;
@@ -1548,6 +1817,184 @@ export interface operations {
             };
             /** @description Client not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    get_admin_email_smtp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Effective SMTP email configuration */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminEmailSmtpConfigResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Admin privileges required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    upsert_admin_email_smtp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpsertAdminEmailSmtpRequest"];
+            };
+        };
+        responses: {
+            /** @description SMTP configuration saved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminEmailSmtpConfigResponse"];
+                };
+            };
+            /** @description Invalid SMTP settings */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Admin privileges or valid CSRF token required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    delete_admin_email_smtp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Database SMTP override deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteAdminEmailSmtpResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Admin privileges or valid CSRF token required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    test_admin_email_smtp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TestAdminEmailSmtpRequest"];
+            };
+        };
+        responses: {
+            /** @description Test email delivered */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestAdminEmailSmtpResponse"];
+                };
+            };
+            /** @description Invalid recipient or email not configured */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Admin privileges or valid CSRF token required */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2064,6 +2511,228 @@ export interface operations {
             };
             /** @description Self-demotion or last-admin demotion forbidden */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    email_magic_link_start: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailAuthStartRequest"];
+            };
+        };
+        responses: {
+            /** @description Magic Link request accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailActionAcceptedResponse"];
+                };
+            };
+            /** @description Invalid email or return_to */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Email Magic Link authentication disabled */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    email_magic_link_verify: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailMagicLinkVerifyRequest"];
+            };
+        };
+        responses: {
+            /** @description Magic Link verified and SSO session issued */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailAuthResponse"];
+                };
+            };
+            /** @description Malformed request or invalid return_to */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Invalid, expired, or already-used Magic Link token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Email Magic Link authentication disabled */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    email_otp_start: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailAuthStartRequest"];
+            };
+        };
+        responses: {
+            /** @description Email OTP request accepted */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailActionAcceptedResponse"];
+                };
+            };
+            /** @description Invalid email or return_to */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Email OTP authentication disabled */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    email_otp_verify: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailOtpVerifyRequest"];
+            };
+        };
+        responses: {
+            /** @description Email OTP verified and SSO session issued */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailAuthResponse"];
+                };
+            };
+            /** @description Malformed request or invalid return_to */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Invalid, expired, or already-used OTP code */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Email OTP authentication disabled */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Rate limit or max OTP attempts exceeded */
+            429: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2708,6 +3377,57 @@ export interface operations {
             };
         };
     };
+    email_verify_confirm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailVerifyConfirmRequest"];
+            };
+        };
+        responses: {
+            /** @description Email address verified */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailVerifyConfirmResponse"];
+                };
+            };
+            /** @description Malformed request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Invalid, expired, or already-used verification token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
     get_consent: {
         parameters: {
             query?: never;
@@ -2918,6 +3638,84 @@ export interface operations {
                 };
             };
             /** @description Username already taken */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    profile_email_verify_start: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmailVerifyStartRequest"];
+            };
+        };
+        responses: {
+            /** @description Verification email dispatched */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailActionAcceptedResponse"];
+                };
+            };
+            /** @description Missing or invalid email address */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description CSRF verification failed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Email delivery is not enabled */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Email is already verified */
             409: {
                 headers: {
                     [name: string]: unknown;

@@ -22,6 +22,7 @@ default = [
     "provider-telegram",
     "provider-webauthn",
     "provider-password",
+    "email-smtp",
 ]
 provider-http = [
     "dep:idwick-crypto",
@@ -47,6 +48,7 @@ provider-webauthn = [
     "dep:webauthn-rs",
 ]
 provider-password = []
+email-smtp = ["dep:lettre", "dep:tokio", "dep:tracing"]
 
 [dependencies]
 async-trait.workspace = true
@@ -54,6 +56,7 @@ base64 = { workspace = true, optional = true }
 hex = { workspace = true, optional = true }
 idwick-core.workspace = true
 idwick-crypto = { workspace = true, optional = true }
+lettre = { workspace = true, optional = true }
 reqwest = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 serde_json.workspace = true

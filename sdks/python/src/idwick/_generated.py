@@ -24,6 +24,27 @@ class AdminClientsListResponse(BaseModel):
     clients: list[AdminClientDto]
 
 
+class AdminEmailSmtpConfigResponse(BaseModel):
+    enabled: bool
+    from_address: str
+    from_name: str | None = None
+    has_password: bool
+    host: str
+    magic_link_enabled: bool
+    otp_enabled: bool
+    port: conint(ge=0)
+    source: str = Field(
+        ...,
+        description='Effective configuration source: `"database"`, `"config"`, `"dev_log"`, or `"none"`.',
+    )
+    timeout_secs: conint(ge=0)
+    tls_mode: str = Field(
+        ..., description='Transport security mode: `"starttls"`, `"smtps"`, or `"none"`.'
+    )
+    updated_at: AwareDatetime | None = None
+    username: str | None = None
+
+
 class AdminRevokeUserSessionsResponse(BaseModel):
     revoked_count: conint(ge=0)
     user_id: UUID
@@ -156,6 +177,10 @@ class DeleteAdminClientResponse(BaseModel):
     deleted: bool
 
 
+class DeleteAdminEmailSmtpResponse(BaseModel):
+    deleted: bool
+
+
 class DeleteAdminTelegramBotResponse(BaseModel):
     bot_id: str
     deleted: bool
@@ -164,6 +189,55 @@ class DeleteAdminTelegramBotResponse(BaseModel):
 class DeletePasskeyResponse(BaseModel):
     credential_id: UUID
     deleted: bool
+
+
+class EmailActionAcceptedResponse(BaseModel):
+    expires_in_secs: conint(ge=0)
+    status: str
+
+
+class EmailAuthStartRequest(BaseModel):
+    email: str
+    locale: str | None = Field(
+        None, description="Optional locale hint (`en`, `ru`) for the outgoing email template."
+    )
+    return_to: str | None = Field(
+        None,
+        description="Optional relative path (e.g. `/oauth/authorize?...`) to continue after sign-in.",
+    )
+
+
+class EmailMagicLinkVerifyRequest(BaseModel):
+    return_to: str | None = Field(
+        None,
+        description="Optional relative path (e.g. `/oauth/authorize?...`) overriding any stored `return_to`.",
+    )
+    token: str
+
+
+class EmailOtpVerifyRequest(BaseModel):
+    code: str
+    email: str
+    return_to: str | None = Field(
+        None,
+        description="Optional relative path (e.g. `/oauth/authorize?...`) overriding any stored `return_to`.",
+    )
+
+
+class EmailVerifyConfirmRequest(BaseModel):
+    token: str
+
+
+class EmailVerifyConfirmResponse(BaseModel):
+    email: str
+    verified: bool
+
+
+class EmailVerifyStartRequest(BaseModel):
+    email: str | None = Field(
+        None,
+        description="Optional email address to verify (defaults to the authenticated user's current `email`).",
+    )
 
 
 class InternalPublicUserDto(BaseModel):
@@ -423,10 +497,23 @@ class TelegramUiConfigDto(BaseModel):
     widget_bot_username: str | None = None
 
 
+class TestAdminEmailSmtpRequest(BaseModel):
+    locale: str | None = None
+    to: str
+
+
+class TestAdminEmailSmtpResponse(BaseModel):
+    sent: bool
+    to: str
+
+
 class UiConfigResponse(BaseModel):
     brand_name: str
     csrf_cookie_name: str
     default_theme: str
+    email_magic_link_enabled: bool
+    email_otp_enabled: bool
+    email_verification_enabled: bool
     issuer: str
     languages: list[LanguageOptionDto]
     logo_url: str | None = None
@@ -469,6 +556,29 @@ class UpdateUserRoleResponse(BaseModel):
     user: AdminUserSummaryDto
 
 
+class UpsertAdminEmailSmtpRequest(BaseModel):
+    clear_password: bool | None = Field(
+        None,
+        description="Set to `true` to remove the stored SMTP password (e.g. for unauthenticated local Mailpit).",
+    )
+    enabled: bool
+    from_address: str
+    from_name: str | None = None
+    host: str
+    magic_link_enabled: bool | None = None
+    otp_enabled: bool | None = None
+    password: str | None = Field(
+        None,
+        description='Optional SMTP password. Omit to keep the existing encrypted password; pass `""` with `clear_password: true` to clear.',
+    )
+    port: conint(ge=0)
+    timeout_secs: conint(ge=0) | None = None
+    tls_mode: str = Field(
+        ..., description='Transport security mode: `"starttls"`, `"smtps"`, or `"none"`.'
+    )
+    username: str | None = None
+
+
 class AdminUserDetailResponse(BaseModel):
     sessions: list[AdminSessionDto]
     user: ProfileResponse
@@ -476,6 +586,13 @@ class AdminUserDetailResponse(BaseModel):
 
 class AuthCallbackResponse(BaseModel):
     created: bool
+    session_id: UUID
+    user: ProfileResponse
+
+
+class EmailAuthResponse(BaseModel):
+    created: bool
+    redirect_to: str | None = None
     session_id: UUID
     user: ProfileResponse
 

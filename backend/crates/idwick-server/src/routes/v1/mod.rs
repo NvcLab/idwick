@@ -1,8 +1,10 @@
 pub mod admin;
+pub mod admin_email;
 pub mod admin_telegram;
 pub mod auth;
 pub mod consent;
 pub mod dto;
+pub mod email;
 pub mod forward;
 pub mod profile;
 pub mod sessions;
@@ -92,6 +94,23 @@ pub fn router(state: AppState) -> Router<AppState> {
             "/api/v1/auth/passkey/login/finish",
             post(webauthn::login_passkey_finish),
         )
+        .route(
+            "/api/v1/auth/email/magic-link/start",
+            post(email::email_magic_link_start),
+        )
+        .route(
+            "/api/v1/auth/email/magic-link/verify",
+            post(email::email_magic_link_verify),
+        )
+        .route("/api/v1/auth/email/otp/start", post(email::email_otp_start))
+        .route(
+            "/api/v1/auth/email/otp/verify",
+            post(email::email_otp_verify),
+        )
+        .route(
+            "/api/v1/email/verify/confirm",
+            post(email::email_verify_confirm),
+        )
         .route("/api/v1/auth/{provider}/login", get(auth::login_start))
         .route(
             "/api/v1/auth/{provider}/callback",
@@ -102,6 +121,10 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(
             "/api/v1/profile",
             get(profile::get_profile).patch(profile::patch_profile),
+        )
+        .route(
+            "/api/v1/profile/email/verify/start",
+            post(email::profile_email_verify_start),
         )
         .route(
             "/api/v1/profile/identities/{provider}/link",
@@ -153,6 +176,16 @@ pub fn router(state: AppState) -> Router<AppState> {
             get(admin_telegram::get_telegram_bot)
                 .patch(admin_telegram::update_telegram_bot)
                 .delete(admin_telegram::delete_telegram_bot),
+        )
+        .route(
+            "/api/v1/admin/email/smtp",
+            get(admin_email::get_admin_email_smtp)
+                .put(admin_email::upsert_admin_email_smtp)
+                .delete(admin_email::delete_admin_email_smtp),
+        )
+        .route(
+            "/api/v1/admin/email/smtp/test",
+            post(admin_email::test_admin_email_smtp),
         )
         .route("/api/v1/admin/users", get(admin::list_users))
         .route("/api/v1/admin/users/{id}", get(admin::get_user_detail))

@@ -5,6 +5,7 @@ import { PageSkeleton } from '@/components/feedback/PageSkeleton'
 import { MotionProvider } from '@/components/motion/MotionProvider'
 import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
+import { EmailVerifyPage } from '@/features/auth/EmailVerifyPage'
 import { LoginPage } from '@/features/auth/LoginPage'
 import { ConsentPage } from '@/features/consent/ConsentPage'
 import { ProfilePage } from '@/features/profile/ProfilePage'
@@ -43,6 +44,14 @@ export function App() {
                 <Routes>
                   <Route path="/" element={<Navigate to="/profile" replace />} />
                   <Route path="/login" element={<LoginPage />} />
+                  <Route
+                    path="/login/magic-link"
+                    element={<EmailVerifyPage mode="magic-link" />}
+                  />
+                  <Route
+                    path="/verify-email"
+                    element={<EmailVerifyPage mode="verify-email" />}
+                  />
                   <Route path="/consent" element={<ConsentPage />} />
                   <Route path="/profile" element={<ProfilePage />} />
                   <Route path="/admin/*" element={<AdminRoutes />} />

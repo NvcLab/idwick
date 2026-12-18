@@ -7,19 +7,21 @@ use anyhow::Context;
 use figment::Figment;
 use figment::providers::{Env, Serialized};
 use idwick_core::clock::Clock;
+#[cfg(feature = "email-smtp")]
+use idwick_core::domain::normalize_and_validate_email;
 use idwick_core::domain::{
-    OAuthClient, TelegramBot, validate_telegram_bot_token, validate_telegram_bot_username,
+    OAuthClient, SmtpTlsMode, TelegramBot, validate_telegram_bot_token,
+    validate_telegram_bot_username,
 };
 #[cfg(feature = "provider-oidc")]
 use idwick_core::ports::IdentityProvider;
-use idwick_core::ports::KeyCipher;
+use idwick_core::ports::{EmailSender, KeyCipher};
 use idwick_core::{ClientId, ExposeSecret, SecretString, TelegramBotId};
 use idwick_crypto::{AesGcmCipher, KeyRotationPolicy, SigningAlgorithm};
 use idwick_oidc::{
     DEFAULT_ACCESS_TOKEN_TTL_SECS, DEFAULT_AUTH_CODE_TTL_SECS, DEFAULT_ID_TOKEN_TTL_SECS,
     DEFAULT_REFRESH_TOKEN_TTL_SECS, OidcConfig, validate_redirect_uri_syntax,
 };
-use idwick_providers::ProviderRegistry;
 #[cfg(feature = "provider-apple")]
 use idwick_providers::{
     APPLE_DEFAULT_CLIENT_SECRET_TTL_SECS, APPLE_DEFAULT_DISCOVERY_URL,
@@ -38,6 +40,7 @@ use idwick_providers::{
     DISCORD_DEFAULT_API_BASE_URL, DISCORD_DEFAULT_AUTHORIZE_URL, DISCORD_DEFAULT_CDN_BASE_URL,
     DISCORD_DEFAULT_TOKEN_URL, DiscordOAuthConfig, DiscordOAuthProvider,
 };
+use idwick_providers::{DevLogEmailSender, NoopEmailSender, ProviderRegistry};
 #[cfg(feature = "provider-github")]
 use idwick_providers::{
     GITHUB_DEFAULT_API_BASE_URL, GITHUB_DEFAULT_AUTHORIZE_URL, GITHUB_DEFAULT_TOKEN_URL,
@@ -45,6 +48,8 @@ use idwick_providers::{
 };
 #[cfg(feature = "provider-google")]
 use idwick_providers::{GOOGLE_DEFAULT_DISCOVERY_URL, GoogleOidcConfig, GoogleOidcProvider};
+#[cfg(feature = "email-smtp")]
+use idwick_providers::{SmtpEmailConfig, SmtpEmailSender};
 #[cfg(feature = "provider-webauthn")]
 use idwick_providers::{WebAuthnConfig, WebAuthnProvider};
 use ipnet::IpNet;
@@ -73,6 +78,8 @@ pub struct AppConfig {
     pub providers: ProvidersConfig,
     #[serde(default)]
     pub webauthn: WebAuthnServerConfig,
+    #[serde(default)]
+    pub email: EmailServerConfig,
     #[serde(default)]
     pub internal: InternalConfig,
     #[serde(default)]
@@ -867,6 +874,353 @@ pub struct RuntimeConfig {
     pub rate_limit: RateLimitConfig,
     pub telegram: TelegramRuntimeConfig,
     pub webauthn: WebAuthnRuntimeConfig,
+    pub email: EmailRuntimeConfig,
+}
+
+/// Email delivery backend selector (`email.provider` / `EMAIL_PROVIDER`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EmailProviderKind {
+    #[default]
+    None,
+    Smtp,
+    DevLog,
+}
+
+impl EmailProviderKind {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Smtp => "smtp",
+            Self::DevLog => "dev_log",
+        }
+    }
+}
+
+/// Default Magic Link TTL (10 minutes).
+pub const DEFAULT_EMAIL_MAGIC_LINK_TTL_SECS: u64 = 600;
+/// Default Email OTP TTL (10 minutes).
+pub const DEFAULT_EMAIL_OTP_TTL_SECS: u64 = 600;
+/// Default max Email OTP verification attempts per challenge.
+pub const DEFAULT_EMAIL_OTP_MAX_ATTEMPTS: u64 = 5;
+/// Default email verification link TTL (1 hour).
+pub const DEFAULT_EMAIL_VERIFICATION_TTL_SECS: u64 = 3600;
+/// Default email auth rate limit max requests per window.
+pub const DEFAULT_EMAIL_RATE_LIMIT_MAX_REQUESTS: u64 = 5;
+/// Default email auth rate limit window (5 minutes).
+pub const DEFAULT_EMAIL_RATE_LIMIT_WINDOW_SECS: u64 = 300;
+/// Default SMTP submission port (STARTTLS).
+pub const DEFAULT_SMTP_PORT: u16 = 587;
+/// Default SMTP timeout in seconds.
+pub const DEFAULT_SMTP_TIMEOUT_SECS: u64 = 10;
+
+const fn default_email_magic_link_ttl_secs() -> u64 {
+    DEFAULT_EMAIL_MAGIC_LINK_TTL_SECS
+}
+const fn default_email_otp_ttl_secs() -> u64 {
+    DEFAULT_EMAIL_OTP_TTL_SECS
+}
+const fn default_email_otp_max_attempts() -> u64 {
+    DEFAULT_EMAIL_OTP_MAX_ATTEMPTS
+}
+const fn default_email_verification_ttl_secs() -> u64 {
+    DEFAULT_EMAIL_VERIFICATION_TTL_SECS
+}
+const fn default_email_rate_limit_max_requests() -> u64 {
+    DEFAULT_EMAIL_RATE_LIMIT_MAX_REQUESTS
+}
+const fn default_email_rate_limit_window_secs() -> u64 {
+    DEFAULT_EMAIL_RATE_LIMIT_WINDOW_SECS
+}
+const fn default_smtp_port() -> u16 {
+    DEFAULT_SMTP_PORT
+}
+const fn default_smtp_timeout_secs() -> u64 {
+    DEFAULT_SMTP_TIMEOUT_SECS
+}
+
+/// Declarative SMTP relay settings (`email.smtp.*` / `SMTP_*`).
+#[derive(Debug, Clone, Deserialize)]
+pub struct EmailSmtpServerConfig {
+    #[serde(default)]
+    pub host: String,
+    #[serde(default = "default_smtp_port")]
+    pub port: u16,
+    #[serde(default)]
+    pub username: Option<String>,
+    #[serde(default)]
+    pub password: Option<SecretString>,
+    #[serde(default)]
+    pub tls_mode: SmtpTlsMode,
+    #[serde(default = "default_smtp_timeout_secs")]
+    pub timeout_secs: u64,
+}
+
+impl Default for EmailSmtpServerConfig {
+    fn default() -> Self {
+        Self {
+            host: String::new(),
+            port: default_smtp_port(),
+            username: None,
+            password: None,
+            tls_mode: SmtpTlsMode::Starttls,
+            timeout_secs: default_smtp_timeout_secs(),
+        }
+    }
+}
+
+/// Declarative transactional email configuration (`email.*` / `EMAIL_*`).
+#[derive(Debug, Clone, Deserialize)]
+pub struct EmailServerConfig {
+    #[serde(default)]
+    pub provider: EmailProviderKind,
+    #[serde(default)]
+    pub from_address: String,
+    #[serde(default)]
+    pub from_name: Option<String>,
+    #[serde(default = "default_true")]
+    pub magic_link_enabled: bool,
+    #[serde(default = "default_email_magic_link_ttl_secs")]
+    pub magic_link_ttl_secs: u64,
+    #[serde(default = "default_true")]
+    pub otp_enabled: bool,
+    #[serde(default = "default_email_otp_ttl_secs")]
+    pub otp_ttl_secs: u64,
+    #[serde(default = "default_email_otp_max_attempts")]
+    pub otp_max_attempts: u64,
+    #[serde(default = "default_email_verification_ttl_secs")]
+    pub verification_ttl_secs: u64,
+    #[serde(default = "default_email_rate_limit_max_requests")]
+    pub rate_limit_max_requests: u64,
+    #[serde(default = "default_email_rate_limit_window_secs")]
+    pub rate_limit_window_secs: u64,
+    #[serde(default)]
+    pub smtp: EmailSmtpServerConfig,
+}
+
+impl Default for EmailServerConfig {
+    fn default() -> Self {
+        Self {
+            provider: EmailProviderKind::None,
+            from_address: String::new(),
+            from_name: None,
+            magic_link_enabled: true,
+            magic_link_ttl_secs: default_email_magic_link_ttl_secs(),
+            otp_enabled: true,
+            otp_ttl_secs: default_email_otp_ttl_secs(),
+            otp_max_attempts: default_email_otp_max_attempts(),
+            verification_ttl_secs: default_email_verification_ttl_secs(),
+            rate_limit_max_requests: default_email_rate_limit_max_requests(),
+            rate_limit_window_secs: default_email_rate_limit_window_secs(),
+            smtp: EmailSmtpServerConfig::default(),
+        }
+    }
+}
+
+/// Non-secret summary of env/YAML SMTP configuration for Admin UI display.
+#[derive(Debug, Clone)]
+pub struct EmailSmtpEnvSummary {
+    pub host: String,
+    pub port: u16,
+    pub username: Option<String>,
+    pub has_password: bool,
+    pub tls_mode: SmtpTlsMode,
+    pub from_address: String,
+    pub from_name: Option<String>,
+    pub timeout_secs: u64,
+}
+
+/// Hot-reloadable runtime settings and fallback `EmailSender` adapter.
+#[derive(Clone)]
+pub struct EmailRuntimeConfig {
+    pub provider: EmailProviderKind,
+    pub magic_link_enabled: bool,
+    pub magic_link_ttl_secs: u64,
+    pub otp_enabled: bool,
+    pub otp_ttl_secs: u64,
+    pub otp_max_attempts: u64,
+    pub verification_ttl_secs: u64,
+    pub rate_limit_max_requests: u64,
+    pub rate_limit_window_secs: u64,
+    pub smtp_summary: Option<EmailSmtpEnvSummary>,
+    pub sender: Arc<dyn EmailSender>,
+}
+
+impl std::fmt::Debug for EmailRuntimeConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EmailRuntimeConfig")
+            .field("provider", &self.provider)
+            .field("magic_link_enabled", &self.magic_link_enabled)
+            .field("magic_link_ttl_secs", &self.magic_link_ttl_secs)
+            .field("otp_enabled", &self.otp_enabled)
+            .field("otp_ttl_secs", &self.otp_ttl_secs)
+            .field("otp_max_attempts", &self.otp_max_attempts)
+            .field("verification_ttl_secs", &self.verification_ttl_secs)
+            .field("rate_limit_max_requests", &self.rate_limit_max_requests)
+            .field("rate_limit_window_secs", &self.rate_limit_window_secs)
+            .field("smtp_summary", &self.smtp_summary)
+            .finish()
+    }
+}
+
+impl Default for EmailRuntimeConfig {
+    fn default() -> Self {
+        Self {
+            provider: EmailProviderKind::None,
+            magic_link_enabled: false,
+            magic_link_ttl_secs: default_email_magic_link_ttl_secs(),
+            otp_enabled: false,
+            otp_ttl_secs: default_email_otp_ttl_secs(),
+            otp_max_attempts: default_email_otp_max_attempts(),
+            verification_ttl_secs: default_email_verification_ttl_secs(),
+            rate_limit_max_requests: default_email_rate_limit_max_requests(),
+            rate_limit_window_secs: default_email_rate_limit_window_secs(),
+            smtp_summary: None,
+            sender: Arc::new(NoopEmailSender),
+        }
+    }
+}
+
+/// Validates email configuration and builds the fallback `EmailSender` adapter.
+///
+/// `email.provider: dev_log` is strictly rejected unless `dev_mode` (`idwick serve --dev`) is true.
+pub fn validate_email_config(
+    cfg: &EmailServerConfig,
+    dev_mode: bool,
+) -> anyhow::Result<EmailRuntimeConfig> {
+    if cfg.magic_link_ttl_secs < 60 || cfg.magic_link_ttl_secs > 3600 {
+        anyhow::bail!("email.magic_link_ttl_secs must be between 60 and 3600 seconds");
+    }
+    if cfg.otp_ttl_secs < 60 || cfg.otp_ttl_secs > 3600 {
+        anyhow::bail!("email.otp_ttl_secs must be between 60 and 3600 seconds");
+    }
+    if cfg.otp_max_attempts == 0 || cfg.otp_max_attempts > 10 {
+        anyhow::bail!("email.otp_max_attempts must be between 1 and 10");
+    }
+    if cfg.verification_ttl_secs < 60 || cfg.verification_ttl_secs > 86_400 {
+        anyhow::bail!("email.verification_ttl_secs must be between 60 and 86400 seconds");
+    }
+    if cfg.rate_limit_max_requests == 0 || cfg.rate_limit_window_secs == 0 {
+        anyhow::bail!("email rate_limit_max_requests and rate_limit_window_secs must be > 0");
+    }
+
+    match cfg.provider {
+        EmailProviderKind::None => Ok(EmailRuntimeConfig {
+            provider: EmailProviderKind::None,
+            magic_link_enabled: false,
+            magic_link_ttl_secs: cfg.magic_link_ttl_secs,
+            otp_enabled: false,
+            otp_ttl_secs: cfg.otp_ttl_secs,
+            otp_max_attempts: cfg.otp_max_attempts,
+            verification_ttl_secs: cfg.verification_ttl_secs,
+            rate_limit_max_requests: cfg.rate_limit_max_requests,
+            rate_limit_window_secs: cfg.rate_limit_window_secs,
+            smtp_summary: None,
+            sender: Arc::new(NoopEmailSender),
+        }),
+        EmailProviderKind::DevLog => {
+            if !dev_mode {
+                anyhow::bail!(
+                    "email.provider 'dev_log' is only permitted when running `idwick serve --dev`"
+                );
+            }
+            Ok(EmailRuntimeConfig {
+                provider: EmailProviderKind::DevLog,
+                magic_link_enabled: cfg.magic_link_enabled,
+                magic_link_ttl_secs: cfg.magic_link_ttl_secs,
+                otp_enabled: cfg.otp_enabled,
+                otp_ttl_secs: cfg.otp_ttl_secs,
+                otp_max_attempts: cfg.otp_max_attempts,
+                verification_ttl_secs: cfg.verification_ttl_secs,
+                rate_limit_max_requests: cfg.rate_limit_max_requests,
+                rate_limit_window_secs: cfg.rate_limit_window_secs,
+                smtp_summary: None,
+                sender: Arc::new(DevLogEmailSender),
+            })
+        }
+        EmailProviderKind::Smtp => {
+            #[cfg(not(feature = "email-smtp"))]
+            {
+                anyhow::bail!(
+                    "email.provider is 'smtp', but idwick was compiled without the 'email-smtp' feature"
+                );
+            }
+            #[cfg(feature = "email-smtp")]
+            {
+                let host = cfg.smtp.host.trim();
+                if host.is_empty() {
+                    anyhow::bail!(
+                        "email.smtp.host (or SMTP_HOST) must be configured when email.provider is 'smtp'"
+                    );
+                }
+                let from_address =
+                    normalize_and_validate_email(&cfg.from_address).map_err(|err| {
+                        anyhow::anyhow!(
+                            "email.from_address (or EMAIL_FROM_ADDRESS) is invalid: {err}"
+                        )
+                    })?;
+                if cfg.smtp.timeout_secs == 0 || cfg.smtp.timeout_secs > 120 {
+                    anyhow::bail!("email.smtp.timeout_secs must be between 1 and 120 seconds");
+                }
+                let username = cfg
+                    .smtp
+                    .username
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                let has_password = cfg
+                    .smtp
+                    .password
+                    .as_ref()
+                    .is_some_and(|p| !p.expose_secret().is_empty());
+                let from_name = cfg
+                    .from_name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+
+                let smtp_cfg = SmtpEmailConfig {
+                    host: host.to_owned(),
+                    port: cfg.smtp.port,
+                    username: username.clone(),
+                    password: cfg.smtp.password.clone(),
+                    tls_mode: cfg.smtp.tls_mode,
+                    from_address: from_address.clone(),
+                    from_name: from_name.clone(),
+                    timeout_secs: cfg.smtp.timeout_secs,
+                };
+                let sender = SmtpEmailSender::new(&smtp_cfg).map_err(|err| {
+                    anyhow::anyhow!("failed to initialize SMTP email sender: {err}")
+                })?;
+
+                Ok(EmailRuntimeConfig {
+                    provider: EmailProviderKind::Smtp,
+                    magic_link_enabled: cfg.magic_link_enabled,
+                    magic_link_ttl_secs: cfg.magic_link_ttl_secs,
+                    otp_enabled: cfg.otp_enabled,
+                    otp_ttl_secs: cfg.otp_ttl_secs,
+                    otp_max_attempts: cfg.otp_max_attempts,
+                    verification_ttl_secs: cfg.verification_ttl_secs,
+                    rate_limit_max_requests: cfg.rate_limit_max_requests,
+                    rate_limit_window_secs: cfg.rate_limit_window_secs,
+                    smtp_summary: Some(EmailSmtpEnvSummary {
+                        host: host.to_owned(),
+                        port: cfg.smtp.port,
+                        username,
+                        has_password,
+                        tls_mode: cfg.smtp.tls_mode,
+                        from_address,
+                        from_name,
+                        timeout_secs: cfg.smtp.timeout_secs,
+                    }),
+                    sender: Arc::new(sender),
+                })
+            }
+        }
+    }
 }
 
 /// Declarative WebAuthn / Passkey Relying Party configuration (`webauthn.*` / `WEBAUTHN_*`).
@@ -1056,6 +1410,7 @@ impl RuntimeConfig {
             },
             telegram: TelegramRuntimeConfig::default(),
             webauthn: WebAuthnRuntimeConfig::default(),
+            email: EmailRuntimeConfig::default(),
         })
     }
 }
@@ -1654,6 +2009,83 @@ impl AppConfig {
             })?;
             figment = figment.merge(("webauthn.challenge_ttl_secs", parsed));
         }
+        if let Some(email_provider) = non_empty_env("EMAIL_PROVIDER") {
+            figment = figment.merge(("email.provider", email_provider.to_ascii_lowercase()));
+        }
+        if let Some(email_from) = non_empty_env("EMAIL_FROM_ADDRESS") {
+            figment = figment.merge(("email.from_address", email_from));
+        }
+        if let Some(email_from_name) = non_empty_env("EMAIL_FROM_NAME") {
+            figment = figment.merge(("email.from_name", email_from_name));
+        }
+        if let Some(v) = non_empty_env("EMAIL_MAGIC_LINK_ENABLED") {
+            let parsed = parse_bool_env("EMAIL_MAGIC_LINK_ENABLED", &v)?;
+            figment = figment.merge(("email.magic_link_enabled", parsed));
+        }
+        if let Some(v) = non_empty_env("EMAIL_MAGIC_LINK_TTL_SECS") {
+            let parsed = v
+                .parse::<u64>()
+                .with_context(|| format!("invalid EMAIL_MAGIC_LINK_TTL_SECS value: '{v}'"))?;
+            figment = figment.merge(("email.magic_link_ttl_secs", parsed));
+        }
+        if let Some(v) = non_empty_env("EMAIL_OTP_ENABLED") {
+            let parsed = parse_bool_env("EMAIL_OTP_ENABLED", &v)?;
+            figment = figment.merge(("email.otp_enabled", parsed));
+        }
+        if let Some(v) = non_empty_env("EMAIL_OTP_TTL_SECS") {
+            let parsed = v
+                .parse::<u64>()
+                .with_context(|| format!("invalid EMAIL_OTP_TTL_SECS value: '{v}'"))?;
+            figment = figment.merge(("email.otp_ttl_secs", parsed));
+        }
+        if let Some(v) = non_empty_env("EMAIL_OTP_MAX_ATTEMPTS") {
+            let parsed = v
+                .parse::<u64>()
+                .with_context(|| format!("invalid EMAIL_OTP_MAX_ATTEMPTS value: '{v}'"))?;
+            figment = figment.merge(("email.otp_max_attempts", parsed));
+        }
+        if let Some(v) = non_empty_env("EMAIL_VERIFICATION_TTL_SECS") {
+            let parsed = v
+                .parse::<u64>()
+                .with_context(|| format!("invalid EMAIL_VERIFICATION_TTL_SECS value: '{v}'"))?;
+            figment = figment.merge(("email.verification_ttl_secs", parsed));
+        }
+        if let Some(v) = non_empty_env("EMAIL_RATE_LIMIT_MAX_REQUESTS") {
+            let parsed = v
+                .parse::<u64>()
+                .with_context(|| format!("invalid EMAIL_RATE_LIMIT_MAX_REQUESTS value: '{v}'"))?;
+            figment = figment.merge(("email.rate_limit_max_requests", parsed));
+        }
+        if let Some(v) = non_empty_env("EMAIL_RATE_LIMIT_WINDOW_SECS") {
+            let parsed = v
+                .parse::<u64>()
+                .with_context(|| format!("invalid EMAIL_RATE_LIMIT_WINDOW_SECS value: '{v}'"))?;
+            figment = figment.merge(("email.rate_limit_window_secs", parsed));
+        }
+        if let Some(smtp_host) = non_empty_env("SMTP_HOST") {
+            figment = figment.merge(("email.smtp.host", smtp_host));
+        }
+        if let Some(smtp_port) = non_empty_env("SMTP_PORT") {
+            let parsed = smtp_port
+                .parse::<u16>()
+                .with_context(|| format!("invalid SMTP_PORT value: '{smtp_port}'"))?;
+            figment = figment.merge(("email.smtp.port", parsed));
+        }
+        if let Some(smtp_user) = non_empty_env("SMTP_USERNAME") {
+            figment = figment.merge(("email.smtp.username", smtp_user));
+        }
+        if let Some(smtp_pass) = non_empty_env("SMTP_PASSWORD") {
+            figment = figment.merge(("email.smtp.password", smtp_pass));
+        }
+        if let Some(smtp_tls) = non_empty_env("SMTP_TLS_MODE") {
+            figment = figment.merge(("email.smtp.tls_mode", smtp_tls.to_ascii_lowercase()));
+        }
+        if let Some(smtp_timeout) = non_empty_env("SMTP_TIMEOUT_SECS") {
+            let parsed = smtp_timeout
+                .parse::<u64>()
+                .with_context(|| format!("invalid SMTP_TIMEOUT_SECS value: '{smtp_timeout}'"))?;
+            figment = figment.merge(("email.smtp.timeout_secs", parsed));
+        }
 
         let mut config: Self = figment
             .extract()
@@ -2124,6 +2556,7 @@ impl AppConfig {
         };
 
         let webauthn_runtime = validate_webauthn_config(&self.webauthn, self.dev_mode)?;
+        let email_runtime = validate_email_config(&self.email, self.dev_mode)?;
 
         Ok(RuntimeConfig {
             oidc,
@@ -2142,6 +2575,7 @@ impl AppConfig {
             rate_limit: self.rate_limit.clone(),
             telegram: telegram_runtime,
             webauthn: webauthn_runtime,
+            email: email_runtime,
         })
     }
 

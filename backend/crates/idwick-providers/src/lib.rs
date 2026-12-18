@@ -1,6 +1,7 @@
 //! Pluggable identity providers and runtime `ProviderRegistry` for idwick.
 
 pub mod dev;
+pub mod email;
 pub mod registry;
 
 #[cfg(feature = "provider-http")]
@@ -36,6 +37,13 @@ pub use discord::{
     DISCORD_DEFAULT_API_BASE_URL, DISCORD_DEFAULT_AUTHORIZE_URL, DISCORD_DEFAULT_CDN_BASE_URL,
     DISCORD_DEFAULT_TOKEN_URL, DiscordOAuthConfig, DiscordOAuthProvider,
 };
+pub use email::{
+    DevLogEmailSender, EmailLocale, MemoryEmailSender, NoopEmailSender, RenderedEmail,
+    render_email_otp, render_email_verification, render_magic_link, render_password_reset,
+    render_smtp_test,
+};
+#[cfg(feature = "email-smtp")]
+pub use email::{SmtpEmailConfig, SmtpEmailSender};
 #[cfg(feature = "provider-github")]
 pub use github::{
     GITHUB_DEFAULT_API_BASE_URL, GITHUB_DEFAULT_AUTHORIZE_URL, GITHUB_DEFAULT_TOKEN_URL,
