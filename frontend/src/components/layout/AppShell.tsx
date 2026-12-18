@@ -6,7 +6,7 @@ import type { ProfileResponse } from '@/api/client'
 import { BrandMark } from '@/components/branding/BrandMark'
 import { ThemeLangMenu } from '@/components/layout/ThemeLangMenu'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
-import { Button, buttonVariants } from '@/components/ui/button'
+import { Button } from '@/components/ui/button'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -47,41 +47,60 @@ export function AppShell({ profile, children }: AppShellProps) {
         >
           {t('common.skipToContent')}
         </a>
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
-          <div className="flex items-center gap-4 sm:gap-6 min-w-0">
-            <Link to="/profile" className="shrink-0">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 sm:gap-3 px-3 sm:px-6">
+          <div className="flex items-center gap-2 sm:gap-6 min-w-0 flex-1 h-full">
+            <Link to="/profile" className="min-w-0 shrink">
               <BrandMark size="sm" />
             </Link>
-            <nav aria-label="Main navigation" className="flex items-center gap-1">
+            <nav aria-label="Main navigation" className="flex items-center gap-1 shrink-0 h-full">
               <Link
                 to="/profile"
                 aria-current={onProfile ? 'page' : undefined}
+                aria-label={t('common.profile')}
                 className={cn(
-                  buttonVariants({ variant: onProfile ? 'secondary' : 'ghost', size: 'sm' }),
-                  'h-8 px-2.5 sm:px-3',
+                  'relative inline-flex items-center justify-center gap-1.5 rounded-lg sm:rounded-none px-2 sm:px-2.5 text-xs font-medium transition-colors h-9 sm:h-full',
+                  onProfile
+                    ? 'bg-secondary sm:bg-transparent text-foreground'
+                    : 'text-muted-foreground hover:bg-accent sm:hover:bg-transparent hover:text-foreground',
                 )}
               >
-                <UserIcon className="size-3.5" aria-hidden="true" />
-                <span className="hidden xs:inline sm:inline">{t('common.profile')}</span>
+                <UserIcon className="size-3.5 shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">{t('common.profile')}</span>
+                {onProfile ? (
+                  <span
+                    aria-hidden="true"
+                    className="hidden sm:block absolute inset-x-1 bottom-0 h-0.5 rounded-full bg-primary"
+                  />
+                ) : null}
               </Link>
               {isAdmin ? (
                 <Link
                   to="/admin"
                   aria-current={onAdmin ? 'page' : undefined}
+                  aria-label={t('common.admin')}
                   className={cn(
-                    buttonVariants({ variant: onAdmin ? 'secondary' : 'ghost', size: 'sm' }),
-                    'h-8 px-2.5 sm:px-3',
+                    'relative inline-flex items-center justify-center gap-1.5 rounded-lg sm:rounded-none px-2 sm:px-2.5 text-xs font-medium transition-colors h-9 sm:h-full',
+                    onAdmin
+                      ? 'bg-secondary sm:bg-transparent text-foreground'
+                      : 'text-muted-foreground hover:bg-accent sm:hover:bg-transparent hover:text-foreground',
                   )}
                 >
-                  <Shield className="size-3.5" aria-hidden="true" />
-                  <span className="hidden xs:inline sm:inline">{t('common.admin')}</span>
+                  <Shield className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span className="hidden sm:inline">{t('common.admin')}</span>
+                  {onAdmin ? (
+                    <span
+                      aria-hidden="true"
+                      className="hidden sm:block absolute inset-x-1 bottom-0 h-0.5 rounded-full bg-primary"
+                    />
+                  ) : null}
                 </Link>
               ) : null}
             </nav>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             <ThemeLangMenu />
+            <span className="hidden sm:block h-4 w-px bg-border" aria-hidden="true" />
 
             <DropdownMenu>
               <DropdownMenuTrigger
@@ -90,7 +109,7 @@ export function AppShell({ profile, children }: AppShellProps) {
                     type="button"
                     variant="ghost"
                     size="sm"
-                    className="h-8 gap-2 rounded-full pl-1 pr-2 sm:pr-2.5"
+                    className="h-9 sm:h-8 gap-2 rounded-full pl-1 pr-1 sm:pr-2.5"
                     aria-label={displayName}
                   />
                 }
@@ -140,7 +159,7 @@ export function AppShell({ profile, children }: AppShellProps) {
         </div>
       </header>
 
-      <main id="main-content" className="flex-1 mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 sm:py-8">
+      <main id="main-content" className="flex-1 mx-auto w-full max-w-6xl min-w-0 px-3 py-5 sm:px-6 sm:py-8">
         {children}
       </main>
     </div>

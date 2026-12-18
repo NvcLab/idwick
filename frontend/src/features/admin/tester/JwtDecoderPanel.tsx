@@ -30,17 +30,17 @@ export function JwtDecoderPanel({ value, onChange }: JwtDecoderPanelProps) {
   const payloadJson = decoded ? JSON.stringify(decoded.payload, null, 2) : ''
 
   return (
-    <Card className="rounded-xl">
+    <Card className="rounded-xl min-w-0">
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-base">
-          <KeyRound className="size-4 text-primary" aria-hidden="true" />
+          <KeyRound className="size-4 text-primary shrink-0" aria-hidden="true" />
           {t('admin.tester.jwtDecoderTitle')}
         </CardTitle>
         <CardDescription>{t('admin.tester.jwtDecoderDesc')}</CardDescription>
       </CardHeader>
 
-      <CardContent className="flex flex-col gap-4">
-        <div className="flex flex-col gap-1.5">
+      <CardContent className="flex flex-col gap-4 min-w-0">
+        <div className="flex flex-col gap-1.5 min-w-0">
           <Label htmlFor="jwt-input">{t('admin.tester.jwtInput')}</Label>
           <Textarea
             id="jwt-input"
@@ -48,7 +48,7 @@ export function JwtDecoderPanel({ value, onChange }: JwtDecoderPanelProps) {
             value={value}
             onChange={(event) => onChange(event.target.value)}
             placeholder="eyJhbGciOiJFZERTQSIsInR5cCI6IkpXVCJ9..."
-            className="font-mono text-xs break-all"
+            className="font-mono text-xs break-all min-w-0"
           />
         </div>
 
@@ -57,7 +57,7 @@ export function JwtDecoderPanel({ value, onChange }: JwtDecoderPanelProps) {
         ) : null}
 
         {decoded ? (
-          <div className="flex flex-col gap-4">
+          <div className="flex flex-col gap-4 min-w-0">
             <div className="flex flex-wrap items-center gap-2 text-xs">
               <Badge
                 variant={decoded.isExpired ? 'destructive' : 'secondary'}
@@ -81,8 +81,8 @@ export function JwtDecoderPanel({ value, onChange }: JwtDecoderPanelProps) {
               ) : null}
             </div>
 
-            <div className="flex flex-col gap-1.5">
-              <div className="flex items-center justify-between">
+            <div className="flex flex-col gap-1.5 min-w-0">
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-muted-foreground">
                   {t('admin.tester.jwtHeader')}
                 </span>
@@ -95,15 +95,15 @@ export function JwtDecoderPanel({ value, onChange }: JwtDecoderPanelProps) {
                 />
               </div>
               <pre
-                className="rounded-xl border bg-muted/40 p-3 font-mono text-xs overflow-x-auto"
+                className="w-full max-w-full min-w-0 rounded-xl border bg-muted/40 p-3 font-mono text-xs overflow-x-auto"
                 translate="no"
               >
                 {headerJson}
               </pre>
             </div>
 
-            <div className="flex flex-col gap-1.5">
-              <div className="flex items-center justify-between">
+            <div className="flex flex-col gap-1.5 min-w-0">
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-muted-foreground">
                   {t('admin.tester.jwtPayload')}
                 </span>
@@ -116,7 +116,7 @@ export function JwtDecoderPanel({ value, onChange }: JwtDecoderPanelProps) {
                 />
               </div>
               <pre
-                className="rounded-xl border bg-muted/40 p-3 font-mono text-xs overflow-x-auto max-h-72"
+                className="w-full max-w-full min-w-0 rounded-xl border bg-muted/40 p-3 font-mono text-xs overflow-x-auto max-h-72"
                 translate="no"
               >
                 {payloadJson}

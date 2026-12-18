@@ -52,7 +52,7 @@ export function OAuthProviderList({
               href={href}
               className={cn(
                 buttonVariants({ variant: 'outline', size: 'lg' }),
-                'group h-11 w-full justify-between px-4 bg-card hover:bg-accent/70 hover:border-foreground/20 active:scale-[0.985] transition-[transform,background-color,border-color] duration-150',
+                'group h-12 sm:h-11 w-full justify-between px-4 bg-card hover:bg-accent/70 hover:border-foreground/20 active:scale-[0.985] transition-[transform,background-color,border-color] duration-150',
               )}
             >
               <span className="flex items-center gap-3 min-w-0">

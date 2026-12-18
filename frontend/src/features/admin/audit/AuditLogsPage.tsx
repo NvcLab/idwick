@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import type { ColumnDef } from '@tanstack/react-table'
 import { AnimatePresence } from 'motion/react'
 import * as m from 'motion/react-m'
-import { Activity, ChevronRight, Filter, RefreshCw, X } from 'lucide-react'
+import { Activity, ChevronRight, Filter, RefreshCw, UserSearch, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router'
 import { api, normalizeApiError, type AuditLogEntryDto } from '@/api/client'
@@ -133,16 +133,16 @@ export function AuditLogsPage() {
                 event.stopPropagation()
                 handleQuickUserFilter(uid)
               }}
-              className={`group/uid inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-xs transition-colors duration-150 cursor-pointer ${
+              className={`group/uid inline-flex max-w-full items-center gap-1 rounded border px-2 py-0.5 font-mono text-xs transition-colors duration-150 cursor-pointer ${
                 active
-                  ? 'bg-primary/15 text-primary ring-1 ring-primary/30'
-                  : 'text-muted-foreground hover:bg-accent hover:text-foreground'
+                  ? 'border-primary/35 bg-primary/15 text-primary'
+                  : 'border-border/80 bg-muted/40 text-muted-foreground hover:border-primary/50 hover:text-primary'
               }`}
               translate="no"
             >
               <span className="truncate max-w-[150px]">{uid}</span>
               <Filter
-                className="size-3 shrink-0 opacity-0 transition-opacity duration-150 group-hover/uid:opacity-75"
+                className="size-3 shrink-0 opacity-0 transition-opacity duration-150 group-hover/uid:opacity-80"
                 aria-hidden="true"
               />
             </button>
@@ -162,7 +162,8 @@ export function AuditLogsPage() {
         id: 'inspect',
         header: () => <span className="sr-only">{t('common.actions')}</span>,
         cell: () => (
-          <div className="flex justify-end">
+          <div className="flex items-center justify-end gap-1 text-xs text-muted-foreground">
+            <span className="hidden lg:inline">{t('admin.users.inspect')}</span>
             <ChevronRight className="size-4 text-muted-foreground/60" aria-hidden="true" />
           </div>
         ),
@@ -209,15 +210,15 @@ export function AuditLogsPage() {
       <ProblemAlert error={auditQuery.error ? normalizeApiError(auditQuery.error) : null} />
 
       {/* Interactive Filter Card */}
-      <div className="rounded-xl border bg-card p-3.5 flex flex-col gap-3">
+      <div className="rounded-xl border bg-card p-3.5 flex flex-col gap-3 min-w-0">
         <form
-          className="flex flex-wrap items-center gap-2.5"
+          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-center"
           onSubmit={(event) => {
             event.preventDefault()
             applyFilters(eventTypeInput, userIdInput)
           }}
         >
-          <div className="relative w-full sm:w-60">
+          <div className="relative lg:col-span-5 min-w-0">
             <Filter
               className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground"
               aria-hidden="true"
@@ -226,7 +227,7 @@ export function AuditLogsPage() {
               value={eventTypeInput}
               onChange={(e) => setDraftEventType(e.target.value)}
               placeholder={t('admin.audit.eventFilterPlaceholder')}
-              className="pl-8 pr-7 font-mono text-xs"
+              className="pl-8 pr-7 h-10 sm:h-9 font-mono text-xs"
             />
             {eventTypeInput ? (
               <button
@@ -240,12 +241,16 @@ export function AuditLogsPage() {
             ) : null}
           </div>
 
-          <div className="relative w-full sm:w-72">
+          <div className="relative lg:col-span-4 min-w-0">
+            <UserSearch
+              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground"
+              aria-hidden="true"
+            />
             <Input
               value={userIdInput}
               onChange={(e) => setDraftUserId(e.target.value)}
               placeholder={t('admin.audit.userFilterPlaceholder')}
-              className="pr-7 font-mono text-xs"
+              className="pl-8 pr-7 h-10 sm:h-9 font-mono text-xs"
             />
             {userIdInput ? (
               <button
@@ -259,17 +264,25 @@ export function AuditLogsPage() {
             ) : null}
           </div>
 
-          <Button type="submit" size="sm" variant="secondary">
-            <Filter className="size-3.5" aria-hidden="true" />
-            {t('common.filter')}
-          </Button>
-
-          {hasFilters ? (
-            <Button type="button" size="sm" variant="ghost" onClick={() => applyFilters('', '')}>
-              <X className="size-3.5" aria-hidden="true" />
-              {t('common.clear')}
+          <div className="flex items-center gap-2 sm:col-span-2 lg:col-span-3 lg:justify-end">
+            <Button type="submit" size="sm" variant="secondary" className="h-9 flex-1 sm:flex-initial">
+              <Filter className="size-3.5" aria-hidden="true" />
+              {t('common.filter')}
             </Button>
-          ) : null}
+
+            {hasFilters ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-9"
+                onClick={() => applyFilters('', '')}
+              >
+                <X className="size-3.5" aria-hidden="true" />
+                {t('common.clear')}
+              </Button>
+            ) : null}
+          </div>
         </form>
 
         {/* Active Filter Chips */}
@@ -280,30 +293,34 @@ export function AuditLogsPage() {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0, y: -4 }}
               transition={{ duration: 0.16 }}
-              className="flex flex-wrap items-center gap-2 pt-2 border-t border-border/60 text-xs"
+              className="flex flex-wrap items-center gap-2 pt-2 border-t border-border/60 text-xs min-w-0"
             >
-              <span className="text-muted-foreground">{t('admin.audit.activeFilters')}:</span>
+              <span className="text-muted-foreground shrink-0">{t('admin.audit.activeFilters')}:</span>
               {urlEventType ? (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 font-mono text-[11px] text-primary">
-                  <span translate="no">{urlEventType}</span>
+                <span className="inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 font-mono text-[11px] text-primary">
+                  <span className="truncate" translate="no">
+                    {urlEventType}
+                  </span>
                   <button
                     type="button"
                     aria-label={t('common.clear')}
                     onClick={() => applyFilters('', urlUserId)}
-                    className="rounded-full hover:bg-primary/20 p-0.5 transition-colors"
+                    className="shrink-0 rounded-full hover:bg-primary/20 p-0.5 transition-colors"
                   >
                     <X className="size-3" aria-hidden="true" />
                   </button>
                 </span>
               ) : null}
               {urlUserId ? (
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 font-mono text-[11px] text-primary">
-                  <span translate="no">{urlUserId}</span>
+                <span className="inline-flex max-w-full min-w-0 items-center gap-1.5 rounded-full border border-primary/30 bg-primary/10 px-2.5 py-0.5 font-mono text-[11px] text-primary">
+                  <span className="truncate" translate="no">
+                    {urlUserId}
+                  </span>
                   <button
                     type="button"
                     aria-label={t('common.clear')}
                     onClick={() => applyFilters(urlEventType, '')}
-                    className="rounded-full hover:bg-primary/20 p-0.5 transition-colors"
+                    className="shrink-0 rounded-full hover:bg-primary/20 p-0.5 transition-colors"
                   >
                     <X className="size-3" aria-hidden="true" />
                   </button>
@@ -319,7 +336,67 @@ export function AuditLogsPage() {
         data={auditQuery.data?.entries ?? []}
         isLoading={auditQuery.isLoading}
         getRowId={(row) => row.id}
+        selectedRowId={selectedEvent?.id ?? null}
         onRowClick={(row) => setSelectedEvent(row)}
+        renderMobileCard={(entry) => (
+          <div className="flex flex-col gap-2.5 min-w-0">
+            <div className="flex items-start justify-between gap-2 min-w-0">
+              <div className="min-w-0 flex-1">
+                <AuditEventBadge
+                  eventType={entry.event_type}
+                  active={urlEventType === entry.event_type}
+                  title={t('admin.audit.clickToFilterEvent')}
+                  onClick={() => handleQuickEventFilter(entry.event_type)}
+                />
+              </div>
+              <div className="flex items-center gap-1 shrink-0 text-muted-foreground">
+                <span className="font-mono text-[11px] tabular-nums whitespace-nowrap">
+                  {formatRelativeTime(entry.created_at, locale)}
+                </span>
+                <ChevronRight className="size-3.5 text-muted-foreground/60" aria-hidden="true" />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border/60 text-xs min-w-0">
+              {entry.user_id ? (
+                <button
+                  type="button"
+                  title={t('admin.audit.clickToFilterUser')}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    if (entry.user_id) handleQuickUserFilter(entry.user_id)
+                  }}
+                  className={`inline-flex max-w-full min-w-0 items-center gap-1 rounded border px-1.5 py-0.5 font-mono text-[11px] transition-colors cursor-pointer ${
+                    urlUserId === entry.user_id
+                      ? 'border-primary/35 bg-primary/15 text-primary'
+                      : 'border-border/80 bg-muted/40 text-muted-foreground hover:border-primary/50 hover:text-primary'
+                  }`}
+                  translate="no"
+                >
+                  <span className="truncate max-w-[170px]">{entry.user_id}</span>
+                  <Filter className="size-2.5 shrink-0 opacity-70" aria-hidden="true" />
+                </button>
+              ) : (
+                <span className="font-mono text-[11px] text-muted-foreground">—</span>
+              )}
+              <code className="font-mono text-[11px] text-muted-foreground break-all" translate="no">
+                {entry.ip_address || '—'}
+              </code>
+            </div>
+          </div>
+        )}
+        footer={
+          auditQuery.data && auditQuery.data.total > 0 ? (
+            <DataTablePagination
+              embedded
+              offset={offset}
+              limit={PAGE_LIMIT}
+              total={auditQuery.data.total}
+              onOffsetChange={setOffset}
+              isFetching={auditQuery.isFetching}
+            />
+          ) : undefined
+        }
         emptyState={
           <EmptyState
             icon={<Activity className="size-5" aria-hidden="true" />}
@@ -339,16 +416,6 @@ export function AuditLogsPage() {
           />
         }
       />
-
-      {auditQuery.data && auditQuery.data.total > 0 ? (
-        <DataTablePagination
-          offset={offset}
-          limit={PAGE_LIMIT}
-          total={auditQuery.data.total}
-          onOffsetChange={setOffset}
-          isFetching={auditQuery.isFetching}
-        />
-      ) : null}
 
       <AuditEventDialog
         event={selectedEvent}

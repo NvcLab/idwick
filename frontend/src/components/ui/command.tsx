@@ -53,7 +53,7 @@ function CommandDialog({
       </DialogHeader>
       <DialogContent
         className={cn(
-          "top-1/3 translate-y-0 overflow-hidden rounded-xl! p-0",
+          "top-4 sm:top-[20%] translate-y-0 max-h-[calc(100dvh-2rem)] overflow-hidden rounded-xl! p-0",
           className
         )}
         showCloseButton={showCloseButton}

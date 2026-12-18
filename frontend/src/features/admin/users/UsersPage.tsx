@@ -208,8 +208,8 @@ export function UsersPage() {
       <ProblemAlert error={usersQuery.error ? normalizeApiError(usersQuery.error) : null} />
 
       {/* Polished Toolbar: Debounced Search + Animated Segmented Role Switcher */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="relative flex-1 min-w-[220px] max-w-sm">
+      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3">
+        <div className="relative w-full sm:flex-1 sm:min-w-[220px] sm:max-w-sm">
           <Search
             className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground"
             aria-hidden="true"
@@ -221,7 +221,7 @@ export function UsersPage() {
               setOffset(0)
             }}
             placeholder={t('admin.users.searchPlaceholder')}
-            className="pl-9 pr-8"
+            className="pl-9 pr-8 h-10 sm:h-9"
           />
           {search ? (
             <button
@@ -241,7 +241,7 @@ export function UsersPage() {
         <div
           role="tablist"
           aria-label={t('admin.users.roleColumn')}
-          className="inline-flex items-center rounded-lg border bg-muted/40 p-1"
+          className="inline-flex w-full sm:w-auto max-w-full overflow-x-auto no-scrollbar items-center rounded-lg border bg-muted/40 p-1"
         >
           {ROLE_TABS.map((tab) => {
             const active = roleFilter === tab.id
@@ -256,7 +256,7 @@ export function UsersPage() {
                   setOffset(0)
                 }}
                 className={cn(
-                  'relative rounded-md px-3 py-1 text-xs font-medium transition-colors duration-150',
+                  'relative flex-1 sm:flex-initial whitespace-nowrap rounded-md px-2.5 sm:px-3 py-1.5 sm:py-1 text-xs font-medium transition-colors duration-150',
                   active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
                 )}
               >
@@ -279,7 +279,96 @@ export function UsersPage() {
         data={usersQuery.data?.users ?? []}
         isLoading={usersQuery.isLoading}
         getRowId={(row) => row.id}
+        selectedRowId={selectedUserId}
         onRowClick={(row) => setSelectedUserId(row.id)}
+        renderMobileCard={(user) => {
+          const name = user.display_name || user.username || user.email || t('common.user')
+          const avatarSrc = safeHttpsUrl(user.avatar_url)
+          return (
+            <div className="flex flex-col gap-3 min-w-0">
+              <div className="flex items-start justify-between gap-2.5 min-w-0">
+                <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                  <Avatar className="size-9 shrink-0 ring-1 ring-border">
+                    {avatarSrc ? <AvatarImage src={avatarSrc} alt={name} /> : null}
+                    <AvatarFallback className="text-[11px] font-medium">
+                      {name.slice(0, 2).toUpperCase()}
+                    </AvatarFallback>
+                  </Avatar>
+                  <div className="min-w-0 flex-1">
+                    <p className="font-medium truncate text-sm text-foreground">{name}</p>
+                    {user.email ? (
+                      <p className="text-xs text-muted-foreground truncate">{user.email}</p>
+                    ) : null}
+                    {user.username ? (
+                      <code
+                        className="block font-mono text-[11px] text-muted-foreground/85 truncate"
+                        translate="no"
+                      >
+                        @{user.username}
+                      </code>
+                    ) : null}
+                  </div>
+                </div>
+                <Badge
+                  variant={user.role === 'admin' ? 'default' : 'secondary'}
+                  className={cn(
+                    'text-[11px] shrink-0',
+                    user.role === 'admin' &&
+                      'bg-primary/15 text-primary border border-primary/25 hover:bg-primary/15',
+                  )}
+                >
+                  {user.role === 'admin' ? (
+                    <ShieldCheck className="size-3" aria-hidden="true" />
+                  ) : null}
+                  {t(`admin.users.role.${user.role}`, { defaultValue: user.role })}
+                </Badge>
+              </div>
+
+              <div className="flex items-center justify-between gap-2 pt-2 border-t border-border/60">
+                <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
+                  {formatRelativeTime(user.created_at, locale)}
+                </span>
+                <div className="flex items-center gap-1">
+                  <Link
+                    to={`/admin/audit?user_id=${encodeURIComponent(user.id)}`}
+                    onClick={(event) => event.stopPropagation()}
+                    aria-label={t('admin.users.viewAudit')}
+                    className={cn(
+                      buttonVariants({ variant: 'ghost', size: 'icon-sm' }),
+                      'text-muted-foreground hover:text-primary',
+                    )}
+                  >
+                    <Activity className="size-3.5" aria-hidden="true" />
+                  </Link>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="xs"
+                    onClick={(event) => {
+                      event.stopPropagation()
+                      setSelectedUserId(user.id)
+                    }}
+                  >
+                    <Eye className="size-3" aria-hidden="true" />
+                    {t('admin.users.inspect')}
+                  </Button>
+                </div>
+              </div>
+            </div>
+          )
+        }}
+        footer={
+          usersQuery.data && usersQuery.data.total > 0 ? (
+            <DataTablePagination
+              embedded
+              offset={offset}
+              limit={PAGE_LIMIT}
+              total={usersQuery.data.total}
+              onOffsetChange={setOffset}
+              isFetching={usersQuery.isFetching}
+            />
+          ) : undefined
+        }
         emptyState={
           <EmptyState
             icon={<Users className="size-5" aria-hidden="true" />}
@@ -304,16 +393,6 @@ export function UsersPage() {
           />
         }
       />
-
-      {usersQuery.data && usersQuery.data.total > 0 ? (
-        <DataTablePagination
-          offset={offset}
-          limit={PAGE_LIMIT}
-          total={usersQuery.data.total}
-          onOffsetChange={setOffset}
-          isFetching={usersQuery.isFetching}
-        />
-      ) : null}
 
       <UserInspectorDialog userId={selectedUserId} onClose={() => setSelectedUserId(null)} />
     </FadeIn>

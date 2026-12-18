@@ -27,7 +27,7 @@ export function ClientSecretDialog({ secret, onClose }: ClientSecretDialogProps)
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{t('admin.clients.secretTitle')}</DialogTitle>
-          <DialogDescription>
+          <DialogDescription className="break-all">
             <code className="font-mono" translate="no">
               {secret?.clientId}
             </code>
@@ -41,8 +41,8 @@ export function ClientSecretDialog({ secret, onClose }: ClientSecretDialogProps)
           </AlertDescription>
         </Alert>
 
-        <div className="flex items-center gap-2 rounded-xl border bg-muted/40 p-3">
-          <code className="flex-1 break-all font-mono text-xs select-all" translate="no">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 rounded-xl border bg-muted/40 p-3 min-w-0">
+          <code className="flex-1 break-all font-mono text-xs select-all min-w-0" translate="no">
             {secret?.value}
           </code>
           {secret ? (
@@ -51,6 +51,7 @@ export function ClientSecretDialog({ secret, onClose }: ClientSecretDialogProps)
               onCopy={() => void clipboard.copy('secret', secret.value, t('common.copied'))}
               label={t('common.copy')}
               copiedLabel={t('common.copied')}
+              className="w-full sm:w-auto shrink-0"
             />
           ) : null}
         </div>

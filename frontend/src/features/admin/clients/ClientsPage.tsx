@@ -4,12 +4,15 @@ import type { ColumnDef } from '@tanstack/react-table'
 import {
   AppWindow,
   Code2,
+  Globe,
   KeyRound,
   Pencil,
   Plus,
   RefreshCw,
   Search,
+  Server,
   Trash2,
+  X,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router'
@@ -30,6 +33,9 @@ import {
 } from '@/features/admin/clients/ClientFormDialog'
 import { ClientQuickstartSheet } from '@/features/admin/clients/ClientQuickstartSheet'
 import { ClientSecretDialog } from '@/features/admin/clients/ClientSecretDialog'
+import { cn } from '@/lib/utils'
+
+type ClientTypeFilter = 'all' | 'public' | 'confidential'
 
 export function ClientsPage() {
   const { t } = useTranslation()
@@ -37,6 +43,7 @@ export function ClientsPage() {
   const [searchParams, setSearchParams] = useSearchParams()
 
   const [search, setSearch] = useState('')
+  const [typeFilter, setTypeFilter] = useState<ClientTypeFilter>('all')
   const [formOpen, setFormOpen] = useState(() => searchParams.get('new') === '1')
   const [editingClient, setEditingClient] = useState<AdminClientDto | null>(null)
   const [formError, setFormError] = useState<NormalizedApiError | null>(null)
@@ -173,11 +180,17 @@ export function ClientsPage() {
   const filteredClients = useMemo(() => {
     const items = clientsQuery.data ?? []
     const needle = search.trim().toLowerCase()
-    if (!needle) return items
-    return items.filter(
-      (c) => c.client_id.toLowerCase().includes(needle) || c.name.toLowerCase().includes(needle),
-    )
-  }, [clientsQuery.data, search])
+    return items.filter((c) => {
+      if (typeFilter === 'public' && !c.is_public) return false
+      if (typeFilter === 'confidential' && c.is_public) return false
+      if (!needle) return true
+      return (
+        c.client_id.toLowerCase().includes(needle) ||
+        c.name.toLowerCase().includes(needle) ||
+        c.allowed_scopes.some((s) => s.toLowerCase().includes(needle))
+      )
+    })
+  }, [clientsQuery.data, search, typeFilter])
 
   const inspectedClient = useMemo(
     () => (clientsQuery.data ?? []).find((c) => c.client_id === inspectClientId) ?? null,
@@ -187,24 +200,44 @@ export function ClientsPage() {
   const columns = useMemo<ColumnDef<AdminClientDto>[]>(
     () => [
       {
-        accessorKey: 'client_id',
-        header: () => t('admin.clients.clientId'),
-        cell: ({ row }) => (
-          <code className="font-mono text-xs font-medium text-foreground" translate="no">
-            {row.original.client_id}
-          </code>
-        ),
-      },
-      {
         accessorKey: 'name',
         header: () => t('admin.clients.name'),
-        cell: ({ row }) => <span className="font-medium">{row.original.name}</span>,
+        cell: ({ row }) => {
+          const client = row.original
+          return (
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border bg-muted/35 text-muted-foreground">
+                {client.is_public ? (
+                  <Globe className="size-4 text-primary" aria-hidden="true" />
+                ) : (
+                  <Server className="size-4" aria-hidden="true" />
+                )}
+              </div>
+              <div className="min-w-0">
+                <p className="font-medium text-foreground truncate">{client.name}</p>
+                <code
+                  className="block font-mono text-[11px] text-muted-foreground truncate"
+                  translate="no"
+                >
+                  {client.client_id}
+                </code>
+              </div>
+            </div>
+          )
+        },
       },
       {
         id: 'type',
         header: () => t('admin.clients.type'),
         cell: ({ row }) => (
-          <Badge variant={row.original.is_public ? 'secondary' : 'outline'} className="text-[11px]">
+          <Badge
+            variant={row.original.is_public ? 'default' : 'outline'}
+            className={
+              row.original.is_public
+                ? 'bg-primary/14 text-primary border border-primary/25 hover:bg-primary/14 text-[11px]'
+                : 'text-[11px]'
+            }
+          >
             {row.original.is_public ? t('admin.clients.public') : t('admin.clients.confidential')}
           </Badge>
         ),
@@ -305,18 +338,27 @@ export function ClientsPage() {
     setFormOpen(true)
   }
 
+  const totalClients = clientsQuery.data?.length
+
   return (
-    <FadeIn className="flex flex-col gap-5">
+    <FadeIn className="flex flex-col gap-5 min-w-0">
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-balance">
-            {t('admin.clients.title')}
-          </h1>
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-2xl font-semibold tracking-tight text-balance">
+              {t('admin.clients.title')}
+            </h1>
+            {typeof totalClients === 'number' ? (
+              <span className="rounded-full border bg-muted/40 px-2.5 py-0.5 font-mono text-xs tabular-nums text-muted-foreground">
+                {totalClients}
+              </span>
+            ) : null}
+          </div>
           <p className="mt-1 text-sm text-muted-foreground text-pretty">
             {t('admin.clients.subtitle')}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
             variant="outline"
@@ -346,17 +388,62 @@ export function ClientsPage() {
         error={pageError ?? (clientsQuery.error ? normalizeApiError(clientsQuery.error) : null)}
       />
 
-      <div className="relative max-w-sm">
-        <Search
-          className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground"
-          aria-hidden="true"
-        />
-        <Input
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          placeholder={t('admin.clients.searchPlaceholder')}
-          className="pl-9"
-        />
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="relative w-full sm:flex-1 sm:min-w-[220px] sm:max-w-sm">
+          <Search
+            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground"
+            aria-hidden="true"
+          />
+          <Input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={t('admin.clients.searchPlaceholder')}
+            className="pl-9 pr-8"
+          />
+          {search ? (
+            <button
+              type="button"
+              onClick={() => setSearch('')}
+              aria-label={t('common.clear')}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-sm p-0.5 text-muted-foreground hover:text-foreground cursor-pointer"
+            >
+              <X className="size-3.5" aria-hidden="true" />
+            </button>
+          ) : null}
+        </div>
+
+        <div
+          role="tablist"
+          aria-label={t('admin.clients.type')}
+          className="inline-flex w-full sm:w-auto max-w-full overflow-x-auto no-scrollbar items-center rounded-lg border bg-muted/40 p-1"
+        >
+          {(
+            [
+              { id: 'all', label: t('admin.clients.filterAll', { defaultValue: 'All' }) },
+              { id: 'public', label: t('admin.clients.public') },
+              { id: 'confidential', label: t('admin.clients.confidential') },
+            ] as const
+          ).map((option) => {
+            const active = typeFilter === option.id
+            return (
+              <button
+                key={option.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setTypeFilter(option.id)}
+                className={cn(
+                  'flex-1 sm:flex-initial rounded-md px-2.5 sm:px-3 py-1 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer',
+                  active
+                    ? 'bg-background text-foreground shadow-2xs ring-1 ring-border/70'
+                    : 'text-muted-foreground hover:text-foreground',
+                )}
+              >
+                {option.label}
+              </button>
+            )
+          })}
+        </div>
       </div>
 
       <DataTable
@@ -364,7 +451,116 @@ export function ClientsPage() {
         data={filteredClients}
         isLoading={clientsQuery.isLoading}
         getRowId={(row) => row.client_id}
+        selectedRowId={inspectClientId}
         onRowClick={(row) => setInspectClientId(row.client_id)}
+        renderMobileCard={(client) => (
+          <div className="flex flex-col gap-3 min-w-0">
+            <div className="flex items-start justify-between gap-2 min-w-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border bg-muted/35 text-muted-foreground">
+                  {client.is_public ? (
+                    <Globe className="size-4 text-primary" aria-hidden="true" />
+                  ) : (
+                    <Server className="size-4" aria-hidden="true" />
+                  )}
+                </div>
+                <div className="min-w-0">
+                  <p className="font-medium text-sm text-foreground truncate">{client.name}</p>
+                  <code
+                    className="block font-mono text-[11px] text-muted-foreground truncate"
+                    translate="no"
+                  >
+                    {client.client_id}
+                  </code>
+                </div>
+              </div>
+              <Badge
+                variant={client.is_public ? 'default' : 'outline'}
+                className={cn(
+                  'text-[10px] shrink-0',
+                  client.is_public &&
+                    'bg-primary/14 text-primary border border-primary/25 hover:bg-primary/14',
+                )}
+              >
+                {client.is_public ? t('admin.clients.public') : t('admin.clients.confidential')}
+              </Badge>
+            </div>
+
+            {client.allowed_scopes.length > 0 ? (
+              <div className="flex flex-wrap gap-1">
+                {client.allowed_scopes.map((scope) => (
+                  <Badge
+                    key={scope}
+                    variant="outline"
+                    className="font-mono text-[10px] px-1.5 py-0"
+                    translate="no"
+                  >
+                    {scope}
+                  </Badge>
+                ))}
+              </div>
+            ) : null}
+
+            <div className="flex flex-wrap items-center justify-end gap-1 pt-2 border-t border-border/60">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={(event) => {
+                  event.stopPropagation()
+                  setInspectClientId(client.client_id)
+                }}
+              >
+                <Code2 className="size-3.5" aria-hidden="true" />
+                {t('admin.clients.quickstartTitle')}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                title={t('common.edit')}
+                aria-label={t('common.edit')}
+                onClick={(event) => {
+                  event.stopPropagation()
+                  setEditingClient(client)
+                  setFormError(null)
+                  setFormOpen(true)
+                }}
+              >
+                <Pencil className="size-4" aria-hidden="true" />
+              </Button>
+              {!client.is_public ? (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  title={t('admin.clients.rotateSecret')}
+                  aria-label={t('admin.clients.rotateSecret')}
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    setRotateTarget(client)
+                  }}
+                >
+                  <KeyRound className="size-4" aria-hidden="true" />
+                </Button>
+              ) : null}
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon-sm"
+                title={t('common.delete')}
+                aria-label={t('common.delete')}
+                className="text-muted-foreground hover:text-destructive"
+                onClick={(event) => {
+                  event.stopPropagation()
+                  setDeleteTarget(client)
+                }}
+              >
+                <Trash2 className="size-4" aria-hidden="true" />
+              </Button>
+            </div>
+          </div>
+        )}
         emptyState={
           <EmptyState
             icon={<AppWindow className="size-5" aria-hidden="true" />}

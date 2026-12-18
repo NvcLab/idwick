@@ -223,28 +223,28 @@ export function OidcTesterPage() {
         </p>
       </div>
 
-      <div className="grid gap-6 lg:grid-cols-2 items-start">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 items-start">
         {/* Left: Interactive PKCE S256 Tester */}
-        <Card className="rounded-xl">
+        <Card className="rounded-xl min-w-0">
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
-              <FlaskConical className="size-4 text-primary" aria-hidden="true" />
+              <FlaskConical className="size-4 text-primary shrink-0" aria-hidden="true" />
               {t('admin.tester.flowTitle')}
             </CardTitle>
             <CardDescription>{t('admin.tester.flowDesc')}</CardDescription>
           </CardHeader>
 
-          <CardContent className="flex flex-col gap-4">
+          <CardContent className="flex flex-col gap-4 min-w-0">
             <ProblemAlert
               error={
                 flowError ?? (clientsQuery.error ? normalizeApiError(clientsQuery.error) : null)
               }
             />
 
-            <div className="flex flex-col gap-1.5">
+            <div className="flex flex-col gap-1.5 min-w-0">
               <Label>{t('admin.tester.callbackUrl')}</Label>
-              <div className="flex items-center gap-2 rounded-lg border bg-muted/35 px-3 py-2">
-                <code className="flex-1 truncate font-mono text-xs" translate="no">
+              <div className="flex items-center gap-2 rounded-lg border bg-muted/35 px-3 py-2 min-w-0">
+                <code className="flex-1 min-w-0 truncate font-mono text-xs" translate="no">
                   {callbackUrl}
                 </code>
                 <CopyButton
@@ -297,7 +297,7 @@ export function OidcTesterPage() {
               />
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Button
                 type="button"
                 disabled={!selectedClient || exchangeMutation.isPending}
@@ -327,8 +327,8 @@ export function OidcTesterPage() {
             {confidentialCurl ? (
               <>
                 <Separator />
-                <div className="flex flex-col gap-2">
-                  <div className="flex items-center justify-between">
+                <div className="flex flex-col gap-2 min-w-0">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs font-medium text-muted-foreground">
                       {t('admin.tester.confidentialCurlTitle')}
                     </span>
@@ -343,7 +343,7 @@ export function OidcTesterPage() {
                     />
                   </div>
                   <pre
-                    className="rounded-xl border bg-muted/40 p-3 font-mono text-xs overflow-x-auto"
+                    className="w-full max-w-full min-w-0 rounded-xl border bg-muted/40 p-3 font-mono text-xs overflow-x-auto"
                     translate="no"
                   >
                     {confidentialCurl}
@@ -355,7 +355,7 @@ export function OidcTesterPage() {
             {tokenResult ? (
               <>
                 <Separator />
-                <div className="flex flex-col gap-2.5">
+                <div className="flex flex-col gap-2.5 min-w-0">
                   <div className="flex flex-wrap items-center gap-2">
                     {tokenResult.id_token ? (
                       <Button
@@ -379,7 +379,7 @@ export function OidcTesterPage() {
                     ) : null}
                   </div>
                   <pre
-                    className="rounded-xl border bg-muted/40 p-3 font-mono text-xs overflow-x-auto max-h-64"
+                    className="w-full max-w-full min-w-0 rounded-xl border bg-muted/40 p-3 font-mono text-xs overflow-x-auto max-h-64"
                     translate="no"
                   >
                     {JSON.stringify(tokenResult, null, 2)}

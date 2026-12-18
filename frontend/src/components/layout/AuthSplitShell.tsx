@@ -31,7 +31,7 @@ export function AuthSplitShell({
   ]
 
   return (
-    <div className="min-h-[100dvh] grid lg:grid-cols-[1.08fr_1fr] bg-background">
+    <div className="min-h-[100dvh] grid grid-cols-1 lg:grid-cols-[1.08fr_1fr] bg-background">
       {/* Left Architectural Showcase with Interactive Background Dots (Desktop) */}
       <BackgroundDots className="hidden lg:block border-r bg-muted/25 dark:bg-card/40">
         <div className="flex h-full flex-col justify-between p-10 xl:p-14">
@@ -80,15 +80,15 @@ export function AuthSplitShell({
       </BackgroundDots>
 
       {/* Right Focused Action Column (with subtle Background Dots on mobile header) */}
-      <div className="relative flex min-h-[100dvh] flex-col bg-background">
+      <div className="relative flex min-h-[100dvh] min-w-0 flex-col bg-background overflow-x-clip">
         {/* Subtle mobile dot backdrop behind top area */}
         <BackgroundDots
           interactive={false}
           className="pointer-events-none absolute inset-x-0 top-0 h-56 lg:hidden opacity-75"
         />
 
-        <header className="relative z-10 flex items-center justify-between px-5 py-4 sm:px-8">
-          <div className="lg:hidden">
+        <header className="relative z-10 flex items-center justify-between gap-2 px-4 py-3.5 sm:px-8 sm:py-4">
+          <div className="lg:hidden min-w-0">
             <BrandMark size="sm" />
           </div>
           <div className="hidden lg:block" />
@@ -97,15 +97,15 @@ export function AuthSplitShell({
 
         <main
           id="main-content"
-          className="relative z-10 flex flex-1 flex-col items-center justify-center px-5 pb-10 pt-2 sm:px-8"
+          className="relative z-10 flex flex-1 flex-col items-center justify-center px-4 pb-8 pt-2 sm:px-8 sm:pb-10"
         >
-          <FadeIn className="w-full max-w-[420px]" y={10}>
+          <FadeIn className="w-full max-w-[420px] min-w-0" y={10}>
             {children}
           </FadeIn>
         </main>
 
-        <footer className="relative z-10 px-5 pb-5 text-center text-xs text-muted-foreground/80 lg:hidden">
-          <span className="font-mono" translate="no">
+        <footer className="relative z-10 px-4 pb-5 text-center text-xs text-muted-foreground/80 lg:hidden">
+          <span className="block font-mono break-all" translate="no">
             {config.issuer}
           </span>
         </footer>
