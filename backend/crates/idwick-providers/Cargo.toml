@@ -47,7 +47,12 @@ provider-webauthn = [
     "dep:uuid",
     "dep:webauthn-rs",
 ]
-provider-password = []
+provider-password = [
+    "dep:idwick-crypto",
+    "dep:reqwest",
+    "dep:tokio",
+    "dep:tracing",
+]
 email-smtp = ["dep:lettre", "dep:tokio", "dep:tracing"]
 
 [dependencies]

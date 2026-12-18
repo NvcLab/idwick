@@ -15,9 +15,14 @@ use idwick_core::domain::{
 };
 #[cfg(feature = "provider-oidc")]
 use idwick_core::ports::IdentityProvider;
-use idwick_core::ports::{EmailSender, KeyCipher};
+use idwick_core::ports::{AntiAbuseGuard, EmailSender, KeyCipher, NoopAntiAbuseGuard};
 use idwick_core::{ClientId, ExposeSecret, SecretString, TelegramBotId};
-use idwick_crypto::{AesGcmCipher, KeyRotationPolicy, SigningAlgorithm};
+#[cfg(feature = "provider-password")]
+use idwick_crypto::generate_dummy_password_hash;
+use idwick_crypto::{
+    AesGcmCipher, Argon2Params, DEFAULT_ARGON2_ITERATIONS, DEFAULT_ARGON2_MEMORY_KIB,
+    DEFAULT_ARGON2_PARALLELISM, KeyRotationPolicy, SigningAlgorithm,
+};
 use idwick_oidc::{
     DEFAULT_ACCESS_TOKEN_TTL_SECS, DEFAULT_AUTH_CODE_TTL_SECS, DEFAULT_ID_TOKEN_TTL_SECS,
     DEFAULT_REFRESH_TOKEN_TTL_SECS, OidcConfig, validate_redirect_uri_syntax,
@@ -48,6 +53,10 @@ use idwick_providers::{
 };
 #[cfg(feature = "provider-google")]
 use idwick_providers::{GOOGLE_DEFAULT_DISCOVERY_URL, GoogleOidcConfig, GoogleOidcProvider};
+#[cfg(feature = "provider-password")]
+use idwick_providers::{
+    HIBP_DEFAULT_API_BASE_URL, HIBP_DEFAULT_TIMEOUT_SECS, HibpClient, HibpConfig,
+};
 #[cfg(feature = "email-smtp")]
 use idwick_providers::{SmtpEmailConfig, SmtpEmailSender};
 #[cfg(feature = "provider-webauthn")]
@@ -80,6 +89,10 @@ pub struct AppConfig {
     pub webauthn: WebAuthnServerConfig,
     #[serde(default)]
     pub email: EmailServerConfig,
+    #[serde(default)]
+    pub password: PasswordServerConfig,
+    #[serde(default)]
+    pub anti_abuse: AntiAbuseServerConfig,
     #[serde(default)]
     pub internal: InternalConfig,
     #[serde(default)]
@@ -875,6 +888,8 @@ pub struct RuntimeConfig {
     pub telegram: TelegramRuntimeConfig,
     pub webauthn: WebAuthnRuntimeConfig,
     pub email: EmailRuntimeConfig,
+    pub password: PasswordRuntimeConfig,
+    pub anti_abuse: AntiAbuseRuntimeConfig,
 }
 
 /// Email delivery backend selector (`email.provider` / `EMAIL_PROVIDER`).
@@ -1411,8 +1426,511 @@ impl RuntimeConfig {
             telegram: TelegramRuntimeConfig::default(),
             webauthn: WebAuthnRuntimeConfig::default(),
             email: EmailRuntimeConfig::default(),
+            password: PasswordRuntimeConfig::default(),
+            anti_abuse: AntiAbuseRuntimeConfig::default(),
         })
     }
+}
+
+// =============================================================================
+// Password Authentication & Anti-Abuse Configuration
+// =============================================================================
+
+/// Default password reset link TTL (30 minutes).
+pub const DEFAULT_PASSWORD_RESET_TTL_SECS: u64 = 1800;
+/// Default failed login threshold before exponential backoff kicks in.
+pub const DEFAULT_PASSWORD_LOGIN_MAX_FAILURES: u64 = 5;
+/// Default base backoff delay in seconds (doubles per failure past threshold).
+pub const DEFAULT_PASSWORD_LOGIN_BACKOFF_BASE_SECS: u64 = 2;
+/// Default maximum backoff delay in seconds (5 minutes).
+pub const DEFAULT_PASSWORD_LOGIN_BACKOFF_MAX_SECS: u64 = 300;
+/// Default sliding window for password failure counters (15 minutes).
+pub const DEFAULT_PASSWORD_LOGIN_BACKOFF_WINDOW_SECS: u64 = 900;
+
+fn default_hibp_api_base_url() -> String {
+    #[cfg(feature = "provider-password")]
+    {
+        HIBP_DEFAULT_API_BASE_URL.to_owned()
+    }
+    #[cfg(not(feature = "provider-password"))]
+    {
+        "https://api.pwnedpasswords.com/range".to_owned()
+    }
+}
+
+const fn default_hibp_timeout_secs() -> u64 {
+    #[cfg(feature = "provider-password")]
+    {
+        HIBP_DEFAULT_TIMEOUT_SECS
+    }
+    #[cfg(not(feature = "provider-password"))]
+    {
+        3
+    }
+}
+
+const fn default_argon2_memory_kib() -> u32 {
+    DEFAULT_ARGON2_MEMORY_KIB
+}
+const fn default_argon2_iterations() -> u32 {
+    DEFAULT_ARGON2_ITERATIONS
+}
+const fn default_argon2_parallelism() -> u32 {
+    DEFAULT_ARGON2_PARALLELISM
+}
+const fn default_password_reset_ttl_secs() -> u64 {
+    DEFAULT_PASSWORD_RESET_TTL_SECS
+}
+const fn default_password_login_max_failures() -> u64 {
+    DEFAULT_PASSWORD_LOGIN_MAX_FAILURES
+}
+const fn default_password_login_backoff_base_secs() -> u64 {
+    DEFAULT_PASSWORD_LOGIN_BACKOFF_BASE_SECS
+}
+const fn default_password_login_backoff_max_secs() -> u64 {
+    DEFAULT_PASSWORD_LOGIN_BACKOFF_MAX_SECS
+}
+const fn default_password_login_backoff_window_secs() -> u64 {
+    DEFAULT_PASSWORD_LOGIN_BACKOFF_WINDOW_SECS
+}
+
+/// HIBP k-Anonymity breached-password check settings (`password.hibp.*`).
+#[derive(Debug, Clone, Deserialize)]
+pub struct PasswordHibpServerConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default = "default_hibp_api_base_url")]
+    pub api_base_url: String,
+    #[serde(default = "default_hibp_timeout_secs")]
+    pub timeout_secs: u64,
+    #[serde(default = "default_true")]
+    pub fail_open: bool,
+}
+
+impl Default for PasswordHibpServerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            api_base_url: default_hibp_api_base_url(),
+            timeout_secs: default_hibp_timeout_secs(),
+            fail_open: true,
+        }
+    }
+}
+
+/// Optional Email + Password authentication settings (`password.*` / `PASSWORD_*`).
+#[derive(Debug, Clone, Deserialize)]
+pub struct PasswordServerConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_true")]
+    pub registration_enabled: bool,
+    #[serde(default)]
+    pub require_email_verification: bool,
+    #[serde(default = "default_argon2_memory_kib")]
+    pub argon2_memory_kib: u32,
+    #[serde(default = "default_argon2_iterations")]
+    pub argon2_iterations: u32,
+    #[serde(default = "default_argon2_parallelism")]
+    pub argon2_parallelism: u32,
+    #[serde(default = "default_password_reset_ttl_secs")]
+    pub reset_token_ttl_secs: u64,
+    #[serde(default = "default_password_login_max_failures")]
+    pub login_max_failures: u64,
+    #[serde(default = "default_password_login_backoff_base_secs")]
+    pub login_backoff_base_secs: u64,
+    #[serde(default = "default_password_login_backoff_max_secs")]
+    pub login_backoff_max_secs: u64,
+    #[serde(default = "default_password_login_backoff_window_secs")]
+    pub login_backoff_window_secs: u64,
+    #[serde(default)]
+    pub hibp: PasswordHibpServerConfig,
+}
+
+impl Default for PasswordServerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            registration_enabled: true,
+            require_email_verification: false,
+            argon2_memory_kib: default_argon2_memory_kib(),
+            argon2_iterations: default_argon2_iterations(),
+            argon2_parallelism: default_argon2_parallelism(),
+            reset_token_ttl_secs: default_password_reset_ttl_secs(),
+            login_max_failures: default_password_login_max_failures(),
+            login_backoff_base_secs: default_password_login_backoff_base_secs(),
+            login_backoff_max_secs: default_password_login_backoff_max_secs(),
+            login_backoff_window_secs: default_password_login_backoff_window_secs(),
+            hibp: PasswordHibpServerConfig::default(),
+        }
+    }
+}
+
+/// Hot-reloadable runtime settings for Email + Password authentication.
+#[derive(Clone)]
+pub struct PasswordRuntimeConfig {
+    pub enabled: bool,
+    pub registration_enabled: bool,
+    pub require_email_verification: bool,
+    pub argon2_params: Argon2Params,
+    pub dummy_password_hash: Option<SecretString>,
+    pub reset_token_ttl_secs: u64,
+    pub login_max_failures: u64,
+    pub login_backoff_base_secs: u64,
+    pub login_backoff_max_secs: u64,
+    pub login_backoff_window_secs: u64,
+    #[cfg(feature = "provider-password")]
+    pub hibp: Option<HibpClient>,
+}
+
+impl std::fmt::Debug for PasswordRuntimeConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PasswordRuntimeConfig")
+            .field("enabled", &self.enabled)
+            .field("registration_enabled", &self.registration_enabled)
+            .field(
+                "require_email_verification",
+                &self.require_email_verification,
+            )
+            .field("argon2_params", &self.argon2_params)
+            .field(
+                "dummy_password_hash",
+                &self.dummy_password_hash.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("reset_token_ttl_secs", &self.reset_token_ttl_secs)
+            .field("login_max_failures", &self.login_max_failures)
+            .field("login_backoff_base_secs", &self.login_backoff_base_secs)
+            .field("login_backoff_max_secs", &self.login_backoff_max_secs)
+            .field("login_backoff_window_secs", &self.login_backoff_window_secs)
+            .finish()
+    }
+}
+
+impl Default for PasswordRuntimeConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            registration_enabled: true,
+            require_email_verification: false,
+            argon2_params: Argon2Params::default(),
+            dummy_password_hash: None,
+            reset_token_ttl_secs: default_password_reset_ttl_secs(),
+            login_max_failures: default_password_login_max_failures(),
+            login_backoff_base_secs: default_password_login_backoff_base_secs(),
+            login_backoff_max_secs: default_password_login_backoff_max_secs(),
+            login_backoff_window_secs: default_password_login_backoff_window_secs(),
+            #[cfg(feature = "provider-password")]
+            hibp: None,
+        }
+    }
+}
+
+/// Validates password authentication settings and prepares runtime hashing/HIBP adapters.
+pub fn validate_password_config(
+    cfg: &PasswordServerConfig,
+    dev_mode: bool,
+) -> anyhow::Result<PasswordRuntimeConfig> {
+    if !cfg.enabled {
+        return Ok(PasswordRuntimeConfig::default());
+    }
+
+    #[cfg(not(feature = "provider-password"))]
+    {
+        let _ = dev_mode;
+        anyhow::bail!(
+            "password.enabled=true requires compiling idwick-server with feature 'provider-password'"
+        );
+    }
+
+    #[cfg(feature = "provider-password")]
+    {
+        if !dev_mode && cfg.argon2_memory_kib < DEFAULT_ARGON2_MEMORY_KIB {
+            anyhow::bail!(
+                "password.argon2_memory_kib ({}) must be at least {} KiB in production",
+                cfg.argon2_memory_kib,
+                DEFAULT_ARGON2_MEMORY_KIB
+            );
+        }
+        if cfg.argon2_memory_kib < 1024 || cfg.argon2_memory_kib > 262_144 {
+            anyhow::bail!("password.argon2_memory_kib must be between 1024 and 262144 KiB");
+        }
+        if cfg.argon2_iterations == 0 || cfg.argon2_iterations > 16 {
+            anyhow::bail!("password.argon2_iterations must be between 1 and 16");
+        }
+        if cfg.argon2_parallelism == 0 || cfg.argon2_parallelism > 8 {
+            anyhow::bail!("password.argon2_parallelism must be between 1 and 8");
+        }
+        if cfg.reset_token_ttl_secs < 60 || cfg.reset_token_ttl_secs > 86_400 {
+            anyhow::bail!("password.reset_token_ttl_secs must be between 60 and 86400 seconds");
+        }
+        if cfg.login_max_failures == 0 || cfg.login_max_failures > 50 {
+            anyhow::bail!("password.login_max_failures must be between 1 and 50");
+        }
+
+        let argon2_params = Argon2Params {
+            memory_kib: cfg.argon2_memory_kib,
+            iterations: cfg.argon2_iterations,
+            parallelism: cfg.argon2_parallelism,
+        };
+
+        let dummy_password_hash = generate_dummy_password_hash(argon2_params)
+            .map_err(|err| anyhow::anyhow!("failed to generate dummy Argon2id hash: {err}"))?;
+
+        let hibp_client = HibpClient::new(HibpConfig {
+            enabled: cfg.hibp.enabled,
+            api_base_url: cfg.hibp.api_base_url.trim().to_owned(),
+            timeout_secs: cfg.hibp.timeout_secs.clamp(1, 30),
+            fail_open: cfg.hibp.fail_open,
+        })
+        .map_err(|err| anyhow::anyhow!("invalid password.hibp configuration: {err}"))?;
+
+        Ok(PasswordRuntimeConfig {
+            enabled: true,
+            registration_enabled: cfg.registration_enabled,
+            require_email_verification: cfg.require_email_verification,
+            argon2_params,
+            dummy_password_hash: Some(dummy_password_hash),
+            reset_token_ttl_secs: cfg.reset_token_ttl_secs,
+            login_max_failures: cfg.login_max_failures,
+            login_backoff_base_secs: cfg.login_backoff_base_secs.clamp(1, 60),
+            login_backoff_max_secs: cfg.login_backoff_max_secs.clamp(10, 3600),
+            login_backoff_window_secs: cfg.login_backoff_window_secs.clamp(60, 86_400),
+            hibp: Some(hibp_client),
+        })
+    }
+}
+
+/// Pluggable anti-abuse verification provider (`anti_abuse.provider` / `ANTI_ABUSE_PROVIDER`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AntiAbuseProviderKind {
+    #[default]
+    None,
+    Turnstile,
+    Hcaptcha,
+    Pow,
+}
+
+impl AntiAbuseProviderKind {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Turnstile => "turnstile",
+            Self::Hcaptcha => "hcaptcha",
+            Self::Pow => "pow",
+        }
+    }
+}
+
+const fn default_anti_abuse_timeout_secs() -> u64 {
+    crate::http::anti_abuse::ANTI_ABUSE_DEFAULT_TIMEOUT_SECS
+}
+const fn default_pow_difficulty_bits() -> u8 {
+    crate::http::anti_abuse::POW_DEFAULT_DIFFICULTY_BITS
+}
+const fn default_pow_challenge_ttl_secs() -> u64 {
+    crate::http::anti_abuse::POW_DEFAULT_CHALLENGE_TTL_SECS
+}
+
+/// Declarative anti-abuse & disposable-email filtering configuration (`anti_abuse.*`).
+#[derive(Clone, Deserialize)]
+pub struct AntiAbuseServerConfig {
+    #[serde(default)]
+    pub provider: AntiAbuseProviderKind,
+    #[serde(default)]
+    pub site_key: Option<String>,
+    #[serde(default)]
+    pub secret_key: Option<SecretString>,
+    #[serde(default)]
+    pub verify_url: Option<String>,
+    #[serde(default = "default_anti_abuse_timeout_secs")]
+    pub timeout_secs: u64,
+    #[serde(default = "default_pow_difficulty_bits")]
+    pub pow_difficulty_bits: u8,
+    #[serde(default = "default_pow_challenge_ttl_secs")]
+    pub pow_challenge_ttl_secs: u64,
+    #[serde(default)]
+    pub disposable_email_blocking: bool,
+    #[serde(default = "default_true")]
+    pub disposable_email_use_builtin: bool,
+    #[serde(default)]
+    pub disposable_email_domains: Vec<String>,
+}
+
+impl std::fmt::Debug for AntiAbuseServerConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AntiAbuseServerConfig")
+            .field("provider", &self.provider)
+            .field("site_key", &self.site_key)
+            .field(
+                "secret_key",
+                &self.secret_key.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("verify_url", &self.verify_url)
+            .field("timeout_secs", &self.timeout_secs)
+            .field("pow_difficulty_bits", &self.pow_difficulty_bits)
+            .field("pow_challenge_ttl_secs", &self.pow_challenge_ttl_secs)
+            .field("disposable_email_blocking", &self.disposable_email_blocking)
+            .field(
+                "disposable_email_use_builtin",
+                &self.disposable_email_use_builtin,
+            )
+            .field("disposable_email_domains", &self.disposable_email_domains)
+            .finish()
+    }
+}
+
+impl Default for AntiAbuseServerConfig {
+    fn default() -> Self {
+        Self {
+            provider: AntiAbuseProviderKind::None,
+            site_key: None,
+            secret_key: None,
+            verify_url: None,
+            timeout_secs: default_anti_abuse_timeout_secs(),
+            pow_difficulty_bits: default_pow_difficulty_bits(),
+            pow_challenge_ttl_secs: default_pow_challenge_ttl_secs(),
+            disposable_email_blocking: false,
+            disposable_email_use_builtin: true,
+            disposable_email_domains: Vec::new(),
+        }
+    }
+}
+
+/// Hot-reloadable runtime settings and adapter for anti-abuse protection.
+#[derive(Clone)]
+pub struct AntiAbuseRuntimeConfig {
+    pub provider: AntiAbuseProviderKind,
+    pub site_key: Option<String>,
+    pub pow_difficulty_bits: u8,
+    pub pow_challenge_ttl_secs: u64,
+    pub disposable_email_blocking: bool,
+    pub disposable_email_use_builtin: bool,
+    pub disposable_email_domains: Vec<String>,
+    pub guard: Arc<dyn AntiAbuseGuard>,
+}
+
+impl std::fmt::Debug for AntiAbuseRuntimeConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AntiAbuseRuntimeConfig")
+            .field("provider", &self.provider)
+            .field("site_key", &self.site_key)
+            .field("pow_difficulty_bits", &self.pow_difficulty_bits)
+            .field("pow_challenge_ttl_secs", &self.pow_challenge_ttl_secs)
+            .field("disposable_email_blocking", &self.disposable_email_blocking)
+            .field(
+                "disposable_email_use_builtin",
+                &self.disposable_email_use_builtin,
+            )
+            .field("disposable_email_domains", &self.disposable_email_domains)
+            .finish()
+    }
+}
+
+impl Default for AntiAbuseRuntimeConfig {
+    fn default() -> Self {
+        Self {
+            provider: AntiAbuseProviderKind::None,
+            site_key: None,
+            pow_difficulty_bits: default_pow_difficulty_bits(),
+            pow_challenge_ttl_secs: default_pow_challenge_ttl_secs(),
+            disposable_email_blocking: false,
+            disposable_email_use_builtin: true,
+            disposable_email_domains: Vec::new(),
+            guard: Arc::new(NoopAntiAbuseGuard),
+        }
+    }
+}
+
+/// Validates anti-abuse settings and constructs the corresponding `AntiAbuseGuard`.
+pub fn validate_anti_abuse_config(
+    cfg: &AntiAbuseServerConfig,
+    dev_mode: bool,
+) -> anyhow::Result<AntiAbuseRuntimeConfig> {
+    let site_key = cfg
+        .site_key
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let verify_url = cfg
+        .verify_url
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned);
+    let normalized_domains: Vec<String> = cfg
+        .disposable_email_domains
+        .iter()
+        .map(|d| d.trim().to_ascii_lowercase())
+        .filter(|d| !d.is_empty())
+        .collect();
+
+    let guard: Arc<dyn AntiAbuseGuard> = match cfg.provider {
+        AntiAbuseProviderKind::None | AntiAbuseProviderKind::Pow => Arc::new(NoopAntiAbuseGuard),
+        AntiAbuseProviderKind::Turnstile => {
+            if site_key.is_none() {
+                anyhow::bail!("anti_abuse.site_key is required when anti_abuse.provider=turnstile");
+            }
+            let secret = cfg
+                .secret_key
+                .as_ref()
+                .filter(|s| !s.expose_secret().trim().is_empty())
+                .cloned()
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "anti_abuse.secret_key is required when anti_abuse.provider=turnstile"
+                    )
+                })?;
+            Arc::new(
+                crate::http::anti_abuse::TurnstileGuard::new(secret, verify_url, cfg.timeout_secs)
+                    .map_err(|err| anyhow::anyhow!("invalid Turnstile config: {err}"))?,
+            )
+        }
+        AntiAbuseProviderKind::Hcaptcha => {
+            if site_key.is_none() {
+                anyhow::bail!("anti_abuse.site_key is required when anti_abuse.provider=hcaptcha");
+            }
+            let secret = cfg
+                .secret_key
+                .as_ref()
+                .filter(|s| !s.expose_secret().trim().is_empty())
+                .cloned()
+                .ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "anti_abuse.secret_key is required when anti_abuse.provider=hcaptcha"
+                    )
+                })?;
+            Arc::new(
+                crate::http::anti_abuse::HCaptchaGuard::new(
+                    secret,
+                    site_key.clone(),
+                    verify_url,
+                    cfg.timeout_secs,
+                )
+                .map_err(|err| anyhow::anyhow!("invalid hCaptcha config: {err}"))?,
+            )
+        }
+    };
+
+    if cfg.provider == AntiAbuseProviderKind::Pow {
+        let min_bits = if dev_mode { 1 } else { 12 };
+        if cfg.pow_difficulty_bits < min_bits || cfg.pow_difficulty_bits > 24 {
+            anyhow::bail!("anti_abuse.pow_difficulty_bits must be between {min_bits} and 24");
+        }
+    }
+
+    Ok(AntiAbuseRuntimeConfig {
+        provider: cfg.provider,
+        site_key,
+        pow_difficulty_bits: cfg.pow_difficulty_bits,
+        pow_challenge_ttl_secs: cfg.pow_challenge_ttl_secs.clamp(30, 900),
+        disposable_email_blocking: cfg.disposable_email_blocking,
+        disposable_email_use_builtin: cfg.disposable_email_use_builtin,
+        disposable_email_domains: normalized_domains,
+        guard,
+    })
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -2086,6 +2604,53 @@ impl AppConfig {
                 .with_context(|| format!("invalid SMTP_TIMEOUT_SECS value: '{smtp_timeout}'"))?;
             figment = figment.merge(("email.smtp.timeout_secs", parsed));
         }
+        if let Some(v) = non_empty_env("PASSWORD_ENABLED") {
+            let parsed = parse_bool_env("PASSWORD_ENABLED", &v)?;
+            figment = figment.merge(("password.enabled", parsed));
+        }
+        if let Some(v) = non_empty_env("PASSWORD_REGISTRATION_ENABLED") {
+            let parsed = parse_bool_env("PASSWORD_REGISTRATION_ENABLED", &v)?;
+            figment = figment.merge(("password.registration_enabled", parsed));
+        }
+        if let Some(v) = non_empty_env("PASSWORD_REQUIRE_EMAIL_VERIFICATION") {
+            let parsed = parse_bool_env("PASSWORD_REQUIRE_EMAIL_VERIFICATION", &v)?;
+            figment = figment.merge(("password.require_email_verification", parsed));
+        }
+        if let Some(v) = non_empty_env("PASSWORD_HIBP_ENABLED") {
+            let parsed = parse_bool_env("PASSWORD_HIBP_ENABLED", &v)?;
+            figment = figment.merge(("password.hibp.enabled", parsed));
+        }
+        if let Some(v) = non_empty_env("PASSWORD_HIBP_FAIL_OPEN") {
+            let parsed = parse_bool_env("PASSWORD_HIBP_FAIL_OPEN", &v)?;
+            figment = figment.merge(("password.hibp.fail_open", parsed));
+        }
+        if let Some(v) = non_empty_env("ANTI_ABUSE_PROVIDER") {
+            figment = figment.merge(("anti_abuse.provider", v.to_ascii_lowercase()));
+        }
+        if let Some(v) = non_empty_env("ANTI_ABUSE_SITE_KEY") {
+            figment = figment.merge(("anti_abuse.site_key", v));
+        }
+        if let Some(v) = non_empty_env("ANTI_ABUSE_SECRET_KEY") {
+            figment = figment.merge(("anti_abuse.secret_key", v));
+        }
+        if let Some(v) = non_empty_env("ANTI_ABUSE_POW_DIFFICULTY_BITS") {
+            let parsed = v
+                .parse::<u8>()
+                .with_context(|| format!("invalid ANTI_ABUSE_POW_DIFFICULTY_BITS value: '{v}'"))?;
+            figment = figment.merge(("anti_abuse.pow_difficulty_bits", parsed));
+        }
+        if let Some(v) = non_empty_env("ANTI_ABUSE_DISPOSABLE_EMAIL_BLOCKING") {
+            let parsed = parse_bool_env("ANTI_ABUSE_DISPOSABLE_EMAIL_BLOCKING", &v)?;
+            figment = figment.merge(("anti_abuse.disposable_email_blocking", parsed));
+        }
+        if let Some(v) = non_empty_env("ANTI_ABUSE_DISPOSABLE_EMAIL_DOMAINS") {
+            let list: Vec<String> = v
+                .split(',')
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| !s.is_empty())
+                .collect();
+            figment = figment.merge(("anti_abuse.disposable_email_domains", list));
+        }
 
         let mut config: Self = figment
             .extract()
@@ -2557,6 +3122,8 @@ impl AppConfig {
 
         let webauthn_runtime = validate_webauthn_config(&self.webauthn, self.dev_mode)?;
         let email_runtime = validate_email_config(&self.email, self.dev_mode)?;
+        let password_runtime = validate_password_config(&self.password, self.dev_mode)?;
+        let anti_abuse_runtime = validate_anti_abuse_config(&self.anti_abuse, self.dev_mode)?;
 
         Ok(RuntimeConfig {
             oidc,
@@ -2576,6 +3143,8 @@ impl AppConfig {
             telegram: telegram_runtime,
             webauthn: webauthn_runtime,
             email: email_runtime,
+            password: password_runtime,
+            anti_abuse: anti_abuse_runtime,
         })
     }
 

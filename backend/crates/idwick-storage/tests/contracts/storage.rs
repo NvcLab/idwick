@@ -526,6 +526,57 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
         tx.commit().await.unwrap();
     }
 
+    // Revoking all user refresh tokens must revoke tokens across multiple families for that user.
+    let fam_a = TokenFamilyId::new_at(now);
+    let fam_b = TokenFamilyId::new_at(now);
+    let rt_a = RefreshToken {
+        id: RefreshTokenId::new_at(now),
+        family_id: fam_a,
+        user_id: user.id,
+        client_id: conf_client_id.clone(),
+        token_hash: SecretString::from(format!("rt-user-all-a-{suffix}")),
+        scopes: vec!["openid".into()],
+        expires_at: now + Duration::hours(1),
+        used_at: None,
+        revoked_at: None,
+        created_at: now,
+    };
+    let rt_b = RefreshToken {
+        id: RefreshTokenId::new_at(now + Duration::milliseconds(2)),
+        family_id: fam_b,
+        user_id: user.id,
+        client_id: conf_client_id.clone(),
+        token_hash: SecretString::from(format!("rt-user-all-b-{suffix}")),
+        scopes: vec!["openid".into()],
+        expires_at: now + Duration::hours(1),
+        used_at: None,
+        revoked_at: None,
+        created_at: now,
+    };
+    {
+        let mut tx = storage.begin().await.unwrap();
+        tx.create_refresh_token(&rt_a).await.unwrap();
+        tx.create_refresh_token(&rt_b).await.unwrap();
+        let revoked_all = tx
+            .revoke_all_user_refresh_tokens(user.id, now + Duration::seconds(5))
+            .await
+            .unwrap();
+        assert_eq!(revoked_all, 2);
+        assert!(
+            tx.consume_refresh_token(rt_a.id, now + Duration::seconds(6))
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            tx.consume_refresh_token(rt_b.id, now + Duration::seconds(6))
+                .await
+                .unwrap()
+                .is_none()
+        );
+        tx.commit().await.unwrap();
+    }
+
     // Consuming an expired refresh token must also return None.
     let expired_for_consume = RefreshToken {
         id: RefreshTokenId::new_at(now - Duration::hours(2)),

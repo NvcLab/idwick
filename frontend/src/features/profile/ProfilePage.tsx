@@ -13,6 +13,7 @@ import { ProtectedRoute } from '@/components/layout/ProtectedRoute'
 import { FadeIn } from '@/components/motion/MotionPrimitives'
 import { ConnectedAccountsSection } from '@/features/profile/ConnectedAccountsSection'
 import { PasskeysSection } from '@/features/profile/PasskeysSection'
+import { PasswordSection } from '@/features/profile/PasswordSection'
 import { ProfileDetailsSection } from '@/features/profile/ProfileDetailsSection'
 import { SecuritySessionsSection } from '@/features/profile/SecuritySessionsSection'
 import { PROFILE_QUERY_KEY } from '@/hooks/useProfile'
@@ -204,7 +205,10 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
                     linkedIdentitiesCount={profile.identities.length}
                   />
                 ) : (
-                  <SecuritySessionsSection />
+                  <div className="flex flex-col gap-6">
+                    {config.password_enabled ? <PasswordSection profile={profile} /> : null}
+                    <SecuritySessionsSection />
+                  </div>
                 )}
               </m.div>
             </AnimatePresence>

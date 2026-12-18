@@ -12,6 +12,7 @@ import { AlreadySignedInCard } from '@/features/auth/AlreadySignedInCard'
 import { EmailAuthSection } from '@/features/auth/EmailAuthSection'
 import { OAuthProviderList } from '@/features/auth/OAuthProviderList'
 import { PasskeyAuthSection } from '@/features/auth/PasskeyAuthSection'
+import { PasswordAuthSection } from '@/features/auth/PasswordAuthSection'
 import { TelegramAuthSection } from '@/features/auth/TelegramAuthSection'
 import { useOptionalProfile } from '@/hooks/useProfile'
 import { useBranding } from '@/lib/branding-context'
@@ -68,6 +69,7 @@ export function LoginPage() {
         config.telegram.otp_enabled),
   )
   const hasPasskeys = isPasskeysEnabled(config) && isWebAuthnSupported()
+  const hasPassword = Boolean(config.password_enabled)
   const hasEmail = Boolean(config.email_magic_link_enabled || config.email_otp_enabled)
   const hasOAuthProviders = Boolean(providersQuery.data && providersQuery.data.length > 0)
 
@@ -104,6 +106,27 @@ export function LoginPage() {
             {hasPasskeys ? (
               <>
                 <PasskeyAuthSection returnTo={returnTo} onAuthenticated={completeRedirect} />
+                {hasPassword || hasEmail || hasOAuthProviders || hasTelegram ? (
+                  <div className="relative flex items-center py-1">
+                    <Separator className="flex-1" />
+                    <span className="px-3 font-mono text-[11px] uppercase tracking-wider text-muted-foreground text-center">
+                      {t('login.orDivider')}
+                    </span>
+                    <Separator className="flex-1" />
+                  </div>
+                ) : null}
+              </>
+            ) : null}
+
+            {hasPassword ? (
+              <>
+                <PasswordAuthSection
+                  registrationEnabled={Boolean(config.password_registration_enabled)}
+                  antiAbuseProvider={config.anti_abuse?.provider ?? 'none'}
+                  antiAbuseSiteKey={config.anti_abuse?.site_key}
+                  returnTo={returnTo}
+                  onAuthenticated={completeRedirect}
+                />
                 {hasEmail || hasOAuthProviders || hasTelegram ? (
                   <div className="relative flex items-center py-1">
                     <Separator className="flex-1" />
@@ -140,7 +163,7 @@ export function LoginPage() {
               providers={providersQuery.data}
               isLoading={providersQuery.isLoading}
               returnTo={returnTo}
-              hasFallbackAuth={hasTelegram || hasPasskeys || hasEmail}
+              hasFallbackAuth={hasTelegram || hasPasskeys || hasEmail || hasPassword}
             />
 
             {hasTelegram ? (

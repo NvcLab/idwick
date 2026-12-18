@@ -78,6 +78,7 @@ pub struct ProfileResponse {
     pub avatar_url: Option<String>,
     pub email: Option<String>,
     pub email_verified: bool,
+    pub has_password: bool,
     pub role: String,
     pub locale: Option<String>,
     pub zoneinfo: Option<String>,
@@ -99,6 +100,7 @@ impl ProfileResponse {
             avatar_url: user.avatar_url.clone(),
             email: user.email.clone(),
             email_verified: user.email_verified_at.is_some(),
+            has_password: false,
             role: user.role.as_str().to_owned(),
             locale: user.locale.clone(),
             zoneinfo: user.zoneinfo.clone(),
@@ -107,6 +109,12 @@ impl ProfileResponse {
             created_at: user.created_at,
             updated_at: user.updated_at,
         }
+    }
+
+    #[must_use]
+    pub const fn with_has_password(mut self, has_password: bool) -> Self {
+        self.has_password = has_password;
+        self
     }
 }
 
@@ -505,6 +513,16 @@ pub struct LanguageOptionDto {
     pub label: String,
 }
 
+/// Public anti-abuse configuration advertised via `GET /api/v1/ui/config` (never includes secrets).
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AntiAbuseUiConfigDto {
+    /// Active provider: `"none"`, `"turnstile"`, `"hcaptcha"`, or `"pow"`.
+    pub provider: String,
+    /// Public site key for Turnstile / hCaptcha (never the secret key).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub site_key: Option<String>,
+}
+
 /// Public branding and runtime metadata returned by `GET /api/v1/ui/config`.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct UiConfigResponse {
@@ -520,8 +538,212 @@ pub struct UiConfigResponse {
     pub email_magic_link_enabled: bool,
     pub email_otp_enabled: bool,
     pub email_verification_enabled: bool,
+    pub password_enabled: bool,
+    pub password_registration_enabled: bool,
+    pub anti_abuse: AntiAbuseUiConfigDto,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub telegram: Option<TelegramUiConfigDto>,
+}
+
+// =============================================================================
+// Password Authentication & Anti-Abuse DTOs
+// =============================================================================
+
+/// Response body for `POST /api/v1/auth/anti-abuse/pow/challenge`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct PowChallengeResponse {
+    pub challenge: String,
+    pub difficulty_bits: u8,
+    pub expires_in_secs: u64,
+}
+
+/// Optional anti-abuse verification proof attached to public auth requests.
+#[derive(Clone, Default, Serialize, Deserialize, ToSchema)]
+pub struct AntiAbusePayloadDto {
+    /// CAPTCHA token returned by Cloudflare Turnstile or hCaptcha.
+    #[serde(default)]
+    pub token: Option<String>,
+    /// Issued SHA-256 Proof-of-Work challenge.
+    #[serde(default)]
+    pub pow_challenge: Option<String>,
+    /// Client-computed SHA-256 Proof-of-Work nonce.
+    #[serde(default)]
+    pub pow_nonce: Option<String>,
+}
+
+impl std::fmt::Debug for AntiAbusePayloadDto {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AntiAbusePayloadDto")
+            .field("token", &self.token.as_ref().map(|_| "[REDACTED]"))
+            .field("pow_challenge", &self.pow_challenge)
+            .field("pow_nonce", &self.pow_nonce)
+            .finish()
+    }
+}
+
+/// Request body for `POST /api/v1/auth/password/register`.
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct PasswordRegisterRequest {
+    pub email: String,
+    pub password: String,
+    #[serde(default)]
+    pub display_name: Option<String>,
+    #[serde(default)]
+    pub return_to: Option<String>,
+    #[serde(default)]
+    pub locale: Option<String>,
+    #[serde(default)]
+    pub anti_abuse: Option<AntiAbusePayloadDto>,
+}
+
+impl std::fmt::Debug for PasswordRegisterRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PasswordRegisterRequest")
+            .field("email", &"[REDACTED]")
+            .field("password", &"[REDACTED]")
+            .field("display_name", &self.display_name)
+            .field("return_to", &self.return_to)
+            .field("locale", &self.locale)
+            .field("anti_abuse", &self.anti_abuse)
+            .finish()
+    }
+}
+
+/// Response body for `POST /api/v1/auth/password/register`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct PasswordRegisterResponse {
+    /// `"authenticated"` when a session cookie was issued, or `"verification_required"` when
+    /// email verification is required before signing in.
+    pub status: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub user: Option<ProfileResponse>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub redirect_to: Option<String>,
+    pub email_verification_sent: bool,
+}
+
+/// Request body for `POST /api/v1/auth/password/login`.
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct PasswordLoginRequest {
+    pub email: String,
+    pub password: String,
+    #[serde(default)]
+    pub return_to: Option<String>,
+}
+
+impl std::fmt::Debug for PasswordLoginRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PasswordLoginRequest")
+            .field("email", &"[REDACTED]")
+            .field("password", &"[REDACTED]")
+            .field("return_to", &self.return_to)
+            .finish()
+    }
+}
+
+/// Response body for `POST /api/v1/auth/password/login`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct PasswordLoginResponse {
+    pub user: ProfileResponse,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub redirect_to: Option<String>,
+}
+
+/// Request body for `POST /api/v1/auth/password/reset/start`.
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct PasswordResetStartRequest {
+    pub email: String,
+    #[serde(default)]
+    pub locale: Option<String>,
+    #[serde(default)]
+    pub anti_abuse: Option<AntiAbusePayloadDto>,
+}
+
+impl std::fmt::Debug for PasswordResetStartRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PasswordResetStartRequest")
+            .field("email", &"[REDACTED]")
+            .field("locale", &self.locale)
+            .field("anti_abuse", &self.anti_abuse)
+            .finish()
+    }
+}
+
+/// Uniform anti-enumeration response body for `POST /api/v1/auth/password/reset/start`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct PasswordResetStartResponse {
+    pub status: String,
+    pub expires_in_secs: u64,
+}
+
+/// Request body for `POST /api/v1/auth/password/reset/finish`.
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct PasswordResetFinishRequest {
+    pub token: String,
+    pub new_password: String,
+}
+
+impl std::fmt::Debug for PasswordResetFinishRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PasswordResetFinishRequest")
+            .field("token", &"[REDACTED]")
+            .field("new_password", &"[REDACTED]")
+            .finish()
+    }
+}
+
+/// Response body for `POST /api/v1/auth/password/reset/finish`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct PasswordResetFinishResponse {
+    pub reset: bool,
+}
+
+/// Request body for `POST /api/v1/profile/password` (set or change password).
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct ProfilePasswordRequest {
+    /// Required when the user already has a password credential set.
+    #[serde(default)]
+    pub current_password: Option<String>,
+    pub new_password: String,
+}
+
+impl std::fmt::Debug for ProfilePasswordRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProfilePasswordRequest")
+            .field(
+                "current_password",
+                &self.current_password.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("new_password", &"[REDACTED]")
+            .finish()
+    }
+}
+
+/// Response body for `POST /api/v1/profile/password`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ProfilePasswordResponse {
+    pub has_password: bool,
+    pub revoked_other_sessions: u64,
+}
+
+/// Request body for `DELETE /api/v1/profile/password`.
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct ProfilePasswordDeleteRequest {
+    pub current_password: String,
+}
+
+impl std::fmt::Debug for ProfilePasswordDeleteRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ProfilePasswordDeleteRequest")
+            .field("current_password", &"[REDACTED]")
+            .finish()
+    }
+}
+
+/// Response body for `DELETE /api/v1/profile/password`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ProfilePasswordDeleteResponse {
+    pub has_password: bool,
 }
 
 // =============================================================================

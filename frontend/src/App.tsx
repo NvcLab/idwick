@@ -7,6 +7,7 @@ import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { EmailVerifyPage } from '@/features/auth/EmailVerifyPage'
 import { LoginPage } from '@/features/auth/LoginPage'
+import { ResetPasswordPage } from '@/features/auth/ResetPasswordPage'
 import { ConsentPage } from '@/features/consent/ConsentPage'
 import { ProfilePage } from '@/features/profile/ProfilePage'
 import { BrandingProvider } from '@/lib/branding'
@@ -52,6 +53,7 @@ export function App() {
                     path="/verify-email"
                     element={<EmailVerifyPage mode="verify-email" />}
                   />
+                  <Route path="/reset-password" element={<ResetPasswordPage />} />
                   <Route path="/consent" element={<ConsentPage />} />
                   <Route path="/profile" element={<ProfilePage />} />
                   <Route path="/admin/*" element={<AdminRoutes />} />

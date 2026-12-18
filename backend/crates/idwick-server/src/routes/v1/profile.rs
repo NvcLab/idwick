@@ -7,8 +7,8 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use idwick_core::CoreError;
 use idwick_core::domain::{
-    AuditLogEntry, MAX_DISPLAY_NAME_LEN, MAX_LOCALE_LEN, MAX_ZONEINFO_LEN, validate_avatar_url,
-    validate_profile_username, validate_user_preferences,
+    AuditLogEntry, CREDENTIAL_KIND_PASSWORD, MAX_DISPLAY_NAME_LEN, MAX_LOCALE_LEN,
+    MAX_ZONEINFO_LEN, validate_avatar_url, validate_profile_username, validate_user_preferences,
 };
 use idwick_core::ids::{AuditLogId, IdentityId};
 use serde_json::json;
@@ -51,12 +51,21 @@ pub async fn get_profile(
         .list_identities_for_user(auth.user.id)
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
+    let credentials = tx
+        .list_credentials_for_user(auth.user.id)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+    let has_password = credentials
+        .iter()
+        .any(|c| c.kind == CREDENTIAL_KIND_PASSWORD);
 
     tx.commit()
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
 
-    Ok(Json(ProfileResponse::from_domain(&auth.user, &identities)))
+    Ok(Json(
+        ProfileResponse::from_domain(&auth.user, &identities).with_has_password(has_password),
+    ))
 }
 
 fn validate_optional_bounded_text(
@@ -233,13 +242,20 @@ pub async fn patch_profile(
             .list_identities_for_user(updated_user.id)
             .await
             .map_err(|err| ApiProblem::from_core_error(&err))?;
+        let credentials = tx
+            .list_credentials_for_user(updated_user.id)
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+        let has_password = credentials
+            .iter()
+            .any(|c| c.kind == CREDENTIAL_KIND_PASSWORD);
         tx.commit()
             .await
             .map_err(|err| ApiProblem::from_core_error(&err))?;
-        return Ok(Json(ProfileResponse::from_domain(
-            &updated_user,
-            &identities,
-        )));
+        return Ok(Json(
+            ProfileResponse::from_domain(&updated_user, &identities)
+                .with_has_password(has_password),
+        ));
     }
 
     if let Some(username) = validated_username {
@@ -300,12 +316,21 @@ pub async fn patch_profile(
         .list_identities_for_user(saved.id)
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
+    let credentials = tx
+        .list_credentials_for_user(saved.id)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+    let has_password = credentials
+        .iter()
+        .any(|c| c.kind == CREDENTIAL_KIND_PASSWORD);
 
     tx.commit()
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
 
-    Ok(Json(ProfileResponse::from_domain(&saved, &identities)))
+    Ok(Json(
+        ProfileResponse::from_domain(&saved, &identities).with_has_password(has_password),
+    ))
 }
 
 /// Initiates an explicit OAuth2/OIDC account-linking flow bound to the caller's authenticated

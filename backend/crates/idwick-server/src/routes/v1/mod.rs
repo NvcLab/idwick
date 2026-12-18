@@ -6,6 +6,7 @@ pub mod consent;
 pub mod dto;
 pub mod email;
 pub mod forward;
+pub mod password;
 pub mod profile;
 pub mod sessions;
 pub mod telegram;
@@ -111,6 +112,26 @@ pub fn router(state: AppState) -> Router<AppState> {
             "/api/v1/email/verify/confirm",
             post(email::email_verify_confirm),
         )
+        .route(
+            "/api/v1/auth/anti-abuse/pow/challenge",
+            post(password::create_pow_challenge),
+        )
+        .route(
+            "/api/v1/auth/password/register",
+            post(password::password_register),
+        )
+        .route(
+            "/api/v1/auth/password/login",
+            post(password::password_login),
+        )
+        .route(
+            "/api/v1/auth/password/reset/start",
+            post(password::password_reset_start),
+        )
+        .route(
+            "/api/v1/auth/password/reset/finish",
+            post(password::password_reset_finish),
+        )
         .route("/api/v1/auth/{provider}/login", get(auth::login_start))
         .route(
             "/api/v1/auth/{provider}/callback",
@@ -125,6 +146,10 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(
             "/api/v1/profile/email/verify/start",
             post(email::profile_email_verify_start),
+        )
+        .route(
+            "/api/v1/profile/password",
+            post(password::set_or_change_password).delete(password::delete_password),
         )
         .route(
             "/api/v1/profile/identities/{provider}/link",

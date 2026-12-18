@@ -22,7 +22,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use idwick_core::domain::{
     AuditLogEntry, Session, StoredEmailSmtpConfig, User, UserIdentity, UserRole,
-    normalize_and_validate_email,
+    is_disposable_email_domain, normalize_and_validate_email,
 };
 use idwick_core::events::DomainEvent;
 use idwick_core::ids::{AuditLogId, IdentityId, SessionId, UserId};
@@ -552,12 +552,24 @@ pub async fn email_magic_link_start(
 
     let email = normalize_and_validate_email(&req.email)
         .map_err(|err| ApiProblem::from_core_error(&err))?;
+    let runtime = state.runtime_config.load();
+    if runtime.anti_abuse.disposable_email_blocking
+        && is_disposable_email_domain(
+            &email,
+            runtime.anti_abuse.disposable_email_use_builtin,
+            &runtime.anti_abuse.disposable_email_domains,
+        )
+    {
+        return Err(ApiProblem::bad_request(
+            "disposable_email_blocked",
+            "disposable or temporary email addresses are not permitted",
+        ));
+    }
     let return_to = match req.return_to.as_deref() {
         Some(raw) if !raw.trim().is_empty() => Some(validate_return_to(raw)?),
         _ => None,
     };
 
-    let runtime = state.runtime_config.load();
     let (client_ip, _) = extract_ip_and_ua(&state, peer_ip, &headers);
     let norm_ip = normalize_rate_limit_ip(client_ip);
     let email_hash = sha256_hex(&email);
@@ -771,12 +783,24 @@ pub async fn email_otp_start(
 
     let email = normalize_and_validate_email(&req.email)
         .map_err(|err| ApiProblem::from_core_error(&err))?;
+    let runtime = state.runtime_config.load();
+    if runtime.anti_abuse.disposable_email_blocking
+        && is_disposable_email_domain(
+            &email,
+            runtime.anti_abuse.disposable_email_use_builtin,
+            &runtime.anti_abuse.disposable_email_domains,
+        )
+    {
+        return Err(ApiProblem::bad_request(
+            "disposable_email_blocked",
+            "disposable or temporary email addresses are not permitted",
+        ));
+    }
     let return_to = match req.return_to.as_deref() {
         Some(raw) if !raw.trim().is_empty() => Some(validate_return_to(raw)?),
         _ => None,
     };
 
-    let runtime = state.runtime_config.load();
     let (client_ip, _) = extract_ip_and_ua(&state, peer_ip, &headers);
     let norm_ip = normalize_rate_limit_ip(client_ip);
     let email_hash = sha256_hex(&email);
@@ -1160,6 +1184,74 @@ pub async fn profile_email_verify_start(
             expires_in_secs: ttl_secs,
         }),
     ))
+}
+
+/// Issues a single-use email verification token and sends a verification email if an `EmailSender`
+/// is active. Returns `Ok(true)` if an email was sent, `Ok(false)` if email delivery is disabled.
+pub(crate) async fn send_verification_email_if_enabled(
+    state: &AppState,
+    user_id: UserId,
+    normalized_email: &str,
+    locale_hint: Option<&str>,
+    headers: &HeaderMap,
+) -> Result<bool, ApiProblem> {
+    let effective = resolve_effective_email(state).await?;
+    if !effective.capabilities.verification_enabled {
+        return Ok(false);
+    }
+
+    let runtime = state.runtime_config.load();
+    let raw_token = generate_opaque_token(32).map_err(|err| ApiProblem::from_core_error(&err))?;
+    let token_hash = sha256_hex(raw_token.expose_secret());
+    let cache_key = format!("{EMAIL_VERIFY_CACHE_PREFIX}{token_hash}");
+
+    let ttl_secs = runtime.email.verification_ttl_secs;
+    let expires_at_unix = state
+        .clock
+        .now()
+        .unix_timestamp()
+        .saturating_add(i64::try_from(ttl_secs).unwrap_or(3600));
+    let stored = StoredEmailVerification {
+        user_id,
+        email: normalized_email.to_owned(),
+        expires_at_unix,
+    };
+    let serialized = serde_json::to_string(&stored)
+        .map_err(|_| ApiProblem::internal("failed to serialize email verification challenge"))?;
+    state
+        .cache
+        .set_ex(&cache_key, &serialized, Duration::from_secs(ttl_secs))
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    let action_url = format!(
+        "{}?token={}",
+        runtime.oidc.endpoint("/verify-email"),
+        raw_token.expose_secret()
+    );
+    let locale = resolve_locale(locale_hint, headers);
+    let rendered = render_email_verification(
+        locale,
+        &runtime.branding.name,
+        &action_url,
+        (ttl_secs / 60).max(1),
+    );
+
+    if let Err(err) = effective
+        .sender
+        .send(EmailMessage {
+            to: normalized_email.to_owned(),
+            subject: rendered.subject,
+            text_body: rendered.text_body,
+            html_body: Some(rendered.html_body),
+        })
+        .await
+    {
+        let _ = state.cache.delete(&cache_key).await;
+        return Err(ApiProblem::from_core_error(&err));
+    }
+
+    Ok(true)
 }
 
 /// Atomically consumes an email verification token via `GETDEL`, sets `users.email` and

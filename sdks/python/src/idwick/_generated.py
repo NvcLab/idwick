@@ -91,6 +91,23 @@ class AdminUsersListResponse(BaseModel):
     users: list[AdminUserSummaryDto]
 
 
+class AntiAbusePayloadDto(BaseModel):
+    pow_challenge: str | None = Field(None, description="Issued SHA-256 Proof-of-Work challenge.")
+    pow_nonce: str | None = Field(None, description="Client-computed SHA-256 Proof-of-Work nonce.")
+    token: str | None = Field(
+        None, description="CAPTCHA token returned by Cloudflare Turnstile or hCaptcha."
+    )
+
+
+class AntiAbuseUiConfigDto(BaseModel):
+    provider: str = Field(
+        ..., description='Active provider: `"none"`, `"turnstile"`, `"hcaptcha"`, or `"pow"`.'
+    )
+    site_key: str | None = Field(
+        None, description="Public site key for Turnstile / hCaptcha (never the secret key)."
+    )
+
+
 class ApiProblem(BaseModel):
     code: str = Field(
         ...,
@@ -372,6 +389,41 @@ class PasskeysListResponse(BaseModel):
     passkeys: list[PasskeyDto]
 
 
+class PasswordLoginRequest(BaseModel):
+    email: str
+    password: str
+    return_to: str | None = None
+
+
+class PasswordRegisterRequest(BaseModel):
+    anti_abuse: AntiAbusePayloadDto | None = None
+    display_name: str | None = None
+    email: str
+    locale: str | None = None
+    password: str
+    return_to: str | None = None
+
+
+class PasswordResetFinishRequest(BaseModel):
+    new_password: str
+    token: str
+
+
+class PasswordResetFinishResponse(BaseModel):
+    reset: bool
+
+
+class PasswordResetStartRequest(BaseModel):
+    anti_abuse: AntiAbusePayloadDto | None = None
+    email: str
+    locale: str | None = None
+
+
+class PasswordResetStartResponse(BaseModel):
+    expires_in_secs: conint(ge=0)
+    status: str
+
+
 class PatchProfileRequest(BaseModel):
     avatar_url: str | None = None
     display_name: str | None = None
@@ -381,12 +433,39 @@ class PatchProfileRequest(BaseModel):
     zoneinfo: str | None = None
 
 
+class PowChallengeResponse(BaseModel):
+    challenge: str
+    difficulty_bits: conint(ge=0)
+    expires_in_secs: conint(ge=0)
+
+
+class ProfilePasswordDeleteRequest(BaseModel):
+    current_password: str
+
+
+class ProfilePasswordDeleteResponse(BaseModel):
+    has_password: bool
+
+
+class ProfilePasswordRequest(BaseModel):
+    current_password: str | None = Field(
+        None, description="Required when the user already has a password credential set."
+    )
+    new_password: str
+
+
+class ProfilePasswordResponse(BaseModel):
+    has_password: bool
+    revoked_other_sessions: conint(ge=0)
+
+
 class ProfileResponse(BaseModel):
     avatar_url: str | None = None
     created_at: AwareDatetime
     display_name: str | None = None
     email: str | None = None
     email_verified: bool
+    has_password: bool
     id: UUID
     identities: list[LinkedIdentityDto]
     locale: str | None = None
@@ -508,6 +587,7 @@ class TestAdminEmailSmtpResponse(BaseModel):
 
 
 class UiConfigResponse(BaseModel):
+    anti_abuse: AntiAbuseUiConfigDto
     brand_name: str
     csrf_cookie_name: str
     default_theme: str
@@ -519,6 +599,8 @@ class UiConfigResponse(BaseModel):
     logo_url: str | None = None
     oidc_discovery_url: str
     passkeys_enabled: bool
+    password_enabled: bool
+    password_registration_enabled: bool
     primary_color: str
     telegram: TelegramUiConfigDto | None = None
 
@@ -609,3 +691,18 @@ class PasskeyAuthResponse(BaseModel):
     redirect_to: str | None = None
     session_id: UUID
     user: ProfileResponse
+
+
+class PasswordLoginResponse(BaseModel):
+    redirect_to: str | None = None
+    user: ProfileResponse
+
+
+class PasswordRegisterResponse(BaseModel):
+    email_verification_sent: bool
+    redirect_to: str | None = None
+    status: str = Field(
+        ...,
+        description='`"authenticated"` when a session cookie was issued, or `"verification_required"` when\nemail verification is required before signing in.',
+    )
+    user: ProfileResponse | None = None

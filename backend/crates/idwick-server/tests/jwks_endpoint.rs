@@ -271,6 +271,8 @@ fn config_fails_fast_when_master_encryption_key_missing_or_invalid() {
         providers: Default::default(),
         webauthn: Default::default(),
         email: Default::default(),
+        password: Default::default(),
+        anti_abuse: Default::default(),
         internal: Default::default(),
         branding: Default::default(),
         oauth_clients: Vec::new(),

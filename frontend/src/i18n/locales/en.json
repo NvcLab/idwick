@@ -61,7 +61,16 @@
     "magic_link_invalid": "This sign-in link is invalid, expired, or has already been used.",
     "email_otp_invalid": "This verification code is invalid, expired, or has already been used.",
     "email_verification_invalid": "This email verification link is invalid, expired, or has already been used.",
-    "email_already_verified": "This email address is already verified."
+    "email_already_verified": "This email address is already verified.",
+    "invalid_credentials": "Invalid email or password.",
+    "password_breached": "This password has appeared in a known data breach. Please choose a different password.",
+    "disposable_email_blocked": "Disposable or temporary email addresses are not permitted.",
+    "anti_abuse_failed": "Anti-abuse verification failed. Please try again.",
+    "email_already_registered": "An account with this email already exists.",
+    "email_not_verified": "Please verify your email address before signing in.",
+    "invalid_reset_token": "This password reset link is invalid, expired, or has already been used.",
+    "current_password_required": "Please enter your current password.",
+    "email_required_for_password": "An email address is required on your account before setting a password."
   },
   "login": {
     "title": "Sign in to {{brand}}",
@@ -109,6 +118,34 @@
       "magicLinkFailed": "Sign-in link failed",
       "verifyEmailFailed": "Email verification failed",
       "backToLogin": "Back to sign in"
+    },
+    "password": {
+      "signInTab": "Sign in",
+      "registerTab": "Create account",
+      "resetTab": "Reset password",
+      "passwordLabel": "Password",
+      "forgotPassword": "Forgot password?",
+      "signInButton": "Sign in with password",
+      "displayNameLabel": "Display name (optional)",
+      "displayNamePlaceholder": "Your name",
+      "lengthHint": "12 to 128 characters. Checked privately against known data breaches.",
+      "registerButton": "Create account",
+      "verificationRequiredTitle": "Verify your email",
+      "verificationRequiredDesc": "Check your inbox for a verification link before signing in.",
+      "sendResetButton": "Send reset link",
+      "resetSentTitle": "Check your inbox",
+      "resetSentDesc": "If an account with that email exists, we sent a single-use password reset link.",
+      "backToSignIn": "Back to sign in",
+      "powNotice": "Protected by built-in SHA-256 Proof-of-Work verification.",
+      "resetPageTitle": "Set a new password",
+      "resetPageSubtitle": "Choose a strong new password. All existing sessions will be signed out.",
+      "resetTokenLabel": "Reset token",
+      "newPasswordLabel": "New password",
+      "confirmPasswordLabel": "Confirm new password",
+      "passwordsMismatch": "Passwords do not match.",
+      "resetSubmitButton": "Reset password",
+      "resetSuccessTitle": "Password updated",
+      "resetSuccessDesc": "Your password has been reset and all previous sessions were revoked."
     }
   },
   "consent": {
@@ -226,6 +263,22 @@
       "deleteConfirmTitle": "Remove this Passkey?",
       "deleteConfirmDesc": "You will no longer be able to sign in with \"{{name}}\".",
       "deletedToast": "Passkey removed."
+    },
+    "password": {
+      "title": "Password",
+      "subtitle": "Manage your Email & Password sign-in credential. Changing your password signs out other devices.",
+      "statusSet": "Enabled",
+      "statusNotSet": "Not set",
+      "emailRequiredNote": "Add and verify an email address on your account before setting a password.",
+      "currentPasswordLabel": "Current password",
+      "setButton": "Set password",
+      "changeButton": "Change password",
+      "removeButton": "Remove password",
+      "removeWarning": "Removing your password is only allowed if you have at least one other sign-in method (OAuth or Passkey).",
+      "confirmRemoveButton": "Confirm removal",
+      "setSuccess": "Password set successfully.",
+      "changedSuccess": "Password updated and other sessions revoked.",
+      "removedSuccess": "Password removed."
     }
   },
   "admin": {

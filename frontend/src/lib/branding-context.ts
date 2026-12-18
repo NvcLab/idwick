@@ -32,6 +32,11 @@ export const DEFAULT_UI_CONFIG: UiConfigResponse = {
   email_magic_link_enabled: false,
   email_otp_enabled: false,
   email_verification_enabled: false,
+  password_enabled: false,
+  password_registration_enabled: false,
+  anti_abuse: {
+    provider: 'none',
+  },
 }
 
 export const BrandingContext = createContext<BrandingContextValue>({
