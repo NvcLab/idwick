@@ -28,6 +28,7 @@ export const DEFAULT_UI_CONFIG: UiConfigResponse = {
       ? `${window.location.origin}/.well-known/openid-configuration`
       : 'http://localhost:8080/.well-known/openid-configuration',
   csrf_cookie_name: 'idwick_csrf',
+  passkeys_enabled: false,
 }
 
 export const BrandingContext = createContext<BrandingContextValue>({

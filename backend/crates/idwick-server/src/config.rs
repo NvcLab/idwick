@@ -45,12 +45,17 @@ use idwick_providers::{
 };
 #[cfg(feature = "provider-google")]
 use idwick_providers::{GOOGLE_DEFAULT_DISCOVERY_URL, GoogleOidcConfig, GoogleOidcProvider};
+#[cfg(feature = "provider-webauthn")]
+use idwick_providers::{WebAuthnConfig, WebAuthnProvider};
 use ipnet::IpNet;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
 /// Default SSO session lifetime (7 days).
 pub const DEFAULT_SESSION_TTL_SECS: u64 = 604_800;
+
+/// Default WebAuthn challenge lifetime (5 minutes).
+pub const DEFAULT_WEBAUTHN_CHALLENGE_TTL_SECS: u64 = 300;
 
 /// Top-level application configuration loaded from defaults, optional YAML, and environment variables.
 #[derive(Debug, Clone, Deserialize)]
@@ -67,11 +72,15 @@ pub struct AppConfig {
     #[serde(default)]
     pub providers: ProvidersConfig,
     #[serde(default)]
+    pub webauthn: WebAuthnServerConfig,
+    #[serde(default)]
     pub internal: InternalConfig,
     #[serde(default)]
     pub branding: BrandingConfig,
     #[serde(default)]
     pub oauth_clients: Vec<DeclarativeOAuthClientConfig>,
+    #[serde(skip)]
+    pub dev_mode: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -857,6 +866,166 @@ pub struct RuntimeConfig {
     pub internal_api_key: Option<SecretString>,
     pub rate_limit: RateLimitConfig,
     pub telegram: TelegramRuntimeConfig,
+    pub webauthn: WebAuthnRuntimeConfig,
+}
+
+/// Declarative WebAuthn / Passkey Relying Party configuration (`webauthn.*` / `WEBAUTHN_*`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WebAuthnServerConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub rp_id: String,
+    #[serde(default)]
+    pub rp_origin: String,
+    #[serde(default = "default_webauthn_rp_name")]
+    pub rp_name: String,
+    #[serde(default = "default_webauthn_challenge_ttl_secs")]
+    pub challenge_ttl_secs: u64,
+}
+
+fn default_webauthn_rp_name() -> String {
+    "idwick".to_owned()
+}
+
+const fn default_webauthn_challenge_ttl_secs() -> u64 {
+    DEFAULT_WEBAUTHN_CHALLENGE_TTL_SECS
+}
+
+impl Default for WebAuthnServerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            rp_id: String::new(),
+            rp_origin: String::new(),
+            rp_name: default_webauthn_rp_name(),
+            challenge_ttl_secs: default_webauthn_challenge_ttl_secs(),
+        }
+    }
+}
+
+/// Hot-reloadable runtime settings and initialized Relying Party adapter for WebAuthn / Passkeys.
+#[derive(Debug, Clone)]
+pub struct WebAuthnRuntimeConfig {
+    pub enabled: bool,
+    pub rp_id: String,
+    pub rp_origin: String,
+    pub rp_name: String,
+    pub challenge_ttl_secs: u64,
+    #[cfg(feature = "provider-webauthn")]
+    pub provider: Option<Arc<WebAuthnProvider>>,
+}
+
+impl Default for WebAuthnRuntimeConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            rp_id: String::new(),
+            rp_origin: String::new(),
+            rp_name: default_webauthn_rp_name(),
+            challenge_ttl_secs: default_webauthn_challenge_ttl_secs(),
+            #[cfg(feature = "provider-webauthn")]
+            provider: None,
+        }
+    }
+}
+
+/// Validates WebAuthn Relying Party configuration and initializes `WebAuthnProvider` when enabled.
+///
+/// Enforces `https://` for `rp_origin` unless `allow_loopback_http` is `true` and the origin host
+/// is `localhost` (for `idwick serve --dev` / local loopback testing).
+pub fn validate_webauthn_config(
+    cfg: &WebAuthnServerConfig,
+    allow_loopback_http: bool,
+) -> anyhow::Result<WebAuthnRuntimeConfig> {
+    if !cfg.enabled {
+        return Ok(WebAuthnRuntimeConfig::default());
+    }
+
+    #[cfg(not(feature = "provider-webauthn"))]
+    {
+        let _ = allow_loopback_http;
+        anyhow::bail!(
+            "webauthn.enabled is true, but idwick was compiled without the 'provider-webauthn' feature"
+        );
+    }
+
+    #[cfg(feature = "provider-webauthn")]
+    {
+        if cfg.challenge_ttl_secs < 10 || cfg.challenge_ttl_secs > 900 {
+            anyhow::bail!("webauthn.challenge_ttl_secs must be between 10 and 900 seconds");
+        }
+
+        let rp_id = cfg.rp_id.trim();
+        if rp_id.is_empty()
+            || rp_id.contains("://")
+            || rp_id.contains('/')
+            || rp_id.contains(':')
+            || rp_id.chars().any(|c| c.is_whitespace() || c.is_control())
+        {
+            anyhow::bail!(
+                "webauthn.rp_id (or WEBAUTHN_RP_ID) must be a valid bare domain (e.g. 'auth.example.com' or 'localhost')"
+            );
+        }
+
+        let rp_name = cfg.rp_name.trim();
+        if rp_name.is_empty()
+            || rp_name.chars().count() > 64
+            || rp_name.chars().any(char::is_control)
+        {
+            anyhow::bail!(
+                "webauthn.rp_name (or WEBAUTHN_RP_NAME) must be 1..=64 printable characters without control characters"
+            );
+        }
+
+        let raw_origin = cfg.rp_origin.trim();
+        if raw_origin.is_empty() {
+            anyhow::bail!(
+                "webauthn.rp_origin (or WEBAUTHN_RP_ORIGIN) must be configured when webauthn.enabled is true"
+            );
+        }
+        let parsed_origin = url::Url::parse(raw_origin)
+            .with_context(|| format!("invalid webauthn.rp_origin '{raw_origin}'"))?;
+        if parsed_origin.host_str().is_none()
+            || !parsed_origin.username().is_empty()
+            || parsed_origin.password().is_some()
+            || parsed_origin.query().is_some()
+            || parsed_origin.fragment().is_some()
+            || (parsed_origin.path() != "/" && !parsed_origin.path().is_empty())
+        {
+            anyhow::bail!(
+                "webauthn.rp_origin must be a bare origin (scheme + host + optional port) without path, query, fragment, or credentials"
+            );
+        }
+        let is_allowed_loopback = allow_loopback_http
+            && parsed_origin.scheme() == "http"
+            && parsed_origin.host_str() == Some("localhost");
+        if parsed_origin.scheme() != "https" && !is_allowed_loopback {
+            anyhow::bail!(
+                "webauthn.rp_origin must use https:// (http://localhost is only permitted in --dev / loopback testing)"
+            );
+        }
+
+        let canonical_origin = parsed_origin.origin().ascii_serialization();
+        let origin_url = url::Url::parse(&canonical_origin)
+            .with_context(|| format!("failed to normalize webauthn.rp_origin '{raw_origin}'"))?;
+
+        let provider = WebAuthnProvider::new(WebAuthnConfig {
+            rp_id: rp_id.to_owned(),
+            rp_origin: origin_url,
+            rp_name: rp_name.to_owned(),
+        })
+        .map_err(|err| anyhow::anyhow!("invalid webauthn relying party configuration: {err}"))?;
+
+        Ok(WebAuthnRuntimeConfig {
+            enabled: true,
+            rp_id: rp_id.to_owned(),
+            rp_origin: canonical_origin,
+            rp_name: rp_name.to_owned(),
+            challenge_ttl_secs: cfg.challenge_ttl_secs,
+            provider: Some(Arc::new(provider)),
+        })
+    }
 }
 
 impl RuntimeConfig {
@@ -886,6 +1055,7 @@ impl RuntimeConfig {
                 auth_window_secs: 60,
             },
             telegram: TelegramRuntimeConfig::default(),
+            webauthn: WebAuthnRuntimeConfig::default(),
         })
     }
 }
@@ -1465,10 +1635,30 @@ impl AppConfig {
         if let Some(tg_oidc_discovery) = non_empty_env("TELEGRAM_OIDC_DISCOVERY_URL") {
             figment = figment.merge(("providers.telegram.oidc.discovery_url", tg_oidc_discovery));
         }
+        if let Some(wa_enabled) = non_empty_env("WEBAUTHN_ENABLED") {
+            let parsed = parse_bool_env("WEBAUTHN_ENABLED", &wa_enabled)?;
+            figment = figment.merge(("webauthn.enabled", parsed));
+        }
+        if let Some(wa_rp_id) = non_empty_env("WEBAUTHN_RP_ID") {
+            figment = figment.merge(("webauthn.rp_id", wa_rp_id));
+        }
+        if let Some(wa_rp_origin) = non_empty_env("WEBAUTHN_RP_ORIGIN") {
+            figment = figment.merge(("webauthn.rp_origin", wa_rp_origin));
+        }
+        if let Some(wa_rp_name) = non_empty_env("WEBAUTHN_RP_NAME") {
+            figment = figment.merge(("webauthn.rp_name", wa_rp_name));
+        }
+        if let Some(wa_ttl) = non_empty_env("WEBAUTHN_CHALLENGE_TTL_SECS") {
+            let parsed = wa_ttl.parse::<u64>().with_context(|| {
+                format!("invalid WEBAUTHN_CHALLENGE_TTL_SECS value: '{wa_ttl}'")
+            })?;
+            figment = figment.merge(("webauthn.challenge_ttl_secs", parsed));
+        }
 
         let mut config: Self = figment
             .extract()
             .context("failed to load idwick configuration")?;
+        config.dev_mode = dev_defaults;
 
         // Single-bot env shortcut: TELEGRAM_BOT_ID + TELEGRAM_BOT_USERNAME + TELEGRAM_BOT_TOKEN.
         let env_bot_id = non_empty_env("TELEGRAM_BOT_ID");
@@ -1933,6 +2123,8 @@ impl AppConfig {
             bot_api_client,
         };
 
+        let webauthn_runtime = validate_webauthn_config(&self.webauthn, self.dev_mode)?;
+
         Ok(RuntimeConfig {
             oidc,
             serve_ui: self.server.serve_ui,
@@ -1949,6 +2141,7 @@ impl AppConfig {
             internal_api_key,
             rate_limit: self.rate_limit.clone(),
             telegram: telegram_runtime,
+            webauthn: webauthn_runtime,
         })
     }
 

@@ -156,7 +156,11 @@ pub async fn list_providers(State(state): State<AppState>) -> Json<ProvidersList
         .into_iter()
         .map(|p| ProviderInfoDto::from_provider(p.id(), p.display_name(), p.kind()))
         .collect();
-    Json(ProvidersListResponse { providers })
+    let passkeys_enabled = state.runtime_config.load().webauthn.enabled;
+    Json(ProvidersListResponse {
+        providers,
+        passkeys_enabled,
+    })
 }
 
 pub(crate) async fn start_provider_auth_tx(

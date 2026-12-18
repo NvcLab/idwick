@@ -56,6 +56,7 @@ pub async fn get_ui_config(State(state): State<AppState>) -> Json<UiConfigRespon
         issuer: runtime.oidc.issuer.clone(),
         oidc_discovery_url: runtime.oidc.endpoint("/.well-known/openid-configuration"),
         csrf_cookie_name: runtime.csrf_cookie_name.clone(),
+        passkeys_enabled: runtime.webauthn.enabled,
         telegram,
     })
 }

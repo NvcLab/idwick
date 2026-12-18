@@ -161,6 +161,11 @@ class DeleteAdminTelegramBotResponse(BaseModel):
     deleted: bool
 
 
+class DeletePasskeyResponse(BaseModel):
+    credential_id: UUID
+    deleted: bool
+
+
 class InternalPublicUserDto(BaseModel):
     avatar_url: str | None = None
     display_name: str | None = None
@@ -220,6 +225,79 @@ class LogoutResponse(BaseModel):
     logged_out: bool
 
 
+class PasskeyDto(BaseModel):
+    backup_eligible: bool
+    backup_state: bool
+    created_at: AwareDatetime
+    id: UUID
+    label: str | None = None
+    last_used_at: AwareDatetime | None = None
+    transports: list[str]
+
+
+class PasskeyLoginFinishRequest(BaseModel):
+    challenge_id: str
+    credential: dict[str, Any] = Field(
+        ...,
+        description="WebAuthn `PublicKeyCredential` assertion JSON returned by `navigator.credentials.get()`.",
+    )
+    return_to: str | None = Field(
+        None,
+        description="Optional relative path (e.g. `/oauth/authorize?...`) overriding any `return_to` passed at `login/start`.",
+    )
+
+
+class PasskeyLoginStartRequest(BaseModel):
+    return_to: str | None = Field(
+        None,
+        description="Optional relative path (e.g. `/oauth/authorize?...`) to continue after sign-in.",
+    )
+    username: str | None = Field(
+        None,
+        description="Optional username hint for non-discoverable passkey sign-in; omitted for discoverable / Conditional UI login.",
+    )
+
+
+class PasskeyLoginStartResponse(BaseModel):
+    challenge_id: str
+    expires_in_secs: conint(ge=0)
+    options: dict[str, Any] = Field(
+        ...,
+        description="WebAuthn `PublicKeyCredentialRequestOptions` envelope (`{ publicKey: ... }`) for `navigator.credentials.get()`.",
+    )
+
+
+class PasskeyRegisterFinishRequest(BaseModel):
+    challenge_id: str
+    credential: dict[str, Any] = Field(
+        ...,
+        description="WebAuthn `RegisterPublicKeyCredential` JSON payload returned by `navigator.credentials.create()`.",
+    )
+    label: str | None = Field(
+        None,
+        description="Optional friendly label overriding any label provided at `register/start` (1..=64 printable chars).",
+    )
+
+
+class PasskeyRegisterStartRequest(BaseModel):
+    label: str | None = Field(
+        None, description="Optional friendly label for this passkey (1..=64 printable characters)."
+    )
+
+
+class PasskeyRegisterStartResponse(BaseModel):
+    challenge_id: str
+    expires_in_secs: conint(ge=0)
+    options: dict[str, Any] = Field(
+        ...,
+        description="WebAuthn `PublicKeyCredentialCreationOptions` envelope (`{ publicKey: ... }`) for `navigator.credentials.create()`.",
+    )
+
+
+class PasskeysListResponse(BaseModel):
+    passkeys: list[PasskeyDto]
+
+
 class PatchProfileRequest(BaseModel):
     avatar_url: str | None = None
     display_name: str | None = None
@@ -253,6 +331,7 @@ class ProviderInfoDto(BaseModel):
 
 
 class ProvidersListResponse(BaseModel):
+    passkeys_enabled: bool
     providers: list[ProviderInfoDto]
 
 
@@ -352,6 +431,7 @@ class UiConfigResponse(BaseModel):
     languages: list[LanguageOptionDto]
     logo_url: str | None = None
     oidc_discovery_url: str
+    passkeys_enabled: bool
     primary_color: str
     telegram: TelegramUiConfigDto | None = None
 
@@ -373,6 +453,12 @@ class UpdateAdminTelegramBotRequest(BaseModel):
     bot_token: str | None = None
     bot_username: str | None = None
     enabled: bool | None = None
+
+
+class UpdatePasskeyLabelRequest(BaseModel):
+    label: str = Field(
+        ..., description="New friendly label for the passkey (1..=64 printable characters)."
+    )
 
 
 class UpdateUserRoleRequest(BaseModel):
@@ -399,4 +485,10 @@ class InternalTelegramMiniAppResponse(BaseModel):
     session_expires_at: AwareDatetime
     session_id: UUID
     session_token: str
+    user: ProfileResponse
+
+
+class PasskeyAuthResponse(BaseModel):
+    redirect_to: str | None = None
+    session_id: UUID
     user: ProfileResponse

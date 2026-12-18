@@ -40,11 +40,17 @@ provider-telegram = [
     "provider-http",
     "dep:hex",
 ]
-provider-webauthn = []
+provider-webauthn = [
+    "dep:base64",
+    "dep:serde",
+    "dep:uuid",
+    "dep:webauthn-rs",
+]
 provider-password = []
 
 [dependencies]
 async-trait.workspace = true
+base64 = { workspace = true, optional = true }
 hex = { workspace = true, optional = true }
 idwick-core.workspace = true
 idwick-crypto = { workspace = true, optional = true }
@@ -55,3 +61,5 @@ time = { workspace = true, optional = true }
 tokio = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }
 url.workspace = true
+uuid = { workspace = true, optional = true }
+webauthn-rs = { workspace = true, optional = true }

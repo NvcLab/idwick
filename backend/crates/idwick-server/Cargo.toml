@@ -81,3 +81,4 @@ uuid.workspace = true
 aws-lc-rs.workspace = true
 hex.workspace = true
 http-body-util = "0.1"
+webauthn-authenticator-rs.workspace = true

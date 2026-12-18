@@ -202,11 +202,36 @@ pub struct UserIdentity {
     pub linked_at: OffsetDateTime,
 }
 
+/// Canonical `user_credentials.kind` value for FIDO2 / WebAuthn Passkeys.
+pub const CREDENTIAL_KIND_PASSKEY: &str = "passkey";
+
+/// Maximum length (in Unicode scalar values) for a user-assigned passkey label.
+pub const MAX_PASSKEY_LABEL_CHARS: usize = 64;
+
+/// Validates a user-supplied passkey label (trimmed, 1..=64 printable characters, no control chars).
+pub fn validate_passkey_label(raw: &str) -> Result<String, CoreError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.chars().count() > MAX_PASSKEY_LABEL_CHARS
+        || trimmed.chars().any(char::is_control)
+    {
+        return Err(CoreError::InvalidInput(format!(
+            "passkey label must be 1..={MAX_PASSKEY_LABEL_CHARS} printable characters without control characters"
+        )));
+    }
+    Ok(trimmed.to_owned())
+}
+
 /// Stored credential factor (Passkey, Password hash, TOTP secret, Backup codes).
 pub struct UserCredential {
     pub id: CredentialId,
     pub user_id: UserId,
     pub kind: String,
+    pub external_id: Option<String>,
+    pub label: Option<String>,
+    pub transports: Vec<String>,
+    pub backup_eligible: Option<bool>,
+    pub backup_state: Option<bool>,
     pub secret_data: SecretBox<[u8]>,
     pub created_at: OffsetDateTime,
     pub last_used_at: Option<OffsetDateTime>,
@@ -218,6 +243,11 @@ impl Clone for UserCredential {
             id: self.id,
             user_id: self.user_id,
             kind: self.kind.clone(),
+            external_id: self.external_id.clone(),
+            label: self.label.clone(),
+            transports: self.transports.clone(),
+            backup_eligible: self.backup_eligible,
+            backup_state: self.backup_state,
             secret_data: SecretBox::new(
                 self.secret_data.expose_secret().to_vec().into_boxed_slice(),
             ),
@@ -233,6 +263,11 @@ impl fmt::Debug for UserCredential {
             .field("id", &self.id)
             .field("user_id", &self.user_id)
             .field("kind", &self.kind)
+            .field("external_id", &self.external_id)
+            .field("label", &self.label)
+            .field("transports", &self.transports)
+            .field("backup_eligible", &self.backup_eligible)
+            .field("backup_state", &self.backup_state)
             .field("secret_data", &"[REDACTED]")
             .field("created_at", &self.created_at)
             .field("last_used_at", &self.last_used_at)

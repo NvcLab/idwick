@@ -269,9 +269,11 @@ fn config_fails_fast_when_master_encryption_key_missing_or_invalid() {
             sentry_traces_sample_rate: 0.0,
         },
         providers: Default::default(),
+        webauthn: Default::default(),
         internal: Default::default(),
         branding: Default::default(),
         oauth_clients: Vec::new(),
+        dev_mode: false,
     };
 
     // Empty MASTER_ENCRYPTION_KEY fails fast.

@@ -344,10 +344,39 @@ impl CredentialRepo for MemoryUnitOfWork {
         if self.staging.credentials.contains_key(&credential.id) {
             return Err(CoreError::Conflict("user_credentials_pkey violated".into()));
         }
+        if let Some(ext_id) = credential.external_id.as_deref()
+            && self.staging.credentials.values().any(|existing| {
+                existing.kind == credential.kind && existing.external_id.as_deref() == Some(ext_id)
+            })
+        {
+            return Err(CoreError::Conflict(
+                "idx_user_credentials_kind_external_id violated".into(),
+            ));
+        }
         self.staging
             .credentials
             .insert(credential.id, credential.clone());
         Ok(credential.clone())
+    }
+
+    async fn find_credential_by_external_id(
+        &mut self,
+        kind: &str,
+        external_id: &str,
+    ) -> Result<Option<UserCredential>, CoreError> {
+        Ok(self
+            .staging
+            .credentials
+            .values()
+            .find(|c| c.kind == kind && c.external_id.as_deref() == Some(external_id))
+            .cloned())
+    }
+
+    async fn find_credential_by_id_for_update(
+        &mut self,
+        id: CredentialId,
+    ) -> Result<Option<UserCredential>, CoreError> {
+        Ok(self.staging.credentials.get(&id).cloned())
     }
 
     async fn list_credentials_for_user(
@@ -375,6 +404,39 @@ impl CredentialRepo for MemoryUnitOfWork {
             Ok(true)
         } else {
             Ok(false)
+        }
+    }
+
+    async fn update_credential_secret_and_last_used(
+        &mut self,
+        id: CredentialId,
+        secret_data: &[u8],
+        backup_eligible: Option<bool>,
+        backup_state: Option<bool>,
+        used_at: OffsetDateTime,
+    ) -> Result<bool, CoreError> {
+        if let Some(cred) = self.staging.credentials.get_mut(&id) {
+            cred.secret_data =
+                idwick_core::secrets::SecretBox::new(secret_data.to_vec().into_boxed_slice());
+            cred.backup_eligible = backup_eligible;
+            cred.backup_state = backup_state;
+            cred.last_used_at = Some(used_at);
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    async fn update_credential_label(
+        &mut self,
+        id: CredentialId,
+        label: Option<&str>,
+    ) -> Result<Option<UserCredential>, CoreError> {
+        if let Some(cred) = self.staging.credentials.get_mut(&id) {
+            cred.label = label.map(str::to_owned);
+            Ok(Some(cred.clone()))
+        } else {
+            Ok(None)
         }
     }
 

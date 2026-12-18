@@ -220,6 +220,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/passkey/login/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finishes passwordless Passkey sign-in by atomically consuming the challenge (`GETDEL`),
+         *     verifying the assertion via `webauthn-rs`, updating credential counter + `last_used_at`,
+         *     issuing an `HttpOnly; SameSite=Lax` (`Secure` on HTTPS) SSO session + CSRF cookie, and
+         *     recording an audit log inside one `UnitOfWork`.
+         */
+        post: operations["login_passkey_finish"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/passkey/login/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Starts passwordless discoverable (or username-hinted) Passkey sign-in and stores a single-use
+         *     challenge in `CacheStore` with TTL.
+         */
+        post: operations["login_passkey_start"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/providers": {
         parameters: {
             query?: never;
@@ -401,6 +443,84 @@ export interface paths {
         options?: never;
         head?: never;
         patch?: never;
+        trace?: never;
+    };
+    "/api/v1/profile/passkeys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists all Passkeys registered to the authenticated user (never returns raw credential blobs). */
+        get: operations["list_passkeys"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/profile/passkeys/register/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finishes Passkey registration by atomically consuming the challenge (`GETDEL`), verifying
+         *     attestation via `webauthn-rs`, and persisting the credential + audit log in one `UnitOfWork`.
+         */
+        post: operations["register_passkey_finish"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/profile/passkeys/register/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Starts Passkey registration for the authenticated user and stores a single-use challenge
+         *     bound to `(UserId, SessionId)` in `CacheStore`.
+         */
+        post: operations["register_passkey_start"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/profile/passkeys/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Deletes a Passkey owned by the authenticated user while enforcing unified last-login-method
+         *     lockout protection (`409 Conflict` if no other credentials or external identities remain).
+         */
+        delete: operations["delete_passkey"];
+        options?: never;
+        head?: never;
+        /** Renames a Passkey owned by the authenticated user. */
+        patch: operations["rename_passkey"];
         trace?: never;
     };
     "/api/v1/sessions": {
@@ -688,6 +808,12 @@ export interface components {
             bot_id: string;
             deleted: boolean;
         };
+        /** @description Response body for `DELETE /api/v1/profile/passkeys/{id}`. */
+        DeletePasskeyResponse: {
+            /** Format: uuid */
+            credential_id: string;
+            deleted: boolean;
+        };
         /** @description Minimal public profile fields returned by `POST /internal/users/batch`. */
         InternalPublicUserDto: {
             avatar_url?: string | null;
@@ -756,6 +882,74 @@ export interface components {
         LogoutResponse: {
             logged_out: boolean;
         };
+        /** @description Response body for `POST /api/v1/auth/passkey/login/finish`. */
+        PasskeyAuthResponse: {
+            redirect_to?: string | null;
+            /** Format: uuid */
+            session_id: string;
+            user: components["schemas"]["ProfileResponse"];
+        };
+        /** @description Non-secret metadata for a registered Passkey (never exposes raw credential blobs). */
+        PasskeyDto: {
+            backup_eligible: boolean;
+            backup_state: boolean;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            id: string;
+            label?: string | null;
+            /** Format: date-time */
+            last_used_at?: string | null;
+            transports: string[];
+        };
+        /** @description Request body for `POST /api/v1/auth/passkey/login/finish`. */
+        PasskeyLoginFinishRequest: {
+            challenge_id: string;
+            /** @description WebAuthn `PublicKeyCredential` assertion JSON returned by `navigator.credentials.get()`. */
+            credential: Record<string, never>;
+            /** @description Optional relative path (e.g. `/oauth/authorize?...`) overriding any `return_to` passed at `login/start`. */
+            return_to?: string | null;
+        };
+        /** @description Optional request body for `POST /api/v1/auth/passkey/login/start`. */
+        PasskeyLoginStartRequest: {
+            /** @description Optional relative path (e.g. `/oauth/authorize?...`) to continue after sign-in. */
+            return_to?: string | null;
+            /** @description Optional username hint for non-discoverable passkey sign-in; omitted for discoverable / Conditional UI login. */
+            username?: string | null;
+        };
+        /** @description Response body for `POST /api/v1/auth/passkey/login/start`. */
+        PasskeyLoginStartResponse: {
+            challenge_id: string;
+            /** Format: int64 */
+            expires_in_secs: number;
+            /** @description WebAuthn `PublicKeyCredentialRequestOptions` envelope (`{ publicKey: ... }`) for `navigator.credentials.get()`. */
+            options: Record<string, never>;
+        };
+        /** @description Request body for `POST /api/v1/profile/passkeys/register/finish`. */
+        PasskeyRegisterFinishRequest: {
+            challenge_id: string;
+            /** @description WebAuthn `RegisterPublicKeyCredential` JSON payload returned by `navigator.credentials.create()`. */
+            credential: Record<string, never>;
+            /** @description Optional friendly label overriding any label provided at `register/start` (1..=64 printable chars). */
+            label?: string | null;
+        };
+        /** @description Optional request body for `POST /api/v1/profile/passkeys/register/start`. */
+        PasskeyRegisterStartRequest: {
+            /** @description Optional friendly label for this passkey (1..=64 printable characters). */
+            label?: string | null;
+        };
+        /** @description Response body for `POST /api/v1/profile/passkeys/register/start`. */
+        PasskeyRegisterStartResponse: {
+            challenge_id: string;
+            /** Format: int64 */
+            expires_in_secs: number;
+            /** @description WebAuthn `PublicKeyCredentialCreationOptions` envelope (`{ publicKey: ... }`) for `navigator.credentials.create()`. */
+            options: Record<string, never>;
+        };
+        /** @description Response body for `GET /api/v1/profile/passkeys`. */
+        PasskeysListResponse: {
+            passkeys: components["schemas"]["PasskeyDto"][];
+        };
         /**
          * @description Request body for `PATCH /api/v1/profile`.
          *
@@ -798,6 +992,7 @@ export interface components {
         };
         /** @description Response body for `GET /api/v1/auth/providers`. */
         ProvidersListResponse: {
+            passkeys_enabled: boolean;
             providers: components["schemas"]["ProviderInfoDto"][];
         };
         /** @description Response body for `DELETE /api/v1/sessions`. */
@@ -899,6 +1094,7 @@ export interface components {
             languages: components["schemas"]["LanguageOptionDto"][];
             logo_url?: string | null;
             oidc_discovery_url: string;
+            passkeys_enabled: boolean;
             primary_color: string;
             telegram?: null | components["schemas"]["TelegramUiConfigDto"];
         };
@@ -921,6 +1117,11 @@ export interface components {
             bot_token?: string | null;
             bot_username?: string | null;
             enabled?: boolean | null;
+        };
+        /** @description Request body for `PATCH /api/v1/profile/passkeys/{id}`. */
+        UpdatePasskeyLabelRequest: {
+            /** @description New friendly label for the passkey (1..=64 printable characters). */
+            label: string;
         };
         /** @description Request body for `PATCH /api/v1/admin/users/{id}/role`. */
         UpdateUserRoleRequest: {
@@ -1976,6 +2177,118 @@ export interface operations {
             };
         };
     };
+    login_passkey_finish: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasskeyLoginFinishRequest"];
+            };
+        };
+        responses: {
+            /** @description Passkey sign-in succeeded; SSO session and CSRF cookies set */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyAuthResponse"];
+                };
+            };
+            /** @description Invalid assertion payload or return_to path */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Challenge invalid/expired, assertion failed, or cloned authenticator detected */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Passkey authentication is disabled */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    login_passkey_start: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Optional username hint and OIDC return_to path */
+        requestBody?: {
+            content: {
+                "application/json": null | components["schemas"]["PasskeyLoginStartRequest"];
+            };
+        };
+        responses: {
+            /** @description WebAuthn authentication request options */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyLoginStartResponse"];
+                };
+            };
+            /** @description Invalid request body or return_to path */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Passkey authentication is disabled */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
     list_providers: {
         parameters: {
             query?: never;
@@ -2746,6 +3059,332 @@ export interface operations {
                 };
             };
             /** @description Provider not enabled or not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    list_passkeys: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Registered passkeys for the current user */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeysListResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    register_passkey_finish: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasskeyRegisterFinishRequest"];
+            };
+        };
+        responses: {
+            /** @description Passkey registered */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyDto"];
+                };
+            };
+            /** @description Invalid attestation payload or label */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Not authenticated, challenge invalid/expired, or verification failed */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description CSRF verification failed or challenge belongs to another session/user */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Passkey authentication is disabled */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Passkey credential is already registered */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    register_passkey_start: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Optional friendly label for the new passkey */
+        requestBody?: {
+            content: {
+                "application/json": null | components["schemas"]["PasskeyRegisterStartRequest"];
+            };
+        };
+        responses: {
+            /** @description WebAuthn creation challenge options */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyRegisterStartResponse"];
+                };
+            };
+            /** @description Invalid request body or label */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description CSRF verification failed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Passkey authentication is disabled */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    delete_passkey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID of the passkey credential to delete */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Passkey deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeletePasskeyResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description CSRF verification failed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Passkey not found for current user */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Cannot delete last remaining login method */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    rename_passkey: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description UUID of the passkey credential to rename */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdatePasskeyLabelRequest"];
+            };
+        };
+        responses: {
+            /** @description Passkey renamed */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PasskeyDto"];
+                };
+            };
+            /** @description Invalid label */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description CSRF verification failed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Passkey not found for current user */
             404: {
                 headers: {
                     [name: string]: unknown;

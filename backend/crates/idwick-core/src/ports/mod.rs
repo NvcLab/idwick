@@ -92,6 +92,17 @@ pub trait CredentialRepo: Send {
         &mut self,
         credential: &UserCredential,
     ) -> Result<UserCredential, CoreError>;
+    async fn find_credential_by_external_id(
+        &mut self,
+        kind: &str,
+        external_id: &str,
+    ) -> Result<Option<UserCredential>, CoreError>;
+    /// Fetches a credential with an exclusive row lock (`SELECT ... FOR UPDATE`) for safe
+    /// counter updates, label edits, and ownership-checked deletions.
+    async fn find_credential_by_id_for_update(
+        &mut self,
+        id: CredentialId,
+    ) -> Result<Option<UserCredential>, CoreError>;
     async fn list_credentials_for_user(
         &mut self,
         user_id: UserId,
@@ -101,6 +112,19 @@ pub trait CredentialRepo: Send {
         id: CredentialId,
         used_at: OffsetDateTime,
     ) -> Result<bool, CoreError>;
+    async fn update_credential_secret_and_last_used(
+        &mut self,
+        id: CredentialId,
+        secret_data: &[u8],
+        backup_eligible: Option<bool>,
+        backup_state: Option<bool>,
+        used_at: OffsetDateTime,
+    ) -> Result<bool, CoreError>;
+    async fn update_credential_label(
+        &mut self,
+        id: CredentialId,
+        label: Option<&str>,
+    ) -> Result<Option<UserCredential>, CoreError>;
     async fn delete_credential(&mut self, id: CredentialId) -> Result<bool, CoreError>;
 }
 

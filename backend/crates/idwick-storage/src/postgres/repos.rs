@@ -426,14 +426,24 @@ impl CredentialRepo for PostgresUnitOfWork {
     ) -> Result<UserCredential, CoreError> {
         let row = sqlx::query_as::<_, UserCredentialRow>(
             r#"
-            INSERT INTO user_credentials (id, user_id, kind, secret_data, created_at, last_used_at)
-            VALUES ($1, $2, $3, $4, $5, $6)
-            RETURNING id, user_id, kind, secret_data, created_at, last_used_at
+            INSERT INTO user_credentials (
+                id, user_id, kind, external_id, label, transports,
+                backup_eligible, backup_state, secret_data, created_at, last_used_at
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            RETURNING
+                id, user_id, kind, external_id, label, transports,
+                backup_eligible, backup_state, secret_data, created_at, last_used_at
             "#,
         )
         .bind(credential.id.as_uuid())
         .bind(credential.user_id.as_uuid())
         .bind(&credential.kind)
+        .bind(&credential.external_id)
+        .bind(&credential.label)
+        .bind(&credential.transports)
+        .bind(credential.backup_eligible)
+        .bind(credential.backup_state)
         .bind(credential.secret_data.expose_secret())
         .bind(credential.created_at)
         .bind(credential.last_used_at)
@@ -444,13 +454,60 @@ impl CredentialRepo for PostgresUnitOfWork {
         Ok(UserCredential::from(row))
     }
 
+    async fn find_credential_by_external_id(
+        &mut self,
+        kind: &str,
+        external_id: &str,
+    ) -> Result<Option<UserCredential>, CoreError> {
+        let row = sqlx::query_as::<_, UserCredentialRow>(
+            r#"
+            SELECT
+                id, user_id, kind, external_id, label, transports,
+                backup_eligible, backup_state, secret_data, created_at, last_used_at
+            FROM user_credentials
+            WHERE kind = $1 AND external_id = $2
+            "#,
+        )
+        .bind(kind)
+        .bind(external_id)
+        .fetch_optional(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "find_credential_by_external_id"))?;
+
+        Ok(row.map(UserCredential::from))
+    }
+
+    async fn find_credential_by_id_for_update(
+        &mut self,
+        id: CredentialId,
+    ) -> Result<Option<UserCredential>, CoreError> {
+        let row = sqlx::query_as::<_, UserCredentialRow>(
+            r#"
+            SELECT
+                id, user_id, kind, external_id, label, transports,
+                backup_eligible, backup_state, secret_data, created_at, last_used_at
+            FROM user_credentials
+            WHERE id = $1
+            FOR UPDATE
+            "#,
+        )
+        .bind(id.as_uuid())
+        .fetch_optional(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "find_credential_by_id_for_update"))?;
+
+        Ok(row.map(UserCredential::from))
+    }
+
     async fn list_credentials_for_user(
         &mut self,
         user_id: UserId,
     ) -> Result<Vec<UserCredential>, CoreError> {
         let rows = sqlx::query_as::<_, UserCredentialRow>(
             r#"
-            SELECT id, user_id, kind, secret_data, created_at, last_used_at
+            SELECT
+                id, user_id, kind, external_id, label, transports,
+                backup_eligible, backup_state, secret_data, created_at, last_used_at
             FROM user_credentials
             WHERE user_id = $1
             ORDER BY created_at ASC, id ASC
@@ -477,6 +534,60 @@ impl CredentialRepo for PostgresUnitOfWork {
             .map_err(|err| map_sqlx_error(&err, "touch_credential_last_used"))?;
 
         Ok(res.rows_affected() > 0)
+    }
+
+    async fn update_credential_secret_and_last_used(
+        &mut self,
+        id: CredentialId,
+        secret_data: &[u8],
+        backup_eligible: Option<bool>,
+        backup_state: Option<bool>,
+        used_at: OffsetDateTime,
+    ) -> Result<bool, CoreError> {
+        let res = sqlx::query(
+            r#"
+            UPDATE user_credentials
+            SET secret_data = $2,
+                backup_eligible = $3,
+                backup_state = $4,
+                last_used_at = $5
+            WHERE id = $1
+            "#,
+        )
+        .bind(id.as_uuid())
+        .bind(secret_data)
+        .bind(backup_eligible)
+        .bind(backup_state)
+        .bind(used_at)
+        .execute(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "update_credential_secret_and_last_used"))?;
+
+        Ok(res.rows_affected() > 0)
+    }
+
+    async fn update_credential_label(
+        &mut self,
+        id: CredentialId,
+        label: Option<&str>,
+    ) -> Result<Option<UserCredential>, CoreError> {
+        let row = sqlx::query_as::<_, UserCredentialRow>(
+            r#"
+            UPDATE user_credentials
+            SET label = $2
+            WHERE id = $1
+            RETURNING
+                id, user_id, kind, external_id, label, transports,
+                backup_eligible, backup_state, secret_data, created_at, last_used_at
+            "#,
+        )
+        .bind(id.as_uuid())
+        .bind(label)
+        .fetch_optional(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "update_credential_label"))?;
+
+        Ok(row.map(UserCredential::from))
     }
 
     async fn delete_credential(&mut self, id: CredentialId) -> Result<bool, CoreError> {
