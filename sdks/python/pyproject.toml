@@ -11,7 +11,7 @@ license = "MPL-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
 authors = [{ name = "NvcLab" }]
-keywords = ["idwick", "oidc", "oauth2", "jwt", "jwks", "eddsa", "fastapi", "auth", "telegram"]
+keywords = ["idwick", "oidc", "oauth2", "jwt", "jwks", "eddsa", "fastapi", "auth", "passkeys", "webauthn", "telegram"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Intended Audience :: Developers",

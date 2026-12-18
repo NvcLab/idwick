@@ -67,6 +67,7 @@ async with AsyncIdwickClient(
     internal_api_key="...",
 ) as client:
     claims = await client.verify_access_token(bearer_token)
+    providers = await client.get_auth_providers()  # OAuth/Telegram providers + passkeys_enabled
     batch = await client.get_users_batch([claims.sub])
     tg = await client.exchange_telegram_miniapp("main-bot", raw_init_data)
 

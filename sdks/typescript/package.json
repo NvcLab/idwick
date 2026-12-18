@@ -38,6 +38,8 @@
     "eddsa",
     "pkce",
     "auth",
+    "passkeys",
+    "webauthn",
     "telegram"
   ],
   "scripts": {
