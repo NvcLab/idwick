@@ -522,8 +522,84 @@ async fn no_silent_account_merging_with_existing_oauth_user() {
     assert_ne!(
         body["user"]["id"].as_str().unwrap(),
         oauth_user_id.as_uuid().to_string(),
-        "Magic Link MUST NOT silently merge into an unlinked OAuth account"
+        "Magic Link MUST NOT silently merge into an unverified OAuth account"
     );
+}
+
+#[tokio::test]
+async fn verified_oauth_user_signs_in_via_email_otp_without_duplicate_account() {
+    let h = setup_email_app(true, 10).await;
+
+    // Seed an existing Google OAuth user whose email IS ALREADY verified.
+    let now = h.clock.now();
+    let oauth_user_id = UserId::new_at(now);
+    let mut tx = h.storage.begin().await.unwrap();
+    tx.create_user(&User {
+        id: oauth_user_id,
+        username: Some("verified_alice".into()),
+        display_name: Some("Verified OAuth Alice".into()),
+        avatar_url: None,
+        email: Some("verified.alice@example.com".into()),
+        email_verified_at: Some(now),
+        role: UserRole::Admin,
+        locale: Some("ru".into()),
+        zoneinfo: None,
+        preferences: json!({}),
+        created_at: now,
+        updated_at: now,
+    })
+    .await
+    .unwrap();
+    tx.create_identity(&UserIdentity {
+        id: IdentityId::new_at(now),
+        user_id: oauth_user_id,
+        provider: "google".into(),
+        provider_user_id: "google-sub-verified-123".into(),
+        metadata: json!({}),
+        linked_at: now,
+    })
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    // Sign in via Email OTP for the same verified email.
+    let (s, _, _) = send_json(
+        &h.app,
+        Method::POST,
+        "/api/v1/auth/email/otp/start",
+        json!({ "email": "Verified.Alice@Example.com" }),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(s, StatusCode::ACCEPTED);
+    let code = extract_6digit_otp(&h.email_sender.last_message().unwrap().text_body);
+
+    let (status, _, body) = send_json(
+        &h.app,
+        Method::POST,
+        "/api/v1/auth/email/otp/verify",
+        json!({ "email": "verified.alice@example.com", "code": code }),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["created"], false);
+    assert_eq!(
+        body["user"]["id"].as_str().unwrap(),
+        oauth_user_id.as_uuid().to_string(),
+        "Verified email OTP sign-in should resolve into the unique verified existing account"
+    );
+    assert_eq!(body["user"]["role"], "admin");
+    let providers: Vec<&str> = body["user"]["identities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|i| i["provider"].as_str())
+        .collect();
+    assert!(providers.contains(&"google"));
+    assert!(providers.contains(&"email"));
 }
 
 #[tokio::test]

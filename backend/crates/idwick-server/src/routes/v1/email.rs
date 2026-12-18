@@ -21,11 +21,13 @@ use axum::http::header::{ACCEPT_LANGUAGE, CACHE_CONTROL, PRAGMA, SET_COOKIE, USE
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use idwick_core::domain::{
-    AuditLogEntry, StoredEmailSmtpConfig, UserIdentity, normalize_and_validate_email,
+    AuditLogEntry, Session, StoredEmailSmtpConfig, User, UserIdentity, UserRole,
+    normalize_and_validate_email,
 };
-use idwick_core::ids::{AuditLogId, IdentityId, UserId};
-use idwick_core::ports::{EmailMessage, EmailSender, ExternalIdentity};
-use idwick_core::secrets::ExposeSecret;
+use idwick_core::events::DomainEvent;
+use idwick_core::ids::{AuditLogId, IdentityId, SessionId, UserId};
+use idwick_core::ports::{EmailMessage, EmailSender};
+use idwick_core::secrets::{ExposeSecret, SecretString};
 use idwick_crypto::{constant_time_eq, generate_numeric_otp, generate_opaque_token, sha256_hex};
 use idwick_providers::{
     EmailLocale, render_email_otp, render_email_verification, render_magic_link,
@@ -43,7 +45,6 @@ use crate::http::session::{
     AuthenticatedSession, build_csrf_cookie, build_session_cookie, validate_return_to, verify_csrf,
 };
 use crate::routes::oidc::OptionalPeerIp;
-use crate::routes::v1::auth::resolve_or_create_user_session;
 use crate::routes::v1::dto::{
     EmailActionAcceptedResponse, EmailAuthResponse, EmailAuthStartRequest,
     EmailMagicLinkVerifyRequest, EmailOtpVerifyRequest, EmailVerifyConfirmRequest,
@@ -313,51 +314,209 @@ fn build_sso_json_response(
     Ok(response)
 }
 
-async fn ensure_email_verified_and_audit(
+async fn resolve_or_create_email_user_session(
     state: &AppState,
-    user_id: UserId,
     normalized_email: &str,
+    method: &str,
     event_type: &str,
+    session_ttl: time::Duration,
     client_ip: IpAddr,
     user_agent: Option<String>,
-) -> Result<(), ApiProblem> {
-    let now = state.clock.now();
-    let mut tx = state
-        .storage
-        .begin()
-        .await
-        .map_err(|err| ApiProblem::from_core_error(&err))?;
+) -> Result<(User, Vec<UserIdentity>, Session, SecretString, bool), ApiProblem> {
+    let raw_session_token =
+        generate_opaque_token(32).map_err(|err| ApiProblem::from_core_error(&err))?;
+    let session_hash = SecretString::from(sha256_hex(raw_session_token.expose_secret()));
+    let ip_str = Some(client_ip.to_string());
 
-    if let Some(mut user) = tx
-        .find_user_by_id_for_update(user_id)
-        .await
-        .map_err(|err| ApiProblem::from_core_error(&err))?
-        && user.email_verified_at.is_none()
-        && user.email.as_deref() == Some(normalized_email)
-    {
-        user.email_verified_at = Some(now);
-        user.updated_at = now;
-        tx.update_user(&user)
+    for attempt in 0..2 {
+        let now = state.clock.now();
+        let mut tx = state
+            .storage
+            .begin()
             .await
             .map_err(|err| ApiProblem::from_core_error(&err))?;
-    }
 
-    tx.insert_audit_log(&AuditLogEntry {
-        id: AuditLogId::new_at(now),
-        user_id: Some(user_id),
-        event_type: event_type.to_owned(),
-        ip_address: Some(client_ip.to_string()),
-        user_agent,
-        metadata: json!({ "provider": EMAIL_PROVIDER_ID }),
-        created_at: now,
-    })
-    .await
-    .map_err(|err| ApiProblem::from_core_error(&err))?;
+        let existing_identity = tx
+            .find_identity_by_provider(EMAIL_PROVIDER_ID, normalized_email)
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
 
-    tx.commit()
+        let (user, created) = if let Some(identity) = existing_identity {
+            let mut user = tx
+                .find_user_by_id_for_update(identity.user_id)
+                .await
+                .map_err(|err| ApiProblem::from_core_error(&err))?
+                .ok_or_else(|| ApiProblem::internal("linked identity references missing user"))?;
+            if user.email_verified_at.is_none() && user.email.as_deref() == Some(normalized_email) {
+                user.email_verified_at = Some(now);
+                user.updated_at = now;
+                user = tx
+                    .update_user(&user)
+                    .await
+                    .map_err(|err| ApiProblem::from_core_error(&err))?;
+            }
+            (user, false)
+        } else {
+            // Match a unique existing user whose email is ALREADY verified (`email_verified_at IS NOT NULL`).
+            // Never merge into unverified OAuth/Telegram accounts (anti-pre-hijacking invariant).
+            let matching_users = tx
+                .find_users_by_email(normalized_email)
+                .await
+                .map_err(|err| ApiProblem::from_core_error(&err))?;
+            let verified_matches: Vec<User> = matching_users
+                .into_iter()
+                .filter(|u| u.email_verified_at.is_some())
+                .collect();
+
+            if verified_matches.len() == 1 {
+                let target_id = verified_matches[0].id;
+                let user = tx
+                    .find_user_by_id_for_update(target_id)
+                    .await
+                    .map_err(|err| ApiProblem::from_core_error(&err))?
+                    .ok_or_else(|| ApiProblem::internal("matched user disappeared"))?;
+
+                let link_result = tx
+                    .create_identity(&UserIdentity {
+                        id: IdentityId::new_at(now),
+                        user_id: user.id,
+                        provider: EMAIL_PROVIDER_ID.to_owned(),
+                        provider_user_id: normalized_email.to_owned(),
+                        metadata: json!({
+                            "method": method,
+                            "matched_verified_email": true,
+                        }),
+                        linked_at: now,
+                    })
+                    .await;
+                if let Err(idwick_core::CoreError::Conflict(_)) = link_result {
+                    let _ = tx.rollback().await;
+                    if attempt == 0 {
+                        continue;
+                    }
+                    return Err(ApiProblem::conflict(
+                        "identity_conflict",
+                        "concurrent email login conflict; please retry",
+                    ));
+                }
+                link_result.map_err(|err| ApiProblem::from_core_error(&err))?;
+                (user, false)
+            } else {
+                let new_user = User {
+                    id: UserId::new_at(now),
+                    username: None,
+                    display_name: None,
+                    avatar_url: None,
+                    email: Some(normalized_email.to_owned()),
+                    email_verified_at: Some(now),
+                    role: UserRole::User,
+                    locale: None,
+                    zoneinfo: None,
+                    preferences: json!({}),
+                    created_at: now,
+                    updated_at: now,
+                };
+                let created_user = tx
+                    .create_user(&new_user)
+                    .await
+                    .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+                let identity_res = tx
+                    .create_identity(&UserIdentity {
+                        id: IdentityId::new_at(now),
+                        user_id: created_user.id,
+                        provider: EMAIL_PROVIDER_ID.to_owned(),
+                        provider_user_id: normalized_email.to_owned(),
+                        metadata: json!({ "method": method }),
+                        linked_at: now,
+                    })
+                    .await;
+                if let Err(idwick_core::CoreError::Conflict(_)) = identity_res {
+                    let _ = tx.rollback().await;
+                    if attempt == 0 {
+                        continue;
+                    }
+                    return Err(ApiProblem::conflict(
+                        "identity_conflict",
+                        "concurrent email login conflict; please retry",
+                    ));
+                }
+                identity_res.map_err(|err| ApiProblem::from_core_error(&err))?;
+                (created_user, true)
+            }
+        };
+
+        let session = Session {
+            id: SessionId::new_at(now),
+            user_id: user.id,
+            session_hash: session_hash.clone(),
+            user_agent: user_agent.clone(),
+            ip_address: ip_str.clone(),
+            expires_at: now + session_ttl,
+            revoked_at: None,
+            created_at: now,
+        };
+        let created_session = tx
+            .create_session(&session)
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+        let identities = tx
+            .list_identities_for_user(user.id)
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+        tx.insert_audit_log(&AuditLogEntry {
+            id: AuditLogId::new_at(now),
+            user_id: Some(user.id),
+            event_type: event_type.to_owned(),
+            ip_address: ip_str.clone(),
+            user_agent: user_agent.clone(),
+            metadata: json!({
+                "provider": EMAIL_PROVIDER_ID,
+                "method": method,
+                "created": created,
+            }),
+            created_at: now,
+        })
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
-    Ok(())
+
+        tx.commit()
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+        if created {
+            let _ = state
+                .events
+                .publish(DomainEvent::UserCreated {
+                    user_id: user.id,
+                    occurred_at: now,
+                })
+                .await;
+        }
+        let _ = state
+            .events
+            .publish(DomainEvent::LoginSucceeded {
+                user_id: user.id,
+                session_id: created_session.id,
+                provider: EMAIL_PROVIDER_ID.to_owned(),
+                occurred_at: now,
+            })
+            .await;
+
+        return Ok((
+            user,
+            identities,
+            created_session,
+            raw_session_token,
+            created,
+        ));
+    }
+
+    Err(ApiProblem::internal(
+        "failed to resolve or create email user session",
+    ))
 }
 
 /// Sends a single-use Magic Link email and returns a uniform `202 Accepted` response
@@ -554,39 +713,17 @@ pub async fn email_magic_link_verify(
         ));
     }
 
-    let external_identity = ExternalIdentity {
-        provider: EMAIL_PROVIDER_ID.to_owned(),
-        provider_user_id: stored.email.clone(),
-        email: Some(stored.email.clone()),
-        email_verified: true,
-        display_name: None,
-        avatar_url: None,
-        locale: None,
-        metadata: json!({ "method": "magic_link" }),
-    };
-
-    let (mut user, identities, session, raw_session_token, created) =
-        resolve_or_create_user_session(
+    let (user, identities, session, raw_session_token, created) =
+        resolve_or_create_email_user_session(
             &state,
-            &external_identity,
+            &stored.email,
+            "magic_link",
+            "auth.email_magic_link_login",
             runtime.session_ttl,
-            Some(client_ip.to_string()),
-            user_agent.clone(),
+            client_ip,
+            user_agent,
         )
         .await?;
-
-    ensure_email_verified_and_audit(
-        &state,
-        user.id,
-        &stored.email,
-        "auth.email_magic_link_login",
-        client_ip,
-        user_agent,
-    )
-    .await?;
-    if user.email_verified_at.is_none() && user.email.as_deref() == Some(stored.email.as_str()) {
-        user.email_verified_at = Some(state.clock.now());
-    }
 
     let redirect_to = override_return_to.or(stored.return_to);
     build_sso_json_response(
@@ -859,39 +996,17 @@ pub async fn email_otp_verify(
     }
     let _ = state.cache.delete(&attempts_key).await;
 
-    let external_identity = ExternalIdentity {
-        provider: EMAIL_PROVIDER_ID.to_owned(),
-        provider_user_id: email.clone(),
-        email: Some(email.clone()),
-        email_verified: true,
-        display_name: None,
-        avatar_url: None,
-        locale: None,
-        metadata: json!({ "method": "email_otp" }),
-    };
-
-    let (mut user, identities, session, raw_session_token, created) =
-        resolve_or_create_user_session(
+    let (user, identities, session, raw_session_token, created) =
+        resolve_or_create_email_user_session(
             &state,
-            &external_identity,
+            &email,
+            "email_otp",
+            "auth.email_otp_login",
             runtime.session_ttl,
-            Some(client_ip.to_string()),
-            user_agent.clone(),
+            client_ip,
+            user_agent,
         )
         .await?;
-
-    ensure_email_verified_and_audit(
-        &state,
-        user.id,
-        &email,
-        "auth.email_otp_login",
-        client_ip,
-        user_agent,
-    )
-    .await?;
-    if user.email_verified_at.is_none() && user.email.as_deref() == Some(email.as_str()) {
-        user.email_verified_at = Some(state.clock.now());
-    }
 
     let redirect_to = override_return_to.or(consumed.return_to);
     build_sso_json_response(
