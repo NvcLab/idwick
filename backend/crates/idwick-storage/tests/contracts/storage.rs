@@ -1071,23 +1071,57 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
         };
         let granted = tx.grant_user_client_role(&assignment).await.unwrap();
         assert_eq!(granted.role, "billing_admin");
+        tx.commit().await.unwrap();
 
-        // Duplicate grant returns Conflict.
-        assert!(matches!(
-            tx.grant_user_client_role(&assignment).await,
-            Err(CoreError::Conflict(_))
-        ));
+        // Duplicate grant returns Conflict (isolated tx so PostgreSQL doesn't abort subsequent queries).
+        {
+            let mut tx_dup = storage.begin().await.unwrap();
+            assert!(matches!(
+                tx_dup.grant_user_client_role(&assignment).await,
+                Err(CoreError::Conflict(_))
+            ));
+            tx_dup.rollback().await.unwrap();
+        }
 
         // Invalid role syntax returns InvalidInput.
-        let bad_role = idwick_core::domain::ClientRoleAssignment {
-            role: "INVALID ROLE!".into(),
-            ..assignment.clone()
-        };
-        assert!(matches!(
-            tx.grant_user_client_role(&bad_role).await,
-            Err(CoreError::InvalidInput(_))
-        ));
+        {
+            let mut tx_bad = storage.begin().await.unwrap();
+            let bad_role = idwick_core::domain::ClientRoleAssignment {
+                role: "INVALID ROLE!".into(),
+                ..assignment.clone()
+            };
+            assert!(matches!(
+                tx_bad.grant_user_client_role(&bad_role).await,
+                Err(CoreError::InvalidInput(_))
+            ));
+            tx_bad.rollback().await.unwrap();
+        }
 
+        // Self-impersonation is rejected by constraint.
+        {
+            let mut tx_self = storage.begin().await.unwrap();
+            let self_imp = Session {
+                id: SessionId::new_at(now + Duration::seconds(55)),
+                user_id: admin_actor.id,
+                session_hash: SecretString::from(format!("self-imp-{suffix}")),
+                user_agent: None,
+                ip_address: None,
+                amr: vec!["impersonation".into()],
+                impersonated_by: Some(admin_actor.id),
+                impersonation_reason: Some("self".into()),
+                last_seen_at: now,
+                expires_at: now + Duration::minutes(15),
+                revoked_at: None,
+                created_at: now,
+            };
+            assert!(matches!(
+                tx_self.create_session(&self_imp).await,
+                Err(CoreError::InvalidInput(_))
+            ));
+            tx_self.rollback().await.unwrap();
+        }
+
+        let mut tx = storage.begin().await.unwrap();
         let user_roles = tx
             .list_user_client_roles(user.id, Some(&rbac_client_id))
             .await
@@ -1100,26 +1134,6 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             .await
             .unwrap();
         assert_eq!(client_roles.len(), 1);
-
-        // Self-impersonation is rejected by constraint.
-        let self_imp = Session {
-            id: SessionId::new_at(now + Duration::seconds(55)),
-            user_id: admin_actor.id,
-            session_hash: SecretString::from(format!("self-imp-{suffix}")),
-            user_agent: None,
-            ip_address: None,
-            amr: vec!["impersonation".into()],
-            impersonated_by: Some(admin_actor.id),
-            impersonation_reason: Some("self".into()),
-            last_seen_at: now,
-            expires_at: now + Duration::minutes(15),
-            revoked_at: None,
-            created_at: now,
-        };
-        assert!(matches!(
-            tx.create_session(&self_imp).await,
-            Err(CoreError::InvalidInput(_))
-        ));
 
         // Valid impersonation session is listed as active.
         let imp_session = Session {
