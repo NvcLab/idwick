@@ -7,8 +7,8 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use idwick_core::CoreError;
 use idwick_core::domain::{
-    AuditLogEntry, CREDENTIAL_KIND_PASSWORD, MAX_DISPLAY_NAME_LEN, MAX_LOCALE_LEN,
-    MAX_ZONEINFO_LEN, validate_avatar_url, validate_profile_username, validate_user_preferences,
+    AuditLogEntry, CREDENTIAL_KIND_PASSWORD, MAX_LOCALE_LEN, MAX_ZONEINFO_LEN, validate_avatar_url,
+    validate_display_name, validate_profile_username, validate_user_preferences,
 };
 use idwick_core::ids::{AuditLogId, IdentityId};
 use serde_json::json;
@@ -143,11 +143,9 @@ pub async fn patch_profile(
     };
 
     let validated_display_name = match req.display_name {
-        Some(Some(raw)) => Some(Some(validate_optional_bounded_text(
-            "display_name",
-            &raw,
-            MAX_DISPLAY_NAME_LEN,
-        )?)),
+        Some(Some(raw)) => Some(Some(
+            validate_display_name(&raw).map_err(|err| ApiProblem::from_core_error(&err))?,
+        )),
         Some(None) => Some(None),
         None => None,
     };

@@ -1,6 +1,6 @@
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router'
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router'
 import { PageSkeleton } from '@/components/feedback/PageSkeleton'
 import { MotionProvider } from '@/components/motion/MotionProvider'
 import { Toaster } from '@/components/ui/sonner'
@@ -35,6 +35,14 @@ const queryClient = new QueryClient({
   },
 })
 
+function ScrollToTopOnRouteChange() {
+  const { pathname } = useLocation()
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' })
+  }, [pathname])
+  return null
+}
+
 export function App() {
   return (
     <QueryClientProvider client={queryClient}>
@@ -42,6 +50,7 @@ export function App() {
         <MotionProvider>
           <TooltipProvider>
             <BrowserRouter>
+              <ScrollToTopOnRouteChange />
               <Suspense fallback={<PageSkeleton />}>
                 <Routes>
                   <Route path="/" element={<Navigate to="/profile" replace />} />
@@ -57,7 +66,7 @@ export function App() {
                   <Route path="/reset-password" element={<ResetPasswordPage />} />
                   <Route path="/consent" element={<ConsentPage />} />
                   <Route path="/device" element={<DeviceVerifyPage />} />
-                  <Route path="/profile" element={<ProfilePage />} />
+                  <Route path="/profile/*" element={<ProfilePage />} />
                   <Route path="/admin/*" element={<AdminRoutes />} />
                   <Route path="*" element={<Navigate to="/login" replace />} />
                 </Routes>

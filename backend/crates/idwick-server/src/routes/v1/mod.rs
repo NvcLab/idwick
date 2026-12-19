@@ -210,6 +210,10 @@ pub fn router(state: AppState) -> Router<AppState> {
             "/api/v1/sessions",
             get(sessions::list_sessions).delete(sessions::revoke_other_sessions),
         )
+        .route(
+            "/api/v1/sessions/others",
+            delete(sessions::revoke_other_sessions_alias),
+        )
         .route("/api/v1/sessions/{id}", delete(sessions::revoke_session))
         // Admin Management API (enforces AdminSession + CSRF on mutations)
         .route(

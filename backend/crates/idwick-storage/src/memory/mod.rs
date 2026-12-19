@@ -116,11 +116,11 @@ impl UserRepo for MemoryUnitOfWork {
             )));
         }
         if let Some(ref uname) = user.username
-            && self
-                .staging
-                .users
-                .values()
-                .any(|u| u.username.as_deref() == Some(uname.as_str()))
+            && self.staging.users.values().any(|u| {
+                u.username
+                    .as_deref()
+                    .is_some_and(|existing| existing.eq_ignore_ascii_case(uname))
+            })
         {
             return Err(CoreError::Conflict("users_username_key violated".into()));
         }
@@ -153,7 +153,11 @@ impl UserRepo for MemoryUnitOfWork {
             .staging
             .users
             .values()
-            .find(|u| u.username.as_deref() == Some(username))
+            .find(|u| {
+                u.username
+                    .as_deref()
+                    .is_some_and(|existing| existing.eq_ignore_ascii_case(username))
+            })
             .cloned())
     }
 
@@ -239,11 +243,12 @@ impl UserRepo for MemoryUnitOfWork {
             .ok_or_else(|| CoreError::NotFound(format!("user {}", user.id)))?;
 
         if let Some(ref uname) = user.username
-            && self
-                .staging
-                .users
-                .values()
-                .any(|u| u.id != user.id && u.username.as_deref() == Some(uname.as_str()))
+            && self.staging.users.values().any(|u| {
+                u.id != user.id
+                    && u.username
+                        .as_deref()
+                        .is_some_and(|existing| existing.eq_ignore_ascii_case(uname))
+            })
         {
             return Err(CoreError::Conflict("users_username_key violated".into()));
         }
@@ -584,6 +589,21 @@ impl SessionRepo for MemoryUnitOfWork {
             .collect();
         items.sort_by_key(|a| std::cmp::Reverse((a.created_at, a.id)));
         Ok(items)
+    }
+
+    async fn touch_session_last_seen(
+        &mut self,
+        id: SessionId,
+        last_seen_at: OffsetDateTime,
+    ) -> Result<bool, CoreError> {
+        if let Some(session) = self.staging.sessions.get_mut(&id)
+            && session.revoked_at.is_none()
+            && session.expires_at > last_seen_at
+        {
+            session.last_seen_at = last_seen_at;
+            return Ok(true);
+        }
+        Ok(false)
     }
 
     async fn revoke_session(

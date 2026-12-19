@@ -5,6 +5,7 @@ from __future__ import annotations
 from pydantic import AwareDatetime, BaseModel, Field, conint
 from uuid import UUID
 from typing import Any
+from enum import StrEnum
 
 
 class AdminClientDto(BaseModel):
@@ -50,15 +51,6 @@ class AdminEmailSmtpConfigResponse(BaseModel):
 class AdminRevokeUserSessionsResponse(BaseModel):
     revoked_count: conint(ge=0)
     user_id: UUID
-
-
-class AdminSessionDto(BaseModel):
-    created_at: AwareDatetime
-    expires_at: AwareDatetime
-    id: UUID
-    ip_address: str | None = None
-    revoked_at: AwareDatetime | None = None
-    user_agent: str | None = None
 
 
 class AdminTelegramBotDto(BaseModel):
@@ -221,6 +213,14 @@ class DeviceDecisionRequest(BaseModel):
 
 class DeviceDecisionResponse(BaseModel):
     status: str = Field(..., description='Resolution status: `"approved"` or `"denied"`.')
+
+
+class DeviceTypeDto(StrEnum):
+    desktop = "desktop"
+    mobile = "mobile"
+    tablet = "tablet"
+    bot = "bot"
+    unknown = "unknown"
 
 
 class DeviceVerificationInfoResponse(BaseModel):
@@ -621,11 +621,16 @@ class RotateClientSecretResponse(BaseModel):
 
 
 class SessionDto(BaseModel):
+    amr: list[str]
+    browser: str | None = None
     created_at: AwareDatetime
+    device_type: DeviceTypeDto
     expires_at: AwareDatetime
     id: UUID
     ip_address: str | None = None
     is_current: bool
+    last_seen_at: AwareDatetime
+    os: str | None = None
     user_agent: str | None = None
 
 
@@ -803,6 +808,20 @@ class UpsertAdminEmailSmtpRequest(BaseModel):
         ..., description='Transport security mode: `"starttls"`, `"smtps"`, or `"none"`.'
     )
     username: str | None = None
+
+
+class AdminSessionDto(BaseModel):
+    amr: list[str]
+    browser: str | None = None
+    created_at: AwareDatetime
+    device_type: DeviceTypeDto
+    expires_at: AwareDatetime
+    id: UUID
+    ip_address: str | None = None
+    last_seen_at: AwareDatetime
+    os: str | None = None
+    revoked_at: AwareDatetime | None = None
+    user_agent: str | None = None
 
 
 class AdminUserDetailResponse(BaseModel):

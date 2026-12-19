@@ -1,3 +1,9 @@
+pub mod user_agent;
+
+pub use user_agent::{
+    DeviceType, MAX_USER_AGENT_LEN, ParsedUserAgent, parse_user_agent, sanitize_user_agent,
+};
+
 use std::fmt;
 use std::str::FromStr;
 
@@ -21,7 +27,7 @@ pub const MIN_USERNAME_LEN: usize = 3;
 /// Maximum allowed character length for user-chosen `users.username`.
 pub const MAX_USERNAME_LEN: usize = 64;
 /// Maximum allowed character length for `users.display_name`.
-pub const MAX_DISPLAY_NAME_LEN: usize = 128;
+pub const MAX_DISPLAY_NAME_LEN: usize = 100;
 /// Maximum allowed character length for `users.locale`.
 pub const MAX_LOCALE_LEN: usize = 35;
 /// Maximum allowed character length for `users.zoneinfo`.
@@ -114,23 +120,174 @@ pub fn validate_avatar_url(raw: &str) -> Result<(), CoreError> {
     Ok(())
 }
 
+/// Reserved system and route usernames that cannot be claimed via user profile updates.
+pub const RESERVED_USERNAMES: &[&str] = &[
+    "about",
+    "account",
+    "accounts",
+    "admin",
+    "administrator",
+    "all",
+    "anonymous",
+    "api",
+    "assets",
+    "auth",
+    "callback",
+    "consent",
+    "console",
+    "dashboard",
+    "device",
+    "everyone",
+    "guest",
+    "health",
+    "healthz",
+    "help",
+    "hostmaster",
+    "idwick",
+    "login",
+    "logout",
+    "mailer-daemon",
+    "me",
+    "metrics",
+    "mod",
+    "moderator",
+    "no-reply",
+    "nobody",
+    "noreply",
+    "null",
+    "oauth",
+    "oidc",
+    "owner",
+    "postmaster",
+    "profile",
+    "register",
+    "reset",
+    "root",
+    "security",
+    "settings",
+    "signin",
+    "signup",
+    "staff",
+    "static",
+    "status",
+    "superuser",
+    "support",
+    "sysadmin",
+    "system",
+    "undefined",
+    "verify",
+    "webmaster",
+    "well-known",
+    "abuse",
+];
+
+fn is_username_punctuation(b: u8) -> bool {
+    matches!(b, b'.' | b'_' | b'-')
+}
+
 /// Validates a user-chosen profile `username` (`3..=64` ASCII `[A-Za-z0-9._-]`).
+///
+/// Rules:
+/// - Length `3..=64` ASCII characters
+/// - Only ASCII letters, digits, `.`, `_`, `-`
+/// - Must start and end with an ASCII letter or digit (no leading/trailing punctuation)
+/// - No consecutive punctuation characters (`..`, `__`, `--`, `._`, etc.)
+/// - Must not match a reserved system or route username (case-insensitive)
 pub fn validate_profile_username(username: &str) -> Result<(), CoreError> {
-    let len = username.len();
+    let bytes = username.as_bytes();
+    let len = bytes.len();
     if !(MIN_USERNAME_LEN..=MAX_USERNAME_LEN).contains(&len) {
         return Err(CoreError::InvalidInput(format!(
             "username must be between {MIN_USERNAME_LEN} and {MAX_USERNAME_LEN} characters"
         )));
     }
-    if !username
-        .bytes()
-        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+    if !bytes
+        .iter()
+        .all(|b| b.is_ascii_alphanumeric() || is_username_punctuation(*b))
     {
         return Err(CoreError::InvalidInput(
             "username may only contain ASCII letters, digits, '.', '_', and '-'".into(),
         ));
     }
+    if !bytes[0].is_ascii_alphanumeric() || !bytes[len - 1].is_ascii_alphanumeric() {
+        return Err(CoreError::InvalidInput(
+            "username must start and end with an ASCII letter or digit".into(),
+        ));
+    }
+    if bytes
+        .windows(2)
+        .any(|pair| is_username_punctuation(pair[0]) && is_username_punctuation(pair[1]))
+    {
+        return Err(CoreError::InvalidInput(
+            "username must not contain consecutive punctuation characters".into(),
+        ));
+    }
+    let lowered = username.to_ascii_lowercase();
+    if RESERVED_USERNAMES.contains(&lowered.as_str()) {
+        return Err(CoreError::InvalidInput(
+            "username is reserved and cannot be used".into(),
+        ));
+    }
     Ok(())
+}
+
+/// Returns `true` if `c` is a deceptive invisible, formatting, or Unicode BiDi control character
+/// that could spoof display names in the UI.
+fn is_deceptive_display_char(c: char) -> bool {
+    matches!(
+        c,
+        '\u{00AD}'
+            | '\u{061C}'
+            | '\u{200B}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2069}'
+            | '\u{FEFF}'
+    )
+}
+
+/// Validates and trims a user `display_name` (`1..=100` Unicode scalar chars).
+///
+/// Rejects blank strings, ASCII/Unicode control characters (including newlines and tabs),
+/// deceptive invisible or BiDi override/isolate characters, non-ASCII-space whitespace,
+/// and consecutive spaces.
+pub fn validate_display_name(raw: &str) -> Result<String, CoreError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(CoreError::InvalidInput(
+            "display_name must not be blank (send null to clear)".into(),
+        ));
+    }
+    let char_count = trimmed.chars().count();
+    if char_count > MAX_DISPLAY_NAME_LEN {
+        return Err(CoreError::InvalidInput(format!(
+            "display_name must be at most {MAX_DISPLAY_NAME_LEN} characters"
+        )));
+    }
+    let mut prev_space = false;
+    for c in trimmed.chars() {
+        if c.is_control() || is_deceptive_display_char(c) {
+            return Err(CoreError::InvalidInput(
+                "display_name must not contain control, invisible, or bidirectional override characters"
+                    .into(),
+            ));
+        }
+        if c.is_whitespace() {
+            if c != ' ' {
+                return Err(CoreError::InvalidInput(
+                    "display_name may only use standard single spaces between words".into(),
+                ));
+            }
+            if prev_space {
+                return Err(CoreError::InvalidInput(
+                    "display_name must not contain consecutive spaces".into(),
+                ));
+            }
+            prev_space = true;
+        } else {
+            prev_space = false;
+        }
+    }
+    Ok(trimmed.to_owned())
 }
 
 /// Role assigned to an idwick user.
@@ -488,6 +645,7 @@ pub struct Session {
     pub user_agent: Option<String>,
     pub ip_address: Option<String>,
     pub amr: Vec<String>,
+    pub last_seen_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
     pub revoked_at: Option<OffsetDateTime>,
     pub created_at: OffsetDateTime,
@@ -912,5 +1070,110 @@ mod tests {
                 GRANT_DEVICE_CODE
             ]
         );
+    }
+
+    #[test]
+    fn validate_profile_username_enforces_hardened_rules() {
+        // Valid usernames
+        for valid in [
+            "alice",
+            "Alice_Dev",
+            "user.name-01",
+            "a1b",
+            &"a".repeat(MAX_USERNAME_LEN),
+        ] {
+            assert!(
+                validate_profile_username(valid).is_ok(),
+                "expected '{valid}' to be valid"
+            );
+        }
+
+        // Length bounds
+        assert!(validate_profile_username("ab").is_err());
+        assert!(validate_profile_username(&"a".repeat(MAX_USERNAME_LEN + 1)).is_err());
+
+        // Invalid characters
+        assert!(validate_profile_username("alice bob").is_err());
+        assert!(validate_profile_username("алиса").is_err());
+        assert!(validate_profile_username("alice@dev").is_err());
+
+        // Leading/trailing punctuation
+        for edge in [".alice", "alice.", "_alice", "alice_", "-alice", "alice-"] {
+            assert!(
+                validate_profile_username(edge).is_err(),
+                "expected '{edge}' to be rejected"
+            );
+        }
+
+        // Consecutive punctuation
+        for dup in [
+            "alice..dev",
+            "alice__dev",
+            "alice--dev",
+            "alice._dev",
+            "alice-.dev",
+        ] {
+            assert!(
+                validate_profile_username(dup).is_err(),
+                "expected '{dup}' to be rejected"
+            );
+        }
+
+        // Reserved names (case-insensitive)
+        for reserved in [
+            "admin",
+            "Admin",
+            "ROOT",
+            "system",
+            "profile",
+            "oauth",
+            "oidc",
+            "idwick",
+            "null",
+            "undefined",
+        ] {
+            assert!(
+                validate_profile_username(reserved).is_err(),
+                "expected reserved '{reserved}' to be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn validate_display_name_allows_unicode_and_blocks_spoofing() {
+        // Valid Unicode scripts
+        assert_eq!(validate_display_name("  Alice Dev  ").unwrap(), "Alice Dev");
+        assert_eq!(validate_display_name("Иван Петров").unwrap(), "Иван Петров");
+        assert_eq!(validate_display_name("山田 太郎").unwrap(), "山田 太郎");
+        assert_eq!(
+            validate_display_name(&"Ж".repeat(MAX_DISPLAY_NAME_LEN))
+                .unwrap()
+                .chars()
+                .count(),
+            MAX_DISPLAY_NAME_LEN
+        );
+
+        // Blank / too long
+        assert!(validate_display_name("").is_err());
+        assert!(validate_display_name("   ").is_err());
+        assert!(validate_display_name(&"a".repeat(MAX_DISPLAY_NAME_LEN + 1)).is_err());
+
+        // Control characters, newlines, tabs
+        assert!(validate_display_name("Alice\nBob").is_err());
+        assert!(validate_display_name("Alice\rBob").is_err());
+        assert!(validate_display_name("Alice\tBob").is_err());
+        assert!(validate_display_name("Alice\x00Bob").is_err());
+        assert!(validate_display_name("Alice\x7FBob").is_err());
+
+        // Deceptive zero-width and BiDi characters
+        assert!(validate_display_name("Alice\u{200B}Bob").is_err());
+        assert!(validate_display_name("Alice\u{200D}Bob").is_err());
+        assert!(validate_display_name("\u{FEFF}Alice").is_err());
+        assert!(validate_display_name("Alice\u{202E}boB").is_err());
+        assert!(validate_display_name("Alice\u{2066}Bob\u{2069}").is_err());
+
+        // Consecutive or non-standard whitespace
+        assert!(validate_display_name("Alice  Bob").is_err());
+        assert!(validate_display_name("Alice\u{00A0}Bob").is_err());
     }
 }

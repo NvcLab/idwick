@@ -448,6 +448,7 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
         user_agent: Some("Firefox".into()),
         ip_address: Some("198.51.100.42".into()),
         amr: vec!["pwd".into(), "otp".into(), "mfa".into()],
+        last_seen_at: now,
         expires_at: now + Duration::hours(24),
         revoked_at: None,
         created_at: now,
@@ -461,8 +462,16 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             .unwrap()
             .unwrap();
         assert_eq!(found.id, session.id);
+        assert_eq!(found.last_seen_at, now);
+        let touched_at = now + Duration::minutes(6);
+        assert!(
+            tx.touch_session_last_seen(session.id, touched_at)
+                .await
+                .unwrap()
+        );
         let found_by_id = tx.find_session_by_id(session.id).await.unwrap().unwrap();
         assert_eq!(found_by_id.id, session.id);
+        assert_eq!(found_by_id.last_seen_at, touched_at);
 
         let keep_session = Session {
             id: SessionId::new_at(now + Duration::seconds(1)),
@@ -471,6 +480,7 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             user_agent: Some("Chrome".into()),
             ip_address: Some("198.51.100.43".into()),
             amr: Vec::new(),
+            last_seen_at: now + Duration::seconds(1),
             expires_at: now + Duration::hours(24),
             revoked_at: None,
             created_at: now + Duration::seconds(1),
@@ -482,6 +492,7 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             user_agent: Some("Safari".into()),
             ip_address: Some("198.51.100.44".into()),
             amr: Vec::new(),
+            last_seen_at: now + Duration::seconds(2),
             expires_at: now + Duration::hours(24),
             revoked_at: None,
             created_at: now + Duration::seconds(2),
@@ -763,6 +774,7 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
         user_agent: None,
         ip_address: None,
         amr: Vec::new(),
+        last_seen_at: now - Duration::days(2),
         expires_at: now - Duration::seconds(1),
         revoked_at: None,
         created_at: now - Duration::days(2),

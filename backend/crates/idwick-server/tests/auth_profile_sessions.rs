@@ -1311,3 +1311,297 @@ async fn openapi_31_document_and_docs_ui() {
         .unwrap();
     assert_eq!(disabled_docs.status(), StatusCode::NOT_FOUND);
 }
+
+#[tokio::test]
+async fn profile_hardened_username_and_display_name_validation_and_ci_uniqueness() {
+    let harness = setup_harness(default_mock_user(), None, false, None).await;
+    let (session_cookie, csrf, resp) = perform_google_login(&harness, None, true).await;
+    assert_eq!(resp.status(), StatusCode::OK);
+    let cookie_header = format!("idwick_session={session_cookie}; idwick_csrf={csrf}");
+
+    // Valid mixed-case username and Unicode display_name succeed.
+    let ok_patch = harness
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri("/api/v1/profile")
+                .header(ORIGIN, TEST_ISSUER)
+                .header("X-CSRF-Token", &csrf)
+                .header(COOKIE, &cookie_header)
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    json!({
+                        "username": "Alice_Dev",
+                        "display_name": "Иван Петров"
+                    })
+                    .to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ok_patch.status(), StatusCode::OK);
+    let body = read_json(ok_patch).await;
+    assert_eq!(body["username"], "Alice_Dev");
+    assert_eq!(body["display_name"], "Иван Петров");
+
+    // Invalid usernames (leading dot, consecutive punctuation, reserved) rejected with 400.
+    for bad_username in [".alice", "alice..dev", "admin", "Profile", "ab"] {
+        let resp = harness
+            .app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::PATCH)
+                    .uri("/api/v1/profile")
+                    .header(ORIGIN, TEST_ISSUER)
+                    .header("X-CSRF-Token", &csrf)
+                    .header(COOKIE, &cookie_header)
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(Body::from(json!({ "username": bad_username }).to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::BAD_REQUEST,
+            "expected bad username '{bad_username}' to be rejected"
+        );
+        assert_eq!(read_json(resp).await["code"], "validation_error");
+    }
+
+    // Invalid display names (BiDi, zero-width, control chars, double spaces, blank) rejected.
+    for bad_display in [
+        "Alice\u{200B}Bob",
+        "Alice\u{202E}Bob",
+        "Alice\nBob",
+        "Alice  Bob",
+        "   ",
+    ] {
+        let resp = harness
+            .app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::PATCH)
+                    .uri("/api/v1/profile")
+                    .header(ORIGIN, TEST_ISSUER)
+                    .header("X-CSRF-Token", &csrf)
+                    .header(COOKIE, &cookie_header)
+                    .header(CONTENT_TYPE, "application/json")
+                    .body(Body::from(
+                        json!({ "display_name": bad_display }).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::BAD_REQUEST,
+            "expected bad display_name '{bad_display:?}' to be rejected"
+        );
+        assert_eq!(read_json(resp).await["code"], "validation_error");
+    }
+
+    // Second user attempting to claim case-variant "alice_dev" gets 409 username_taken.
+    {
+        let mut next = harness.mock_google.next_user.lock().unwrap();
+        next.sub = "google-user-bob-456".to_owned();
+        next.email = Some("bob@example.com".to_owned());
+        next.name = Some("Bob".to_owned());
+    }
+    let (bob_session, bob_csrf, bob_resp) = perform_google_login(&harness, None, true).await;
+    assert_eq!(bob_resp.status(), StatusCode::OK);
+    let bob_cookie = format!("idwick_session={bob_session}; idwick_csrf={bob_csrf}");
+
+    let conflict_resp = harness
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::PATCH)
+                .uri("/api/v1/profile")
+                .header(ORIGIN, TEST_ISSUER)
+                .header("X-CSRF-Token", &bob_csrf)
+                .header(COOKIE, &bob_cookie)
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(json!({ "username": "alice_dev" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(conflict_resp.status(), StatusCode::CONFLICT);
+    assert_eq!(read_json(conflict_resp).await["code"], "username_taken");
+}
+
+#[tokio::test]
+async fn sessions_enrichment_last_seen_throttling_and_revoke_others_alias() {
+    let harness = setup_harness(default_mock_user(), None, false, None).await;
+
+    // Login #1 (desktop Chrome on macOS)
+    let (s1, _c1, r1) = perform_google_login(&harness, None, true).await;
+    assert_eq!(r1.status(), StatusCode::OK);
+
+    // Login #2 (current session, mobile Safari on iPhone)
+    let (s2, c2, r2) = perform_google_login(&harness, None, true).await;
+    assert_eq!(r2.status(), StatusCode::OK);
+    let _ = s1;
+
+    // Verify parsed User-Agent fields directly via a seeded session with a Chrome/macOS UA.
+    let mut tx = harness.storage.begin().await.unwrap();
+    let users = tx
+        .list_users(&idwick_core::ports::UserListFilter {
+            limit: 10,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let uid = users.items[0].id;
+    let now = harness.clock.now();
+    tx.create_session(&idwick_core::domain::Session {
+        id: idwick_core::ids::SessionId::new_at(now),
+        user_id: uid,
+        session_hash: SecretString::from("seeded-chrome-session-hash".to_owned()),
+        user_agent: Some(
+            "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36"
+                .to_owned(),
+        ),
+        ip_address: Some("203.0.113.55".to_owned()),
+        amr: vec!["pwd".to_owned(), "totp".to_owned(), "mfa".to_owned()],
+        last_seen_at: now,
+        expires_at: now + Duration::hours(24),
+        revoked_at: None,
+        created_at: now,
+    })
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+
+    let cookie_s2 = format!("idwick_session={s2}; idwick_csrf={c2}");
+    let list_1 = harness
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/sessions")
+                .header(COOKIE, &cookie_s2)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(list_1.status(), StatusCode::OK);
+    let list_1_json = read_json(list_1).await;
+    let sessions_1 = list_1_json["sessions"].as_array().unwrap();
+    assert_eq!(sessions_1.len(), 3);
+    let chrome_session = sessions_1
+        .iter()
+        .find(|s| s["ip_address"] == "203.0.113.55")
+        .unwrap();
+    assert_eq!(chrome_session["device_type"], "desktop");
+    assert_eq!(chrome_session["browser"], "Chrome 132");
+    assert_eq!(chrome_session["os"], "macOS");
+    assert_eq!(chrome_session["amr"], json!(["pwd", "totp", "mfa"]));
+    let current_1 = sessions_1.iter().find(|s| s["is_current"] == true).unwrap();
+    assert_eq!(current_1["amr"], json!(["fed"]));
+    assert!(current_1["device_type"].is_string());
+    let initial_last_seen = current_1["last_seen_at"].as_str().unwrap().to_owned();
+    assert_eq!(initial_last_seen, current_1["created_at"].as_str().unwrap());
+
+    // Advance FakeClock by 2 minutes (< 5 min throttle) -> last_seen_at stays unchanged.
+    harness.clock.advance(Duration::minutes(2));
+    let list_2 = harness
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/sessions")
+                .header(COOKIE, &cookie_s2)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(list_2.status(), StatusCode::OK);
+    let list_2_json = read_json(list_2).await;
+    let current_2 = list_2_json["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["is_current"] == true)
+        .unwrap();
+    assert_eq!(
+        current_2["last_seen_at"].as_str().unwrap(),
+        initial_last_seen
+    );
+
+    // Advance FakeClock by 4 more minutes (total 6 min >= 5 min throttle) -> last_seen_at updates.
+    harness.clock.advance(Duration::minutes(4));
+    let list_3 = harness
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/sessions")
+                .header(COOKIE, &cookie_s2)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(list_3.status(), StatusCode::OK);
+    let list_3_json = read_json(list_3).await;
+    let current_3 = list_3_json["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["is_current"] == true)
+        .unwrap();
+    assert_ne!(
+        current_3["last_seen_at"].as_str().unwrap(),
+        initial_last_seen
+    );
+
+    // DELETE /api/v1/sessions/others revokes only the other sessions.
+    let revoke_others = harness
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::DELETE)
+                .uri("/api/v1/sessions/others")
+                .header(ORIGIN, TEST_ISSUER)
+                .header("X-CSRF-Token", &c2)
+                .header(COOKIE, &cookie_s2)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(revoke_others.status(), StatusCode::OK);
+    assert_eq!(read_json(revoke_others).await["revoked_count"], 2);
+
+    let list_after = harness
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/sessions")
+                .header(COOKIE, &cookie_s2)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(list_after.status(), StatusCode::OK);
+    let remaining = read_json(list_after).await["sessions"]
+        .as_array()
+        .unwrap()
+        .clone();
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0]["is_current"], true);
+}

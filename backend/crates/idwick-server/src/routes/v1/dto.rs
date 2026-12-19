@@ -189,15 +189,44 @@ pub struct UnlinkIdentityResponse {
     pub identity_id: Uuid,
 }
 
+/// Coarse device category parsed locally from a session's `User-Agent`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DeviceTypeDto {
+    Desktop,
+    Mobile,
+    Tablet,
+    Bot,
+    Unknown,
+}
+
+impl From<idwick_core::domain::DeviceType> for DeviceTypeDto {
+    fn from(value: idwick_core::domain::DeviceType) -> Self {
+        match value {
+            idwick_core::domain::DeviceType::Desktop => Self::Desktop,
+            idwick_core::domain::DeviceType::Mobile => Self::Mobile,
+            idwick_core::domain::DeviceType::Tablet => Self::Tablet,
+            idwick_core::domain::DeviceType::Bot => Self::Bot,
+            idwick_core::domain::DeviceType::Unknown => Self::Unknown,
+        }
+    }
+}
+
 /// Active SSO session representation (never exposes `session_hash`).
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct SessionDto {
     pub id: Uuid,
     pub user_agent: Option<String>,
+    pub device_type: DeviceTypeDto,
+    pub browser: Option<String>,
+    pub os: Option<String>,
     pub ip_address: Option<String>,
+    pub amr: Vec<String>,
     pub is_current: bool,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    pub last_seen_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339")]
     pub expires_at: OffsetDateTime,
 }
@@ -205,12 +234,19 @@ pub struct SessionDto {
 impl SessionDto {
     #[must_use]
     pub fn from_domain(session: &Session, is_current: bool) -> Self {
+        let sanitized_ua = idwick_core::domain::sanitize_user_agent(session.user_agent.as_deref());
+        let parsed = idwick_core::domain::parse_user_agent(sanitized_ua.as_deref());
         Self {
             id: session.id.as_uuid(),
-            user_agent: session.user_agent.clone(),
+            user_agent: sanitized_ua,
+            device_type: DeviceTypeDto::from(parsed.device_type),
+            browser: parsed.browser,
+            os: parsed.os,
             ip_address: session.ip_address.clone(),
+            amr: session.amr.clone(),
             is_current,
             created_at: session.created_at,
+            last_seen_at: session.last_seen_at,
             expires_at: session.expires_at,
         }
     }
@@ -391,9 +427,15 @@ pub struct AdminUsersListResponse {
 pub struct AdminSessionDto {
     pub id: Uuid,
     pub user_agent: Option<String>,
+    pub device_type: DeviceTypeDto,
+    pub browser: Option<String>,
+    pub os: Option<String>,
     pub ip_address: Option<String>,
+    pub amr: Vec<String>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    pub last_seen_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339")]
     pub expires_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339::option")]
@@ -402,11 +444,18 @@ pub struct AdminSessionDto {
 
 impl From<&Session> for AdminSessionDto {
     fn from(session: &Session) -> Self {
+        let sanitized_ua = idwick_core::domain::sanitize_user_agent(session.user_agent.as_deref());
+        let parsed = idwick_core::domain::parse_user_agent(sanitized_ua.as_deref());
         Self {
             id: session.id.as_uuid(),
-            user_agent: session.user_agent.clone(),
+            user_agent: sanitized_ua,
+            device_type: DeviceTypeDto::from(parsed.device_type),
+            browser: parsed.browser,
+            os: parsed.os,
             ip_address: session.ip_address.clone(),
+            amr: session.amr.clone(),
             created_at: session.created_at,
+            last_seen_at: session.last_seen_at,
             expires_at: session.expires_at,
             revoked_at: session.revoked_at,
         }

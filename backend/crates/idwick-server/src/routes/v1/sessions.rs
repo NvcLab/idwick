@@ -272,3 +272,25 @@ pub async fn revoke_other_sessions(
 
     Ok(Json(RevokeOtherSessionsResponse { revoked_count }))
 }
+
+/// Alias endpoint `DELETE /api/v1/sessions/others` revoking all other active SSO sessions.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/sessions/others",
+    tag = "Sessions",
+    security(("cookie_auth" = [], "csrf_token" = [])),
+    responses(
+        (status = 200, description = "All other sessions revoked", body = RevokeOtherSessionsResponse),
+        (status = 401, description = "Not authenticated", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 403, description = "CSRF verification failed", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 429, description = "Rate limit exceeded", body = ApiProblem, content_type = "application/problem+json"),
+    )
+)]
+pub async fn revoke_other_sessions_alias(
+    state: State<AppState>,
+    peer_ip: OptionalPeerIp,
+    auth: AuthenticatedSession,
+    headers: HeaderMap,
+) -> Result<Json<RevokeOtherSessionsResponse>, ApiProblem> {
+    revoke_other_sessions(state, peer_ip, auth, headers).await
+}

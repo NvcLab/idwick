@@ -5,7 +5,11 @@ use axum::http::{HeaderMap, HeaderValue};
 use idwick_core::domain::{Session, User, UserRole};
 use idwick_core::secrets::{ExposeSecret, SecretString};
 use idwick_crypto::{constant_time_eq, sha256_hex};
+use time::Duration;
 use url::Url;
+
+/// Minimum interval between persisted `sessions.last_seen_at` updates (5 minutes).
+pub const SESSION_LAST_SEEN_THROTTLE_SECS: i64 = 300;
 
 use crate::http::problem::ApiProblem;
 use crate::state::AppState;
@@ -270,7 +274,7 @@ pub async fn resolve_authenticated_session(
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
 
-    let Some(session) = tx
+    let Some(mut session) = tx
         .find_session_by_hash(&session_hash)
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?
@@ -301,6 +305,11 @@ pub async fn resolve_authenticated_session(
             "session user no longer exists",
         ));
     };
+
+    if now - session.last_seen_at >= Duration::seconds(SESSION_LAST_SEEN_THROTTLE_SECS) {
+        let _ = tx.touch_session_last_seen(session.id, now).await;
+        session.last_seen_at = now;
+    }
 
     tx.commit()
         .await

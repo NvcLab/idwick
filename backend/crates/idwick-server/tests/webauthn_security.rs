@@ -161,6 +161,7 @@ async fn seed_authenticated_user(
         user_agent: Some("test-agent".to_owned()),
         ip_address: Some("127.0.0.1".to_owned()),
         amr: Vec::new(),
+        last_seen_at: now,
         expires_at: now + Duration::hours(1),
         revoked_at: None,
         created_at: now,
