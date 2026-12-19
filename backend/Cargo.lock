@@ -1979,7 +1979,7 @@ dependencies = [
 
 [[package]]
 name = "idwick-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "secrecy",
@@ -1993,7 +1993,7 @@ dependencies = [
 
 [[package]]
 name = "idwick-crypto"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "aes-gcm",
  "argon2 0.5.3",
@@ -2019,7 +2019,7 @@ dependencies = [
 
 [[package]]
 name = "idwick-oidc"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "idwick-core",
@@ -2037,7 +2037,7 @@ dependencies = [
 
 [[package]]
 name = "idwick-providers"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -2058,7 +2058,7 @@ dependencies = [
 
 [[package]]
 name = "idwick-server"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -2098,7 +2098,7 @@ dependencies = [
 
 [[package]]
 name = "idwick-storage"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "async-trait",
  "fred",

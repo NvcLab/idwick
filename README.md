@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="https://idwick.nvclab.com"><img src="https://img.shields.io/badge/website-idwick.nvclab.com-EB550C.svg" alt="Website" /></a>
-  <a href="docs/roadmap.md"><img src="https://img.shields.io/badge/release-v0.4.0%20WIP-orange.svg" alt="Release: v0.4.0 WIP" /></a>
+  <a href="docs/roadmap.md"><img src="https://img.shields.io/badge/release-v0.5.0%20WIP-orange.svg" alt="Release: v0.5.0 WIP" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MPL_2.0-brightgreen.svg" alt="License: MPL 2.0" /></a>
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/backend-Rust%20%28Axum%29-000000.svg?logo=rust" alt="Rust (Axum)" /></a>
 </p>
@@ -14,8 +14,8 @@
 **idwick** is a lightweight, modular, headless-first **OpenID Connect (OIDC) Identity Provider** and user account portal written in **Rust**, designed for self-hosting with a minimal memory footprint (~18 MB RSS, ~3–6 MB container working set), zero Node.js runtime in production, and zero phone-home telemetry.
 
 > [!WARNING]
-> ### Status: `v0.4.0` (`v0.x` Work in Progress)
-> **idwick** is under active development and **not yet ready for production use**. `v0.4.0` adds passwordless **Passkeys / WebAuthn (FIDO2)** registration, `/profile` device management, and Conditional UI sign-in (`webauthn-rs`); optional Email, Passwords (`Argon2id`), Magic Links, and 2FA arrive in `v0.5`.
+> ### Status: `v0.5.0` (`v0.x` Work in Progress)
+> **idwick** is under active development and **not yet ready for production use**. `v0.5.0` adds pluggable SMTP `EmailSender` (env + Admin UI), **Magic Links**, **Email OTP**, optional **Email + Password** (`Argon2id` + HIBP k-Anonymity), anti-abuse (Turnstile / hCaptcha / PoW + disposable-email filter), and **2FA** (TOTP, Email OTP, WebAuthn second factor, and single-use Backup Codes); M2M Client Credentials, RBAC/Custom Claims, Back-Channel Logout, and HMAC Webhooks arrive in `v0.6`.
 
 ---
 
@@ -41,7 +41,7 @@
 - **`idwick-crypto`** — `EdDSA` (`Ed25519`) JWT/JWKS, versioned `AES-256-GCM` KEK cipher, zero-downtime key rotation (`active` → `verify_only` → `retired`).
 - **`idwick-storage`** — PostgreSQL 16+ (`sqlx`) + Valkey 9 (`fred`) + in-memory test adapters, `pg_advisory_lock` client sync, retention cleanup.
 - **`idwick-oidc`** — OIDC Discovery, `/oauth/authorize`, `/oauth/token`, `/oauth/userinfo`, `/oauth/revoke`, `/oauth/logout` (RP-Initiated Logout).
-- **`idwick-providers`** — pluggable `IdentityProvider` registry (Google, GitHub, Discord, Apple, custom OIDC, multi-bot Telegram Auth, and Passkeys / WebAuthn).
+- **`idwick-providers`** — pluggable `IdentityProvider` registry (Google, GitHub, Discord, Apple, custom OIDC, multi-bot Telegram Auth, Passkeys / WebAuthn, SMTP Email / Magic Links / OTP, optional `Argon2id` passwords + HIBP, and 2FA).
 - **`idwick-server`** — `axum` HTTP server, `ArcSwap<RuntimeConfig>`, hybrid Valkey + local `governor` rate limiter, and `clap` CLI (`serve`, `doctor`, `keys generate-kek`, `keys rotate`).
 
 ---
@@ -87,8 +87,8 @@ See the complete milestone breakdown in [`docs/roadmap.md`](docs/roadmap.md) and
 | **`v0.2`** | Google OAuth2/OIDC, SSO sessions, OpenAPI 3.1, `/profile`, RBAC Admin API & optional React SPA, ForwardAuth, GHCR | ✅ Released (`v0.2.1`) |
 | **`v0.3`** | Multi-bot Telegram Mini App / Widget / OTP, explicit account linking, GitHub/Discord/Apple/custom OIDC, Python & TS SDKs | ✅ Released (`v0.3.0`) |
 | **`v0.4`** | Passkeys / WebAuthn (`webauthn-rs`), Conditional UI passwordless sign-in | ✅ Released (`v0.4.0`) |
-| **`v0.5`** | Optional Email + Password (`Argon2id` + HIBP), Magic Links, Email OTP, anti-abuse, 2FA (TOTP / WebAuthn / Backup Codes) | 🔄 Up Next |
-| **`v0.6`** | M2M Client Credentials, `/oauth/introspect`, Device Flow, RBAC/Custom Claims, Back-Channel Logout, HMAC Webhooks, OTLP | Planned |
+| **`v0.5`** | Optional Email + Password (`Argon2id` + HIBP), Magic Links, Email OTP, anti-abuse, 2FA (TOTP / Email OTP / WebAuthn / Backup Codes) | ✅ Released (`v0.5.0`) |
+| **`v0.6`** | M2M Client Credentials, `/oauth/introspect`, Device Flow, RBAC/Custom Claims, Back-Channel Logout, HMAC Webhooks, OTLP | 🔄 Up Next |
 | **`v0.7`** | Invite-Only / domain allowlist, user suspend/ban, OIDC step-up auth, new-device alerts, `/profile` activity feed, GDPR export/delete | Planned |
 | **`v0.8`** | One-click Admin OIDC presets (Grafana, Forgejo, Immich, Nextcloud), single-file SQLite WAL mode, `keys rotate-kek`, offline GeoIP | Planned |
 | **`v0.9`** | Pushed Authorization Requests (`PAR`, RFC 9126), user Personal Access Tokens (PATs), MCP OAuth 2.1 + Dynamic Client Registration | Planned |

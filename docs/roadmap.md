@@ -1,6 +1,6 @@
 # idwick Roadmap
 
-> **Status:** `v0.4.0` released (`v0.x WIP`) — incremental milestones toward a stable `v1.0.0` release.
+> **Status:** `v0.5.0` released (`v0.x WIP`) — incremental milestones toward a stable `v1.0.0` release.
 > Scope may evolve during early dogfooding while keeping the core minimal (~18 MB RSS) and auditable.
 
 ---
@@ -34,14 +34,14 @@
 - [x] Passkey / YubiKey registration and management in `/profile` (`webauthn-rs`).
 - [x] Passwordless sign-in (Conditional UI / discoverable credentials) and WebAuthn security test suite.
 
-## `v0.5` — Email, Password, Magic Links & 2FA *(Up Next)*
+## `v0.5` — Email, Password, Magic Links & 2FA ✅ *(Released as `v0.5.0`)*
 
-- Optional Email + Password (`Argon2id`, disabled by default) with **Have I Been Pwned** k-Anonymity breach check.
-- Pluggable `EmailSender` (SMTP / HTTP API), **Magic Links**, **Email OTP**, email verification, and password reset.
-- Anti-abuse protection (Cloudflare Turnstile / hCaptcha / PoW, optional disposable-email blocking).
-- **2FA:** TOTP, WebAuthn second factor, and single-use Backup Codes.
+- [x] Optional Email + Password (`Argon2id`, disabled by default) with **Have I Been Pwned** k-Anonymity breach check.
+- [x] Pluggable `EmailSender` (SMTP with env + Admin UI config), **Magic Links**, **Email OTP**, email verification, and combined recovery / password reset emails.
+- [x] Anti-abuse protection (Cloudflare Turnstile / hCaptcha / SHA-256 PoW, optional disposable-email blocking).
+- [x] **2FA:** TOTP (encrypted with `kek_version`), Email OTP, WebAuthn second factor, and single-use Backup Codes with `amr` claim propagation.
 
-## `v0.6` — Advanced OIDC, RBAC, Webhooks & Observability
+## `v0.6` — Advanced OIDC, RBAC, Webhooks & Observability *(Up Next)*
 
 - `Client Credentials Flow` (M2M), `/oauth/introspect` (RFC 7662), `Device Authorization Grant` (RFC 8628), `ES256` & `RS256` signing alongside `EdDSA`.
 - **Custom Claims** (via `ClaimsEnricher`), per-client RBAC roles (`user_client_roles`), and audited **Impersonation** (short TTL + mandatory `audit_logs` entry).
