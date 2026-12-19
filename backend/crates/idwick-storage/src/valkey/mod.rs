@@ -12,6 +12,22 @@ use uuid::Uuid;
 /// Hard cap on queued Valkey commands during an outage to prevent unbounded memory growth.
 const MAX_VALKEY_COMMAND_BUFFER: usize = 1_024;
 
+/// Atomic Valkey compare-and-swap Lua script.
+///
+/// KEYS[1] = cache key
+/// ARGV[1] = expected current value
+/// ARGV[2] = new value
+/// ARGV[3] = ttl_ms (PX expiration in milliseconds)
+/// Returns `1` if swapped, `0` if key is missing or value did not match.
+const COMPARE_AND_SWAP_LUA: &str = r#"
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+    redis.call('SET', KEYS[1], ARGV[2], 'PX', tonumber(ARGV[3]))
+    return 1
+else
+    return 0
+end
+"#;
+
 /// Atomic Valkey sliding-window rate-limit Lua script.
 ///
 /// KEYS[1] = rate limit key
@@ -147,6 +163,55 @@ impl CacheStore for ValkeyCache {
             .set::<(), _, _>(key, value, Some(Expiration::PX(ttl_ms)), None, false)
             .await
             .map_err(|err| map_fred_error(&err, "SET PX"))
+    }
+
+    async fn set_nx_ex(&self, key: &str, value: &str, ttl: Duration) -> Result<bool, CoreError> {
+        if ttl.is_zero() {
+            return Err(CoreError::InvalidInput(
+                "cache ttl must be greater than zero".into(),
+            ));
+        }
+        let ttl_ms = i64::try_from(ttl.as_millis().max(1))
+            .map_err(|_| CoreError::InvalidInput("cache ttl out of range".into()))?;
+        let outcome: Option<String> = self
+            .client
+            .set(
+                key,
+                value,
+                Some(Expiration::PX(ttl_ms)),
+                Some(SetOptions::NX),
+                false,
+            )
+            .await
+            .map_err(|err| map_fred_error(&err, "SET PX NX"))?;
+        Ok(outcome.is_some())
+    }
+
+    async fn compare_and_swap(
+        &self,
+        key: &str,
+        expected: &str,
+        new_value: &str,
+        ttl: Duration,
+    ) -> Result<bool, CoreError> {
+        if ttl.is_zero() {
+            return Err(CoreError::InvalidInput(
+                "cache ttl must be greater than zero".into(),
+            ));
+        }
+        let ttl_ms = i64::try_from(ttl.as_millis().max(1))
+            .map_err(|_| CoreError::InvalidInput("cache ttl out of range".into()))?;
+        let ttl_ms_str = ttl_ms.to_string();
+        let swapped: i64 = self
+            .client
+            .eval(
+                COMPARE_AND_SWAP_LUA,
+                vec![key],
+                vec![expected, new_value, ttl_ms_str.as_str()],
+            )
+            .await
+            .map_err(|err| map_fred_error(&err, "EVAL compare_and_swap"))?;
+        Ok(swapped == 1)
     }
 
     async fn get_del(&self, key: &str) -> Result<Option<String>, CoreError> {

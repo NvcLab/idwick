@@ -1,4 +1,4 @@
-"""Strict EdDSA JWT verification backed by PyJWT and cryptography."""
+"""Strict asymmetric JWT verification backed by PyJWT and cryptography."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from idwick.errors import IdwickConfigError, IdwickTokenError
 from idwick.jwks import AsyncJwksCache, SyncJwksCache
 from idwick.models import AccessTokenClaims, IdTokenClaims
 
-DEFAULT_ALLOWED_ALGORITHMS: tuple[str, ...] = ("EdDSA",)
+DEFAULT_ALLOWED_ALGORITHMS: tuple[str, ...] = ("EdDSA", "ES256", "RS256")
 _SUPPORTED_ASYMMETRIC_ALGORITHMS: frozenset[str] = frozenset(
     {"EdDSA", "RS256", "RS384", "RS512", "ES256", "ES384", "ES512", "PS256", "PS384", "PS512"}
 )
@@ -54,7 +54,12 @@ def _parse_and_check_header(
     return kid, alg
 
 
-def _select_jwk(keys: Sequence[dict[str, Any]], kid: str | None) -> PyJWK | None:
+def _select_jwk(
+    keys: Sequence[dict[str, Any]],
+    kid: str | None,
+    *,
+    expected_alg: str,
+) -> PyJWK | None:
     sig_keys = [k for k in keys if k.get("use") in (None, "sig")]
     candidate: dict[str, Any] | None = None
     if kid is not None:
@@ -67,6 +72,12 @@ def _select_jwk(keys: Sequence[dict[str, Any]], kid: str | None) -> PyJWK | None
 
     if candidate is None:
         return None
+    jwk_alg = candidate.get("alg")
+    if jwk_alg is not None and (not isinstance(jwk_alg, str) or jwk_alg != expected_alg):
+        raise IdwickTokenError(
+            "invalid_algorithm",
+            f"JWT algorithm {expected_alg!r} does not match JWK algorithm {jwk_alg!r}",
+        )
     try:
         return PyJWK.from_dict(candidate)
     except (jwt.PyJWKError, jwt.InvalidKeyError, ValueError) as exc:
@@ -204,13 +215,13 @@ def _verify_raw_sync(
     if not audience:
         raise IdwickConfigError("audience is required for JWT verification")
     allowed = _validate_algorithms(algorithms)
-    kid, _ = _parse_and_check_header(token, allowed)
+    kid, header_alg = _parse_and_check_header(token, allowed)
 
     keys = jwks_cache.get_keys()
-    signing_key = _select_jwk(keys, kid)
+    signing_key = _select_jwk(keys, kid, expected_alg=header_alg)
     if signing_key is None:
         keys = jwks_cache.get_keys(force_refresh=True, reason="unknown_kid")
-        signing_key = _select_jwk(keys, kid)
+        signing_key = _select_jwk(keys, kid, expected_alg=header_alg)
     if signing_key is None:
         raise IdwickTokenError("unknown_kid", "No matching signing key found in JWKS")
 
@@ -219,7 +230,7 @@ def _verify_raw_sync(
         signing_key,
         issuer=issuer,
         audience=audience,
-        allowed_algorithms=allowed,
+        allowed_algorithms=[header_alg],
         leeway_seconds=leeway_seconds,
     )
 
@@ -238,13 +249,13 @@ async def _verify_raw_async(
     if not audience:
         raise IdwickConfigError("audience is required for JWT verification")
     allowed = _validate_algorithms(algorithms)
-    kid, _ = _parse_and_check_header(token, allowed)
+    kid, header_alg = _parse_and_check_header(token, allowed)
 
     keys = await jwks_cache.get_keys()
-    signing_key = _select_jwk(keys, kid)
+    signing_key = _select_jwk(keys, kid, expected_alg=header_alg)
     if signing_key is None:
         keys = await jwks_cache.get_keys(force_refresh=True, reason="unknown_kid")
-        signing_key = _select_jwk(keys, kid)
+        signing_key = _select_jwk(keys, kid, expected_alg=header_alg)
     if signing_key is None:
         raise IdwickTokenError("unknown_kid", "No matching signing key found in JWKS")
 
@@ -253,7 +264,7 @@ async def _verify_raw_async(
         signing_key,
         issuer=issuer,
         audience=audience,
-        allowed_algorithms=allowed,
+        allowed_algorithms=[header_alg],
         leeway_seconds=leeway_seconds,
     )
 

@@ -3,6 +3,7 @@ pub mod admin_email;
 pub mod admin_telegram;
 pub mod auth;
 pub mod consent;
+pub mod device;
 pub mod dto;
 pub mod email;
 pub mod forward;
@@ -74,6 +75,10 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(
             "/api/v1/oidc/consent/{challenge}",
             get(consent::get_consent).post(consent::submit_consent),
+        )
+        .route(
+            "/api/v1/oidc/device",
+            get(device::get_device_verification).post(device::submit_device_decision),
         )
         .route("/api/v1/auth/providers", get(auth::list_providers))
         .route(

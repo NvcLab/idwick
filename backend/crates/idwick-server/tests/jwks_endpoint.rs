@@ -80,7 +80,7 @@ async fn jwks_endpoint_serves_rfc7517_keys_with_cache_control_and_etag_304() {
     let (state, fake_clock, key_manager) = make_jwks_test_state().await;
     let app = build_router(state);
 
-    // 1. Initial GET returns 200 OK with Cache-Control, ETag, and 1 public Ed25519 JWK.
+    // 1. Initial GET returns 200 OK with Cache-Control, ETag, and 3 public JWKs (EdDSA, ES256, RS256).
     let response = app
         .clone()
         .oneshot(
@@ -113,15 +113,33 @@ async fn jwks_endpoint_serves_rfc7517_keys_with_cache_control_and_etag_304() {
     let body = response.into_body().collect().await.unwrap().to_bytes();
     let json: serde_json::Value = serde_json::from_slice(&body).unwrap();
     let keys = json["keys"].as_array().unwrap();
-    assert_eq!(keys.len(), 1);
-    assert_eq!(keys[0]["kty"], "OKP");
-    assert_eq!(keys[0]["crv"], "Ed25519");
-    assert_eq!(keys[0]["use"], "sig");
-    assert_eq!(keys[0]["alg"], "EdDSA");
-    assert!(keys[0]["kid"].as_str().unwrap().starts_with("idw_"));
-    assert!(!keys[0]["x"].as_str().unwrap().is_empty());
-    // Private key material `d` must NEVER be present.
-    assert!(keys[0].get("d").is_none());
+    assert_eq!(keys.len(), 3);
+    for key in keys {
+        assert_eq!(key["use"], "sig");
+        assert!(key["kid"].as_str().unwrap().starts_with("idw_"));
+        // Private key parameters must NEVER be exposed in JWKS.
+        for private_param in ["d", "p", "q", "dp", "dq", "qi"] {
+            assert!(
+                key.get(private_param).is_none(),
+                "JWKS must never expose private parameter `{private_param}`"
+            );
+        }
+    }
+    let ed_key = keys.iter().find(|k| k["alg"] == "EdDSA").unwrap();
+    assert_eq!(ed_key["kty"], "OKP");
+    assert_eq!(ed_key["crv"], "Ed25519");
+    assert!(!ed_key["x"].as_str().unwrap().is_empty());
+
+    let es_key = keys.iter().find(|k| k["alg"] == "ES256").unwrap();
+    assert_eq!(es_key["kty"], "EC");
+    assert_eq!(es_key["crv"], "P-256");
+    assert!(!es_key["x"].as_str().unwrap().is_empty());
+    assert!(!es_key["y"].as_str().unwrap().is_empty());
+
+    let rs_key = keys.iter().find(|k| k["alg"] == "RS256").unwrap();
+    assert_eq!(rs_key["kty"], "RSA");
+    assert!(!rs_key["n"].as_str().unwrap().is_empty());
+    assert!(!rs_key["e"].as_str().unwrap().is_empty());
 
     // 2. Conditional GET with matching ETag returns 304 Not Modified with empty body.
     let not_modified = app
@@ -158,7 +176,7 @@ async fn jwks_endpoint_serves_rfc7517_keys_with_cache_control_and_etag_304() {
         .unwrap();
     assert_eq!(weak_not_modified.status(), StatusCode::NOT_MODIFIED);
 
-    // 4. After rotation, ETag changes and If-None-Match with old ETag returns 200 OK with 2 keys.
+    // 4. After rotation, ETag changes and If-None-Match with old ETag returns 200 OK with 4 keys.
     fake_clock.advance(Duration::seconds(10));
     key_manager.rotate().await.unwrap();
 
@@ -184,7 +202,7 @@ async fn jwks_endpoint_serves_rfc7517_keys_with_cache_control_and_etag_304() {
     assert_ne!(new_etag, etag);
     let rotated_body = after_rotate.into_body().collect().await.unwrap().to_bytes();
     let rotated_json: serde_json::Value = serde_json::from_slice(&rotated_body).unwrap();
-    assert_eq!(rotated_json["keys"].as_array().unwrap().len(), 2);
+    assert_eq!(rotated_json["keys"].as_array().unwrap().len(), 4);
 
     // 5. After grace period expires and keys retire, JWKS drops the retired key.
     fake_clock.advance(Duration::seconds(4200));
@@ -203,7 +221,7 @@ async fn jwks_endpoint_serves_rfc7517_keys_with_cache_control_and_etag_304() {
     assert_eq!(after_retire.status(), StatusCode::OK);
     let retired_body = after_retire.into_body().collect().await.unwrap().to_bytes();
     let retired_json: serde_json::Value = serde_json::from_slice(&retired_body).unwrap();
-    assert_eq!(retired_json["keys"].as_array().unwrap().len(), 1);
+    assert_eq!(retired_json["keys"].as_array().unwrap().len(), 3);
 }
 
 #[test]
@@ -240,6 +258,9 @@ fn config_fails_fast_when_master_encryption_key_missing_or_invalid() {
             id_token_ttl_secs: 900,
             refresh_token_ttl_secs: 2_592_000,
             auth_code_ttl_secs: 60,
+            device_code_ttl_secs: 600,
+            device_poll_interval_secs: 5,
+            device_verification_url: None,
             session_ttl_secs: 604_800,
             session_cookie_name: "idwick_session".into(),
             csrf_cookie_name: "idwick_csrf".into(),

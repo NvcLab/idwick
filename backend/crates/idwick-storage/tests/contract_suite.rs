@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use idwick_core::clock::{Clock, FakeClock};
-use idwick_core::domain::OAuthClient;
+use idwick_core::domain::{DEFAULT_OAUTH_GRANTS, OAuthClient, SigningAlgorithm};
 use idwick_core::ids::ClientId;
 use idwick_core::ports::{CacheStore, Storage};
 use idwick_storage::{
@@ -127,6 +127,8 @@ async fn postgres_storage_passes_contract_suite_and_advisory_locks() {
         redirect_uris: vec!["https://sync.example.com/cb".into()],
         post_logout_redirect_uris: Vec::new(),
         allowed_scopes: vec!["openid".into()],
+        allowed_grants: DEFAULT_OAUTH_GRANTS.iter().map(|s| (*s).into()).collect(),
+        signing_algorithm: SigningAlgorithm::EdDsa,
         is_public: true,
         backchannel_logout_uri: None,
         created_at: now,

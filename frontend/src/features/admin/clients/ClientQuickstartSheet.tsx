@@ -15,6 +15,7 @@ import {
 } from '@/components/ui/sheet'
 import {
   buildQuickstartSnippet,
+  formatGrantBadgeLabel,
   type QuickstartFramework,
 } from '@/features/admin/clients/client-utils'
 import { useClipboard } from '@/hooks/useClipboard'
@@ -73,6 +74,9 @@ export function ClientQuickstartSheet({
                       {client.is_public
                         ? t('admin.clients.public')
                         : t('admin.clients.confidential')}
+                    </Badge>
+                    <Badge variant="secondary" className="font-mono text-[11px] shrink-0" translate="no">
+                      {client.signing_algorithm}
                     </Badge>
                   </div>
                   <SheetDescription className="mt-1 flex items-center gap-1.5 min-w-0">
@@ -231,6 +235,24 @@ export function ClientQuickstartSheet({
                           className="shrink-0"
                         />
                       </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <p className="text-xs font-medium text-muted-foreground">
+                    {t('admin.clients.grantsColumn')}
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {client.allowed_grants.map((grant) => (
+                      <Badge
+                        key={grant}
+                        variant="secondary"
+                        className="font-mono text-[11px]"
+                        translate="no"
+                      >
+                        {formatGrantBadgeLabel(grant)}
+                      </Badge>
                     ))}
                   </div>
                 </div>

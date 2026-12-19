@@ -3,20 +3,27 @@
 //! Intentionally depends only on `idwick-core` and `idwick-crypto` (no `sqlx`, no `axum`, no `chrono`).
 
 pub mod config;
+pub mod device;
 pub mod error;
 pub mod service;
 pub mod tokens;
 pub mod validation;
 
 pub use config::{
-    DEFAULT_ACCESS_TOKEN_TTL_SECS, DEFAULT_AUTH_CODE_TTL_SECS, DEFAULT_ID_TOKEN_TTL_SECS,
-    DEFAULT_REFRESH_TOKEN_TTL_SECS, OidcConfig, normalize_issuer,
+    DEFAULT_ACCESS_TOKEN_TTL_SECS, DEFAULT_AUTH_CODE_TTL_SECS, DEFAULT_DEVICE_CODE_TTL_SECS,
+    DEFAULT_DEVICE_POLL_INTERVAL_SECS, DEFAULT_ID_TOKEN_TTL_SECS, DEFAULT_REFRESH_TOKEN_TTL_SECS,
+    OidcConfig, normalize_issuer,
+};
+pub use device::{
+    DeviceAuthorizationRequest, DeviceAuthorizationResponse, DeviceCodeGrantRequest,
+    DeviceUserCodeInfo,
 };
 pub use error::OidcError;
 pub use idwick_crypto::KeyCipher;
 pub use service::{
     AuthorizationCodeGrantRequest, AuthorizeOutcome, AuthorizeRequest, ClientAuth,
-    ConsentChallengeInfo, ConsentDecision, DiscoveryDocument, LogoutOutcome, LogoutRequest,
+    ClientCredentialsGrantRequest, ConsentChallengeInfo, ConsentDecision, DiscoveryDocument,
+    IntrospectCaller, IntrospectRequest, IntrospectResponse, LogoutOutcome, LogoutRequest,
     OidcService, RefreshTokenGrantRequest, RequestContext, RevokeRequest, TokenResponse,
     UserInfoResponse,
 };

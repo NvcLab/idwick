@@ -101,4 +101,94 @@ pub async fn run_cache_contract_suite(cache: Arc<dyn CacheStore>) {
         .await
         .unwrap();
     assert!(r4.allowed);
+
+    // 7. Atomic set_nx_ex: zero TTL rejected, first insert wins, second loses, post-expiry wins.
+    let nx_zero_err = cache
+        .set_nx_ex("contract:nx:zero", "v", Duration::ZERO)
+        .await
+        .unwrap_err();
+    assert!(matches!(nx_zero_err, CoreError::InvalidInput(_)));
+
+    let nx_key = format!("contract:nx:{}", Uuid::now_v7());
+    assert!(
+        cache
+            .set_nx_ex(&nx_key, "first", Duration::from_millis(60))
+            .await
+            .unwrap()
+    );
+    assert_eq!(cache.get(&nx_key).await.unwrap().as_deref(), Some("first"));
+    assert!(
+        !cache
+            .set_nx_ex(&nx_key, "second", Duration::from_secs(30))
+            .await
+            .unwrap()
+    );
+    assert_eq!(cache.get(&nx_key).await.unwrap().as_deref(), Some("first"));
+
+    tokio::time::sleep(Duration::from_millis(90)).await;
+    assert!(
+        cache
+            .set_nx_ex(&nx_key, "after-expiry", Duration::from_secs(30))
+            .await
+            .unwrap()
+    );
+    assert_eq!(
+        cache.get(&nx_key).await.unwrap().as_deref(),
+        Some("after-expiry")
+    );
+
+    // 8. Atomic compare_and_swap: zero TTL rejected, missing key fails, match succeeds, mismatch fails.
+    let cas_zero_err = cache
+        .compare_and_swap("contract:cas:zero", "a", "b", Duration::ZERO)
+        .await
+        .unwrap_err();
+    assert!(matches!(cas_zero_err, CoreError::InvalidInput(_)));
+
+    let cas_key = format!("contract:cas:{}", Uuid::now_v7());
+    assert!(
+        !cache
+            .compare_and_swap(&cas_key, "v1", "v2", Duration::from_secs(30))
+            .await
+            .unwrap()
+    );
+    cache
+        .set_ex(&cas_key, "v1", Duration::from_secs(30))
+        .await
+        .unwrap();
+    assert!(
+        !cache
+            .compare_and_swap(&cas_key, "wrong", "v2", Duration::from_secs(30))
+            .await
+            .unwrap()
+    );
+    assert_eq!(cache.get(&cas_key).await.unwrap().as_deref(), Some("v1"));
+    assert!(
+        cache
+            .compare_and_swap(&cas_key, "v1", "v2", Duration::from_secs(30))
+            .await
+            .unwrap()
+    );
+    assert_eq!(cache.get(&cas_key).await.unwrap().as_deref(), Some("v2"));
+
+    // Concurrent CAS race: strictly one caller may transition v2 -> v3-*.
+    let mut cas_set = JoinSet::new();
+    for i in 0..16 {
+        let c = Arc::clone(&cache);
+        let k = cas_key.clone();
+        cas_set.spawn(async move {
+            c.compare_and_swap(&k, "v2", &format!("v3-{i}"), Duration::from_secs(30))
+                .await
+                .unwrap()
+        });
+    }
+    let mut cas_winners = 0usize;
+    while let Some(res) = cas_set.join_next().await {
+        if res.unwrap() {
+            cas_winners += 1;
+        }
+    }
+    assert_eq!(
+        cas_winners, 1,
+        "strictly one concurrent compare_and_swap call must win"
+    );
 }

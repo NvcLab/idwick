@@ -241,6 +241,8 @@ impl Storage for PostgresStorage {
                 .bind(&client.redirect_uris)
                 .bind(&client.post_logout_redirect_uris)
                 .bind(&client.allowed_scopes)
+                .bind(&client.allowed_grants)
+                .bind(client.signing_algorithm.as_str())
                 .bind(client.is_public)
                 .bind(&client.backchannel_logout_uri)
                 .bind(client.created_at)

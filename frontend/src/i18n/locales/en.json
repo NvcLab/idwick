@@ -48,6 +48,9 @@
     "csrf_invalid": "Security token mismatch. Please refresh the page and try again.",
     "rate_limited": "Too many requests. Please wait a moment and try again.",
     "consent_challenge_invalid": "This authorization request has expired or was already used.",
+    "device_code_invalid": "This device code is invalid, expired, or has already been used.",
+    "invalid_user_code": "Enter a valid device verification code.",
+    "access_denied": "Access was denied for this request.",
     "upstream_auth_denied": "Authentication was cancelled or denied by the identity provider.",
     "login_csrf_invalid": "Login session verification failed. Please start sign-in again.",
     "invalid_auth_state": "Login state expired or already used. Please try signing in again.",
@@ -202,6 +205,30 @@
       "offline_access": "Maintain access when you are offline (refresh tokens)"
     },
     "unknownScope": "Access scope: {{scope}}"
+  },
+  "device": {
+    "showcaseTitle": "Connect your device.",
+    "showcaseSubtitle": "Verify the code shown on your CLI, TV, or headless device before granting access to your {{brand}} account.",
+    "title": "Verify device",
+    "subtitle": "{{client}} is requesting access to your {{brand}} account from a device.",
+    "enterCodePrompt": "Enter the verification code displayed on your device to continue.",
+    "codeLabel": "Device code",
+    "codePlaceholder": "XXXX-XXXX",
+    "codeHint": "Match the 8-character code shown on your device screen or terminal.",
+    "verifyCode": "Continue",
+    "verifying": "Checking code…",
+    "signedInAs": "Signed in as",
+    "userCode": "Verification code",
+    "requestedScopes": "Requested permissions",
+    "approve": "Approve device",
+    "deny": "Deny",
+    "useDifferentCode": "Use a different code",
+    "approvedTitle": "Device authorized",
+    "approvedDesc": "Access has been granted. You can now return to your device and close this window.",
+    "deniedTitle": "Device request denied",
+    "deniedDesc": "The device was not granted access to your account. You can close this window.",
+    "authorizeAnother": "Verify another device",
+    "backToProfile": "Back to Profile"
   },
   "profile": {
     "mfa": {
@@ -451,6 +478,7 @@
       "clientId": "Client ID",
       "name": "Display Name",
       "type": "Type",
+      "grantsColumn": "Allowed Grants",
       "scopesColumn": "Allowed Scopes",
       "public": "Public (PKCE)",
       "confidential": "Confidential",
@@ -459,6 +487,16 @@
       "quickstartTitle": "Quickstart Integration",
       "isPublic": "Public Client (PKCE)",
       "isPublicHint": "Enable for SPAs, mobile apps, or native clients without a server-side secret.",
+      "allowedGrants": "Allowed Grant Types",
+      "signingAlgorithm": "JWT Signing Algorithm",
+      "confidentialOnly": "Available for confidential clients only.",
+      "redirectUrisOptionalHint": "Optional when Authorization Code grant is disabled.",
+      "grants": {
+        "authorization_code": "Authorization Code (PKCE)",
+        "refresh_token": "Refresh Token",
+        "client_credentials": "Client Credentials (M2M)",
+        "urn:ietf:params:oauth:grant-type:device_code": "Device Authorization (RFC 8628)"
+      },
       "redirectUris": "Redirect URIs (one per line, exact match)",
       "postLogoutRedirectUris": "Post-Logout Redirect URIs (one per line)",
       "allowedScopes": "Allowed Scopes (space or comma separated)",
@@ -481,6 +519,7 @@
       "validation": {
         "clientIdRequired": "Client ID is required.",
         "nameRequired": "Display name is required.",
+        "grantsRequired": "Select at least one allowed grant type.",
         "redirectUrisRequired": "At least one exact redirect URI is required.",
         "scopesRequired": "Specify at least one allowed scope."
       }

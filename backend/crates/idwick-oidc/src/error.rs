@@ -37,6 +37,15 @@ pub enum OidcError {
     #[error("consent_required: {0}")]
     ConsentRequired(String),
 
+    #[error("authorization_pending: {0}")]
+    AuthorizationPending(String),
+
+    #[error("slow_down: {0}")]
+    SlowDown(String),
+
+    #[error("expired_token: {0}")]
+    ExpiredToken(String),
+
     #[error("server_error: {0}")]
     ServerError(String),
 }
@@ -57,6 +66,9 @@ impl OidcError {
             Self::InvalidToken(_) => "invalid_token",
             Self::LoginRequired(_) => "login_required",
             Self::ConsentRequired(_) => "consent_required",
+            Self::AuthorizationPending(_) => "authorization_pending",
+            Self::SlowDown(_) => "slow_down",
+            Self::ExpiredToken(_) => "expired_token",
             Self::ServerError(_) => "server_error",
         }
     }
@@ -75,7 +87,10 @@ impl OidcError {
             | Self::UnsupportedGrantType(msg)
             | Self::InvalidToken(msg)
             | Self::LoginRequired(msg)
-            | Self::ConsentRequired(msg) => msg.as_str(),
+            | Self::ConsentRequired(msg)
+            | Self::AuthorizationPending(msg)
+            | Self::SlowDown(msg)
+            | Self::ExpiredToken(msg) => msg.as_str(),
             Self::ServerError(_) => "internal server error",
         }
     }

@@ -28,21 +28,23 @@ use crate::postgres::{ADMIN_ROLE_ADVISORY_LOCK_KEY, PostgresUnitOfWork};
 pub(crate) const UPSERT_OAUTH_CLIENT_SQL: &str = r#"
 INSERT INTO oauth_clients (
     client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris, allowed_scopes,
-    is_public, backchannel_logout_uri, created_at, updated_at
+    allowed_grants, signing_algorithm, is_public, backchannel_logout_uri, created_at, updated_at
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 ON CONFLICT (client_id) DO UPDATE SET
     name = EXCLUDED.name,
     client_secret_hash = EXCLUDED.client_secret_hash,
     redirect_uris = EXCLUDED.redirect_uris,
     post_logout_redirect_uris = EXCLUDED.post_logout_redirect_uris,
     allowed_scopes = EXCLUDED.allowed_scopes,
+    allowed_grants = EXCLUDED.allowed_grants,
+    signing_algorithm = EXCLUDED.signing_algorithm,
     is_public = EXCLUDED.is_public,
     backchannel_logout_uri = EXCLUDED.backchannel_logout_uri,
     updated_at = EXCLUDED.updated_at
 RETURNING
     client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris, allowed_scopes,
-    is_public, backchannel_logout_uri, created_at, updated_at
+    allowed_grants, signing_algorithm, is_public, backchannel_logout_uri, created_at, updated_at
 "#;
 
 fn escape_like_pattern(input: &str) -> String {
@@ -619,12 +621,14 @@ impl OAuthClientRepo for PostgresUnitOfWork {
             r#"
             INSERT INTO oauth_clients (
                 client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris,
-                allowed_scopes, is_public, backchannel_logout_uri, created_at, updated_at
+                allowed_scopes, allowed_grants, signing_algorithm, is_public,
+                backchannel_logout_uri, created_at, updated_at
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
             RETURNING
                 client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris,
-                allowed_scopes, is_public, backchannel_logout_uri, created_at, updated_at
+                allowed_scopes, allowed_grants, signing_algorithm, is_public,
+                backchannel_logout_uri, created_at, updated_at
             "#,
         )
         .bind(client.client_id.as_str())
@@ -633,6 +637,8 @@ impl OAuthClientRepo for PostgresUnitOfWork {
         .bind(&client.redirect_uris)
         .bind(&client.post_logout_redirect_uris)
         .bind(&client.allowed_scopes)
+        .bind(&client.allowed_grants)
+        .bind(client.signing_algorithm.as_str())
         .bind(client.is_public)
         .bind(&client.backchannel_logout_uri)
         .bind(client.created_at)
@@ -660,6 +666,8 @@ impl OAuthClientRepo for PostgresUnitOfWork {
             .bind(&client.redirect_uris)
             .bind(&client.post_logout_redirect_uris)
             .bind(&client.allowed_scopes)
+            .bind(&client.allowed_grants)
+            .bind(client.signing_algorithm.as_str())
             .bind(client.is_public)
             .bind(&client.backchannel_logout_uri)
             .bind(client.created_at)
@@ -689,13 +697,16 @@ impl OAuthClientRepo for PostgresUnitOfWork {
                 redirect_uris = $4,
                 post_logout_redirect_uris = $5,
                 allowed_scopes = $6,
-                is_public = $7,
-                backchannel_logout_uri = $8,
-                updated_at = $9
+                allowed_grants = $7,
+                signing_algorithm = $8,
+                is_public = $9,
+                backchannel_logout_uri = $10,
+                updated_at = $11
             WHERE client_id = $1
             RETURNING
                 client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris,
-                allowed_scopes, is_public, backchannel_logout_uri, created_at, updated_at
+                allowed_scopes, allowed_grants, signing_algorithm, is_public,
+                backchannel_logout_uri, created_at, updated_at
             "#,
         )
         .bind(client.client_id.as_str())
@@ -704,6 +715,8 @@ impl OAuthClientRepo for PostgresUnitOfWork {
         .bind(&client.redirect_uris)
         .bind(&client.post_logout_redirect_uris)
         .bind(&client.allowed_scopes)
+        .bind(&client.allowed_grants)
+        .bind(client.signing_algorithm.as_str())
         .bind(client.is_public)
         .bind(&client.backchannel_logout_uri)
         .bind(client.updated_at)
@@ -723,7 +736,8 @@ impl OAuthClientRepo for PostgresUnitOfWork {
             r#"
             SELECT
                 client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris,
-                allowed_scopes, is_public, backchannel_logout_uri, created_at, updated_at
+                allowed_scopes, allowed_grants, signing_algorithm, is_public,
+                backchannel_logout_uri, created_at, updated_at
             FROM oauth_clients
             WHERE client_id = $1
             "#,
@@ -744,7 +758,8 @@ impl OAuthClientRepo for PostgresUnitOfWork {
             r#"
             SELECT
                 client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris,
-                allowed_scopes, is_public, backchannel_logout_uri, created_at, updated_at
+                allowed_scopes, allowed_grants, signing_algorithm, is_public,
+                backchannel_logout_uri, created_at, updated_at
             FROM oauth_clients
             WHERE client_id = $1
             FOR UPDATE
@@ -763,7 +778,8 @@ impl OAuthClientRepo for PostgresUnitOfWork {
             r#"
             SELECT
                 client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris,
-                allowed_scopes, is_public, backchannel_logout_uri, created_at, updated_at
+                allowed_scopes, allowed_grants, signing_algorithm, is_public,
+                backchannel_logout_uri, created_at, updated_at
             FROM oauth_clients
             ORDER BY client_id ASC
             "#,

@@ -1,12 +1,13 @@
 //! Asymmetric signing key lifecycle manager, zero-downtime rotation, and in-process JWKS cache.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
 use idwick_core::CoreError;
 use idwick_core::clock::Clock;
-use idwick_core::domain::{SigningKey, SigningKeyStatus};
-use idwick_core::ids::KeyId;
+use idwick_core::domain::{AuditLogEntry, SigningKey, SigningKeyStatus};
+use idwick_core::ids::{AuditLogId, KeyId};
 use idwick_core::ports::{KeyCipher, Storage};
 use idwick_core::secrets::{ExposeSecret, SecretBox};
 use jsonwebtoken::{TokenData, Validation};
@@ -16,9 +17,7 @@ use time::{Duration, OffsetDateTime};
 use tokio::sync::Mutex;
 use uuid::{NoContext, Timestamp, Uuid};
 
-use crate::jwk::{
-    JwkSet, PublicJwk, SigningAlgorithm, compute_jwks_etag, generate_ed25519_keypair,
-};
+use crate::jwk::{JwkSet, PublicJwk, SigningAlgorithm, compute_jwks_etag, generate_keypair};
 use crate::jwt::{decode_jwt_header, sign_jwt, verify_jwt_with_decoded_header};
 
 /// Minimum cooldown between forced JWKS DB reloads triggered by unknown `kid`s,
@@ -133,7 +132,7 @@ pub struct KeyManager {
     clock: Arc<dyn Clock>,
     policy: KeyRotationPolicy,
     jwks_cache: Arc<RwLock<Option<CachedJwks>>>,
-    active_key_cache: Arc<RwLock<Option<CachedActiveKey>>>,
+    active_key_cache: Arc<RwLock<HashMap<SigningAlgorithm, CachedActiveKey>>>,
     reload_lock: Arc<Mutex<()>>,
     jwks_cache_hits: AtomicU64,
     jwks_reloads: AtomicU64,
@@ -159,7 +158,7 @@ impl KeyManager {
             clock,
             policy,
             jwks_cache: Arc::new(RwLock::new(None)),
-            active_key_cache: Arc::new(RwLock::new(None)),
+            active_key_cache: Arc::new(RwLock::new(HashMap::new())),
             reload_lock: Arc::new(Mutex::new(())),
             jwks_cache_hits: AtomicU64::new(0),
             jwks_reloads: AtomicU64::new(0),
@@ -181,50 +180,71 @@ impl KeyManager {
         self.policy
     }
 
-    /// Ensures an `active` signing key exists for the configured algorithm.
+    /// Ensures an `active` signing key exists for every supported signing algorithm
+    /// (`EdDSA`, `ES256`, `RS256`).
     ///
     /// Guarded by `lock_signing_keys()` (`pg_advisory_xact_lock` in PostgreSQL) so concurrent
     /// rolling deploys never race or fail with duplicate-active-key errors.
-    pub async fn bootstrap(&self) -> Result<SigningKey, CoreError> {
+    pub async fn bootstrap(&self) -> Result<Vec<SigningKey>, CoreError> {
         let mut tx = self.storage.begin().await?;
         tx.lock_signing_keys().await?;
 
-        if let Some(existing) = tx
-            .find_active_signing_key(self.policy.algorithm.as_str())
-            .await?
-        {
-            tx.commit().await?;
-            return Ok(existing);
+        let now = self.clock.now();
+        let mut active_keys = Vec::with_capacity(SigningAlgorithm::ALL.len());
+        let mut created_keys = Vec::new();
+
+        for algorithm in SigningAlgorithm::ALL {
+            if let Some(existing) = tx.find_active_signing_key(algorithm.as_str()).await? {
+                active_keys.push(existing);
+                continue;
+            }
+
+            let new_key = self.generate_encrypted_signing_key(algorithm, now)?;
+            let created = tx.create_signing_key(&new_key).await?;
+            created_keys.push((
+                created.kid.clone(),
+                created.algorithm.clone(),
+                created.kek_version,
+            ));
+            active_keys.push(created);
         }
 
-        let now = self.clock.now();
-        let new_key = self.generate_encrypted_signing_key(now)?;
-        let created = tx.create_signing_key(&new_key).await?;
         tx.commit().await?;
 
-        self.invalidate_caches();
-        tracing::info!(
-            kid = %created.kid,
-            algorithm = %created.algorithm,
-            kek_version = created.kek_version,
-            "bootstrapped initial active OIDC signing key"
-        );
-        Ok(created)
+        if !created_keys.is_empty() {
+            self.invalidate_caches();
+            for (kid, algorithm, kek_version) in created_keys {
+                tracing::info!(
+                    kid = %kid,
+                    algorithm = %algorithm,
+                    kek_version = kek_version,
+                    "bootstrapped initial active OIDC signing key"
+                );
+            }
+        }
+        Ok(active_keys)
     }
 
-    /// Performs a zero-downtime key rotation:
-    /// 1. Transitions the current `active` key (if any) to `verify_only` (`rotated_at = now`).
-    /// 2. Transitions any `verify_only` keys past `verify_only_grace_period` to `retired`.
-    /// 3. Generates and activates a fresh signing key.
-    /// 4. Invalidates the in-process JWKS and active-key caches.
+    /// Performs a zero-downtime key rotation for the default policy algorithm.
     pub async fn rotate(&self) -> Result<KeyRotationResult, CoreError> {
+        self.rotate_for(self.policy.algorithm).await
+    }
+
+    /// Performs a zero-downtime key rotation for `algorithm`:
+    /// 1. Transitions the current `active` key for `algorithm` (if any) to `verify_only` (`rotated_at = now`).
+    /// 2. Transitions any `verify_only` keys past `verify_only_grace_period` to `retired`.
+    /// 3. Generates and activates a fresh signing key for `algorithm`.
+    /// 4. Records a `keys.signing_key_rotated` audit log entry in the same transaction.
+    /// 5. Invalidates the in-process JWKS and active-key caches.
+    pub async fn rotate_for(
+        &self,
+        algorithm: SigningAlgorithm,
+    ) -> Result<KeyRotationResult, CoreError> {
         let mut tx = self.storage.begin().await?;
         tx.lock_signing_keys().await?;
         let now = self.clock.now();
 
-        let previous_active = tx
-            .find_active_signing_key(self.policy.algorithm.as_str())
-            .await?;
+        let previous_active = tx.find_active_signing_key(algorithm.as_str()).await?;
 
         let previous_active_kid = if let Some(active) = previous_active {
             tx.update_signing_key_status(&active.kid, SigningKeyStatus::VerifyOnly, Some(now))
@@ -236,8 +256,25 @@ impl KeyManager {
 
         let retired_kids = self.retire_expired_in_tx(&mut *tx, now).await?;
 
-        let new_key = self.generate_encrypted_signing_key(now)?;
+        let new_key = self.generate_encrypted_signing_key(algorithm, now)?;
         let created = tx.create_signing_key(&new_key).await?;
+
+        tx.insert_audit_log(&AuditLogEntry {
+            id: AuditLogId::new_at(now),
+            user_id: None,
+            event_type: "keys.signing_key_rotated".to_owned(),
+            ip_address: None,
+            user_agent: None,
+            metadata: serde_json::json!({
+                "algorithm": algorithm.as_str(),
+                "new_active_kid": created.kid.as_str(),
+                "previous_active_kid": previous_active_kid.as_ref().map(KeyId::as_str),
+                "retired_kids": retired_kids.iter().map(KeyId::as_str).collect::<Vec<_>>(),
+            }),
+            created_at: now,
+        })
+        .await?;
+
         tx.commit().await?;
 
         self.invalidate_caches();
@@ -307,16 +344,28 @@ impl KeyManager {
                 .active_key_cache
                 .write()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            *guard = None;
+            guard.clear();
         }
     }
 
-    /// Signs `claims` with the currently `active` signing key.
+    /// Signs `claims` with the currently `active` signing key for the default policy algorithm.
     ///
     /// Guarantees that `active.kid` is present in the local JWKS cache before returning,
     /// so a replica never emits a token whose `kid` it is not yet serving on `/.well-known/jwks.json`.
     pub async fn sign_jwt<T: Serialize>(&self, claims: &T) -> Result<String, CoreError> {
-        let active = self.get_active_signing_key().await?;
+        self.sign_jwt_for(self.policy.algorithm, claims).await
+    }
+
+    /// Signs `claims` with the currently `active` signing key for `algorithm`.
+    ///
+    /// Guarantees that `active.kid` is present in the local JWKS cache before returning,
+    /// so a replica never emits a token whose `kid` it is not yet serving on `/.well-known/jwks.json`.
+    pub async fn sign_jwt_for<T: Serialize>(
+        &self,
+        algorithm: SigningAlgorithm,
+        claims: &T,
+    ) -> Result<String, CoreError> {
+        let active = self.get_active_signing_key(algorithm).await?;
 
         // Ensure the local JWKS cache already publishes `kid` before issuing the token.
         let now = self.clock.now();
@@ -373,31 +422,38 @@ impl KeyManager {
         self.policy.jwks_cache_ttl.min(UNKNOWN_KID_RELOAD_COOLDOWN)
     }
 
-    async fn get_active_signing_key(&self) -> Result<ActiveSigningMaterial, CoreError> {
+    async fn get_active_signing_key(
+        &self,
+        algorithm: SigningAlgorithm,
+    ) -> Result<ActiveSigningMaterial, CoreError> {
         let now = self.clock.now();
-        if let Some(cached) = self.read_fresh_active_key(now) {
+        if let Some(cached) = self.read_fresh_active_key(algorithm, now) {
             return Ok(cached);
         }
 
         let _lock = self.reload_lock.lock().await;
         let now = self.clock.now();
-        if let Some(cached) = self.read_fresh_active_key(now) {
+        if let Some(cached) = self.read_fresh_active_key(algorithm, now) {
             return Ok(cached);
         }
 
         let mut tx = self.storage.begin().await?;
         let active = tx
-            .find_active_signing_key(self.policy.algorithm.as_str())
+            .find_active_signing_key(algorithm.as_str())
             .await?
             .ok_or_else(|| {
                 CoreError::Crypto(format!(
-                    "no active signing key found for algorithm {}",
-                    self.policy.algorithm
+                    "no active signing key found for algorithm {algorithm}"
                 ))
             })?;
         tx.commit().await?;
 
-        let algorithm: SigningAlgorithm = active.algorithm.parse()?;
+        let parsed_algorithm: SigningAlgorithm = active.algorithm.parse()?;
+        if parsed_algorithm != algorithm {
+            return Err(CoreError::Crypto(format!(
+                "active signing key algorithm mismatch: expected {algorithm}, got {parsed_algorithm}"
+            )));
+        }
         let private_pkcs8 = Arc::new(
             self.cipher
                 .decrypt(active.kek_version, &active.private_key_encrypted)?,
@@ -405,7 +461,7 @@ impl KeyManager {
 
         let material = ActiveSigningMaterial {
             kid: active.kid,
-            algorithm,
+            algorithm: parsed_algorithm,
             private_pkcs8,
         };
 
@@ -413,24 +469,31 @@ impl KeyManager {
             .active_key_cache
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        *guard = Some(CachedActiveKey {
-            material: ActiveSigningMaterial {
-                kid: material.kid.clone(),
-                algorithm: material.algorithm,
-                private_pkcs8: Arc::clone(&material.private_pkcs8),
+        guard.insert(
+            algorithm,
+            CachedActiveKey {
+                material: ActiveSigningMaterial {
+                    kid: material.kid.clone(),
+                    algorithm: material.algorithm,
+                    private_pkcs8: Arc::clone(&material.private_pkcs8),
+                },
+                cached_at: now,
             },
-            cached_at: now,
-        });
+        );
 
         Ok(material)
     }
 
-    fn read_fresh_active_key(&self, now: OffsetDateTime) -> Option<ActiveSigningMaterial> {
+    fn read_fresh_active_key(
+        &self,
+        algorithm: SigningAlgorithm,
+        now: OffsetDateTime,
+    ) -> Option<ActiveSigningMaterial> {
         let guard = self
             .active_key_cache
             .read()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let cached = guard.as_ref()?;
+        let cached = guard.get(&algorithm)?;
         let age = now - cached.cached_at;
         if age >= Duration::ZERO && age < self.policy.jwks_cache_ttl {
             Some(ActiveSigningMaterial {
@@ -557,15 +620,17 @@ impl KeyManager {
         Ok(retired)
     }
 
-    fn generate_encrypted_signing_key(&self, now: OffsetDateTime) -> Result<SigningKey, CoreError> {
+    fn generate_encrypted_signing_key(
+        &self,
+        algorithm: SigningAlgorithm,
+        now: OffsetDateTime,
+    ) -> Result<SigningKey, CoreError> {
         let secs = u64::try_from(now.unix_timestamp()).unwrap_or(0);
         let nanos = now.nanosecond();
         let ts = Timestamp::from_unix(NoContext, secs, nanos);
         let kid = KeyId::new(format!("idw_{}", Uuid::new_v7(ts)))?;
 
-        let (public_jwk, private_pkcs8) = match self.policy.algorithm {
-            SigningAlgorithm::EdDsa => generate_ed25519_keypair(&kid)?,
-        };
+        let (public_jwk, private_pkcs8) = generate_keypair(algorithm, &kid)?;
 
         let (kek_version, private_key_encrypted) =
             self.cipher.encrypt(private_pkcs8.expose_secret())?;
@@ -575,7 +640,7 @@ impl KeyManager {
 
         Ok(SigningKey {
             kid,
-            algorithm: self.policy.algorithm.as_str().to_owned(),
+            algorithm: algorithm.as_str().to_owned(),
             kek_version,
             public_jwk: public_jwk_value,
             private_key_encrypted,

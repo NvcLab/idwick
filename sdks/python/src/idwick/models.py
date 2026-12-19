@@ -35,6 +35,7 @@ __all__ = [
     "AccessTokenClaims",
     "ApiProblem",
     "DeletePasskeyResponse",
+    "DeviceAuthorizationResponse",
     "DiscoveryDocument",
     "IdTokenClaims",
     "IdwickUser",
@@ -43,6 +44,7 @@ __all__ = [
     "InternalTelegramMiniAppResponse",
     "InternalUsersBatchRequest",
     "InternalUsersBatchResponse",
+    "IntrospectResponse",
     "LinkedIdentityDto",
     "PasskeyAuthResponse",
     "PasskeyDto",
@@ -56,6 +58,7 @@ __all__ = [
     "ProfileResponse",
     "ProviderInfoDto",
     "ProvidersListResponse",
+    "TokenResponse",
     "UiConfigResponse",
     "UpdatePasskeyLabelRequest",
 ]
@@ -72,6 +75,8 @@ class DiscoveryDocument(BaseModel):
     userinfo_endpoint: str
     jwks_uri: str
     revocation_endpoint: str | None = None
+    introspection_endpoint: str | None = None
+    device_authorization_endpoint: str | None = None
     end_session_endpoint: str | None = None
     response_types_supported: list[str] = Field(default_factory=list)
     subject_types_supported: list[str] = Field(default_factory=list)
@@ -79,9 +84,54 @@ class DiscoveryDocument(BaseModel):
     scopes_supported: list[str] = Field(default_factory=list)
     token_endpoint_auth_methods_supported: list[str] = Field(default_factory=list)
     revocation_endpoint_auth_methods_supported: list[str] = Field(default_factory=list)
+    introspection_endpoint_auth_methods_supported: list[str] = Field(default_factory=list)
     grant_types_supported: list[str] = Field(default_factory=list)
     code_challenge_methods_supported: list[str] = Field(default_factory=list)
     claims_supported: list[str] = Field(default_factory=list)
+
+
+class TokenResponse(BaseModel):
+    """Standardized OAuth2 / OIDC token endpoint response payload."""
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    access_token: str
+    token_type: str
+    expires_in: int
+    refresh_token: str | None = None
+    id_token: str | None = None
+    scope: str | None = None
+
+
+class IntrospectResponse(BaseModel):
+    """RFC 7662 §2.2 OAuth2 Token Introspection response."""
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    active: bool
+    scope: str | None = None
+    client_id: str | None = None
+    token_type: str | None = None
+    exp: int | None = None
+    iat: int | None = None
+    nbf: int | None = None
+    sub: str | None = None
+    aud: str | list[str] | None = None
+    iss: str | None = None
+    jti: str | None = None
+
+
+class DeviceAuthorizationResponse(BaseModel):
+    """RFC 8628 §3.2 OAuth2 Device Authorization response."""
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    device_code: str
+    user_code: str
+    verification_uri: str
+    verification_uri_complete: str
+    expires_in: int
+    interval: int
 
 
 class AccessTokenClaims(BaseModel):

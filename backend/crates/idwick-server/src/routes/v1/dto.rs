@@ -247,6 +247,8 @@ pub struct AdminClientDto {
     pub redirect_uris: Vec<String>,
     pub post_logout_redirect_uris: Vec<String>,
     pub allowed_scopes: Vec<String>,
+    pub allowed_grants: Vec<String>,
+    pub signing_algorithm: String,
     pub is_public: bool,
     pub has_secret: bool,
     pub backchannel_logout_uri: Option<String>,
@@ -264,6 +266,8 @@ impl From<&OAuthClient> for AdminClientDto {
             redirect_uris: client.redirect_uris.clone(),
             post_logout_redirect_uris: client.post_logout_redirect_uris.clone(),
             allowed_scopes: client.allowed_scopes.clone(),
+            allowed_grants: client.allowed_grants.clone(),
+            signing_algorithm: client.signing_algorithm.as_str().to_owned(),
             is_public: client.is_public,
             has_secret: client.client_secret_hash.is_some(),
             backchannel_logout_uri: client.backchannel_logout_uri.clone(),
@@ -285,11 +289,16 @@ pub struct CreateAdminClientRequest {
     pub client_id: String,
     #[serde(default)]
     pub name: String,
+    #[serde(default)]
     pub redirect_uris: Vec<String>,
     #[serde(default)]
     pub post_logout_redirect_uris: Vec<String>,
     #[serde(default)]
     pub allowed_scopes: Vec<String>,
+    #[serde(default)]
+    pub allowed_grants: Option<Vec<String>>,
+    #[serde(default)]
+    pub signing_algorithm: Option<String>,
     #[serde(default)]
     pub is_public: bool,
     #[serde(default)]
@@ -312,6 +321,8 @@ pub struct UpdateAdminClientRequest {
     pub redirect_uris: Option<Vec<String>>,
     pub post_logout_redirect_uris: Option<Vec<String>>,
     pub allowed_scopes: Option<Vec<String>>,
+    pub allowed_grants: Option<Vec<String>>,
+    pub signing_algorithm: Option<String>,
     #[serde(default, deserialize_with = "deserialize_double_option")]
     #[schema(value_type = Option<String>, nullable = true)]
     pub backchannel_logout_uri: Option<Option<String>>,
@@ -1014,6 +1025,66 @@ pub struct ConsentDecisionRequest {
 pub struct ConsentDecisionResponse {
     /// Validated OAuth2/OIDC `redirect_uri` carrying either `code` or `error=access_denied`.
     pub redirect_to: String,
+}
+
+/// Pending RFC 8628 device authorization details returned by `GET /api/v1/oidc/device`.
+///
+/// Custom `Debug` redacts `user_code` so codes never leak into logs.
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct DeviceVerificationInfoResponse {
+    pub client_id: String,
+    pub client_name: String,
+    pub scopes: Vec<String>,
+    /// Canonical normalized `XXXX-XXXX` user code.
+    pub user_code: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub expires_at: OffsetDateTime,
+    pub user_email: Option<String>,
+    pub user_display_name: Option<String>,
+}
+
+impl std::fmt::Debug for DeviceVerificationInfoResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DeviceVerificationInfoResponse")
+            .field("client_id", &self.client_id)
+            .field("client_name", &self.client_name)
+            .field("scopes", &self.scopes)
+            .field("user_code", &"[REDACTED]")
+            .field("expires_at", &self.expires_at)
+            .field(
+                "user_email",
+                &self.user_email.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("user_display_name", &self.user_display_name)
+            .finish()
+    }
+}
+
+/// Request body for `POST /api/v1/oidc/device`.
+///
+/// Custom `Debug` redacts `user_code` so codes never leak into logs.
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct DeviceDecisionRequest {
+    /// User code displayed on the device (normalized server-side).
+    pub user_code: String,
+    /// User decision: `"approve"` or `"deny"`.
+    pub decision: String,
+}
+
+impl std::fmt::Debug for DeviceDecisionRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DeviceDecisionRequest")
+            .field("user_code", &"[REDACTED]")
+            .field("decision", &self.decision)
+            .finish()
+    }
+}
+
+/// Response body for `POST /api/v1/oidc/device`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct DeviceDecisionResponse {
+    /// Resolution status: `"approved"` or `"denied"`.
+    pub status: String,
 }
 
 // =============================================================================

@@ -9,6 +9,7 @@ import { EmailVerifyPage } from '@/features/auth/EmailVerifyPage'
 import { LoginPage } from '@/features/auth/LoginPage'
 import { ResetPasswordPage } from '@/features/auth/ResetPasswordPage'
 import { ConsentPage } from '@/features/consent/ConsentPage'
+import { DeviceVerifyPage } from '@/features/device/DeviceVerifyPage'
 import { ProfilePage } from '@/features/profile/ProfilePage'
 import { BrandingProvider } from '@/lib/branding'
 
@@ -55,6 +56,7 @@ export function App() {
                   />
                   <Route path="/reset-password" element={<ResetPasswordPage />} />
                   <Route path="/consent" element={<ConsentPage />} />
+                  <Route path="/device" element={<DeviceVerifyPage />} />
                   <Route path="/profile" element={<ProfilePage />} />
                   <Route path="/admin/*" element={<AdminRoutes />} />
                   <Route path="*" element={<Navigate to="/login" replace />} />

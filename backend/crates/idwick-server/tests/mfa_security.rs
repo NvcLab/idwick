@@ -422,6 +422,11 @@ async fn totp_enrollment_login_replay_rejection_lockout_and_oidc_amr() {
             redirect_uris: vec!["https://app.example.com/cb".to_owned()],
             post_logout_redirect_uris: Vec::new(),
             allowed_scopes: vec!["openid".to_owned(), "profile".to_owned()],
+            allowed_grants: idwick_core::domain::DEFAULT_OAUTH_GRANTS
+                .iter()
+                .map(|g| (*g).to_owned())
+                .collect(),
+            signing_algorithm: idwick_core::domain::SigningAlgorithm::EdDsa,
             is_public: true,
             backchannel_logout_uri: None,
             created_at: now,

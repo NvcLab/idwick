@@ -6,7 +6,10 @@ use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
 use axum::http::header::USER_AGENT;
 use axum::http::{HeaderMap, StatusCode};
-use idwick_core::domain::{AuditLogEntry, OAuthClient, UserRole};
+use idwick_core::domain::{
+    AuditLogEntry, DEFAULT_OAUTH_GRANTS, GRANT_AUTHORIZATION_CODE, GRANT_CLIENT_CREDENTIALS,
+    OAuthClient, SUPPORTED_OAUTH_GRANTS, SigningAlgorithm, UserRole,
+};
 use idwick_core::events::DomainEvent;
 use idwick_core::ids::{AuditLogId, ClientId, UserId};
 use idwick_core::ports::{AuditLogFilter, UserListFilter};
@@ -134,7 +137,7 @@ fn validate_optional_uri(
     Ok(Some(trimmed.to_owned()))
 }
 
-fn validate_scopes(scopes: &[String]) -> Result<Vec<String>, ApiProblem> {
+fn validate_scopes(scopes: &[String], default_openid: bool) -> Result<Vec<String>, ApiProblem> {
     if scopes.len() > MAX_ALLOWED_SCOPES {
         return Err(ApiProblem::bad_request(
             "invalid_scopes",
@@ -159,10 +162,44 @@ fn validate_scopes(scopes: &[String]) -> Result<Vec<String>, ApiProblem> {
             out.push(trimmed.to_owned());
         }
     }
-    if out.is_empty() {
+    if default_openid && out.is_empty() {
         out.push("openid".to_owned());
     }
     Ok(out)
+}
+
+fn validate_grants(grants: &[String], is_public: bool) -> Result<Vec<String>, ApiProblem> {
+    if grants.is_empty() {
+        return Err(ApiProblem::bad_request(
+            "invalid_grants",
+            "allowed_grants must contain at least one grant type",
+        ));
+    }
+    let mut out = Vec::with_capacity(grants.len());
+    for grant in grants {
+        let trimmed = grant.trim();
+        if !SUPPORTED_OAUTH_GRANTS.contains(&trimmed) {
+            return Err(ApiProblem::bad_request(
+                "invalid_grants",
+                format!("unsupported grant type '{grant}'"),
+            ));
+        }
+        if !out.iter().any(|existing: &String| existing == trimmed) {
+            out.push(trimmed.to_owned());
+        }
+    }
+    if is_public && out.iter().any(|g| g == GRANT_CLIENT_CREDENTIALS) {
+        return Err(ApiProblem::bad_request(
+            "invalid_grants",
+            "public clients cannot enable the client_credentials grant",
+        ));
+    }
+    Ok(out)
+}
+
+fn validate_signing_algorithm(raw: &str) -> Result<SigningAlgorithm, ApiProblem> {
+    SigningAlgorithm::from_str(raw)
+        .map_err(|err| ApiProblem::bad_request("invalid_signing_algorithm", err.to_string()))
 }
 
 fn validate_page_limit(limit: Option<u32>, default: u32) -> Result<u32, ApiProblem> {
@@ -301,7 +338,19 @@ pub async fn create_client(
     let client_id = ClientId::new(&req.client_id)
         .map_err(|err| ApiProblem::bad_request("invalid_client_id", err.to_string()))?;
     let name = validate_client_name(&req.name)?;
-    let redirect_uris = validate_uri_list(&req.redirect_uris, "redirect_uris", true)?;
+    let allowed_grants = match req.allowed_grants.as_deref() {
+        Some(grants) => validate_grants(grants, req.is_public)?,
+        None => DEFAULT_OAUTH_GRANTS
+            .iter()
+            .map(|g| (*g).to_owned())
+            .collect(),
+    };
+    let signing_algorithm = match req.signing_algorithm.as_deref() {
+        Some(raw) => validate_signing_algorithm(raw)?,
+        None => SigningAlgorithm::default(),
+    };
+    let has_auth_code = allowed_grants.iter().any(|g| g == GRANT_AUTHORIZATION_CODE);
+    let redirect_uris = validate_uri_list(&req.redirect_uris, "redirect_uris", has_auth_code)?;
     let post_logout_redirect_uris = validate_uri_list(
         &req.post_logout_redirect_uris,
         "post_logout_redirect_uris",
@@ -311,7 +360,7 @@ pub async fn create_client(
         req.backchannel_logout_uri.as_deref(),
         "backchannel_logout_uri",
     )?;
-    let allowed_scopes = validate_scopes(&req.allowed_scopes)?;
+    let allowed_scopes = validate_scopes(&req.allowed_scopes, has_auth_code)?;
 
     let (plaintext_secret, secret_hash) = if req.is_public {
         (None, None)
@@ -338,6 +387,8 @@ pub async fn create_client(
         redirect_uris,
         post_logout_redirect_uris,
         allowed_scopes,
+        allowed_grants,
+        signing_algorithm,
         is_public: req.is_public,
         backchannel_logout_uri,
         created_at: now,
@@ -443,15 +494,30 @@ pub async fn update_client(
     if let Some(name) = req.name {
         client.name = validate_client_name(&name)?;
     }
+    if let Some(grants) = req.allowed_grants {
+        client.allowed_grants = validate_grants(&grants, client.is_public)?;
+    }
+    if let Some(alg) = req.signing_algorithm {
+        client.signing_algorithm = validate_signing_algorithm(&alg)?;
+    }
+    let has_auth_code = client
+        .allowed_grants
+        .iter()
+        .any(|g| g == GRANT_AUTHORIZATION_CODE);
     if let Some(redirect_uris) = req.redirect_uris {
-        client.redirect_uris = validate_uri_list(&redirect_uris, "redirect_uris", true)?;
+        client.redirect_uris = validate_uri_list(&redirect_uris, "redirect_uris", has_auth_code)?;
+    } else if has_auth_code && client.redirect_uris.is_empty() {
+        return Err(ApiProblem::bad_request(
+            "invalid_redirect_uri",
+            "redirect_uris must contain at least one URI when authorization_code grant is enabled",
+        ));
     }
     if let Some(post_logout) = req.post_logout_redirect_uris {
         client.post_logout_redirect_uris =
             validate_uri_list(&post_logout, "post_logout_redirect_uris", false)?;
     }
     if let Some(scopes) = req.allowed_scopes {
-        client.allowed_scopes = validate_scopes(&scopes)?;
+        client.allowed_scopes = validate_scopes(&scopes, has_auth_code)?;
     }
     if let Some(bcl_opt) = req.backchannel_logout_uri {
         client.backchannel_logout_uri =

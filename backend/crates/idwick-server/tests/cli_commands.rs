@@ -279,3 +279,161 @@ async fn dev_sandbox_seed_and_mock_provider_create_admin_session() {
     assert_eq!(ext.provider, "dev");
     assert_eq!(ext.provider_user_id, "dev-admin");
 }
+
+#[test]
+fn cli_keys_rotate_accepts_alg_flag_with_eddsa_es256_rs256() {
+    let bin = env!("CARGO_BIN_EXE_idwick");
+
+    let help_out = Command::new(bin)
+        .args(["keys", "rotate", "--help"])
+        .output()
+        .unwrap();
+    assert!(
+        help_out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&help_out.stderr)
+    );
+    let help_text = String::from_utf8(help_out.stdout).unwrap();
+    assert!(
+        help_text.contains("--alg"),
+        "expected --alg flag in `idwick keys rotate --help`, got:\n{help_text}"
+    );
+    for alg in ["eddsa", "es256", "rs256"] {
+        assert!(
+            help_text.contains(alg),
+            "expected `{alg}` value in `idwick keys rotate --help`, got:\n{help_text}"
+        );
+    }
+
+    // Invalid algorithm value must be rejected by CLI argument parsing.
+    let invalid_out = Command::new(bin)
+        .args(["keys", "rotate", "--alg", "hs256"])
+        .output()
+        .unwrap();
+    assert!(
+        !invalid_out.status.success(),
+        "idwick keys rotate --alg hs256 must fail"
+    );
+    let stderr = String::from_utf8_lossy(&invalid_out.stderr);
+    assert!(
+        stderr.contains("invalid value") || stderr.contains("possible values"),
+        "expected clap validation error for invalid --alg, got: {stderr}"
+    );
+}
+
+#[tokio::test]
+async fn keys_rotate_for_es256_and_rs256_rotates_target_alg_and_writes_audit_log() {
+    use std::sync::Arc;
+
+    use idwick_core::clock::{Clock, FakeClock};
+    use idwick_core::ports::{AuditLogFilter, KeyCipher, Storage};
+    use idwick_crypto::{AesGcmCipher, KeyManager, KeyRotationPolicy, SigningAlgorithm};
+    use idwick_storage::MemoryStorage;
+    use time::{Duration, OffsetDateTime};
+
+    const TEST_KEK_HEX: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    let storage = Arc::new(MemoryStorage::new());
+    let fake_clock = Arc::new(FakeClock::new(
+        OffsetDateTime::from_unix_timestamp(1_767_225_600).unwrap(),
+    ));
+    let clock: Arc<dyn Clock> = fake_clock.clone();
+    let cipher: Arc<dyn KeyCipher> =
+        Arc::new(AesGcmCipher::from_single_key(1, &SecretString::from(TEST_KEK_HEX)).unwrap());
+    let policy = KeyRotationPolicy::from_secs(SigningAlgorithm::EdDsa, 3600, 600, 60).unwrap();
+    let key_manager = KeyManager::new(storage.clone(), cipher, clock, policy);
+
+    let initial_keys = key_manager.bootstrap().await.unwrap();
+    assert_eq!(initial_keys.len(), 3);
+    let initial_eddsa_kid = initial_keys
+        .iter()
+        .find(|k| k.algorithm == "EdDSA")
+        .unwrap()
+        .kid
+        .clone();
+    let initial_es256_kid = initial_keys
+        .iter()
+        .find(|k| k.algorithm == "ES256")
+        .unwrap()
+        .kid
+        .clone();
+    let initial_rs256_kid = initial_keys
+        .iter()
+        .find(|k| k.algorithm == "RS256")
+        .unwrap()
+        .kid
+        .clone();
+
+    fake_clock.advance(Duration::seconds(10));
+    let es256_rot = key_manager
+        .rotate_for(SigningAlgorithm::Es256)
+        .await
+        .unwrap();
+    assert_eq!(
+        es256_rot.previous_active_kid,
+        Some(initial_es256_kid.clone())
+    );
+    assert_ne!(es256_rot.new_active_kid, initial_es256_kid);
+
+    fake_clock.advance(Duration::seconds(10));
+    let rs256_rot = key_manager
+        .rotate_for(SigningAlgorithm::Rs256)
+        .await
+        .unwrap();
+    assert_eq!(
+        rs256_rot.previous_active_kid,
+        Some(initial_rs256_kid.clone())
+    );
+    assert_ne!(rs256_rot.new_active_kid, initial_rs256_kid);
+
+    // EdDSA active key must remain untouched.
+    let mut tx = storage.begin().await.unwrap();
+    let current_eddsa = tx.find_active_signing_key("EdDSA").await.unwrap().unwrap();
+    assert_eq!(current_eddsa.kid, initial_eddsa_kid);
+
+    let current_es256 = tx.find_active_signing_key("ES256").await.unwrap().unwrap();
+    assert_eq!(current_es256.kid, es256_rot.new_active_kid);
+
+    let current_rs256 = tx.find_active_signing_key("RS256").await.unwrap().unwrap();
+    assert_eq!(current_rs256.kid, rs256_rot.new_active_kid);
+
+    // Verify `keys.signing_key_rotated` audit log entries for ES256 and RS256.
+    let logs = tx
+        .list_audit_logs(&AuditLogFilter {
+            event_type: Some("keys.signing_key_rotated".to_owned()),
+            limit: 20,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    assert_eq!(logs.total, 2);
+    let es_log = logs
+        .items
+        .iter()
+        .find(|entry| entry.metadata["algorithm"] == "ES256")
+        .expect("missing ES256 keys.signing_key_rotated audit log entry");
+    assert_eq!(
+        es_log.metadata["new_active_kid"],
+        es256_rot.new_active_kid.as_str()
+    );
+    assert_eq!(
+        es_log.metadata["previous_active_kid"],
+        initial_es256_kid.as_str()
+    );
+
+    let rs_log = logs
+        .items
+        .iter()
+        .find(|entry| entry.metadata["algorithm"] == "RS256")
+        .expect("missing RS256 keys.signing_key_rotated audit log entry");
+    assert_eq!(
+        rs_log.metadata["new_active_kid"],
+        rs256_rot.new_active_kid.as_str()
+    );
+    assert_eq!(
+        rs_log.metadata["previous_active_kid"],
+        initial_rs256_kid.as_str()
+    );
+}

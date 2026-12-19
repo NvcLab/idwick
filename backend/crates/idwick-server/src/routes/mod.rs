@@ -33,9 +33,14 @@ pub fn router(state: AppState) -> Router {
         .route("/.well-known/jwks.json", get(jwks::jwks))
         .route("/.well-known/openid-configuration", get(oidc::discovery))
         .route("/oauth/authorize", get(oidc::authorize))
+        .route(
+            "/oauth/device_authorization",
+            post(oidc::device_authorization),
+        )
         .route("/oauth/token", post(oidc::token))
         .route("/oauth/userinfo", get(oidc::userinfo).post(oidc::userinfo))
         .route("/oauth/revoke", post(oidc::revoke))
+        .route("/oauth/introspect", post(oidc::introspect))
         .route(
             "/oauth/logout",
             get(oidc::logout_get).post(oidc::logout_post),

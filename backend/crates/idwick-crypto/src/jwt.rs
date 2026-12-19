@@ -7,7 +7,79 @@ use jsonwebtoken::{Algorithm, DecodingKey, EncodingKey, Header, TokenData, Valid
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::jwk::{PublicJwk, SigningAlgorithm};
+use crate::jwk::{PublicJwk, SigningAlgorithm, jwt_algorithm};
+
+/// DER body of `AlgorithmIdentifier` for `rsaEncryption` (`OID 1.2.840.113549.1.1.1` + `NULL`).
+const RSA_ENCRYPTION_ALG_ID_BODY: &[u8] = &[
+    0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01, 0x01, 0x05, 0x00,
+];
+
+/// Reads a single DER tag-length-value element, returning `(value, remaining)`.
+fn read_der_tlv(input: &[u8], expected_tag: u8) -> Result<(&[u8], &[u8]), CoreError> {
+    if input.first() != Some(&expected_tag) {
+        return Err(CoreError::Crypto(
+            "unexpected DER tag in RSA PKCS#8 private key".into(),
+        ));
+    }
+    let &len_byte = input.get(1).ok_or_else(|| {
+        CoreError::Crypto("truncated DER length in RSA PKCS#8 private key".into())
+    })?;
+
+    let (len, header_len) = if len_byte < 0x80 {
+        (usize::from(len_byte), 2usize)
+    } else {
+        let num_bytes = usize::from(len_byte & 0x7f);
+        if num_bytes == 0 || num_bytes > 4 {
+            return Err(CoreError::Crypto(
+                "invalid DER length encoding in RSA PKCS#8 private key".into(),
+            ));
+        }
+        let len_slice = input.get(2..2 + num_bytes).ok_or_else(|| {
+            CoreError::Crypto("truncated DER length bytes in RSA PKCS#8 private key".into())
+        })?;
+        let mut len = 0usize;
+        for &b in len_slice {
+            len = (len << 8) | usize::from(b);
+        }
+        (len, 2 + num_bytes)
+    };
+
+    let end = header_len
+        .checked_add(len)
+        .ok_or_else(|| CoreError::Crypto("DER length overflow in RSA PKCS#8 private key".into()))?;
+    let value = input
+        .get(header_len..end)
+        .ok_or_else(|| CoreError::Crypto("truncated DER value in RSA PKCS#8 private key".into()))?;
+    let rest = input.get(end..).unwrap_or(&[]);
+    Ok((value, rest))
+}
+
+/// Extracts the inner PKCS#1 `RSAPrivateKey` DER slice from a PKCS#8 `PrivateKeyInfo` DER buffer.
+///
+/// `jsonwebtoken::EncodingKey::from_rsa_der` expects PKCS#1 DER (`aws_lc_rs::rsa::KeyPair::from_der`),
+/// whereas idwick stores all asymmetric private keys uniformly in PKCS#8 DER.
+fn extract_rsa_pkcs1_from_pkcs8(pkcs8: &[u8]) -> Result<&[u8], CoreError> {
+    let (seq_body, trailing) = read_der_tlv(pkcs8, 0x30)?;
+    if !trailing.is_empty() {
+        return Err(CoreError::Crypto(
+            "trailing bytes in RSA PKCS#8 private key".into(),
+        ));
+    }
+    let (version, rest) = read_der_tlv(seq_body, 0x02)?;
+    if version != [0x00] {
+        return Err(CoreError::Crypto(
+            "unsupported RSA PKCS#8 private key version".into(),
+        ));
+    }
+    let (alg_id, rest) = read_der_tlv(rest, 0x30)?;
+    if alg_id != RSA_ENCRYPTION_ALG_ID_BODY {
+        return Err(CoreError::Crypto(
+            "PKCS#8 private key is not an rsaEncryption key".into(),
+        ));
+    }
+    let (pkcs1_der, _attrs) = read_der_tlv(rest, 0x04)?;
+    Ok(pkcs1_der)
+}
 
 /// Signs `claims` into a compact JWS using the provided PKCS#8 private key material.
 pub fn sign_jwt<T: Serialize>(
@@ -16,11 +88,16 @@ pub fn sign_jwt<T: Serialize>(
     private_key_pkcs8: &SecretBox<[u8]>,
     claims: &T,
 ) -> Result<String, CoreError> {
-    let mut header = Header::new(algorithm.jwt_algorithm());
+    let mut header = Header::new(jwt_algorithm(algorithm));
     header.kid = Some(kid.as_str().to_owned());
 
     let encoding_key = match algorithm {
         SigningAlgorithm::EdDsa => EncodingKey::from_ed_der(private_key_pkcs8.expose_secret()),
+        SigningAlgorithm::Es256 => EncodingKey::from_ec_der(private_key_pkcs8.expose_secret()),
+        SigningAlgorithm::Rs256 => {
+            let pkcs1_der = extract_rsa_pkcs1_from_pkcs8(private_key_pkcs8.expose_secret())?;
+            EncodingKey::from_rsa_der(pkcs1_der)
+        }
     };
 
     jsonwebtoken::encode(&header, claims, &encoding_key)
@@ -143,7 +220,7 @@ pub(crate) fn verify_jwt_with_decoded_header<T: DeserializeOwned>(
     }
 
     let algorithm: SigningAlgorithm = jwk.alg.parse()?;
-    let expected_alg = algorithm.jwt_algorithm();
+    let expected_alg = jwt_algorithm(algorithm);
     if header.alg != expected_alg {
         return Err(CoreError::Unauthorized(format!(
             "JWT algorithm mismatch: expected {}",
@@ -153,14 +230,52 @@ pub(crate) fn verify_jwt_with_decoded_header<T: DeserializeOwned>(
 
     let decoding_key = match algorithm {
         SigningAlgorithm::EdDsa => {
-            if jwk.kty != "OKP" || jwk.crv != "Ed25519" {
+            if jwk.kty != "OKP" || jwk.crv.as_deref() != Some("Ed25519") {
                 return Err(CoreError::Crypto(
                     "invalid JWK parameters for EdDSA key".into(),
                 ));
             }
-            DecodingKey::from_ed_components(&jwk.x).map_err(|err| {
+            let x = jwk
+                .x
+                .as_deref()
+                .ok_or_else(|| CoreError::Crypto("Ed25519 JWK missing 'x'".into()))?;
+            DecodingKey::from_ed_components(x).map_err(|err| {
                 CoreError::Crypto(format!("invalid Ed25519 JWK public key: {err}"))
             })?
+        }
+        SigningAlgorithm::Es256 => {
+            if jwk.kty != "EC" || jwk.crv.as_deref() != Some("P-256") {
+                return Err(CoreError::Crypto(
+                    "invalid JWK parameters for ES256 key".into(),
+                ));
+            }
+            let x = jwk
+                .x
+                .as_deref()
+                .ok_or_else(|| CoreError::Crypto("P-256 JWK missing 'x'".into()))?;
+            let y = jwk
+                .y
+                .as_deref()
+                .ok_or_else(|| CoreError::Crypto("P-256 JWK missing 'y'".into()))?;
+            DecodingKey::from_ec_components(x, y)
+                .map_err(|err| CoreError::Crypto(format!("invalid P-256 JWK public key: {err}")))?
+        }
+        SigningAlgorithm::Rs256 => {
+            if jwk.kty != "RSA" {
+                return Err(CoreError::Crypto(
+                    "invalid JWK parameters for RS256 key".into(),
+                ));
+            }
+            let n = jwk
+                .n
+                .as_deref()
+                .ok_or_else(|| CoreError::Crypto("RSA JWK missing 'n'".into()))?;
+            let e = jwk
+                .e
+                .as_deref()
+                .ok_or_else(|| CoreError::Crypto("RSA JWK missing 'e'".into()))?;
+            DecodingKey::from_rsa_components(n, e)
+                .map_err(|err| CoreError::Crypto(format!("invalid RSA JWK public key: {err}")))?
         }
     };
 
@@ -338,7 +453,7 @@ mod tests {
             n: None,
             e: None,
             crv: Some("Ed25519".into()),
-            x: Some(pub_jwk.x.clone()),
+            x: pub_jwk.x.clone(),
             y: None,
         };
 

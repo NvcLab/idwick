@@ -20,17 +20,21 @@ from idwick.jwt import (
 )
 from idwick.models import (
     AccessTokenClaims,
+    DeviceAuthorizationResponse,
     DiscoveryDocument,
     IdTokenClaims,
     InternalTelegramMiniAppRequest,
     InternalTelegramMiniAppResponse,
     InternalUsersBatchRequest,
     InternalUsersBatchResponse,
+    IntrospectResponse,
     ProvidersListResponse,
+    TokenResponse,
     UiConfigResponse,
 )
 
 MAX_INTERNAL_BATCH_SIZE = 100
+DEVICE_CODE_GRANT_TYPE = "urn:ietf:params:oauth:grant-type:device_code"
 
 
 def _normalize_base_url(base_url: str) -> str:
@@ -64,6 +68,76 @@ def _parse_api_error(response: httpx.Response) -> IdwickApiError:
         ),
         instance=instance if isinstance(instance, str) else None,
     )
+
+
+def _parse_oauth_error(
+    response: httpx.Response,
+    *,
+    fallback_code: str,
+    title: str,
+) -> IdwickApiError:
+    payload: dict[str, object] | None = None
+    try:
+        parsed = response.json()
+        if isinstance(parsed, dict):
+            payload = parsed
+    except ValueError:
+        payload = None
+
+    oauth_err = payload.get("error") if payload else None
+    oauth_desc = payload.get("error_description") if payload else None
+    if isinstance(oauth_err, str):
+        return IdwickApiError(
+            status=response.status_code,
+            code=oauth_err,
+            title=title,
+            detail=(
+                oauth_desc
+                if isinstance(oauth_desc, str)
+                else f"OAuth endpoint returned HTTP {response.status_code}"
+            ),
+        )
+    err = _parse_api_error(response)
+    if err.code == "http_error":
+        return IdwickApiError(
+            status=err.status,
+            code=fallback_code,
+            title=title,
+            detail=err.detail,
+            instance=err.instance,
+        )
+    return err
+
+
+def _build_introspect_request(
+    token: str,
+    *,
+    token_type_hint: str | None,
+    client_id: str | None,
+    client_secret: str | None,
+    internal_api_key: str | None,
+) -> tuple[dict[str, str], dict[str, str]]:
+    if not token.strip():
+        raise IdwickConfigError("token must not be empty")
+    form: dict[str, str] = {"token": token}
+    if token_type_hint:
+        form["token_type_hint"] = token_type_hint
+    headers: dict[str, str] = {"Accept": "application/json"}
+
+    if client_id is not None or client_secret is not None:
+        if not client_id or not client_secret:
+            raise IdwickConfigError(
+                "Both client_id and client_secret are required for client authentication"
+            )
+        form["client_id"] = client_id
+        form["client_secret"] = client_secret
+    elif internal_api_key:
+        headers["Authorization"] = f"Bearer {internal_api_key}"
+    else:
+        raise IdwickConfigError(
+            "Provide client_id+client_secret or configure internal_api_key for introspect_token()"
+        )
+    return form, headers
 
 
 def _validate_batch_uuids(user_ids: Sequence[UUID | str]) -> list[UUID]:
@@ -240,6 +314,131 @@ class IdwickClient:
             req.model_dump(mode="json"),
         )
         return InternalTelegramMiniAppResponse.model_validate(response.json())
+
+    def client_credentials_token(
+        self,
+        *,
+        client_id: str,
+        client_secret: str,
+        scope: str | None = None,
+        token_endpoint: str | None = None,
+    ) -> TokenResponse:
+        """Request an M2M access token via `grant_type=client_credentials` (RFC 6749 §4.4)."""
+        if not client_id.strip() or not client_secret.strip():
+            raise IdwickConfigError(
+                "client_id and client_secret are required for client_credentials"
+            )
+        form: dict[str, str] = {
+            "grant_type": "client_credentials",
+            "client_id": client_id,
+            "client_secret": client_secret,
+        }
+        if scope:
+            form["scope"] = scope
+        response = self._client.post(
+            token_endpoint or f"{self.base_url}/oauth/token",
+            headers={"Accept": "application/json"},
+            data=form,
+        )
+        if response.status_code != 200:
+            raise _parse_oauth_error(
+                response,
+                fallback_code="token_exchange_failed",
+                title="OAuth2 client_credentials request failed",
+            )
+        return TokenResponse.model_validate(response.json())
+
+    def introspect_token(
+        self,
+        token: str,
+        *,
+        token_type_hint: str | None = None,
+        client_id: str | None = None,
+        client_secret: str | None = None,
+        introspection_endpoint: str | None = None,
+    ) -> IntrospectResponse:
+        """Introspect an access or refresh token via `POST /oauth/introspect` (RFC 7662)."""
+        form, headers = _build_introspect_request(
+            token,
+            token_type_hint=token_type_hint,
+            client_id=client_id,
+            client_secret=client_secret,
+            internal_api_key=self._internal_api_key,
+        )
+        response = self._client.post(
+            introspection_endpoint or f"{self.base_url}/oauth/introspect",
+            headers=headers,
+            data=form,
+        )
+        if response.status_code != 200:
+            raise _parse_oauth_error(
+                response,
+                fallback_code="introspect_failed",
+                title="OAuth2 token introspection failed",
+            )
+        return IntrospectResponse.model_validate(response.json())
+
+    def request_device_authorization(
+        self,
+        *,
+        client_id: str,
+        client_secret: str | None = None,
+        scope: str | None = None,
+        device_authorization_endpoint: str | None = None,
+    ) -> DeviceAuthorizationResponse:
+        """Initiate an RFC 8628 Device Authorization Grant (`POST /oauth/device_authorization`)."""
+        if not client_id.strip():
+            raise IdwickConfigError("client_id is required for device authorization")
+        form: dict[str, str] = {"client_id": client_id}
+        if client_secret:
+            form["client_secret"] = client_secret
+        if scope:
+            form["scope"] = scope
+        response = self._client.post(
+            device_authorization_endpoint or f"{self.base_url}/oauth/device_authorization",
+            headers={"Accept": "application/json"},
+            data=form,
+        )
+        if response.status_code != 200:
+            raise _parse_oauth_error(
+                response,
+                fallback_code="device_authorization_failed",
+                title="OAuth2 device authorization failed",
+            )
+        return DeviceAuthorizationResponse.model_validate(response.json())
+
+    def exchange_device_code(
+        self,
+        *,
+        client_id: str,
+        device_code: str,
+        client_secret: str | None = None,
+        token_endpoint: str | None = None,
+    ) -> TokenResponse:
+        """Poll `POST /oauth/token` with RFC 8628 `device_code` grant type."""
+        if not client_id.strip() or not device_code.strip():
+            raise IdwickConfigError(
+                "client_id and device_code are required for exchange_device_code"
+            )
+        form: dict[str, str] = {
+            "grant_type": DEVICE_CODE_GRANT_TYPE,
+            "client_id": client_id,
+            "device_code": device_code,
+        }
+        if client_secret:
+            form["client_secret"] = client_secret
+        response = self._client.post(
+            token_endpoint or f"{self.base_url}/oauth/token",
+            headers={"Accept": "application/json"},
+            data=form,
+        )
+        if response.status_code != 200:
+            raise _parse_oauth_error(
+                response,
+                fallback_code="device_token_exchange_failed",
+                title="OAuth2 device code exchange failed",
+            )
+        return TokenResponse.model_validate(response.json())
 
     def _post_internal(self, path: str, body: dict[str, object]) -> httpx.Response:
         if not self._internal_api_key:
@@ -420,6 +619,131 @@ class AsyncIdwickClient:
             req.model_dump(mode="json"),
         )
         return InternalTelegramMiniAppResponse.model_validate(response.json())
+
+    async def client_credentials_token(
+        self,
+        *,
+        client_id: str,
+        client_secret: str,
+        scope: str | None = None,
+        token_endpoint: str | None = None,
+    ) -> TokenResponse:
+        """Request an M2M access token via `grant_type=client_credentials` (RFC 6749 §4.4)."""
+        if not client_id.strip() or not client_secret.strip():
+            raise IdwickConfigError(
+                "client_id and client_secret are required for client_credentials"
+            )
+        form: dict[str, str] = {
+            "grant_type": "client_credentials",
+            "client_id": client_id,
+            "client_secret": client_secret,
+        }
+        if scope:
+            form["scope"] = scope
+        response = await self._client.post(
+            token_endpoint or f"{self.base_url}/oauth/token",
+            headers={"Accept": "application/json"},
+            data=form,
+        )
+        if response.status_code != 200:
+            raise _parse_oauth_error(
+                response,
+                fallback_code="token_exchange_failed",
+                title="OAuth2 client_credentials request failed",
+            )
+        return TokenResponse.model_validate(response.json())
+
+    async def introspect_token(
+        self,
+        token: str,
+        *,
+        token_type_hint: str | None = None,
+        client_id: str | None = None,
+        client_secret: str | None = None,
+        introspection_endpoint: str | None = None,
+    ) -> IntrospectResponse:
+        """Introspect an access or refresh token via `POST /oauth/introspect` (RFC 7662)."""
+        form, headers = _build_introspect_request(
+            token,
+            token_type_hint=token_type_hint,
+            client_id=client_id,
+            client_secret=client_secret,
+            internal_api_key=self._internal_api_key,
+        )
+        response = await self._client.post(
+            introspection_endpoint or f"{self.base_url}/oauth/introspect",
+            headers=headers,
+            data=form,
+        )
+        if response.status_code != 200:
+            raise _parse_oauth_error(
+                response,
+                fallback_code="introspect_failed",
+                title="OAuth2 token introspection failed",
+            )
+        return IntrospectResponse.model_validate(response.json())
+
+    async def request_device_authorization(
+        self,
+        *,
+        client_id: str,
+        client_secret: str | None = None,
+        scope: str | None = None,
+        device_authorization_endpoint: str | None = None,
+    ) -> DeviceAuthorizationResponse:
+        """Initiate an RFC 8628 Device Authorization Grant (`POST /oauth/device_authorization`)."""
+        if not client_id.strip():
+            raise IdwickConfigError("client_id is required for device authorization")
+        form: dict[str, str] = {"client_id": client_id}
+        if client_secret:
+            form["client_secret"] = client_secret
+        if scope:
+            form["scope"] = scope
+        response = await self._client.post(
+            device_authorization_endpoint or f"{self.base_url}/oauth/device_authorization",
+            headers={"Accept": "application/json"},
+            data=form,
+        )
+        if response.status_code != 200:
+            raise _parse_oauth_error(
+                response,
+                fallback_code="device_authorization_failed",
+                title="OAuth2 device authorization failed",
+            )
+        return DeviceAuthorizationResponse.model_validate(response.json())
+
+    async def exchange_device_code(
+        self,
+        *,
+        client_id: str,
+        device_code: str,
+        client_secret: str | None = None,
+        token_endpoint: str | None = None,
+    ) -> TokenResponse:
+        """Poll `POST /oauth/token` with RFC 8628 `device_code` grant type."""
+        if not client_id.strip() or not device_code.strip():
+            raise IdwickConfigError(
+                "client_id and device_code are required for exchange_device_code"
+            )
+        form: dict[str, str] = {
+            "grant_type": DEVICE_CODE_GRANT_TYPE,
+            "client_id": client_id,
+            "device_code": device_code,
+        }
+        if client_secret:
+            form["client_secret"] = client_secret
+        response = await self._client.post(
+            token_endpoint or f"{self.base_url}/oauth/token",
+            headers={"Accept": "application/json"},
+            data=form,
+        )
+        if response.status_code != 200:
+            raise _parse_oauth_error(
+                response,
+                fallback_code="device_token_exchange_failed",
+                title="OAuth2 device code exchange failed",
+            )
+        return TokenResponse.model_validate(response.json())
 
     async def _post_internal(self, path: str, body: dict[str, object]) -> httpx.Response:
         if not self._internal_api_key:

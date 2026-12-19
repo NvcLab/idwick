@@ -8,6 +8,7 @@ from typing import Any
 
 
 class AdminClientDto(BaseModel):
+    allowed_grants: list[str]
     allowed_scopes: list[str]
     backchannel_logout_uri: str | None = None
     client_id: str
@@ -17,6 +18,7 @@ class AdminClientDto(BaseModel):
     name: str
     post_logout_redirect_uris: list[str]
     redirect_uris: list[str]
+    signing_algorithm: str
     updated_at: AwareDatetime
 
 
@@ -165,13 +167,15 @@ class ConsentDecisionResponse(BaseModel):
 
 
 class CreateAdminClientRequest(BaseModel):
+    allowed_grants: list[str] | None = None
     allowed_scopes: list[str] | None = None
     backchannel_logout_uri: str | None = None
     client_id: str
     is_public: bool | None = None
     name: str | None = None
     post_logout_redirect_uris: list[str] | None = None
-    redirect_uris: list[str]
+    redirect_uris: list[str] | None = None
+    signing_algorithm: str | None = None
 
 
 class CreateAdminClientResponse(BaseModel):
@@ -206,6 +210,27 @@ class DeleteAdminTelegramBotResponse(BaseModel):
 class DeletePasskeyResponse(BaseModel):
     credential_id: UUID
     deleted: bool
+
+
+class DeviceDecisionRequest(BaseModel):
+    decision: str = Field(..., description='User decision: `"approve"` or `"deny"`.')
+    user_code: str = Field(
+        ..., description="User code displayed on the device (normalized server-side)."
+    )
+
+
+class DeviceDecisionResponse(BaseModel):
+    status: str = Field(..., description='Resolution status: `"approved"` or `"denied"`.')
+
+
+class DeviceVerificationInfoResponse(BaseModel):
+    client_id: str
+    client_name: str
+    expires_at: AwareDatetime
+    scopes: list[str]
+    user_code: str = Field(..., description="Canonical normalized `XXXX-XXXX` user code.")
+    user_display_name: str | None = None
+    user_email: str | None = None
 
 
 class EmailActionAcceptedResponse(BaseModel):
@@ -709,11 +734,13 @@ class UnlinkIdentityResponse(BaseModel):
 
 
 class UpdateAdminClientRequest(BaseModel):
+    allowed_grants: list[str] | None = None
     allowed_scopes: list[str] | None = None
     backchannel_logout_uri: str | None = None
     name: str | None = None
     post_logout_redirect_uris: list[str] | None = None
     redirect_uris: list[str] | None = None
+    signing_algorithm: str | None = None
 
 
 class UpdateAdminTelegramBotRequest(BaseModel):

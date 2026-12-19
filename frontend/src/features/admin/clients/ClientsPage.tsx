@@ -28,7 +28,11 @@ import { ProblemAlert } from '@/components/ProblemAlert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { parseLines, parseScopes } from '@/features/admin/clients/client-utils'
+import {
+  formatGrantBadgeLabel,
+  parseLines,
+  parseScopes,
+} from '@/features/admin/clients/client-utils'
 import {
   ClientFormDialog,
   type ClientFormValues,
@@ -86,6 +90,8 @@ export function ClientsPage() {
           client_id: values.client_id.trim(),
           name: values.name.trim(),
           is_public: values.is_public,
+          allowed_grants: values.allowed_grants,
+          signing_algorithm: values.signing_algorithm,
           redirect_uris: parseLines(values.redirect_uris),
           post_logout_redirect_uris: parseLines(values.post_logout_redirect_uris),
           allowed_scopes: parseScopes(values.allowed_scopes),
@@ -115,6 +121,8 @@ export function ClientsPage() {
         params: { path: { client_id: clientId } },
         body: {
           name: values.name.trim(),
+          allowed_grants: values.allowed_grants,
+          signing_algorithm: values.signing_algorithm,
           redirect_uris: parseLines(values.redirect_uris),
           post_logout_redirect_uris: parseLines(values.post_logout_redirect_uris),
           allowed_scopes: parseScopes(values.allowed_scopes),
@@ -189,6 +197,8 @@ export function ClientsPage() {
       return (
         c.client_id.toLowerCase().includes(needle) ||
         c.name.toLowerCase().includes(needle) ||
+        c.signing_algorithm.toLowerCase().includes(needle) ||
+        c.allowed_grants.some((g) => g.toLowerCase().includes(needle)) ||
         c.allowed_scopes.some((s) => s.toLowerCase().includes(needle))
       )
     })
@@ -232,16 +242,43 @@ export function ClientsPage() {
         id: 'type',
         header: () => t('admin.clients.type'),
         cell: ({ row }) => (
-          <Badge
-            variant={row.original.is_public ? 'default' : 'outline'}
-            className={
-              row.original.is_public
-                ? 'bg-primary/14 text-primary border border-primary/25 hover:bg-primary/14 text-[11px]'
-                : 'text-[11px]'
-            }
-          >
-            {row.original.is_public ? t('admin.clients.public') : t('admin.clients.confidential')}
-          </Badge>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Badge
+              variant={row.original.is_public ? 'default' : 'outline'}
+              className={
+                row.original.is_public
+                  ? 'bg-primary/14 text-primary border border-primary/25 hover:bg-primary/14 text-[11px]'
+                  : 'text-[11px]'
+              }
+            >
+              {row.original.is_public ? t('admin.clients.public') : t('admin.clients.confidential')}
+            </Badge>
+            <Badge
+              variant="secondary"
+              className="font-mono text-[10px] px-1.5 py-0"
+              translate="no"
+            >
+              {row.original.signing_algorithm}
+            </Badge>
+          </div>
+        ),
+      },
+      {
+        id: 'grants',
+        header: () => t('admin.clients.grantsColumn'),
+        cell: ({ row }) => (
+          <div className="flex flex-wrap gap-1 max-w-[220px]">
+            {row.original.allowed_grants.map((grant) => (
+              <Badge
+                key={grant}
+                variant="secondary"
+                className="font-mono text-[10px] px-1.5 py-0"
+                translate="no"
+              >
+                {formatGrantBadgeLabel(grant)}
+              </Badge>
+            ))}
+          </div>
         ),
       },
       {
@@ -481,17 +518,41 @@ export function ClientsPage() {
                   </code>
                 </div>
               </div>
-              <Badge
-                variant={client.is_public ? 'default' : 'outline'}
-                className={cn(
-                  'text-[10px] shrink-0',
-                  client.is_public &&
-                    'bg-primary/14 text-primary border border-primary/25 hover:bg-primary/14',
-                )}
-              >
-                {client.is_public ? t('admin.clients.public') : t('admin.clients.confidential')}
-              </Badge>
+              <div className="flex items-center gap-1 shrink-0">
+                <Badge
+                  variant={client.is_public ? 'default' : 'outline'}
+                  className={cn(
+                    'text-[10px] shrink-0',
+                    client.is_public &&
+                      'bg-primary/14 text-primary border border-primary/25 hover:bg-primary/14',
+                  )}
+                >
+                  {client.is_public ? t('admin.clients.public') : t('admin.clients.confidential')}
+                </Badge>
+                <Badge
+                  variant="secondary"
+                  className="font-mono text-[10px] px-1.5 py-0 shrink-0"
+                  translate="no"
+                >
+                  {client.signing_algorithm}
+                </Badge>
+              </div>
             </div>
+
+            {client.allowed_grants.length > 0 ? (
+              <div className="flex flex-wrap gap-1">
+                {client.allowed_grants.map((grant) => (
+                  <Badge
+                    key={grant}
+                    variant="secondary"
+                    className="font-mono text-[10px] px-1.5 py-0"
+                    translate="no"
+                  >
+                    {formatGrantBadgeLabel(grant)}
+                  </Badge>
+                ))}
+              </div>
+            ) : null}
 
             {client.allowed_scopes.length > 0 ? (
               <div className="flex flex-wrap gap-1">

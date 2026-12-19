@@ -610,3 +610,262 @@ async fn openapi_schema_documents_admin_forward_auth_and_internal_routes() {
         );
     }
 }
+
+#[tokio::test]
+async fn admin_client_allowed_grants_and_signing_algorithm_validation() {
+    let harness = setup_harness().await;
+    let _admin = seed_user_with_session(
+        &harness,
+        "root-grants",
+        "root-grants@example.com",
+        UserRole::Admin,
+        "admin-grants-session",
+    )
+    .await;
+
+    // 1. Confidential M2M client with client_credentials, empty redirect_uris, custom scopes, RS256 -> 201
+    let (status, created) = send_json(
+        &harness.app,
+        Method::POST,
+        "/api/v1/admin/clients",
+        Some("admin-grants-session"),
+        true,
+        Some(json!({
+            "client_id": "m2m-service",
+            "name": "M2M Service",
+            "redirect_uris": [],
+            "allowed_scopes": ["api:read"],
+            "allowed_grants": ["client_credentials"],
+            "signing_algorithm": "RS256",
+            "is_public": false
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body: {created}");
+    assert_eq!(created["client"]["client_id"], "m2m-service");
+    assert_eq!(created["client"]["redirect_uris"], json!([]));
+    assert_eq!(created["client"]["allowed_scopes"], json!(["api:read"]));
+    assert_eq!(
+        created["client"]["allowed_grants"],
+        json!(["client_credentials"])
+    );
+    assert_eq!(created["client"]["signing_algorithm"], "RS256");
+    assert_eq!(created["client"]["has_secret"], true);
+
+    // GET returns persisted allowed_grants and signing_algorithm
+    let (status, fetched) = send_json(
+        &harness.app,
+        Method::GET,
+        "/api/v1/admin/clients/m2m-service",
+        Some("admin-grants-session"),
+        false,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(fetched["allowed_grants"], json!(["client_credentials"]));
+    assert_eq!(fetched["signing_algorithm"], "RS256");
+
+    // 2. Confidential M2M client without authorization_code allows empty allowed_scopes without forcing "openid"
+    let (status, m2m_empty_scopes) = send_json(
+        &harness.app,
+        Method::POST,
+        "/api/v1/admin/clients",
+        Some("admin-grants-session"),
+        true,
+        Some(json!({
+            "client_id": "m2m-empty-scopes",
+            "name": "M2M Empty Scopes",
+            "allowed_grants": ["client_credentials"],
+            "is_public": false
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body: {m2m_empty_scopes}");
+    assert_eq!(m2m_empty_scopes["client"]["redirect_uris"], json!([]));
+    assert_eq!(m2m_empty_scopes["client"]["allowed_scopes"], json!([]));
+    assert_eq!(m2m_empty_scopes["client"]["signing_algorithm"], "EdDSA");
+
+    // 3. Public client with client_credentials -> 400
+    let (status, body) = send_json(
+        &harness.app,
+        Method::POST,
+        "/api/v1/admin/clients",
+        Some("admin-grants-session"),
+        true,
+        Some(json!({
+            "client_id": "public-m2m-bad",
+            "name": "Public M2M",
+            "redirect_uris": [],
+            "allowed_grants": ["client_credentials"],
+            "is_public": true
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "body: {body}");
+    assert_eq!(body["code"], "invalid_grants");
+
+    // 4. Default grants (authorization_code + refresh_token): empty redirect_uris fails with 400
+    let (status, body) = send_json(
+        &harness.app,
+        Method::POST,
+        "/api/v1/admin/clients",
+        Some("admin-grants-session"),
+        true,
+        Some(json!({
+            "client_id": "authcode-no-redirect",
+            "name": "AuthCode No Redirect",
+            "redirect_uris": [],
+            "is_public": true
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "body: {body}");
+    assert_eq!(body["code"], "invalid_redirect_uri");
+
+    // 5. Default grants with valid redirect_uri and omitted allowed_scopes defaults to ["openid"], ["authorization_code", "refresh_token"], "EdDSA"
+    let (status, default_client) = send_json(
+        &harness.app,
+        Method::POST,
+        "/api/v1/admin/clients",
+        Some("admin-grants-session"),
+        true,
+        Some(json!({
+            "client_id": "web-default",
+            "name": "Web Default",
+            "redirect_uris": ["https://web.example.com/callback"],
+            "is_public": false
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body: {default_client}");
+    assert_eq!(
+        default_client["client"]["allowed_scopes"],
+        json!(["openid"])
+    );
+    assert_eq!(
+        default_client["client"]["allowed_grants"],
+        json!(["authorization_code", "refresh_token"])
+    );
+    assert_eq!(default_client["client"]["signing_algorithm"], "EdDSA");
+
+    // 6. Update existing client to ES256 and add device_code grant (with duplicate dedup) -> 200
+    let (status, updated) = send_json(
+        &harness.app,
+        Method::PATCH,
+        "/api/v1/admin/clients/web-default",
+        Some("admin-grants-session"),
+        true,
+        Some(json!({
+            "signing_algorithm": "ES256",
+            "allowed_grants": [
+                "authorization_code",
+                "refresh_token",
+                "urn:ietf:params:oauth:grant-type:device_code",
+                "refresh_token"
+            ]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "body: {updated}");
+    assert_eq!(updated["signing_algorithm"], "ES256");
+    assert_eq!(
+        updated["allowed_grants"],
+        json!([
+            "authorization_code",
+            "refresh_token",
+            "urn:ietf:params:oauth:grant-type:device_code"
+        ])
+    );
+
+    // 7. Invalid signing_algorithm on update -> 400
+    let (status, body) = send_json(
+        &harness.app,
+        Method::PATCH,
+        "/api/v1/admin/clients/web-default",
+        Some("admin-grants-session"),
+        true,
+        Some(json!({
+            "signing_algorithm": "HS256"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "body: {body}");
+    assert_eq!(body["code"], "invalid_signing_algorithm");
+
+    // 8. Unknown grant on update -> 400
+    let (status, body) = send_json(
+        &harness.app,
+        Method::PATCH,
+        "/api/v1/admin/clients/web-default",
+        Some("admin-grants-session"),
+        true,
+        Some(json!({
+            "allowed_grants": ["implicit"]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "body: {body}");
+    assert_eq!(body["code"], "invalid_grants");
+
+    // 9. Empty allowed_grants on update -> 400
+    let (status, body) = send_json(
+        &harness.app,
+        Method::PATCH,
+        "/api/v1/admin/clients/web-default",
+        Some("admin-grants-session"),
+        true,
+        Some(json!({
+            "allowed_grants": []
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "body: {body}");
+    assert_eq!(body["code"], "invalid_grants");
+
+    // 10. Updating M2M client (redirect_uris: []) to add authorization_code without redirect_uris -> 400
+    let (status, body) = send_json(
+        &harness.app,
+        Method::PATCH,
+        "/api/v1/admin/clients/m2m-service",
+        Some("admin-grants-session"),
+        true,
+        Some(json!({
+            "allowed_grants": ["authorization_code"]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "body: {body}");
+    assert_eq!(body["code"], "invalid_redirect_uri");
+
+    // 11. Updating public client to add client_credentials -> 400
+    let (status, pub_created) = send_json(
+        &harness.app,
+        Method::POST,
+        "/api/v1/admin/clients",
+        Some("admin-grants-session"),
+        true,
+        Some(json!({
+            "client_id": "spa-public",
+            "name": "SPA Public",
+            "redirect_uris": ["https://spa.example.com/cb"],
+            "is_public": true
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body: {pub_created}");
+
+    let (status, body) = send_json(
+        &harness.app,
+        Method::PATCH,
+        "/api/v1/admin/clients/spa-public",
+        Some("admin-grants-session"),
+        true,
+        Some(json!({
+            "allowed_grants": ["authorization_code", "client_credentials"]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "body: {body}");
+    assert_eq!(body["code"], "invalid_grants");
+}

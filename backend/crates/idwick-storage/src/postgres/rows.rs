@@ -2,9 +2,9 @@ use std::str::FromStr;
 
 use idwick_core::CoreError;
 use idwick_core::domain::{
-    AuditLogEntry, OAuthClient, RefreshToken, Session, SigningKey, SigningKeyStatus, SmtpTlsMode,
-    StoredEmailSmtpConfig, TelegramBot, User, UserCredential, UserIdentity, UserMfaSettings,
-    UserRole,
+    AuditLogEntry, OAuthClient, RefreshToken, Session, SigningAlgorithm, SigningKey,
+    SigningKeyStatus, SmtpTlsMode, StoredEmailSmtpConfig, TelegramBot, User, UserCredential,
+    UserIdentity, UserMfaSettings, UserRole,
 };
 use idwick_core::ids::{
     AuditLogId, ClientId, CredentialId, IdentityId, KeyId, RefreshTokenId, SessionId,
@@ -182,6 +182,8 @@ pub(crate) struct OAuthClientRow {
     pub redirect_uris: Vec<String>,
     pub post_logout_redirect_uris: Vec<String>,
     pub allowed_scopes: Vec<String>,
+    pub allowed_grants: Vec<String>,
+    pub signing_algorithm: String,
     pub is_public: bool,
     pub backchannel_logout_uri: Option<String>,
     pub created_at: OffsetDateTime,
@@ -199,6 +201,8 @@ impl TryFrom<OAuthClientRow> for OAuthClient {
             redirect_uris: row.redirect_uris,
             post_logout_redirect_uris: row.post_logout_redirect_uris,
             allowed_scopes: row.allowed_scopes,
+            allowed_grants: row.allowed_grants,
+            signing_algorithm: row.signing_algorithm.parse::<SigningAlgorithm>()?,
             is_public: row.is_public,
             backchannel_logout_uri: row.backchannel_logout_uri,
             created_at: row.created_at,
