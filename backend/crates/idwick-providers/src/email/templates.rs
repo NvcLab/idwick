@@ -311,6 +311,133 @@ pub fn render_password_reset(
     }
 }
 
+/// Renders an account recovery email containing a password reset link and/or a quick single-use Magic Link.
+#[must_use]
+pub fn render_password_recovery(
+    locale: EmailLocale,
+    brand: &str,
+    reset_url: Option<&str>,
+    magic_link_url: Option<&str>,
+    ttl_mins: u64,
+) -> RenderedEmail {
+    let ttl_mins = ttl_mins.max(1);
+    match (reset_url, magic_link_url) {
+        (Some(r_url), Some(m_url)) => {
+            let r_esc = escape_html(r_url);
+            let m_esc = escape_html(m_url);
+            match locale {
+                EmailLocale::En => {
+                    let subject = format!("Sign in or reset your {brand} password");
+                    let text_body = format!(
+                        "Account recovery for {brand}\n\nQuick single-use sign-in link:\n{m_url}\n\nOr reset your password:\n{r_url}\n\nBoth single-use links expire in {ttl_mins} minutes.\nIf you did not request this email, you can safely ignore it."
+                    );
+                    let body_html = format!(
+                        r#"<p style="font-size:14px;color:#334155;margin:0 0 20px 0;">Choose how you want to regain access to your account. Both single-use links expire in <strong>{ttl_mins} minutes</strong>.</p>
+    <p style="margin:0 0 12px 0;"><a href="{m_esc}" style="display:inline-block;background:#f9631b;color:#ffffff;text-decoration:none;padding:12px 20px;border-radius:8px;font-size:14px;font-weight:600;">Sign in directly (Magic Link)</a></p>
+    <p style="margin:0 0 20px 0;"><a href="{r_esc}" style="display:inline-block;background:#0f172a;color:#ffffff;text-decoration:none;padding:12px 20px;border-radius:8px;font-size:14px;font-weight:600;">Reset password</a></p>
+    <p style="font-size:12px;color:#64748b;word-break:break-all;margin:0 0 8px 0;">Quick sign-in URL: {m_esc}</p>
+    <p style="font-size:12px;color:#64748b;word-break:break-all;margin:0;">Reset password URL: {r_esc}</p>"#
+                    );
+                    let html_body = wrap_html(
+                        brand,
+                        "Account recovery",
+                        &body_html,
+                        "If you did not request account recovery, you can safely ignore this email.",
+                    );
+                    RenderedEmail {
+                        subject,
+                        text_body,
+                        html_body,
+                    }
+                }
+                EmailLocale::Ru => {
+                    let subject = format!("Вход или сброс пароля в {brand}");
+                    let text_body = format!(
+                        "Восстановление доступа к {brand}\n\nБыстрый вход по одноразовой ссылке:\n{m_url}\n\nИли сбросьте пароль:\n{r_url}\n\nОбе одноразовые ссылки действительны {ttl_mins} мин.\nЕсли вы не запрашивали восстановление, просто проигнорируйте это письмо."
+                    );
+                    let body_html = format!(
+                        r#"<p style="font-size:14px;color:#334155;margin:0 0 20px 0;">Выберите способ восстановления доступа. Обе одноразовые ссылки действительны <strong>{ttl_mins} мин.</strong></p>
+    <p style="margin:0 0 12px 0;"><a href="{m_esc}" style="display:inline-block;background:#f9631b;color:#ffffff;text-decoration:none;padding:12px 20px;border-radius:8px;font-size:14px;font-weight:600;">Войти сразу (быстрая ссылка)</a></p>
+    <p style="margin:0 0 20px 0;"><a href="{r_esc}" style="display:inline-block;background:#0f172a;color:#ffffff;text-decoration:none;padding:12px 20px;border-radius:8px;font-size:14px;font-weight:600;">Сбросить пароль</a></p>
+    <p style="font-size:12px;color:#64748b;word-break:break-all;margin:0 0 8px 0;">Ссылка для быстрого входа: {m_esc}</p>
+    <p style="font-size:12px;color:#64748b;word-break:break-all;margin:0;">Ссылка для сброса пароля: {r_esc}</p>"#
+                    );
+                    let html_body = wrap_html(
+                        brand,
+                        "Восстановление доступа",
+                        &body_html,
+                        "Если вы не запрашивали восстановление доступа, просто проигнорируйте это письмо.",
+                    );
+                    RenderedEmail {
+                        subject,
+                        text_body,
+                        html_body,
+                    }
+                }
+            }
+        }
+        (Some(r_url), None) => render_password_reset(locale, brand, r_url, ttl_mins),
+        (None, Some(m_url)) => render_magic_link(locale, brand, m_url, ttl_mins),
+        (None, None) => render_password_reset(locale, brand, "", ttl_mins),
+    }
+}
+
+/// Renders a 6-digit 2FA (Multi-Factor Authentication) verification code email.
+#[must_use]
+pub fn render_mfa_email_otp(
+    locale: EmailLocale,
+    brand: &str,
+    code: &str,
+    ttl_mins: u64,
+) -> RenderedEmail {
+    let ttl_mins = ttl_mins.max(1);
+    let code_esc = escape_html(code);
+    match locale {
+        EmailLocale::En => {
+            let subject = format!("Your {brand} 2FA verification code");
+            let text_body = format!(
+                "Your {brand} two-factor verification code is: {code}\n\nThis code expires in {ttl_mins} minutes. Do not share it with anyone.\nIf you did not try to sign in, change your password immediately."
+            );
+            let body_html = format!(
+                r#"<p style="font-size:14px;color:#334155;margin:0 0 16px 0;">Enter the 6-digit verification code below to complete your two-factor sign-in. It expires in <strong>{ttl_mins} minutes</strong>.</p>
+    <div style="font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:28px;font-weight:700;letter-spacing:6px;background:#f1f5f9;border:1px solid #cbd5e1;border-radius:8px;padding:14px 20px;text-align:center;color:#0f172a;margin:0 0 16px 0;">{code_esc}</div>"#
+            );
+            let html_body = wrap_html(
+                brand,
+                "Two-factor verification code",
+                &body_html,
+                "Never share this code. If you did not try to sign in, secure your account immediately.",
+            );
+            RenderedEmail {
+                subject,
+                text_body,
+                html_body,
+            }
+        }
+        EmailLocale::Ru => {
+            let subject = format!("Код подтверждения 2FA в {brand}");
+            let text_body = format!(
+                "Ваш код двухфакторной аутентификации в {brand}: {code}\n\nКод действителен {ttl_mins} мин. Никому не сообщайте его.\nЕсли вы не пытались войти, немедленно смените пароль."
+            );
+            let body_html = format!(
+                r#"<p style="font-size:14px;color:#334155;margin:0 0 16px 0;">Введите 6-значный код ниже для завершения двухфакторного входа. Код действителен <strong>{ttl_mins} мин.</strong></p>
+    <div style="font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:28px;font-weight:700;letter-spacing:6px;background:#f1f5f9;border:1px solid #cbd5e1;border-radius:8px;padding:14px 20px;text-align:center;color:#0f172a;margin:0 0 16px 0;">{code_esc}</div>"#
+            );
+            let html_body = wrap_html(
+                brand,
+                "Код двухфакторной аутентификации",
+                &body_html,
+                "Никому не сообщайте этот код. Если вы не пытались войти, немедленно защитите аккаунт.",
+            );
+            RenderedEmail {
+                subject,
+                text_body,
+                html_body,
+            }
+        }
+    }
+}
+
 /// Renders an Admin SMTP connectivity test email.
 #[must_use]
 pub fn render_smtp_test(locale: EmailLocale, brand: &str) -> RenderedEmail {

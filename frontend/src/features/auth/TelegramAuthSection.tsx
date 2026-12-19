@@ -2,16 +2,17 @@ import { useEffect, useRef, useState } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { AnimatePresence } from 'motion/react'
 import * as m from 'motion/react-m'
-import { ArrowLeft, MessageSquare, Send } from 'lucide-react'
+import { ArrowLeft, ExternalLink, MessageSquare, Send } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { api, normalizeApiError, type NormalizedApiError } from '@/api/client'
 import { ProviderIcon } from '@/components/branding/ProviderIcon'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { Badge } from '@/components/ui/badge'
-import { Button } from '@/components/ui/button'
+import { Button, buttonVariants } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useBranding } from '@/lib/branding-context'
+import { setLastLoginMethod } from '@/lib/last-login'
 import { PROFILE_QUERY_KEY } from '@/hooks/useProfile'
 import { cn } from '@/lib/utils'
 
@@ -34,9 +35,16 @@ declare global {
 interface TelegramAuthSectionProps {
   returnTo: string | null
   onAuthenticated: (redirectTo?: string | null) => void
+  onMfaRequired?: (challenge: string, methods: string[], redirectTo?: string | null) => void
+  compact?: boolean
 }
 
-export function TelegramAuthSection({ returnTo, onAuthenticated }: TelegramAuthSectionProps) {
+export function TelegramAuthSection({
+  returnTo,
+  onAuthenticated,
+  onMfaRequired,
+  compact = false,
+}: TelegramAuthSectionProps) {
   const { t } = useTranslation()
   const { config } = useBranding()
   const queryClient = useQueryClient()
@@ -78,7 +86,14 @@ export function TelegramAuthSection({ returnTo, onAuthenticated }: TelegramAuthS
     },
     onSuccess: (data) => {
       setTelegramError(null)
-      queryClient.setQueryData(PROFILE_QUERY_KEY, data.user)
+      setLastLoginMethod('telegram')
+      if (data.mfa_required && data.mfa_challenge && onMfaRequired) {
+        onMfaRequired(data.mfa_challenge, data.mfa_methods ?? [], data.redirect_to)
+        return
+      }
+      if (data.user) {
+        queryClient.setQueryData(PROFILE_QUERY_KEY, data.user)
+      }
       void queryClient.invalidateQueries({ queryKey: ['profile-check'] })
       onAuthenticated(data.redirect_to)
     },
@@ -88,7 +103,11 @@ export function TelegramAuthSection({ returnTo, onAuthenticated }: TelegramAuthS
   const otpStartMutation = useMutation({
     mutationFn: async () => {
       const trimmed = otpTelegramId.trim()
-      if (!/^\d+$/.test(trimmed)) {
+      const isNumeric = /^\d+$/.test(trimmed)
+      const strippedUsername = trimmed.replace(/^@/, '')
+      const isUsername = /^[A-Za-z0-9_]{3,64}$/.test(strippedUsername)
+
+      if (!isNumeric && !isUsername) {
         throw {
           status: 400,
           code: 'invalid_telegram_user_id',
@@ -96,21 +115,31 @@ export function TelegramAuthSection({ returnTo, onAuthenticated }: TelegramAuthS
           detail: t('login.telegramOtpInvalidId'),
         } satisfies NormalizedApiError
       }
-      const parsed = Number.parseInt(trimmed, 10)
-      if (!Number.isSafeInteger(parsed) || parsed <= 0) {
-        throw {
-          status: 400,
-          code: 'invalid_telegram_user_id',
-          title: t('errors.validation_error'),
-          detail: t('login.telegramOtpInvalidId'),
-        } satisfies NormalizedApiError
+
+      let body: {
+        bot_id?: string
+        telegram_user_id?: number
+        telegram_username?: string
+      } = {
+        bot_id: config.telegram?.widget_bot_id ?? undefined,
       }
-      const res = await api.POST('/api/v1/auth/telegram/otp/start', {
-        body: {
-          bot_id: config.telegram?.widget_bot_id ?? undefined,
-          telegram_user_id: parsed,
-        },
-      })
+
+      if (isNumeric) {
+        const parsed = Number.parseInt(trimmed, 10)
+        if (!Number.isSafeInteger(parsed) || parsed <= 0) {
+          throw {
+            status: 400,
+            code: 'invalid_telegram_user_id',
+            title: t('errors.validation_error'),
+            detail: t('login.telegramOtpInvalidId'),
+          } satisfies NormalizedApiError
+        }
+        body.telegram_user_id = parsed
+      } else {
+        body.telegram_username = strippedUsername
+      }
+
+      const res = await api.POST('/api/v1/auth/telegram/otp/start', { body })
       if (res.error || !res.data) {
         throw normalizeApiError(res.error, res.response.status)
       }
@@ -142,7 +171,14 @@ export function TelegramAuthSection({ returnTo, onAuthenticated }: TelegramAuthS
     onSuccess: (data) => {
       if (!data) return
       setTelegramError(null)
-      queryClient.setQueryData(PROFILE_QUERY_KEY, data.user)
+      setLastLoginMethod('telegram')
+      if (data.mfa_required && data.mfa_challenge && onMfaRequired) {
+        onMfaRequired(data.mfa_challenge, data.mfa_methods ?? [], data.redirect_to)
+        return
+      }
+      if (data.user) {
+        queryClient.setQueryData(PROFILE_QUERY_KEY, data.user)
+      }
       void queryClient.invalidateQueries({ queryKey: ['profile-check'] })
       onAuthenticated(data.redirect_to)
     },
@@ -203,7 +239,12 @@ export function TelegramAuthSection({ returnTo, onAuthenticated }: TelegramAuthS
     <div className="flex flex-col gap-3.5 min-w-0">
       <ProblemAlert error={telegramError} />
 
-      <div className="rounded-xl border bg-card p-4 flex flex-col gap-3.5 min-w-0">
+      <div
+        className={cn(
+          'flex flex-col gap-3.5 min-w-0',
+          compact ? '' : 'rounded-xl border bg-card p-4',
+        )}
+      >
         {bothEnabled ? (
           <div
             role="tablist"
@@ -296,14 +337,32 @@ export function TelegramAuthSection({ returnTo, onAuthenticated }: TelegramAuthS
                   <p className="text-xs text-muted-foreground text-pretty">
                     {t('login.telegramOtpDesc')}
                   </p>
+                  {widgetBotUsername ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-muted/30 px-3 py-2">
+                      <span className="text-xs text-muted-foreground">
+                        {t('login.telegramBotStep')}
+                      </span>
+                      <a
+                        href={`https://t.me/${encodeURIComponent(widgetBotUsername)}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className={cn(
+                          buttonVariants({ variant: 'outline', size: 'sm' }),
+                          'h-7 px-2.5 text-xs gap-1.5',
+                        )}
+                      >
+                        <ExternalLink className="size-3" aria-hidden="true" />
+                        {t('login.telegramOpenBot', { bot: widgetBotUsername })}
+                      </a>
+                    </div>
+                  ) : null}
                   <div className="flex flex-col gap-1.5">
                     <Label htmlFor="telegram-user-id">{t('login.telegramUserIdLabel')}</Label>
                     <Input
                       id="telegram-user-id"
                       type="text"
-                      inputMode="numeric"
                       autoComplete="off"
-                      placeholder="123456789"
+                      placeholder={t('login.telegramUserIdPlaceholder')}
                       value={otpTelegramId}
                       onChange={(event) => setOtpTelegramId(event.target.value)}
                       disabled={otpStartMutation.isPending}

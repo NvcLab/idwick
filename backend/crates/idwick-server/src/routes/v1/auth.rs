@@ -32,6 +32,7 @@ use crate::routes::oidc::OptionalPeerIp;
 use crate::routes::v1::dto::{
     AuthCallbackResponse, LogoutResponse, ProfileResponse, ProviderInfoDto, ProvidersListResponse,
 };
+use crate::routes::v1::mfa::{MfaTriggerContext, PendingMfaChallenge, maybe_start_mfa_challenge};
 use crate::state::AppState;
 
 const AUTH_TX_CACHE_PREFIX: &str = "auth:tx:";
@@ -527,14 +528,56 @@ async fn complete_provider_callback(
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
 
-    let (user, identities, session, raw_session_token, created) = resolve_or_create_user_session(
+    let resolved = resolve_or_create_user_session(
         &state,
         &external_identity,
         runtime.session_ttl,
+        tx_state.return_to.clone(),
         Some(client_ip.to_string()),
         user_agent,
     )
     .await?;
+
+    let (user, identities, session, raw_session_token, created) = match resolved {
+        ResolvedUserSession::Authenticated {
+            user,
+            identities,
+            session,
+            raw_session_token,
+            created,
+        } => (user, identities, session, raw_session_token, created),
+        ResolvedUserSession::MfaRequired { pending, created } => {
+            let mut response = if wants_json(&headers) && tx_state.return_to.is_none() {
+                let mut resp = (
+                    StatusCode::OK,
+                    Json(AuthCallbackResponse {
+                        user: None,
+                        session_id: None,
+                        created,
+                        mfa_required: true,
+                        mfa_challenge: Some(pending.mfa_challenge),
+                        mfa_methods: pending.mfa_methods,
+                        mfa_expires_in_secs: Some(pending.expires_in_secs),
+                    }),
+                )
+                    .into_response();
+                resp.headers_mut()
+                    .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+                resp.headers_mut()
+                    .insert(PRAGMA, HeaderValue::from_static("no-cache"));
+                resp
+            } else {
+                let mut target =
+                    append_relative_query_param("/login", "mfa_challenge", &pending.mfa_challenge);
+                if let Some(ref ret) = tx_state.return_to {
+                    target = append_relative_query_param(&target, "return_to", ret);
+                }
+                redirect_with_no_store(&target)?
+            };
+            response.headers_mut().append(SET_COOKIE, cleared_tx_cookie);
+            return Ok(response);
+        }
+    };
 
     let csrf_token = generate_opaque_token(32).map_err(|err| ApiProblem::from_core_error(&err))?;
     let max_age = runtime.session_ttl.whole_seconds().max(1);
@@ -558,9 +601,13 @@ async fn complete_provider_callback(
         let mut resp = (
             StatusCode::OK,
             Json(AuthCallbackResponse {
-                user: ProfileResponse::from_domain(&user, &identities),
-                session_id: session.id.as_uuid(),
+                user: Some(ProfileResponse::from_domain(&user, &identities)),
+                session_id: Some(session.id.as_uuid()),
                 created,
+                mfa_required: false,
+                mfa_challenge: None,
+                mfa_methods: Vec::new(),
+                mfa_expires_in_secs: None,
             }),
         )
             .into_response();
@@ -695,13 +742,30 @@ async fn complete_identity_link(
     Ok((user, identities))
 }
 
+/// Outcome of resolving an external identity login (either full session or pending 2FA step-up).
+#[allow(clippy::large_enum_variant)]
+pub(crate) enum ResolvedUserSession {
+    Authenticated {
+        user: User,
+        identities: Vec<UserIdentity>,
+        session: Session,
+        raw_session_token: SecretString,
+        created: bool,
+    },
+    MfaRequired {
+        pending: PendingMfaChallenge,
+        created: bool,
+    },
+}
+
 pub(crate) async fn resolve_or_create_user_session(
     state: &AppState,
     ext: &ExternalIdentity,
     session_ttl: time::Duration,
+    return_to: Option<String>,
     ip_address: Option<String>,
     user_agent: Option<String>,
-) -> Result<(User, Vec<UserIdentity>, Session, SecretString, bool), ApiProblem> {
+) -> Result<ResolvedUserSession, ApiProblem> {
     let raw_session_token =
         generate_opaque_token(32).map_err(|err| ApiProblem::from_core_error(&err))?;
     let session_hash = SecretString::from(sha256_hex(raw_session_token.expose_secret()));
@@ -782,12 +846,44 @@ pub(crate) async fn resolve_or_create_user_session(
             }
         };
 
+        if !created {
+            let has_mfa = tx
+                .get_mfa_settings(user.id)
+                .await
+                .map_err(|err| ApiProblem::from_core_error(&err))?
+                .is_some_and(|s| s.any_enabled());
+            if has_mfa {
+                tx.commit()
+                    .await
+                    .map_err(|err| ApiProblem::from_core_error(&err))?;
+                if let Some(pending) = maybe_start_mfa_challenge(
+                    state,
+                    &user,
+                    "fed",
+                    MfaTriggerContext::Standard,
+                    return_to.clone(),
+                    ip_address.clone(),
+                    user_agent.clone(),
+                )
+                .await?
+                {
+                    return Ok(ResolvedUserSession::MfaRequired { pending, created });
+                }
+                tx = state
+                    .storage
+                    .begin()
+                    .await
+                    .map_err(|err| ApiProblem::from_core_error(&err))?;
+            }
+        }
+
         let session = Session {
             id: SessionId::new_at(now),
             user_id: user.id,
             session_hash: session_hash.clone(),
             user_agent: user_agent.clone(),
             ip_address: ip_address.clone(),
+            amr: vec!["fed".to_owned()],
             expires_at: now + session_ttl,
             revoked_at: None,
             created_at: now,
@@ -841,13 +937,13 @@ pub(crate) async fn resolve_or_create_user_session(
             })
             .await;
 
-        return Ok((
+        return Ok(ResolvedUserSession::Authenticated {
             user,
             identities,
-            created_session,
+            session: created_session,
             raw_session_token,
             created,
-        ));
+        });
     }
 
     Err(ApiProblem::conflict(

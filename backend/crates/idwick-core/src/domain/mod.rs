@@ -7,8 +7,8 @@ use time::OffsetDateTime;
 
 use crate::CoreError;
 use crate::ids::{
-    AuditLogId, ClientId, CredentialId, IdentityId, KeyId, RefreshTokenId, SessionId,
-    TelegramBotId, TokenFamilyId, UserId,
+    AuditLogId, ClientId, CredentialId, IdentityId, KeyId, MfaBackupCodeId, RefreshTokenId,
+    SessionId, TelegramBotId, TokenFamilyId, UserId,
 };
 use crate::secrets::{ExposeSecret, SecretBox, SecretString};
 
@@ -207,6 +207,9 @@ pub const CREDENTIAL_KIND_PASSKEY: &str = "passkey";
 
 /// Canonical `user_credentials.kind` value for Argon2id password credentials.
 pub const CREDENTIAL_KIND_PASSWORD: &str = "password";
+
+/// Canonical `user_credentials.kind` value for encrypted TOTP authenticator secrets.
+pub const CREDENTIAL_KIND_TOTP: &str = "totp";
 
 /// Minimum allowed password length in Unicode scalar values (OWASP ASVS recommendation).
 pub const PASSWORD_MIN_LEN: usize = 12;
@@ -415,9 +418,54 @@ pub struct Session {
     pub session_hash: SecretString,
     pub user_agent: Option<String>,
     pub ip_address: Option<String>,
+    pub amr: Vec<String>,
     pub expires_at: OffsetDateTime,
     pub revoked_at: Option<OffsetDateTime>,
     pub created_at: OffsetDateTime,
+}
+
+/// Per-user multi-factor authentication (2FA) preferences and TOTP replay guard.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UserMfaSettings {
+    pub user_id: UserId,
+    pub totp_enabled: bool,
+    pub email_otp_enabled: bool,
+    pub webauthn_enabled: bool,
+    pub require_mfa_on_magic_link: bool,
+    pub require_mfa_after_passkey: bool,
+    pub totp_last_step: Option<i64>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub updated_at: OffsetDateTime,
+}
+
+impl UserMfaSettings {
+    /// Returns `true` if at least one second-factor method is enabled.
+    #[must_use]
+    pub const fn any_enabled(&self) -> bool {
+        self.totp_enabled || self.email_otp_enabled || self.webauthn_enabled
+    }
+}
+
+/// Hashed single-use MFA recovery backup code.
+#[derive(Clone)]
+pub struct UserMfaBackupCode {
+    pub id: MfaBackupCodeId,
+    pub user_id: UserId,
+    pub code_hash: SecretString,
+    pub used_at: Option<OffsetDateTime>,
+    pub created_at: OffsetDateTime,
+}
+
+impl fmt::Debug for UserMfaBackupCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("UserMfaBackupCode")
+            .field("id", &self.id)
+            .field("user_id", &self.user_id)
+            .field("code_hash", &"[REDACTED]")
+            .field("used_at", &self.used_at)
+            .field("created_at", &self.created_at)
+            .finish()
+    }
 }
 
 /// Rotating OAuth2 refresh token with family-wide reuse detection support.

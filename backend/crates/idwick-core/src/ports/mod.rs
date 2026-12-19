@@ -9,7 +9,7 @@ use crate::CoreError;
 use crate::domain::{
     AuditLogEntry, OAuthClient, RefreshToken, RetentionCleanupReport, Session, SigningKey,
     SigningKeyStatus, StoredEmailSmtpConfig, TelegramBot, User, UserCredential, UserIdentity,
-    UserRole,
+    UserMfaBackupCode, UserMfaSettings, UserRole,
 };
 use crate::ids::{
     ClientId, CredentialId, IdentityId, KeyId, RefreshTokenId, SessionId, TelegramBotId,
@@ -281,6 +281,37 @@ pub trait EmailSmtpConfigRepo: Send {
     async fn delete_email_smtp_config(&mut self) -> Result<bool, CoreError>;
 }
 
+/// Transactional repository for per-user MFA settings (`user_mfa_settings`) and single-use backup
+/// codes (`user_mfa_backup_codes`).
+#[async_trait]
+pub trait MfaRepo: Send {
+    async fn get_mfa_settings(
+        &mut self,
+        user_id: UserId,
+    ) -> Result<Option<UserMfaSettings>, CoreError>;
+    async fn upsert_mfa_settings(
+        &mut self,
+        settings: &UserMfaSettings,
+    ) -> Result<UserMfaSettings, CoreError>;
+    /// Atomically replaces all backup codes for `user_id` with `codes`.
+    async fn replace_backup_codes(
+        &mut self,
+        user_id: UserId,
+        codes: &[UserMfaBackupCode],
+    ) -> Result<(), CoreError>;
+    async fn count_unused_backup_codes(&mut self, user_id: UserId) -> Result<u64, CoreError>;
+    /// Atomically marks an unused backup code matching `(user_id, code_hash)` as used.
+    ///
+    /// Returns `Ok(true)` if a code was consumed, or `Ok(false)` if no unused code matched.
+    async fn consume_backup_code(
+        &mut self,
+        user_id: UserId,
+        code_hash: &str,
+        used_at: OffsetDateTime,
+    ) -> Result<bool, CoreError>;
+    async fn delete_all_backup_codes(&mut self, user_id: UserId) -> Result<u64, CoreError>;
+}
+
 /// Transactional unit of work ensuring multi-table mutations commit atomically.
 #[async_trait]
 pub trait UnitOfWork:
@@ -294,6 +325,7 @@ pub trait UnitOfWork:
     + AuditLogRepo
     + TelegramBotRepo
     + EmailSmtpConfigRepo
+    + MfaRepo
     + Send
 {
     async fn commit(self: Box<Self>) -> Result<(), CoreError>;

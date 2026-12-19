@@ -22,6 +22,7 @@ const RESERVED_CLAIMS: &[&str] = &[
     "jti",
     "nonce",
     "auth_time",
+    "amr",
     "at_hash",
     "scope",
     "token_use",
@@ -53,6 +54,8 @@ pub struct IdTokenClaims {
     pub iat: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auth_time: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub amr: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub nonce: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -120,11 +123,13 @@ pub fn build_id_token_claims(
     now: OffsetDateTime,
     ttl: Duration,
     auth_time: Option<OffsetDateTime>,
+    amr: Option<Vec<String>>,
     nonce: Option<String>,
     access_token: &str,
 ) -> IdTokenClaims {
     let has_profile = scopes.iter().any(|s| s == "profile");
     let has_email = scopes.iter().any(|s| s == "email");
+    let amr = amr.filter(|methods| !methods.is_empty());
 
     IdTokenClaims {
         iss: issuer.to_owned(),
@@ -133,6 +138,7 @@ pub fn build_id_token_claims(
         exp: now.unix_timestamp().saturating_add(ttl.whole_seconds()),
         iat: now.unix_timestamp(),
         auth_time: auth_time.map(OffsetDateTime::unix_timestamp),
+        amr,
         nonce,
         at_hash: Some(compute_at_hash_sha512(access_token)),
         preferred_username: if has_profile {

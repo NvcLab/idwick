@@ -356,6 +356,78 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/mfa/challenge/info": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Returns metadata (available second-factor methods and expiry) for a pending sign-in MFA challenge. */
+        post: operations["mfa_challenge_info"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/mfa/email/send": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sends a 6-digit Email 2FA code for an active `mfa_challenge` (rate-limited). */
+        post: operations["mfa_email_send"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/mfa/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verifies a second-factor assertion (`totp`, `email_otp`, `webauthn`, or `backup_code`),
+         *     atomically consumes the `mfa_challenge` via `GETDEL`, creates a full SSO session with `amr`,
+         *     preserves OIDC `return_to`, and emits audit logs.
+         */
+        post: operations["mfa_verify"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/mfa/webauthn/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Starts a WebAuthn / Passkey second-factor assertion for an active `mfa_challenge`. */
+        post: operations["mfa_webauthn_start"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/passkey/login/finish": {
         parameters: {
             query?: never;
@@ -692,6 +764,108 @@ export interface paths {
          *     `UserId` and active `SessionId`.
          */
         post: operations["start_link_identity"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/profile/mfa": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Returns the authenticated user's MFA (2FA) status and enabled second-factor methods. */
+        get: operations["get_mfa_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/profile/mfa/backup-codes/regenerate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Regenerates all 10 single-use backup codes (requires fresh MFA or password verification). */
+        post: operations["regenerate_backup_codes"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/profile/mfa/preferences": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Updates per-user 2FA toggles (`email_otp_enabled`, `webauthn_enabled`). */
+        patch: operations["update_mfa_preferences"];
+        trace?: never;
+    };
+    "/api/v1/profile/mfa/totp": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Disables TOTP 2FA after verifying a valid TOTP code or single-use backup code. */
+        delete: operations["disable_totp"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/profile/mfa/totp/enroll/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Confirms TOTP enrollment with the first 6-digit code, activating TOTP and issuing 10 backup codes. */
+        post: operations["totp_enroll_confirm"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/profile/mfa/totp/enroll/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Starts TOTP authenticator enrollment by generating an encrypted pending secret and `otpauth://` URI. */
+        post: operations["totp_enroll_start"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1069,9 +1243,14 @@ export interface components {
          */
         AuthCallbackResponse: {
             created: boolean;
+            mfa_challenge?: string | null;
+            /** Format: int64 */
+            mfa_expires_in_secs?: number | null;
+            mfa_methods?: string[];
+            mfa_required?: boolean;
             /** Format: uuid */
-            session_id: string;
-            user: components["schemas"]["ProfileResponse"];
+            session_id?: string | null;
+            user?: null | components["schemas"]["ProfileResponse"];
         };
         /** @description Pending OIDC consent challenge details returned by `GET /api/v1/oidc/consent/{challenge}`. */
         ConsentChallengeResponse: {
@@ -1144,10 +1323,15 @@ export interface components {
         /** @description Response body for `POST /api/v1/auth/email/magic-link/verify` and `POST /api/v1/auth/email/otp/verify`. */
         EmailAuthResponse: {
             created: boolean;
+            mfa_challenge?: string | null;
+            /** Format: int64 */
+            mfa_expires_in_secs?: number | null;
+            mfa_methods?: string[];
+            mfa_required?: boolean;
             redirect_to?: string | null;
             /** Format: uuid */
-            session_id: string;
-            user: components["schemas"]["ProfileResponse"];
+            session_id?: string | null;
+            user?: null | components["schemas"]["ProfileResponse"];
         };
         /** @description Request body for `POST /api/v1/auth/email/magic-link/start` and `POST /api/v1/auth/email/otp/start`. */
         EmailAuthStartRequest: {
@@ -1252,12 +1436,117 @@ export interface components {
         LogoutResponse: {
             logged_out: boolean;
         };
-        /** @description Response body for `POST /api/v1/auth/passkey/login/finish`. */
-        PasskeyAuthResponse: {
+        /** @description Request body for `POST /api/v1/auth/mfa/challenge/info`. */
+        MfaChallengeInfoRequest: {
+            mfa_challenge: string;
+        };
+        /** @description Response body for `POST /api/v1/auth/mfa/challenge/info`. */
+        MfaChallengeInfoResponse: {
+            /** Format: int64 */
+            expires_in_secs: number;
+            mfa_methods: string[];
+            redirect_to?: string | null;
+        };
+        /** @description Request body for `DELETE /api/v1/profile/mfa/totp`. */
+        MfaDisableTotpRequest: {
+            backup_code?: string | null;
+            code?: string | null;
+        };
+        /** @description Request body for `POST /api/v1/auth/mfa/email/send`. */
+        MfaEmailSendRequest: {
+            locale?: string | null;
+            mfa_challenge: string;
+        };
+        /** @description Response body for `POST /api/v1/auth/mfa/email/send`. */
+        MfaEmailSendResponse: {
+            /** Format: int64 */
+            expires_in_secs: number;
+            sent: boolean;
+        };
+        /** @description Request body for `POST /api/v1/profile/mfa/backup-codes/regenerate`. */
+        MfaRegenerateBackupCodesRequest: {
+            backup_code?: string | null;
+            code?: string | null;
+            password?: string | null;
+        };
+        /** @description Response body for `POST /api/v1/profile/mfa/backup-codes/regenerate`. */
+        MfaRegenerateBackupCodesResponse: {
+            backup_codes: string[];
+            /** Format: int64 */
+            backup_codes_remaining: number;
+        };
+        /** @description Current user MFA (2FA) status returned by `GET /api/v1/profile/mfa`. */
+        MfaStatusResponse: {
+            /** Format: int64 */
+            backup_codes_remaining: number;
+            can_enable_email_otp: boolean;
+            can_enable_webauthn: boolean;
+            email_otp_enabled: boolean;
+            enabled: boolean;
+            has_verified_email: boolean;
+            /** Format: int64 */
+            passkey_count: number;
+            require_mfa_after_passkey: boolean;
+            require_mfa_on_magic_link: boolean;
+            totp_enabled: boolean;
+            webauthn_enabled: boolean;
+        };
+        /** @description Request body for `POST /api/v1/profile/mfa/totp/enroll/confirm`. */
+        MfaTotpEnrollConfirmRequest: {
+            code: string;
+            enrollment_token: string;
+        };
+        /** @description Response body for `POST /api/v1/profile/mfa/totp/enroll/confirm`. */
+        MfaTotpEnrollConfirmResponse: {
+            /** @description Single-use backup codes returned in plaintext exactly once upon enrollment. */
+            backup_codes: string[];
+            mfa: components["schemas"]["MfaStatusResponse"];
+        };
+        /** @description Response body for `POST /api/v1/profile/mfa/totp/enroll/start`. */
+        MfaTotpEnrollStartResponse: {
+            enrollment_token: string;
+            /** Format: int64 */
+            expires_in_secs: number;
+            otpauth_uri: string;
+            secret: string;
+        };
+        /** @description Request body for `POST /api/v1/auth/mfa/verify`. */
+        MfaVerifyRequest: {
+            code?: string | null;
+            credential?: unknown;
+            /** @description Second factor method: `"totp"`, `"email_otp"`, `"webauthn"`, or `"backup_code"`. */
+            method: string;
+            mfa_challenge: string;
+        };
+        /** @description Response body for `POST /api/v1/auth/mfa/verify`. */
+        MfaVerifyResponse: {
+            amr: string[];
             redirect_to?: string | null;
             /** Format: uuid */
             session_id: string;
             user: components["schemas"]["ProfileResponse"];
+        };
+        /** @description Request body for `POST /api/v1/auth/mfa/webauthn/start`. */
+        MfaWebAuthnStartRequest: {
+            mfa_challenge: string;
+        };
+        /** @description Response body for `POST /api/v1/auth/mfa/webauthn/start`. */
+        MfaWebAuthnStartResponse: {
+            /** Format: int64 */
+            expires_in_secs: number;
+            options: unknown;
+        };
+        /** @description Response body for `POST /api/v1/auth/passkey/login/finish`. */
+        PasskeyAuthResponse: {
+            mfa_challenge?: string | null;
+            /** Format: int64 */
+            mfa_expires_in_secs?: number | null;
+            mfa_methods?: string[];
+            mfa_required?: boolean;
+            redirect_to?: string | null;
+            /** Format: uuid */
+            session_id?: string | null;
+            user?: null | components["schemas"]["ProfileResponse"];
         };
         /** @description Non-secret metadata for a registered Passkey (never exposes raw credential blobs). */
         PasskeyDto: {
@@ -1328,8 +1617,13 @@ export interface components {
         };
         /** @description Response body for `POST /api/v1/auth/password/login`. */
         PasswordLoginResponse: {
+            mfa_challenge?: string | null;
+            /** Format: int64 */
+            mfa_expires_in_secs?: number | null;
+            mfa_methods?: string[];
+            mfa_required?: boolean;
             redirect_to?: string | null;
-            user: components["schemas"]["ProfileResponse"];
+            user?: null | components["schemas"]["ProfileResponse"];
         };
         /** @description Request body for `POST /api/v1/auth/password/register`. */
         PasswordRegisterRequest: {
@@ -1365,6 +1659,7 @@ export interface components {
             anti_abuse?: null | components["schemas"]["AntiAbusePayloadDto"];
             email: string;
             locale?: string | null;
+            return_to?: string | null;
         };
         /** @description Uniform anti-enumeration response body for `POST /api/v1/auth/password/reset/start`. */
         PasswordResetStartResponse: {
@@ -1484,10 +1779,15 @@ export interface components {
         /** @description Response body for `POST /api/v1/auth/telegram/widget` and `POST /api/v1/auth/telegram/otp/verify`. */
         TelegramAuthResponse: {
             created: boolean;
+            mfa_challenge?: string | null;
+            /** Format: int64 */
+            mfa_expires_in_secs?: number | null;
+            mfa_methods?: string[];
+            mfa_required?: boolean;
             redirect_to?: string | null;
             /** Format: uuid */
-            session_id: string;
-            user: components["schemas"]["ProfileResponse"];
+            session_id?: string | null;
+            user?: null | components["schemas"]["ProfileResponse"];
         };
         /** @description Request body for `POST /api/v1/auth/telegram/widget`. */
         TelegramLoginWidgetRequest: {
@@ -1513,7 +1813,9 @@ export interface components {
              * Format: int64
              * @description Numeric Telegram user/chat ID (the user must have previously sent `/start` to the bot).
              */
-            telegram_user_id: number;
+            telegram_user_id?: number | null;
+            /** @description Optional Telegram `@username` (resolved against known/linked Telegram accounts when numeric ID is omitted). */
+            telegram_username?: string | null;
         };
         /** @description Response body for `POST /api/v1/auth/telegram/otp/start`. */
         TelegramOtpStartResponse: {
@@ -1584,6 +1886,21 @@ export interface components {
             bot_token?: string | null;
             bot_username?: string | null;
             enabled?: boolean | null;
+        };
+        /** @description Request body for `PATCH /api/v1/profile/mfa/preferences`. */
+        UpdateMfaPreferencesRequest: {
+            email_otp_enabled?: boolean | null;
+            require_mfa_after_passkey?: boolean | null;
+            require_mfa_on_magic_link?: boolean | null;
+            /** @description Optional TOTP code, backup code, or password required when disabling the last active 2FA factor. */
+            verification_code?: string | null;
+            webauthn_enabled?: boolean | null;
+        };
+        /** @description Response body for `PATCH /api/v1/profile/mfa/preferences`. */
+        UpdateMfaPreferencesResponse: {
+            /** @description Returned only once if initial backup codes were generated when enabling the first 2FA factor. */
+            backup_codes?: string[] | null;
+            mfa: components["schemas"]["MfaStatusResponse"];
         };
         /** @description Request body for `PATCH /api/v1/profile/passkeys/{id}`. */
         UpdatePasskeyLabelRequest: {
@@ -3102,6 +3419,219 @@ export interface operations {
             };
         };
     };
+    mfa_challenge_info: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MfaChallengeInfoRequest"];
+            };
+        };
+        responses: {
+            /** @description Pending MFA challenge metadata */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MfaChallengeInfoResponse"];
+                };
+            };
+            /** @description Malformed request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description MFA challenge invalid or expired */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    mfa_email_send: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MfaEmailSendRequest"];
+            };
+        };
+        responses: {
+            /** @description Email 2FA code dispatched */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MfaEmailSendResponse"];
+                };
+            };
+            /** @description Email 2FA not enabled for this challenge */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description MFA challenge invalid or expired */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    mfa_verify: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MfaVerifyRequest"];
+            };
+        };
+        responses: {
+            /** @description MFA verified; full SSO session and CSRF cookies set */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MfaVerifyResponse"];
+                };
+            };
+            /** @description Malformed request or unsupported MFA method */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Invalid code, expired challenge, or max attempts exceeded */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    mfa_webauthn_start: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MfaWebAuthnStartRequest"];
+            };
+        };
+        responses: {
+            /** @description WebAuthn assertion options for second-factor step-up */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MfaWebAuthnStartResponse"];
+                };
+            };
+            /** @description WebAuthn 2FA not enabled for this challenge */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description MFA challenge invalid or expired */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description WebAuthn is disabled */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
     login_passkey_finish: {
         parameters: {
             query?: never;
@@ -4354,6 +4884,331 @@ export interface operations {
             };
             /** @description Provider not enabled or not found */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    get_mfa_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current MFA status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MfaStatusResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    regenerate_backup_codes: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MfaRegenerateBackupCodesRequest"];
+            };
+        };
+        responses: {
+            /** @description New single-use backup codes returned once */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MfaRegenerateBackupCodesResponse"];
+                };
+            };
+            /** @description MFA not enabled */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Not authenticated or invalid verification */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description CSRF verification failed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    update_mfa_preferences: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateMfaPreferencesRequest"];
+            };
+        };
+        responses: {
+            /** @description Updated MFA preferences */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UpdateMfaPreferencesResponse"];
+                };
+            };
+            /** @description Prerequisite not met or verification required */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Not authenticated or invalid verification code */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description CSRF verification failed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    disable_totp: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MfaDisableTotpRequest"];
+            };
+        };
+        responses: {
+            /** @description TOTP disabled */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MfaStatusResponse"];
+                };
+            };
+            /** @description Missing verification code or TOTP not enabled */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Not authenticated or invalid verification code */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description CSRF verification failed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    totp_enroll_confirm: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MfaTotpEnrollConfirmRequest"];
+            };
+        };
+        responses: {
+            /** @description TOTP activated and single-use backup codes returned once */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MfaTotpEnrollConfirmResponse"];
+                };
+            };
+            /** @description Invalid TOTP code or expired enrollment token */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description CSRF verification failed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    totp_enroll_start: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pending TOTP enrollment secret and otpauth URI */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MfaTotpEnrollStartResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description CSRF verification failed */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

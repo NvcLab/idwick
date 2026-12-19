@@ -52,6 +52,16 @@ export function EmailVerifyPage({ mode }: EmailVerifyPageProps) {
           if (res.error || !res.data) {
             throw normalizeApiError(res.error, res.response.status)
           }
+          if (res.data.mfa_required && res.data.mfa_challenge) {
+            const params = new URLSearchParams()
+            params.set('mfa_challenge', res.data.mfa_challenge)
+            const safe = safeReturnTo(res.data.redirect_to)
+            if (safe) {
+              params.set('return_to', safe)
+            }
+            void navigate(`/login?${params.toString()}`, { replace: true })
+            return
+          }
           setStatus('success')
           const safe = safeReturnTo(res.data.redirect_to)
           if (safe) {

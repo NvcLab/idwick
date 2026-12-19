@@ -229,6 +229,7 @@ async fn seed_user_and_session(
         session_hash: SecretString::from(sha256_hex(&raw_token)),
         user_agent: None,
         ip_address: None,
+        amr: Vec::new(),
         expires_at: now + Duration::hours(2),
         revoked_at: None,
         created_at: now,

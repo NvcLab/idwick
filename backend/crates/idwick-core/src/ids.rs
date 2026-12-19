@@ -88,6 +88,11 @@ define_uuid_v7_id!(
     AuditLogId
 );
 
+define_uuid_v7_id!(
+    /// Strongly typed MFA backup code identifier backed by UUIDv7.
+    MfaBackupCodeId
+);
+
 /// Strongly typed OAuth2/OIDC client identifier.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]

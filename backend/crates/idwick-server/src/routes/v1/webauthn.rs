@@ -63,6 +63,8 @@ use crate::routes::v1::dto::{
     PasskeyRegisterStartRequest, PasskeyRegisterStartResponse, PasskeysListResponse,
     UpdatePasskeyLabelRequest,
 };
+#[cfg(feature = "provider-webauthn")]
+use crate::routes::v1::mfa::{MfaTriggerContext, maybe_start_mfa_challenge};
 use crate::state::AppState;
 
 #[cfg(feature = "provider-webauthn")]
@@ -114,7 +116,9 @@ fn extract_ip_and_ua(
 }
 
 #[cfg(feature = "provider-webauthn")]
-fn resolve_webauthn_provider(state: &AppState) -> Result<(Arc<WebAuthnProvider>, u64), ApiProblem> {
+pub(crate) fn resolve_webauthn_provider(
+    state: &AppState,
+) -> Result<(Arc<WebAuthnProvider>, u64), ApiProblem> {
     let runtime = state.runtime_config.load();
     if !runtime.webauthn.enabled {
         return Err(ApiProblem::not_found(
@@ -1093,12 +1097,56 @@ pub async fn login_passkey_finish(
             ));
         };
 
+        let has_passkey_stepup = tx
+            .get_mfa_settings(user.id)
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?
+            .is_some_and(|s| {
+                s.require_mfa_after_passkey && (s.totp_enabled || s.email_otp_enabled)
+            });
+        if has_passkey_stepup {
+            tx.commit()
+                .await
+                .map_err(|err| ApiProblem::from_core_error(&err))?;
+            if let Some(pending) = maybe_start_mfa_challenge(
+                &state,
+                &user,
+                "hwk",
+                MfaTriggerContext::Passkey,
+                redirect_to.clone(),
+                Some(client_ip.to_string()),
+                user_agent.clone(),
+            )
+            .await?
+            {
+                return Ok((
+                    StatusCode::OK,
+                    Json(PasskeyAuthResponse {
+                        user: None,
+                        session_id: None,
+                        redirect_to,
+                        mfa_required: true,
+                        mfa_challenge: Some(pending.mfa_challenge),
+                        mfa_methods: pending.mfa_methods,
+                        mfa_expires_in_secs: Some(pending.expires_in_secs),
+                    }),
+                )
+                    .into_response());
+            }
+            tx = state
+                .storage
+                .begin()
+                .await
+                .map_err(|err| ApiProblem::from_core_error(&err))?;
+        }
+
         let session = Session {
             id: SessionId::new_at(now),
             user_id: user.id,
             session_hash: SecretString::from(session_hash),
             user_agent: user_agent.clone(),
             ip_address: Some(client_ip.to_string()),
+            amr: vec!["hwk".to_owned(), "user".to_owned()],
             expires_at: now + runtime.session_ttl,
             revoked_at: None,
             created_at: now,
@@ -1147,9 +1195,13 @@ pub async fn login_passkey_finish(
             &state,
             &raw_session_token,
             PasskeyAuthResponse {
-                user: ProfileResponse::from_domain(&user, &identities),
-                session_id: created_session.id.as_uuid(),
+                user: Some(ProfileResponse::from_domain(&user, &identities)),
+                session_id: Some(created_session.id.as_uuid()),
                 redirect_to,
+                mfa_required: false,
+                mfa_challenge: None,
+                mfa_methods: Vec::new(),
+                mfa_expires_in_secs: None,
             },
         )
     }
