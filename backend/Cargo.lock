@@ -2022,6 +2022,7 @@ name = "idwick-oidc"
 version = "0.5.0"
 dependencies = [
  "async-trait",
+ "aws-lc-rs",
  "idwick-core",
  "idwick-crypto",
  "idwick-storage",

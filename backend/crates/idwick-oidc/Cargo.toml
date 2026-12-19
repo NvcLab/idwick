@@ -13,6 +13,7 @@ description = "Pure OIDC Provider domain service (zero DB/HTTP deps) for idwick"
 workspace = true
 
 [dependencies]
+aws-lc-rs.workspace = true
 idwick-core.workspace = true
 idwick-crypto.workspace = true
 serde.workspace = true

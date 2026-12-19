@@ -340,13 +340,13 @@ struct ConsentChallengeRecord {
 
 /// Core OIDC Provider domain service (zero `sqlx` / `axum` / `chrono` dependencies).
 pub struct OidcService {
-    storage: Arc<dyn Storage>,
-    cache: Arc<dyn CacheStore>,
+    pub(crate) storage: Arc<dyn Storage>,
+    pub(crate) cache: Arc<dyn CacheStore>,
     key_manager: Arc<KeyManager>,
-    clock: Arc<dyn Clock>,
+    pub(crate) clock: Arc<dyn Clock>,
     events: Arc<dyn EventBus>,
     claims_enricher: Arc<dyn ClaimsEnricher>,
-    auth_policy: Arc<dyn AuthPolicy>,
+    pub(crate) auth_policy: Arc<dyn AuthPolicy>,
 }
 
 impl OidcService {
@@ -1576,7 +1576,10 @@ impl OidcService {
         })
     }
 
-    async fn authenticate_client(&self, auth: &ClientAuth) -> Result<OAuthClient, OidcError> {
+    pub(crate) async fn authenticate_client(
+        &self,
+        auth: &ClientAuth,
+    ) -> Result<OAuthClient, OidcError> {
         let client_id = ClientId::new(&auth.client_id)
             .map_err(|_| OidcError::InvalidClient("invalid client_id".into()))?;
 
@@ -1617,7 +1620,7 @@ impl OidcService {
     }
 
     #[allow(clippy::too_many_arguments)]
-    async fn mint_token_bundle(
+    pub(crate) async fn mint_token_bundle(
         &self,
         cfg: &OidcConfig,
         user: &User,
