@@ -247,6 +247,8 @@ pub struct AdminClientDto {
     pub redirect_uris: Vec<String>,
     pub post_logout_redirect_uris: Vec<String>,
     pub allowed_scopes: Vec<String>,
+    pub allowed_grants: Vec<String>,
+    pub signing_algorithm: String,
     pub is_public: bool,
     pub has_secret: bool,
     pub backchannel_logout_uri: Option<String>,
@@ -264,6 +266,8 @@ impl From<&OAuthClient> for AdminClientDto {
             redirect_uris: client.redirect_uris.clone(),
             post_logout_redirect_uris: client.post_logout_redirect_uris.clone(),
             allowed_scopes: client.allowed_scopes.clone(),
+            allowed_grants: client.allowed_grants.clone(),
+            signing_algorithm: client.signing_algorithm.as_str().to_owned(),
             is_public: client.is_public,
             has_secret: client.client_secret_hash.is_some(),
             backchannel_logout_uri: client.backchannel_logout_uri.clone(),
@@ -285,11 +289,16 @@ pub struct CreateAdminClientRequest {
     pub client_id: String,
     #[serde(default)]
     pub name: String,
+    #[serde(default)]
     pub redirect_uris: Vec<String>,
     #[serde(default)]
     pub post_logout_redirect_uris: Vec<String>,
     #[serde(default)]
     pub allowed_scopes: Vec<String>,
+    #[serde(default)]
+    pub allowed_grants: Option<Vec<String>>,
+    #[serde(default)]
+    pub signing_algorithm: Option<String>,
     #[serde(default)]
     pub is_public: bool,
     #[serde(default)]
@@ -312,6 +321,8 @@ pub struct UpdateAdminClientRequest {
     pub redirect_uris: Option<Vec<String>>,
     pub post_logout_redirect_uris: Option<Vec<String>>,
     pub allowed_scopes: Option<Vec<String>>,
+    pub allowed_grants: Option<Vec<String>>,
+    pub signing_algorithm: Option<String>,
     #[serde(default, deserialize_with = "deserialize_double_option")]
     #[schema(value_type = Option<String>, nullable = true)]
     pub backchannel_logout_uri: Option<Option<String>>,

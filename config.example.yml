@@ -57,6 +57,11 @@ oidc:
   id_token_ttl_secs: 900
   refresh_token_ttl_secs: 2592000
   auth_code_ttl_secs: 60
+  # RFC 8628 Device Authorization Grant lifetime and minimum client poll interval (seconds).
+  device_code_ttl_secs: 600
+  device_poll_interval_secs: 5
+  # Optional custom user verification URL for RFC 8628 (defaults to `{issuer}/device` when null).
+  device_verification_url: null
   session_ttl_secs: 604800
   session_cookie_name: "idwick_session"
   csrf_cookie_name: "idwick_csrf"
@@ -242,4 +247,7 @@ anti_abuse:
   disposable_email_domains: []
 
 # Optional declarative OAuth2/OIDC clients synced idempotently under pg_advisory_lock at startup.
+# Each entry supports optional:
+#   allowed_grants: ["authorization_code", "refresh_token"] # also "client_credentials" (confidential only), "urn:ietf:params:oauth:grant-type:device_code"
+#   signing_algorithm: "EdDSA"                              # "EdDSA" | "ES256" | "RS256"
 oauth_clients: []
