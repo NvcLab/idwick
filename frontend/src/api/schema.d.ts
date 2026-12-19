@@ -692,6 +692,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/oidc/device": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Returns details of a pending RFC 8628 device authorization looked up by `user_code`. */
+        get: operations["get_device_verification"];
+        put?: never;
+        /** Approves or denies a pending RFC 8628 device authorization (CSRF-protected). */
+        post: operations["submit_device_decision"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/profile": {
         parameters: {
             query?: never;
@@ -1073,6 +1091,7 @@ export interface components {
     schemas: {
         /** @description OAuth2/OIDC client representation returned by Admin API endpoints (never exposes secret hash). */
         AdminClientDto: {
+            allowed_grants: string[];
             allowed_scopes: string[];
             backchannel_logout_uri?: string | null;
             client_id: string;
@@ -1083,6 +1102,7 @@ export interface components {
             name: string;
             post_logout_redirect_uris: string[];
             redirect_uris: string[];
+            signing_algorithm: string;
             /** Format: date-time */
             updated_at: string;
         };
@@ -1273,13 +1293,15 @@ export interface components {
         };
         /** @description Request body for `POST /api/v1/admin/clients`. */
         CreateAdminClientRequest: {
+            allowed_grants?: string[] | null;
             allowed_scopes?: string[];
             backchannel_logout_uri?: string | null;
             client_id: string;
             is_public?: boolean;
             name?: string;
             post_logout_redirect_uris?: string[];
-            redirect_uris: string[];
+            redirect_uris?: string[];
+            signing_algorithm?: string | null;
         };
         /** @description Response body for `POST /api/v1/admin/clients` (plaintext `client_secret` returned ONCE). */
         CreateAdminClientResponse: {
@@ -1313,6 +1335,38 @@ export interface components {
             /** Format: uuid */
             credential_id: string;
             deleted: boolean;
+        };
+        /**
+         * @description Request body for `POST /api/v1/oidc/device`.
+         *
+         *     Custom `Debug` redacts `user_code` so codes never leak into logs.
+         */
+        DeviceDecisionRequest: {
+            /** @description User decision: `"approve"` or `"deny"`. */
+            decision: string;
+            /** @description User code displayed on the device (normalized server-side). */
+            user_code: string;
+        };
+        /** @description Response body for `POST /api/v1/oidc/device`. */
+        DeviceDecisionResponse: {
+            /** @description Resolution status: `"approved"` or `"denied"`. */
+            status: string;
+        };
+        /**
+         * @description Pending RFC 8628 device authorization details returned by `GET /api/v1/oidc/device`.
+         *
+         *     Custom `Debug` redacts `user_code` so codes never leak into logs.
+         */
+        DeviceVerificationInfoResponse: {
+            client_id: string;
+            client_name: string;
+            /** Format: date-time */
+            expires_at: string;
+            scopes: string[];
+            /** @description Canonical normalized `XXXX-XXXX` user code. */
+            user_code: string;
+            user_display_name?: string | null;
+            user_email?: string | null;
         };
         /** @description Uniform anti-enumeration `202 Accepted` response returned by email start endpoints. */
         EmailActionAcceptedResponse: {
@@ -1875,11 +1929,13 @@ export interface components {
         };
         /** @description Request body for `PATCH /api/v1/admin/clients/{client_id}`. */
         UpdateAdminClientRequest: {
+            allowed_grants?: string[] | null;
             allowed_scopes?: string[] | null;
             backchannel_logout_uri?: string | null;
             name?: string | null;
             post_logout_redirect_uris?: string[] | null;
             redirect_uris?: string[] | null;
+            signing_algorithm?: string | null;
         };
         /** @description Request body for `PATCH /api/v1/admin/telegram-bots/{bot_id}`. */
         UpdateAdminTelegramBotRequest: {
@@ -4557,6 +4613,134 @@ export interface operations {
                 };
             };
             /** @description Consent challenge invalid, expired, or already used */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    get_device_verification: {
+        parameters: {
+            query: {
+                /** @description User code displayed on the requesting device */
+                user_code: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pending device authorization details */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceVerificationInfoResponse"];
+                };
+            };
+            /** @description Missing or malformed user_code query parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Device user_code invalid, expired, or already resolved */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    submit_device_decision: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeviceDecisionRequest"];
+            };
+        };
+        responses: {
+            /** @description Device authorization resolved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeviceDecisionResponse"];
+                };
+            };
+            /** @description Invalid request body, user_code, or decision */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description CSRF verification failed or access denied by policy */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Device user_code invalid, expired, or already resolved */
             404: {
                 headers: {
                     [name: string]: unknown;

@@ -1,12 +1,13 @@
 import { useEffect } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Globe, Server } from 'lucide-react'
-import { Controller, useForm } from 'react-hook-form'
+import { Controller, useForm, useWatch } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { z } from 'zod'
 import type { AdminClientDto, NormalizedApiError } from '@/api/client'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog,
   DialogContent,
@@ -17,18 +18,50 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Textarea } from '@/components/ui/textarea'
+import {
+  DEFAULT_ALLOWED_GRANTS,
+  GRANT_AUTHORIZATION_CODE,
+  GRANT_CLIENT_CREDENTIALS,
+  normalizeSigningAlgorithm,
+  OAUTH_GRANTS,
+  parseLines,
+  SIGNING_ALGORITHMS,
+} from '@/features/admin/clients/client-utils'
 import { cn } from '@/lib/utils'
 
-const clientFormSchema = z.object({
-  client_id: z.string().trim().min(1, 'clientIdRequired').max(128),
-  name: z.string().trim().min(1, 'nameRequired').max(255),
-  is_public: z.boolean(),
-  redirect_uris: z.string().trim().min(1, 'redirectUrisRequired'),
-  post_logout_redirect_uris: z.string().optional(),
-  allowed_scopes: z.string().trim().min(1, 'scopesRequired'),
-  backchannel_logout_uri: z.string().optional(),
-})
+const clientFormSchema = z
+  .object({
+    client_id: z.string().trim().min(1, 'clientIdRequired').max(128),
+    name: z.string().trim().min(1, 'nameRequired').max(255),
+    is_public: z.boolean(),
+    allowed_grants: z.array(z.string()).min(1, 'grantsRequired'),
+    signing_algorithm: z.enum(SIGNING_ALGORITHMS),
+    redirect_uris: z.string().optional(),
+    post_logout_redirect_uris: z.string().optional(),
+    allowed_scopes: z.string().trim().min(1, 'scopesRequired'),
+    backchannel_logout_uri: z.string().optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (
+      data.allowed_grants.includes(GRANT_AUTHORIZATION_CODE) &&
+      parseLines(data.redirect_uris).length === 0
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['redirect_uris'],
+        message: 'redirectUrisRequired',
+      })
+    }
+  })
 
 export type ClientFormValues = z.infer<typeof clientFormSchema>
 
@@ -57,6 +90,8 @@ export function ClientFormDialog({
       client_id: '',
       name: '',
       is_public: true,
+      allowed_grants: [...DEFAULT_ALLOWED_GRANTS],
+      signing_algorithm: 'EdDSA',
       redirect_uris: '',
       post_logout_redirect_uris: '',
       allowed_scopes: 'openid profile email',
@@ -64,13 +99,25 @@ export function ClientFormDialog({
     },
   })
 
+  const isPublic = useWatch({ control: form.control, name: 'is_public' })
+  const allowedGrants = useWatch({ control: form.control, name: 'allowed_grants' })
+  const requiresRedirectUris = allowedGrants.includes(GRANT_AUTHORIZATION_CODE)
+
   useEffect(() => {
     if (!open) return
     if (editingClient) {
+      const initialGrants =
+        editingClient.allowed_grants.length > 0
+          ? editingClient.is_public
+            ? editingClient.allowed_grants.filter((g) => g !== GRANT_CLIENT_CREDENTIALS)
+            : [...editingClient.allowed_grants]
+          : [...DEFAULT_ALLOWED_GRANTS]
       form.reset({
         client_id: editingClient.client_id,
         name: editingClient.name,
         is_public: editingClient.is_public,
+        allowed_grants: initialGrants,
+        signing_algorithm: normalizeSigningAlgorithm(editingClient.signing_algorithm),
         redirect_uris: editingClient.redirect_uris.join('\n'),
         post_logout_redirect_uris: editingClient.post_logout_redirect_uris.join('\n'),
         allowed_scopes: editingClient.allowed_scopes.join(' '),
@@ -81,6 +128,8 @@ export function ClientFormDialog({
         client_id: '',
         name: '',
         is_public: true,
+        allowed_grants: [...DEFAULT_ALLOWED_GRANTS],
+        signing_algorithm: 'EdDSA',
         redirect_uris: '',
         post_logout_redirect_uris: '',
         allowed_scopes: 'openid profile email',
@@ -127,7 +176,17 @@ export function ClientFormDialog({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                     <button
                       type="button"
-                      onClick={() => field.onChange(true)}
+                      onClick={() => {
+                        field.onChange(true)
+                        const current = form.getValues('allowed_grants')
+                        if (current.includes(GRANT_CLIENT_CREDENTIALS)) {
+                          form.setValue(
+                            'allowed_grants',
+                            current.filter((g) => g !== GRANT_CLIENT_CREDENTIALS),
+                            { shouldValidate: true },
+                          )
+                        }
+                      }}
                       aria-pressed={field.value}
                       className={cn(
                         'flex flex-col items-start gap-1.5 rounded-xl border p-3 text-left transition-[border-color,background-color] duration-150 cursor-pointer',
@@ -210,6 +269,96 @@ export function ClientFormDialog({
             </div>
           </div>
 
+          <div className="flex flex-col gap-2">
+            <Label>{t('admin.clients.allowedGrants')}</Label>
+            <Controller
+              control={form.control}
+              name="allowed_grants"
+              render={({ field }) => (
+                <div className="grid grid-cols-1 gap-2 rounded-xl border bg-muted/20 p-3">
+                  {OAUTH_GRANTS.map((grant) => {
+                    const isM2m = grant === GRANT_CLIENT_CREDENTIALS
+                    const disabled = isM2m && isPublic
+                    const checked = !disabled && field.value.includes(grant)
+                    const inputId = `grant-${grant}`
+                    return (
+                      <label
+                        key={grant}
+                        htmlFor={inputId}
+                        className={cn(
+                          'flex items-start gap-2.5 rounded-lg px-2 py-1.5 text-sm transition-colors',
+                          disabled ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer hover:bg-muted/40',
+                        )}
+                      >
+                        <Checkbox
+                          id={inputId}
+                          checked={checked}
+                          disabled={disabled}
+                          className="mt-0.5"
+                          onCheckedChange={(nextChecked) => {
+                            if (disabled) return
+                            const updated = nextChecked
+                              ? [...field.value.filter((g) => g !== grant), grant]
+                              : field.value.filter((g) => g !== grant)
+                            field.onChange(updated)
+                          }}
+                        />
+                        <div className="flex flex-col gap-0.5 min-w-0">
+                          <span className="text-xs font-medium leading-tight text-foreground">
+                            {t(`admin.clients.grants.${grant}`)}
+                          </span>
+                          <span
+                            className="font-mono text-[11px] text-muted-foreground break-all"
+                            translate="no"
+                          >
+                            {grant}
+                          </span>
+                          {disabled ? (
+                            <span className="text-[11px] text-muted-foreground">
+                              {t('admin.clients.confidentialOnly')}
+                            </span>
+                          ) : null}
+                        </div>
+                      </label>
+                    )
+                  })}
+                </div>
+              )}
+            />
+            {fieldError('allowed_grants')}
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="signing_algorithm">{t('admin.clients.signingAlgorithm')}</Label>
+            <Controller
+              control={form.control}
+              name="signing_algorithm"
+              render={({ field }) => (
+                <Select
+                  value={field.value}
+                  onValueChange={(val) => {
+                    if (val) {
+                      field.onChange(normalizeSigningAlgorithm(val))
+                    }
+                  }}
+                >
+                  <SelectTrigger id="signing_algorithm" className="w-full font-mono">
+                    <SelectValue>{field.value}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent align="start" alignItemWithTrigger={false}>
+                    <SelectGroup>
+                      {SIGNING_ALGORITHMS.map((alg) => (
+                        <SelectItem key={alg} value={alg} className="font-mono">
+                          {alg}
+                        </SelectItem>
+                      ))}
+                    </SelectGroup>
+                  </SelectContent>
+                </Select>
+              )}
+            />
+          </div>
+
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="redirect_uris">{t('admin.clients.redirectUris')}</Label>
             <Textarea
@@ -220,6 +369,11 @@ export function ClientFormDialog({
               aria-invalid={Boolean(form.formState.errors.redirect_uris)}
               {...form.register('redirect_uris')}
             />
+            {!requiresRedirectUris ? (
+              <p className="text-xs text-muted-foreground">
+                {t('admin.clients.redirectUrisOptionalHint')}
+              </p>
+            ) : null}
             {fieldError('redirect_uris')}
           </div>
 

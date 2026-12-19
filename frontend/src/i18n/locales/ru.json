@@ -48,6 +48,9 @@
     "csrf_invalid": "Неверный токен безопасности. Обновите страницу и попробуйте снова.",
     "rate_limited": "Слишком много запросов. Подождите немного и повторите попытку.",
     "consent_challenge_invalid": "Запрос авторизации истёк или уже был использован.",
+    "device_code_invalid": "Код устройства недействителен, истёк или уже был использован.",
+    "invalid_user_code": "Введите корректный код подтверждения устройства.",
+    "access_denied": "Доступ для этого запроса отклонён.",
     "upstream_auth_denied": "Вход был отменён или отклонён внешним провайдером.",
     "login_csrf_invalid": "Ошибка проверки сессии входа. Начните вход заново.",
     "invalid_auth_state": "Состояние входа истекло или уже использовано. Повторите попытку.",
@@ -202,6 +205,30 @@
       "offline_access": "Поддержание доступа в фоновом режиме (refresh-токены)"
     },
     "unknownScope": "Разрешение: {{scope}}"
+  },
+  "device": {
+    "showcaseTitle": "Подключите устройство.",
+    "showcaseSubtitle": "Сверьте код на вашем CLI, ТВ или другом устройстве перед тем, как предоставить доступ к аккаунту {{brand}}.",
+    "title": "Подтверждение устройства",
+    "subtitle": "Приложение {{client}} запрашивает доступ к вашему аккаунту {{brand}} с другого устройства.",
+    "enterCodePrompt": "Введите код подтверждения, отображаемый на вашем устройстве.",
+    "codeLabel": "Код устройства",
+    "codePlaceholder": "XXXX-XXXX",
+    "codeHint": "Введите 8-символьный код с экрана устройства или из терминала.",
+    "verifyCode": "Продолжить",
+    "verifying": "Проверка кода…",
+    "signedInAs": "Вход выполнен как",
+    "userCode": "Код подтверждения",
+    "requestedScopes": "Запрашиваемые разрешения",
+    "approve": "Подтвердить устройство",
+    "deny": "Отклонить",
+    "useDifferentCode": "Ввести другой код",
+    "approvedTitle": "Устройство авторизовано",
+    "approvedDesc": "Доступ предоставлен. Теперь вы можете вернуться на устройство и закрыть это окно.",
+    "deniedTitle": "Запрос устройства отклонён",
+    "deniedDesc": "Устройству отказано в доступе к вашему аккаунту. Вы можете закрыть это окно.",
+    "authorizeAnother": "Подтвердить другое устройство",
+    "backToProfile": "Вернуться в профиль"
   },
   "profile": {
     "mfa": {
@@ -451,6 +478,7 @@
       "clientId": "Client ID",
       "name": "Название",
       "type": "Тип",
+      "grantsColumn": "Разрешённые grants",
       "scopesColumn": "Разрешённые scopes",
       "public": "Public (PKCE)",
       "confidential": "Confidential",
@@ -459,6 +487,16 @@
       "quickstartTitle": "Быстрая интеграция",
       "isPublic": "Публичный клиент (PKCE)",
       "isPublicHint": "Включите для SPA, мобильных или десктопных приложений без серверного секрета.",
+      "allowedGrants": "Разрешённые типы grant",
+      "signingAlgorithm": "Алгоритм подписи JWT",
+      "confidentialOnly": "Доступно только для confidential-клиентов.",
+      "redirectUrisOptionalHint": "Необязательно, если grant Authorization Code отключён.",
+      "grants": {
+        "authorization_code": "Authorization Code (PKCE)",
+        "refresh_token": "Refresh Token",
+        "client_credentials": "Client Credentials (M2M)",
+        "urn:ietf:params:oauth:grant-type:device_code": "Device Authorization (RFC 8628)"
+      },
       "redirectUris": "Redirect URIs (по одному на строку, точное совпадение)",
       "postLogoutRedirectUris": "Post-Logout Redirect URIs (по одному на строку)",
       "allowedScopes": "Разрешённые scopes (через пробел или запятую)",
@@ -481,6 +519,7 @@
       "validation": {
         "clientIdRequired": "Укажите Client ID.",
         "nameRequired": "Укажите название клиента.",
+        "grantsRequired": "Выберите хотя бы один разрешённый тип grant.",
         "redirectUrisRequired": "Укажите хотя бы один точный Redirect URI.",
         "scopesRequired": "Укажите хотя бы один scope."
       }
