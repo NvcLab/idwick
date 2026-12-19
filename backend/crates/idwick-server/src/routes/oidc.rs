@@ -14,8 +14,9 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use idwick_core::secrets::SecretString;
 use idwick_oidc::{
-    AuthorizationCodeGrantRequest, AuthorizeOutcome, AuthorizeRequest, ClientAuth, LogoutRequest,
-    OidcError, RefreshTokenGrantRequest, RequestContext, RevokeRequest,
+    AuthorizationCodeGrantRequest, AuthorizeOutcome, AuthorizeRequest, ClientAuth,
+    ClientCredentialsGrantRequest, IntrospectCaller, IntrospectRequest, LogoutRequest, OidcError,
+    RefreshTokenGrantRequest, RequestContext, RevokeRequest,
 };
 use serde::{Deserialize, Serialize};
 use url::form_urlencoded;
@@ -472,6 +473,7 @@ pub async fn token(
     let grant_label = match grant_type {
         "authorization_code" => OidcGrantType::AuthorizationCode,
         "refresh_token" => OidcGrantType::RefreshToken,
+        "client_credentials" => OidcGrantType::ClientCredentials,
         _ => OidcGrantType::Other,
     };
 
@@ -545,8 +547,22 @@ pub async fn token(
                 )
                 .await
         }
+        "client_credentials" => {
+            state
+                .oidc
+                .issue_client_credentials(
+                    &runtime.oidc,
+                    &client_auth,
+                    ClientCredentialsGrantRequest {
+                        scope: payload.scope,
+                    },
+                    &ctx,
+                )
+                .await
+        }
         _ => Err(OidcError::UnsupportedGrantType(
-            "supported grant_types are authorization_code and refresh_token".into(),
+            "supported grant_types are authorization_code, refresh_token, and client_credentials"
+                .into(),
         )),
     };
 
@@ -673,6 +689,123 @@ pub async fn revoke(
     {
         Ok(()) => {
             let mut response = StatusCode::OK.into_response();
+            response
+                .headers_mut()
+                .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            response
+                .headers_mut()
+                .insert(PRAGMA, HeaderValue::from_static("no-cache"));
+            response
+        }
+        Err(err) => map_oidc_error(&err),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct IntrospectForm {
+    pub token: Option<String>,
+    pub token_type_hint: Option<String>,
+    pub client_id: Option<String>,
+    pub client_secret: Option<String>,
+}
+
+/// `POST /oauth/introspect` (RFC 7662)
+///
+/// Accepts either `Authorization: Bearer <INTERNAL_API_KEY>` (fail-closed when unset)
+/// or an authenticated confidential OAuth client (`client_secret_basic` / `client_secret_post`).
+pub async fn introspect(
+    State(state): State<AppState>,
+    OptionalPeerIp(peer_ip): OptionalPeerIp,
+    headers: HeaderMap,
+    form: Result<Form<IntrospectForm>, FormRejection>,
+) -> Response {
+    let (client_ip, _) = extract_request_context(&state, peer_ip, &headers);
+    if let Err(resp) = enforce_rate_limit(&state, RateLimitBucket::Token, client_ip).await {
+        return resp;
+    }
+
+    let Form(payload) = match form {
+        Ok(f) => f,
+        Err(_) => {
+            return oauth2_error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "expected application/x-www-form-urlencoded introspect request body",
+            );
+        }
+    };
+
+    let mut auth_headers = headers.get_all(AUTHORIZATION).iter();
+    let is_bearer = match auth_headers.next() {
+        Some(first) => {
+            if auth_headers.next().is_some() {
+                return map_oidc_error(&OidcError::InvalidRequest(
+                    "multiple Authorization headers provided".into(),
+                ));
+            }
+            match first.to_str() {
+                Ok(raw) => raw.len() >= 7 && raw[..7].eq_ignore_ascii_case("bearer "),
+                Err(_) => {
+                    return map_oidc_error(&OidcError::InvalidClient(
+                        "Authorization header is not valid UTF-8".into(),
+                    ));
+                }
+            }
+        }
+        None => false,
+    };
+
+    let client_auth_opt = if is_bearer {
+        if payload.client_id.is_some() || payload.client_secret.is_some() {
+            return map_oidc_error(&OidcError::InvalidRequest(
+                "multiple client authentication methods provided".into(),
+            ));
+        }
+        if crate::routes::internal::verify_internal_api_key(&state, &headers).is_err() {
+            return map_oidc_error(&OidcError::InvalidClient(
+                "client authentication failed".into(),
+            ));
+        }
+        None
+    } else {
+        match extract_client_auth(
+            &headers,
+            payload.client_id.as_deref(),
+            payload.client_secret.as_deref(),
+        ) {
+            Ok(auth) => Some(auth),
+            Err(err) => return map_oidc_error(&err),
+        }
+    };
+
+    let Some(token) = payload.token.filter(|s| !s.is_empty()) else {
+        return oauth2_error_response(
+            StatusCode::BAD_REQUEST,
+            "invalid_request",
+            "missing required parameter 'token'",
+        );
+    };
+
+    let caller = match client_auth_opt.as_ref() {
+        Some(auth) => IntrospectCaller::Client(auth),
+        None => IntrospectCaller::InternalService,
+    };
+
+    let runtime = state.runtime_config.load();
+    match state
+        .oidc
+        .introspect_token(
+            &runtime.oidc,
+            caller,
+            IntrospectRequest {
+                token: SecretString::from(token),
+                token_type_hint: payload.token_type_hint,
+            },
+        )
+        .await
+    {
+        Ok(resp) => {
+            let mut response = (StatusCode::OK, Json(resp)).into_response();
             response
                 .headers_mut()
                 .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));

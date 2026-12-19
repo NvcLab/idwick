@@ -246,6 +246,13 @@ pub async fn verify_access_token(
         ));
     }
     let now_ts = clock.now().unix_timestamp();
+    if let Some(nbf) = claims.nbf
+        && nbf > now_ts
+    {
+        return Err(OidcError::InvalidToken(
+            "access token is not yet valid".into(),
+        ));
+    }
     if claims.exp <= now_ts {
         return Err(OidcError::InvalidToken("access token has expired".into()));
     }

@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::header::{
-    AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, COOKIE, LOCATION, RETRY_AFTER, SET_COOKIE,
+    AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, COOKIE, LOCATION, PRAGMA, RETRY_AFTER, SET_COOKIE,
 };
 use axum::http::{Method, Request, StatusCode};
 use base64::Engine;
@@ -1932,4 +1932,530 @@ async fn cross_client_isolation_expired_refresh_and_unauthenticated_prompt_none(
         extract_query_param(loc, "state").as_deref(),
         Some("none-st")
     );
+}
+
+async fn seed_m2m_client(
+    h: &TestHarness,
+    client_id: &str,
+    secret: &str,
+    alg: SigningAlgorithm,
+    allowed_scopes: Vec<String>,
+) {
+    let now = h.clock.now();
+    let client = OAuthClient {
+        client_id: ClientId::new(client_id).unwrap(),
+        name: format!("M2M Client {client_id}"),
+        client_secret_hash: Some(hash_client_secret(&SecretString::from(secret))),
+        redirect_uris: vec![],
+        post_logout_redirect_uris: vec![],
+        allowed_scopes,
+        allowed_grants: vec!["client_credentials".into()],
+        signing_algorithm: alg,
+        is_public: false,
+        backchannel_logout_uri: None,
+        created_at: now,
+        updated_at: now,
+    };
+    let mut tx = h.storage.begin().await.unwrap();
+    tx.upsert_oauth_client(&client).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn client_credentials_flow_end_to_end_and_rejects_public_client() {
+    let h = make_harness().await;
+    // Ensure ES256 and RS256 active keys exist alongside the bootstrapped EdDSA key.
+    h.key_manager
+        .rotate_for(SigningAlgorithm::Es256)
+        .await
+        .unwrap();
+    h.key_manager
+        .rotate_for(SigningAlgorithm::Rs256)
+        .await
+        .unwrap();
+
+    let scopes = vec!["api:read".to_owned(), "api:write".to_owned()];
+    seed_m2m_client(
+        &h,
+        "m2m-eddsa",
+        "m2m-secret-eddsa",
+        SigningAlgorithm::EdDsa,
+        scopes.clone(),
+    )
+    .await;
+    seed_m2m_client(
+        &h,
+        "m2m-es256",
+        "m2m-secret-es256",
+        SigningAlgorithm::Es256,
+        scopes.clone(),
+    )
+    .await;
+    seed_m2m_client(
+        &h,
+        "m2m-rs256",
+        "m2m-secret-rs256",
+        SigningAlgorithm::Rs256,
+        scopes,
+    )
+    .await;
+
+    let app = build_router(h.state.clone());
+
+    for (cid, secret, expected_alg) in [
+        ("m2m-eddsa", "m2m-secret-eddsa", "EdDSA"),
+        ("m2m-es256", "m2m-secret-es256", "ES256"),
+        ("m2m-rs256", "m2m-secret-rs256", "RS256"),
+    ] {
+        let basic = BASE64_STANDARD.encode(format!("{cid}:{secret}"));
+        let mut req = form_request(
+            "/oauth/token",
+            &[("grant_type", "client_credentials"), ("scope", "api:read")],
+        );
+        req.headers_mut()
+            .insert(AUTHORIZATION, format!("Basic {basic}").parse().unwrap());
+        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK, "failed for {expected_alg}");
+        assert_eq!(
+            resp.headers()
+                .get(CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("no-store")
+        );
+        assert_eq!(
+            resp.headers().get(PRAGMA).and_then(|v| v.to_str().ok()),
+            Some("no-cache")
+        );
+
+        let body = read_json(resp).await;
+        assert_eq!(body["token_type"], "Bearer");
+        assert_eq!(body["scope"], "api:read");
+        assert!(body.get("refresh_token").is_none());
+        assert!(body.get("id_token").is_none());
+        let access_token = body["access_token"].as_str().unwrap();
+
+        // Decode header to verify per-client signing algorithm.
+        let header_b64 = access_token.split('.').next().unwrap();
+        let header_bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .decode(header_b64)
+            .unwrap();
+        let header_json: Value = serde_json::from_slice(&header_bytes).unwrap();
+        assert_eq!(header_json["alg"], expected_alg);
+
+        // Verify signature & claims via KeyManager.
+        let mut validation = JwtValidation {
+            validate_exp: false,
+            validate_nbf: false,
+            validate_aud: false,
+            ..Default::default()
+        };
+        validation.set_issuer(&[TEST_ISSUER]);
+        let decoded = h
+            .key_manager
+            .verify_jwt::<AccessTokenClaims>(access_token, &validation)
+            .await
+            .unwrap();
+        assert_eq!(decoded.claims.sub, cid);
+        assert_eq!(decoded.claims.client_id.as_deref(), Some(cid));
+        assert_eq!(decoded.claims.scope, "api:read");
+        assert!(decoded.claims.nbf.is_some());
+    }
+
+    // Public client MUST be rejected with 401 invalid_client.
+    let pub_resp = app
+        .clone()
+        .oneshot(form_request(
+            "/oauth/token",
+            &[
+                ("grant_type", "client_credentials"),
+                ("client_id", PUBLIC_CLIENT_ID),
+            ],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(pub_resp.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(read_json(pub_resp).await["error"], "invalid_client");
+
+    // Confidential client without client_credentials in allowed_grants -> 400 unauthorized_client.
+    let basic_conf = BASE64_STANDARD.encode(format!("{CONF_CLIENT_ID}:{CONF_CLIENT_SECRET}"));
+    let mut unauth_grant_req =
+        form_request("/oauth/token", &[("grant_type", "client_credentials")]);
+    unauth_grant_req.headers_mut().insert(
+        AUTHORIZATION,
+        format!("Basic {basic_conf}").parse().unwrap(),
+    );
+    let unauth_grant_resp = app.clone().oneshot(unauth_grant_req).await.unwrap();
+    assert_eq!(unauth_grant_resp.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(
+        read_json(unauth_grant_resp).await["error"],
+        "unauthorized_client"
+    );
+}
+
+#[tokio::test]
+async fn introspect_rejects_unauthenticated_and_public_client() {
+    let mut runtime = RuntimeConfig::for_issuer(TEST_ISSUER).unwrap();
+    runtime.internal_api_key = None; // Explicitly unset to test fail-closed behavior.
+    let h = make_harness_with_hooks(
+        runtime,
+        Arc::new(NoopClaimsEnricher),
+        Arc::new(NoopAuthPolicy),
+    )
+    .await;
+    let app = build_router(h.state.clone());
+
+    // 1. Completely unauthenticated caller -> 401 invalid_client.
+    let unauth = app
+        .clone()
+        .oneshot(form_request(
+            "/oauth/introspect",
+            &[("token", "some-token")],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(read_json(unauth).await["error"], "invalid_client");
+
+    // 2. Public client -> 401 invalid_client.
+    let pub_req = app
+        .clone()
+        .oneshot(form_request(
+            "/oauth/introspect",
+            &[("token", "some-token"), ("client_id", PUBLIC_CLIENT_ID)],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(pub_req.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(read_json(pub_req).await["error"], "invalid_client");
+
+    // 3. Wrong confidential client secret -> 401 invalid_client.
+    let bad_basic = BASE64_STANDARD.encode(format!("{CONF_CLIENT_ID}:wrong-secret"));
+    let mut bad_secret_req = form_request("/oauth/introspect", &[("token", "some-token")]);
+    bad_secret_req
+        .headers_mut()
+        .insert(AUTHORIZATION, format!("Basic {bad_basic}").parse().unwrap());
+    let bad_secret_resp = app.clone().oneshot(bad_secret_req).await.unwrap();
+    assert_eq!(bad_secret_resp.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(read_json(bad_secret_resp).await["error"], "invalid_client");
+
+    // 4. Bearer token when INTERNAL_API_KEY is unset -> fail-closed 401 invalid_client.
+    let mut bearer_unset = form_request("/oauth/introspect", &[("token", "some-token")]);
+    bearer_unset
+        .headers_mut()
+        .insert(AUTHORIZATION, "Bearer any-key".parse().unwrap());
+    let bearer_unset_resp = app.clone().oneshot(bearer_unset).await.unwrap();
+    assert_eq!(bearer_unset_resp.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        read_json(bearer_unset_resp).await["error"],
+        "invalid_client"
+    );
+
+    // 5. Wrong Bearer token when INTERNAL_API_KEY is configured -> 401 invalid_client.
+    let mut runtime_with_key = RuntimeConfig::for_issuer(TEST_ISSUER).unwrap();
+    runtime_with_key.internal_api_key = Some(SecretString::from("correct-internal-api-key-2026"));
+    let h2 = make_harness_with_hooks(
+        runtime_with_key,
+        Arc::new(NoopClaimsEnricher),
+        Arc::new(NoopAuthPolicy),
+    )
+    .await;
+    let app2 = build_router(h2.state.clone());
+    let mut wrong_bearer = form_request("/oauth/introspect", &[("token", "some-token")]);
+    wrong_bearer
+        .headers_mut()
+        .insert(AUTHORIZATION, "Bearer wrong-internal-key".parse().unwrap());
+    let wrong_bearer_resp = app2.clone().oneshot(wrong_bearer).await.unwrap();
+    assert_eq!(wrong_bearer_resp.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        read_json(wrong_bearer_resp).await["error"],
+        "invalid_client"
+    );
+}
+
+#[tokio::test]
+async fn introspect_validates_jwt_and_refresh_tokens_with_confidential_client_and_internal_key() {
+    const INTERNAL_KEY: &str = "internal-rs-introspect-secret-key-2026";
+    let mut runtime = RuntimeConfig::for_issuer(TEST_ISSUER).unwrap();
+    runtime.internal_api_key = Some(SecretString::from(INTERNAL_KEY));
+    let h = make_harness_with_hooks(
+        runtime,
+        Arc::new(NoopClaimsEnricher),
+        Arc::new(NoopAuthPolicy),
+    )
+    .await;
+
+    h.key_manager
+        .rotate_for(SigningAlgorithm::Es256)
+        .await
+        .unwrap();
+    h.key_manager
+        .rotate_for(SigningAlgorithm::Rs256)
+        .await
+        .unwrap();
+
+    let scopes = vec!["api:read".to_owned()];
+    seed_m2m_client(
+        &h,
+        "m2m-eddsa",
+        "secret-eddsa",
+        SigningAlgorithm::EdDsa,
+        scopes.clone(),
+    )
+    .await;
+    seed_m2m_client(
+        &h,
+        "m2m-es256",
+        "secret-es256",
+        SigningAlgorithm::Es256,
+        scopes.clone(),
+    )
+    .await;
+    seed_m2m_client(
+        &h,
+        "m2m-rs256",
+        "secret-rs256",
+        SigningAlgorithm::Rs256,
+        scopes,
+    )
+    .await;
+    // Another confidential client acting as an independent resource server (Variant A).
+    seed_m2m_client(
+        &h,
+        "resource-server",
+        "rs-secret-2026",
+        SigningAlgorithm::EdDsa,
+        vec!["api:read".to_owned()],
+    )
+    .await;
+
+    let app = build_router(h.state.clone());
+    let rs_basic = BASE64_STANDARD.encode("resource-server:rs-secret-2026");
+
+    // 1. Active JWTs across EdDSA, ES256, and RS256 introspected by another confidential client
+    //    (Variant A cross-client introspection) AND by INTERNAL_API_KEY.
+    let mut eddsa_token = String::new();
+    for (cid, secret) in [
+        ("m2m-eddsa", "secret-eddsa"),
+        ("m2m-es256", "secret-es256"),
+        ("m2m-rs256", "secret-rs256"),
+    ] {
+        let basic = BASE64_STANDARD.encode(format!("{cid}:{secret}"));
+        let mut tok_req = form_request(
+            "/oauth/token",
+            &[("grant_type", "client_credentials"), ("scope", "api:read")],
+        );
+        tok_req
+            .headers_mut()
+            .insert(AUTHORIZATION, format!("Basic {basic}").parse().unwrap());
+        let tok_resp = app.clone().oneshot(tok_req).await.unwrap();
+        assert_eq!(tok_resp.status(), StatusCode::OK);
+        let token = read_json(tok_resp).await["access_token"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        if cid == "m2m-eddsa" {
+            eddsa_token = token.clone();
+        }
+
+        // Cross-client introspection via confidential client (Basic).
+        let mut intr_req = form_request(
+            "/oauth/introspect",
+            &[("token", &token), ("token_type_hint", "access_token")],
+        );
+        intr_req
+            .headers_mut()
+            .insert(AUTHORIZATION, format!("Basic {rs_basic}").parse().unwrap());
+        let intr_resp = app.clone().oneshot(intr_req).await.unwrap();
+        assert_eq!(intr_resp.status(), StatusCode::OK);
+        assert_eq!(
+            intr_resp
+                .headers()
+                .get(CACHE_CONTROL)
+                .and_then(|v| v.to_str().ok()),
+            Some("no-store")
+        );
+        assert_eq!(
+            intr_resp
+                .headers()
+                .get(PRAGMA)
+                .and_then(|v| v.to_str().ok()),
+            Some("no-cache")
+        );
+        let body = read_json(intr_resp).await;
+        assert_eq!(body["active"], true);
+        assert_eq!(body["sub"], cid);
+        assert_eq!(body["client_id"], cid);
+        assert_eq!(body["scope"], "api:read");
+        assert_eq!(body["token_type"], "Bearer");
+        assert_eq!(body["iss"], TEST_ISSUER);
+        assert!(body["exp"].as_i64().is_some());
+        assert!(body["iat"].as_i64().is_some());
+        assert!(body["nbf"].as_i64().is_some());
+        assert!(body["jti"].as_str().is_some());
+
+        // Introspection via Bearer INTERNAL_API_KEY.
+        let mut internal_req = form_request("/oauth/introspect", &[("token", &token)]);
+        internal_req.headers_mut().insert(
+            AUTHORIZATION,
+            format!("Bearer {INTERNAL_KEY}").parse().unwrap(),
+        );
+        let internal_resp = app.clone().oneshot(internal_req).await.unwrap();
+        assert_eq!(internal_resp.status(), StatusCode::OK);
+        let internal_body = read_json(internal_resp).await;
+        assert_eq!(internal_body["active"], true);
+        assert_eq!(internal_body["sub"], cid);
+    }
+
+    // 2. Future nbf JWT -> HTTP 200 {"active": false} with no error fields.
+    let now_ts = h.clock.now().unix_timestamp();
+    let future_nbf_claims = AccessTokenClaims {
+        iss: TEST_ISSUER.to_owned(),
+        sub: "m2m-eddsa".to_owned(),
+        aud: "m2m-eddsa".to_owned(),
+        exp: now_ts + 3600,
+        iat: now_ts,
+        nbf: Some(now_ts + 300),
+        jti: "future-nbf-jti".to_owned(),
+        client_id: Some("m2m-eddsa".to_owned()),
+        scope: "api:read".to_owned(),
+        token_use: "access".to_owned(),
+        extra: BTreeMap::new(),
+    };
+    let future_nbf_jwt = h
+        .key_manager
+        .sign_jwt_for(SigningAlgorithm::EdDsa, &future_nbf_claims)
+        .await
+        .unwrap();
+    let mut nbf_req = form_request("/oauth/introspect", &[("token", &future_nbf_jwt)]);
+    nbf_req
+        .headers_mut()
+        .insert(AUTHORIZATION, format!("Basic {rs_basic}").parse().unwrap());
+    let nbf_resp = app.clone().oneshot(nbf_req).await.unwrap();
+    assert_eq!(nbf_resp.status(), StatusCode::OK);
+    assert_eq!(
+        nbf_resp
+            .headers()
+            .get(CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok()),
+        Some("no-store")
+    );
+    assert_eq!(
+        nbf_resp.headers().get(PRAGMA).and_then(|v| v.to_str().ok()),
+        Some("no-cache")
+    );
+    assert_eq!(read_json(nbf_resp).await, json!({"active": false}));
+
+    // 3. Malformed / garbage token -> HTTP 200 {"active": false} with zero error fields.
+    let garbage_resp = app
+        .clone()
+        .oneshot(form_request(
+            "/oauth/introspect",
+            &[
+                ("token", "not.a.valid.jwt.or.refresh.token!!!"),
+                ("client_id", "resource-server"),
+                ("client_secret", "rs-secret-2026"),
+            ],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(garbage_resp.status(), StatusCode::OK);
+    assert_eq!(read_json(garbage_resp).await, json!({"active": false}));
+
+    // 4. Active refresh token -> 200 { active: true, token_type: "refresh_token", ... }.
+    let code = obtain_auth_code(&app, CONF_CLIENT_ID, "st-introspect", "nonce-introspect").await;
+    let basic_conf = BASE64_STANDARD.encode(format!("{CONF_CLIENT_ID}:{CONF_CLIENT_SECRET}"));
+    let mut exch_req = form_request(
+        "/oauth/token",
+        &[
+            ("grant_type", "authorization_code"),
+            ("code", &code),
+            ("redirect_uri", REDIRECT_URI),
+            ("code_verifier", PKCE_VERIFIER),
+        ],
+    );
+    exch_req.headers_mut().insert(
+        AUTHORIZATION,
+        format!("Basic {basic_conf}").parse().unwrap(),
+    );
+    let exch_resp = app.clone().oneshot(exch_req).await.unwrap();
+    assert_eq!(exch_resp.status(), StatusCode::OK);
+    let rt1 = read_json(exch_resp).await["refresh_token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    // Introspect active refresh token via Bearer INTERNAL_API_KEY and hint.
+    let mut rt_intr = form_request(
+        "/oauth/introspect",
+        &[("token", &rt1), ("token_type_hint", "refresh_token")],
+    );
+    rt_intr.headers_mut().insert(
+        AUTHORIZATION,
+        format!("Bearer {INTERNAL_KEY}").parse().unwrap(),
+    );
+    let rt_intr_resp = app.clone().oneshot(rt_intr).await.unwrap();
+    assert_eq!(rt_intr_resp.status(), StatusCode::OK);
+    let rt_body = read_json(rt_intr_resp).await;
+    assert_eq!(rt_body["active"], true);
+    assert_eq!(rt_body["token_type"], "refresh_token");
+    assert_eq!(rt_body["client_id"], CONF_CLIENT_ID);
+    assert_eq!(rt_body["sub"], h.user.id.to_string());
+    assert_eq!(rt_body["iss"], TEST_ISSUER);
+    assert!(
+        rt_body["scope"]
+            .as_str()
+            .unwrap()
+            .contains("offline_access")
+    );
+
+    // 5. Rotate rt1 -> rt2; rt1 (used) must introspect as inactive, rt2 as active.
+    let mut rot_req = form_request(
+        "/oauth/token",
+        &[("grant_type", "refresh_token"), ("refresh_token", &rt1)],
+    );
+    rot_req.headers_mut().insert(
+        AUTHORIZATION,
+        format!("Basic {basic_conf}").parse().unwrap(),
+    );
+    let rot_resp = app.clone().oneshot(rot_req).await.unwrap();
+    assert_eq!(rot_resp.status(), StatusCode::OK);
+    let rt2 = read_json(rot_resp).await["refresh_token"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+
+    let mut used_rt_req = form_request("/oauth/introspect", &[("token", &rt1)]);
+    used_rt_req
+        .headers_mut()
+        .insert(AUTHORIZATION, format!("Basic {rs_basic}").parse().unwrap());
+    let used_rt_resp = app.clone().oneshot(used_rt_req).await.unwrap();
+    assert_eq!(used_rt_resp.status(), StatusCode::OK);
+    assert_eq!(read_json(used_rt_resp).await, json!({"active": false}));
+
+    // 6. Revoke rt2 -> must introspect as inactive.
+    let mut rev_req = form_request("/oauth/revoke", &[("token", &rt2)]);
+    rev_req.headers_mut().insert(
+        AUTHORIZATION,
+        format!("Basic {basic_conf}").parse().unwrap(),
+    );
+    let rev_resp = app.clone().oneshot(rev_req).await.unwrap();
+    assert_eq!(rev_resp.status(), StatusCode::OK);
+
+    let mut rev_rt_req = form_request("/oauth/introspect", &[("token", &rt2)]);
+    rev_rt_req
+        .headers_mut()
+        .insert(AUTHORIZATION, format!("Basic {rs_basic}").parse().unwrap());
+    let rev_rt_resp = app.clone().oneshot(rev_rt_req).await.unwrap();
+    assert_eq!(rev_rt_resp.status(), StatusCode::OK);
+    assert_eq!(read_json(rev_rt_resp).await, json!({"active": false}));
+
+    // 7. Expired JWT (advance FakeClock beyond access token TTL) -> 200 {"active": false}.
+    h.clock.advance(Duration::hours(2));
+    let mut exp_req = form_request("/oauth/introspect", &[("token", &eddsa_token)]);
+    exp_req
+        .headers_mut()
+        .insert(AUTHORIZATION, format!("Basic {rs_basic}").parse().unwrap());
+    let exp_resp = app.clone().oneshot(exp_req).await.unwrap();
+    assert_eq!(exp_resp.status(), StatusCode::OK);
+    assert_eq!(read_json(exp_resp).await, json!({"active": false}));
 }

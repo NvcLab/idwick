@@ -18,8 +18,9 @@ pub use idwick_crypto::KeyCipher;
 pub use service::{
     AuthorizationCodeGrantRequest, AuthorizeOutcome, AuthorizeRequest, ClientAuth,
     ClientCredentialsGrantRequest, ConsentChallengeInfo, ConsentDecision, DiscoveryDocument,
-    LogoutOutcome, LogoutRequest, OidcService, RefreshTokenGrantRequest, RequestContext,
-    RevokeRequest, TokenResponse, UserInfoResponse,
+    IntrospectCaller, IntrospectRequest, IntrospectResponse, LogoutOutcome, LogoutRequest,
+    OidcService, RefreshTokenGrantRequest, RequestContext, RevokeRequest, TokenResponse,
+    UserInfoResponse,
 };
 pub use tokens::{AccessTokenClaims, IdTokenClaims};
 pub use validation::{

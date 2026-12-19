@@ -77,7 +77,10 @@ async fn internal_guard_middleware(
     response
 }
 
-fn verify_internal_api_key(state: &AppState, headers: &HeaderMap) -> Result<(), ApiProblem> {
+pub(crate) fn verify_internal_api_key(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<(), ApiProblem> {
     let runtime = state.runtime_config.load();
     let Some(expected) = runtime.internal_api_key.as_ref() else {
         // Fail closed whenever INTERNAL_API_KEY is not configured.

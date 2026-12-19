@@ -202,6 +202,76 @@ pub struct RevokeRequest {
     pub token_type_hint: Option<String>,
 }
 
+/// Authenticated caller identity for `POST /oauth/introspect` (RFC 7662).
+#[derive(Debug)]
+pub enum IntrospectCaller<'a> {
+    /// Confidential OAuth client authenticated via `client_secret_basic` or `client_secret_post`.
+    Client(&'a ClientAuth),
+    /// Internal service authenticated via `Authorization: Bearer <INTERNAL_API_KEY>`.
+    InternalService,
+}
+
+/// Parameters for `POST /oauth/introspect` (RFC 7662 §2.1).
+pub struct IntrospectRequest {
+    pub token: SecretString,
+    pub token_type_hint: Option<String>,
+}
+
+impl std::fmt::Debug for IntrospectRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("IntrospectRequest")
+            .field("token", &"[REDACTED]")
+            .field("token_type_hint", &self.token_type_hint)
+            .finish()
+    }
+}
+
+/// Standardized RFC 7662 §2.2 Token Introspection response.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct IntrospectResponse {
+    pub active: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token_type: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exp: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub iat: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nbf: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sub: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aud: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub iss: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jti: Option<String>,
+}
+
+impl IntrospectResponse {
+    /// Returns the minimal RFC 7662 inactive response (`{"active": false}`).
+    #[must_use]
+    pub const fn inactive() -> Self {
+        Self {
+            active: false,
+            scope: None,
+            client_id: None,
+            token_type: None,
+            exp: None,
+            iat: None,
+            nbf: None,
+            sub: None,
+            aud: None,
+            iss: None,
+            jti: None,
+        }
+    }
+}
+
 /// Parameters for `GET` / `POST /oauth/logout` (OIDC RP-Initiated Logout 1.0).
 #[derive(Clone, Default)]
 pub struct LogoutRequest {
@@ -1271,6 +1341,121 @@ impl OidcService {
         // RFC 7009 §2.2: invalid/unknown tokens still return 200 OK.
         tx.rollback().await?;
         Ok(())
+    }
+
+    /// Handles `POST /oauth/introspect` per RFC 7662.
+    ///
+    /// Restricted to authenticated confidential clients (`!is_public`) or internal services
+    /// (`IntrospectCaller::InternalService`). Any invalid, expired, future-`nbf`, revoked,
+    /// rotated/used, or malformed token returns `Ok(IntrospectResponse::inactive())` with zero
+    /// error oracle.
+    pub async fn introspect_token(
+        &self,
+        config: &OidcConfig,
+        caller: IntrospectCaller<'_>,
+        req: IntrospectRequest,
+    ) -> Result<IntrospectResponse, OidcError> {
+        match caller {
+            IntrospectCaller::InternalService => {}
+            IntrospectCaller::Client(client_auth) => {
+                let client = self.authenticate_client(client_auth).await?;
+                if client.is_public {
+                    return Err(OidcError::InvalidClient(
+                        "public clients cannot use the introspection endpoint".into(),
+                    ));
+                }
+            }
+        }
+
+        let raw_token = req.token.expose_secret().trim();
+        if raw_token.is_empty() {
+            return Ok(IntrospectResponse::inactive());
+        }
+
+        if req.token_type_hint.as_deref() == Some("refresh_token") {
+            if let Some(resp) = self.introspect_refresh_token(config, raw_token).await? {
+                return Ok(resp);
+            }
+            if let Some(resp) = self.introspect_access_token(config, raw_token).await {
+                return Ok(resp);
+            }
+        } else {
+            if let Some(resp) = self.introspect_access_token(config, raw_token).await {
+                return Ok(resp);
+            }
+            if let Some(resp) = self.introspect_refresh_token(config, raw_token).await? {
+                return Ok(resp);
+            }
+        }
+
+        Ok(IntrospectResponse::inactive())
+    }
+
+    async fn introspect_access_token(
+        &self,
+        config: &OidcConfig,
+        raw_token: &str,
+    ) -> Option<IntrospectResponse> {
+        let claims = verify_access_token(
+            &self.key_manager,
+            self.clock.as_ref(),
+            raw_token,
+            &config.issuer,
+        )
+        .await
+        .ok()?;
+
+        let scope = (!claims.scope.is_empty()).then_some(claims.scope);
+        let client_id = claims.client_id.or_else(|| Some(claims.aud.clone()));
+        Some(IntrospectResponse {
+            active: true,
+            scope,
+            client_id,
+            token_type: Some("Bearer".to_owned()),
+            exp: Some(claims.exp),
+            iat: Some(claims.iat),
+            nbf: claims.nbf,
+            sub: Some(claims.sub),
+            aud: Some(claims.aud),
+            iss: Some(claims.iss),
+            jti: Some(claims.jti),
+        })
+    }
+
+    async fn introspect_refresh_token(
+        &self,
+        config: &OidcConfig,
+        raw_token: &str,
+    ) -> Result<Option<IntrospectResponse>, OidcError> {
+        let token_hash = sha256_hex(raw_token);
+        let now = self.clock.now();
+
+        let mut tx = self.storage.begin().await?;
+        let stored = tx.find_refresh_token_by_hash(&token_hash).await?;
+        tx.commit().await?;
+
+        let Some(stored) = stored else {
+            return Ok(None);
+        };
+        if stored.revoked_at.is_some() || stored.used_at.is_some() || stored.expires_at <= now {
+            return Ok(None);
+        }
+
+        let scope = (!stored.scopes.is_empty()).then(|| stored.scopes.join(" "));
+        let iat = stored.created_at.unix_timestamp();
+        Ok(Some(IntrospectResponse {
+            active: true,
+            scope,
+            client_id: Some(stored.client_id.as_str().to_owned()),
+            token_type: Some("refresh_token".to_owned()),
+            exp: Some(stored.expires_at.unix_timestamp()),
+            iat: Some(iat),
+            nbf: Some(iat),
+            sub: Some(stored.user_id.to_string()),
+            aud: Some(stored.client_id.as_str().to_owned()),
+            iss: Some(config.issuer.clone()),
+            jti: Some(stored.id.to_string()),
+        }))
     }
 
     /// Handles `GET /oauth/logout` (OIDC RP-Initiated Logout 1.0).

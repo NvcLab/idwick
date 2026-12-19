@@ -114,6 +114,7 @@ struct OidcAuthorizeLabels {
 pub enum OidcGrantType {
     AuthorizationCode,
     RefreshToken,
+    ClientCredentials,
     Other,
 }
 
