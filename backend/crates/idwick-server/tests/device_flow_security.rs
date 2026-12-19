@@ -99,6 +99,7 @@ async fn make_harness(runtime_cfg: RuntimeConfig) -> TestHarness {
         user_agent: Some("DeviceTestBrowser/1.0".into()),
         ip_address: Some("198.51.100.10".into()),
         amr: vec!["pwd".into(), "otp".into()],
+        last_seen_at: base_now,
         expires_at: base_now + Duration::hours(24),
         revoked_at: None,
         created_at: base_now,

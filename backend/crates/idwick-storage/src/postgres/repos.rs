@@ -178,7 +178,7 @@ impl UserRepo for PostgresUnitOfWork {
                 id, username, display_name, avatar_url, email, email_verified_at,
                 role, locale, zoneinfo, preferences, created_at, updated_at
             FROM users
-            WHERE username = $1
+            WHERE LOWER(username) = LOWER($1)
             "#,
         )
         .bind(username)
@@ -808,11 +808,11 @@ impl SessionRepo for PostgresUnitOfWork {
         let row = sqlx::query_as::<_, SessionRow>(
             r#"
             INSERT INTO sessions (
-                id, user_id, session_hash, user_agent, ip_address, amr, expires_at, revoked_at, created_at
+                id, user_id, session_hash, user_agent, ip_address, amr, last_seen_at, expires_at, revoked_at, created_at
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
             RETURNING
-                id, user_id, session_hash, user_agent, ip_address, amr, expires_at, revoked_at, created_at
+                id, user_id, session_hash, user_agent, ip_address, amr, last_seen_at, expires_at, revoked_at, created_at
             "#,
         )
         .bind(session.id.as_uuid())
@@ -821,6 +821,7 @@ impl SessionRepo for PostgresUnitOfWork {
         .bind(&session.user_agent)
         .bind(&session.ip_address)
         .bind(&session.amr)
+        .bind(session.last_seen_at)
         .bind(session.expires_at)
         .bind(session.revoked_at)
         .bind(session.created_at)
@@ -835,7 +836,7 @@ impl SessionRepo for PostgresUnitOfWork {
         let row = sqlx::query_as::<_, SessionRow>(
             r#"
             SELECT
-                id, user_id, session_hash, user_agent, ip_address, amr, expires_at, revoked_at, created_at
+                id, user_id, session_hash, user_agent, ip_address, amr, last_seen_at, expires_at, revoked_at, created_at
             FROM sessions
             WHERE id = $1
             "#,
@@ -855,7 +856,7 @@ impl SessionRepo for PostgresUnitOfWork {
         let row = sqlx::query_as::<_, SessionRow>(
             r#"
             SELECT
-                id, user_id, session_hash, user_agent, ip_address, amr, expires_at, revoked_at, created_at
+                id, user_id, session_hash, user_agent, ip_address, amr, last_seen_at, expires_at, revoked_at, created_at
             FROM sessions
             WHERE session_hash = $1
             "#,
@@ -872,7 +873,7 @@ impl SessionRepo for PostgresUnitOfWork {
         let rows = sqlx::query_as::<_, SessionRow>(
             r#"
             SELECT
-                id, user_id, session_hash, user_agent, ip_address, amr, expires_at, revoked_at, created_at
+                id, user_id, session_hash, user_agent, ip_address, amr, last_seen_at, expires_at, revoked_at, created_at
             FROM sessions
             WHERE user_id = $1
             ORDER BY created_at DESC, id DESC
@@ -885,6 +886,23 @@ impl SessionRepo for PostgresUnitOfWork {
         .map_err(|err| map_sqlx_error(&err, "list_sessions_for_user"))?;
 
         Ok(rows.into_iter().map(Session::from).collect())
+    }
+
+    async fn touch_session_last_seen(
+        &mut self,
+        id: SessionId,
+        last_seen_at: OffsetDateTime,
+    ) -> Result<bool, CoreError> {
+        let res = sqlx::query(
+            "UPDATE sessions SET last_seen_at = $2 WHERE id = $1 AND revoked_at IS NULL AND expires_at > $2",
+        )
+        .bind(id.as_uuid())
+        .bind(last_seen_at)
+        .execute(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "touch_session_last_seen"))?;
+
+        Ok(res.rows_affected() > 0)
     }
 
     async fn revoke_session(

@@ -162,6 +162,11 @@ pub trait SessionRepo: Send {
         session_hash: &str,
     ) -> Result<Option<Session>, CoreError>;
     async fn list_sessions_for_user(&mut self, user_id: UserId) -> Result<Vec<Session>, CoreError>;
+    async fn touch_session_last_seen(
+        &mut self,
+        id: SessionId,
+        last_seen_at: OffsetDateTime,
+    ) -> Result<bool, CoreError>;
     async fn revoke_session(
         &mut self,
         id: SessionId,

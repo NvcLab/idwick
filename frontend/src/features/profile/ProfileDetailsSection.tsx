@@ -39,20 +39,42 @@ import { Separator } from '@/components/ui/separator'
 import { useClipboard } from '@/hooks/useClipboard'
 import { PROFILE_QUERY_KEY } from '@/hooks/useProfile'
 import { DEFAULT_UI_CONFIG, useBranding } from '@/lib/branding-context'
+import {
+  MAX_DISPLAY_NAME_LEN,
+  MAX_USERNAME_LEN,
+  validateDisplayNameInput,
+  validateUsernameInput,
+} from '@/lib/profile-validation'
 import { safeHttpsUrl } from '@/lib/security'
 
 const UNSET_SELECT_VALUE = '__none__'
 
 const profileSchema = z.object({
-  display_name: z.string().max(128).optional(),
-  username: z.string().max(64).optional(),
+  display_name: z
+    .string()
+    .optional()
+    .superRefine((val, ctx) => {
+      const errKey = validateDisplayNameInput(val)
+      if (errKey) {
+        ctx.addIssue({ code: 'custom', message: errKey })
+      }
+    }),
+  username: z
+    .string()
+    .optional()
+    .superRefine((val, ctx) => {
+      const errKey = validateUsernameInput(val)
+      if (errKey) {
+        ctx.addIssue({ code: 'custom', message: errKey })
+      }
+    }),
   avatar_url: z
     .string()
     .max(2048)
     .optional()
     .refine(
       (val) => !val || val.trim() === '' || safeHttpsUrl(val) !== null,
-      { message: 'avatarHttpsError' },
+      { message: 'profile.avatarHttpsError' },
     ),
   locale: z.string().max(32).optional(),
   zoneinfo: z.string().max(64).optional(),
@@ -63,7 +85,7 @@ type ProfileFormValues = z.infer<typeof profileSchema>
 interface ProfileDetailsSectionProps {
   profile: ProfileResponse
   sessionsCount?: number
-  onNavigateSection?: (section: 'accounts' | 'security') => void
+  onNavigateSection?: (section: 'accounts' | 'security' | 'sessions') => void
 }
 
 export function ProfileDetailsSection({
@@ -109,6 +131,7 @@ export function ProfileDetailsSection({
 
   const form = useForm<ProfileFormValues>({
     resolver: zodResolver(profileSchema),
+    mode: 'onChange',
     defaultValues: {
       display_name: profile.display_name ?? '',
       username: profile.username ?? '',
@@ -155,13 +178,45 @@ export function ProfileDetailsSection({
       }
       toast.success(t('profile.saved'))
     },
+    onError: (err) => {
+      const normalized = normalizeApiError(err)
+      if (normalized.code === 'username_taken') {
+        form.setError('username', {
+          type: 'server',
+          message: t('errors.username_taken', { defaultValue: normalized.detail }),
+        })
+        return
+      }
+      if (normalized.code === 'validation_error' || normalized.code === 'invalid_input') {
+        const lowerDetail = normalized.detail.toLowerCase()
+        if (lowerDetail.includes('username')) {
+          form.setError('username', { type: 'server', message: normalized.detail })
+        } else if (lowerDetail.includes('display_name')) {
+          form.setError('display_name', { type: 'server', message: normalized.detail })
+        } else if (lowerDetail.includes('avatar_url')) {
+          form.setError('avatar_url', { type: 'server', message: normalized.detail })
+        }
+      }
+    },
   })
 
   const watchedAvatar = form.watch('avatar_url')
+  const watchedDisplayName = form.watch('display_name') ?? ''
+  const watchedUsername = form.watch('username') ?? ''
+  const displayNameLen = Array.from(watchedDisplayName.trim()).length
+  const usernameLen = watchedUsername.trim().length
   const previewAvatar = safeHttpsUrl(watchedAvatar) ?? safeHttpsUrl(profile.avatar_url)
   const displayName = profile.display_name || profile.username || profile.email || t('common.user')
   const initials = displayName.slice(0, 2).toUpperCase()
   const isDirty = form.formState.isDirty
+
+  const formatFieldError = (msg: string | undefined) => {
+    if (!msg) return null
+    if (msg.startsWith('profile.') || msg.startsWith('errors.')) {
+      return t(msg, { defaultValue: msg })
+    }
+    return msg
+  }
 
   const activeError = updateMutation.error ? normalizeApiError(updateMutation.error) : null
 
@@ -292,7 +347,7 @@ export function ProfileDetailsSection({
 
           <button
             type="button"
-            onClick={() => onNavigateSection?.('security')}
+            onClick={() => onNavigateSection?.('sessions')}
             className="inline-flex items-center gap-1.5 hover:text-foreground transition-colors cursor-pointer"
           >
             <Shield className="size-3.5 text-muted-foreground" aria-hidden="true" />
@@ -338,23 +393,69 @@ export function ProfileDetailsSection({
           </div>
           <div className="md:col-span-8 min-w-0 grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div className="flex flex-col gap-1.5 min-w-0">
-              <Label htmlFor="display_name">{t('profile.displayName')}</Label>
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="display_name">{t('profile.displayName')}</Label>
+                <span
+                  className={
+                    displayNameLen > MAX_DISPLAY_NAME_LEN
+                      ? 'font-mono text-[11px] tabular-nums text-destructive'
+                      : 'font-mono text-[11px] tabular-nums text-muted-foreground'
+                  }
+                >
+                  {displayNameLen}/{MAX_DISPLAY_NAME_LEN}
+                </span>
+              </div>
               <Input
                 id="display_name"
                 autoComplete="name"
+                maxLength={MAX_DISPLAY_NAME_LEN + 20}
+                aria-invalid={Boolean(form.formState.errors.display_name)}
+                aria-describedby="display_name_hint"
                 className="h-10 sm:h-9"
                 {...form.register('display_name')}
               />
+              {form.formState.errors.display_name ? (
+                <p id="display_name_hint" className="text-xs text-destructive">
+                  {formatFieldError(form.formState.errors.display_name.message)}
+                </p>
+              ) : (
+                <p id="display_name_hint" className="text-[11px] text-muted-foreground">
+                  {t('profile.validation.displayNameHint')}
+                </p>
+              )}
             </div>
 
             <div className="flex flex-col gap-1.5 min-w-0">
-              <Label htmlFor="username">{t('profile.username')}</Label>
+              <div className="flex items-center justify-between gap-2">
+                <Label htmlFor="username">{t('profile.username')}</Label>
+                <span
+                  className={
+                    usernameLen > MAX_USERNAME_LEN
+                      ? 'font-mono text-[11px] tabular-nums text-destructive'
+                      : 'font-mono text-[11px] tabular-nums text-muted-foreground'
+                  }
+                >
+                  {usernameLen}/{MAX_USERNAME_LEN}
+                </span>
+              </div>
               <Input
                 id="username"
                 autoComplete="username"
+                maxLength={MAX_USERNAME_LEN + 10}
+                aria-invalid={Boolean(form.formState.errors.username)}
+                aria-describedby="username_hint"
                 className="h-10 sm:h-9 font-mono"
                 {...form.register('username')}
               />
+              {form.formState.errors.username ? (
+                <p id="username_hint" className="text-xs text-destructive">
+                  {formatFieldError(form.formState.errors.username.message)}
+                </p>
+              ) : (
+                <p id="username_hint" className="text-[11px] text-muted-foreground">
+                  {t('profile.validation.usernameHint')}
+                </p>
+              )}
             </div>
 
             <div className="flex flex-col gap-1.5 sm:col-span-2 min-w-0">
@@ -368,7 +469,9 @@ export function ProfileDetailsSection({
                 {...form.register('avatar_url')}
               />
               {form.formState.errors.avatar_url ? (
-                <p className="text-xs text-destructive">{t('profile.avatarHttpsError')}</p>
+                <p className="text-xs text-destructive">
+                  {formatFieldError(form.formState.errors.avatar_url.message)}
+                </p>
               ) : null}
             </div>
           </div>

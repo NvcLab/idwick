@@ -169,6 +169,7 @@ async fn create_authenticated_user(
         user_agent: None,
         ip_address: None,
         amr: Vec::new(),
+        last_seen_at: now,
         expires_at: now + Duration::hours(24),
         revoked_at: None,
         created_at: now,

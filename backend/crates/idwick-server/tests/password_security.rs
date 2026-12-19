@@ -876,6 +876,7 @@ async fn profile_password_set_change_delete_and_lockout_protection() {
                 user_agent: None,
                 ip_address: None,
                 amr: Vec::new(),
+                last_seen_at: now,
                 expires_at: now + Duration::hours(1),
                 revoked_at: None,
                 created_at: now,

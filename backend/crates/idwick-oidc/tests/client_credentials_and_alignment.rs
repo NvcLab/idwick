@@ -125,6 +125,7 @@ impl TestHarness {
             user_agent: None,
             ip_address: None,
             amr: vec!["pwd".to_owned()],
+            last_seen_at: now,
             expires_at: now + Duration::hours(1),
             revoked_at: None,
             created_at: now,

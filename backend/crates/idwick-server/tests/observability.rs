@@ -133,6 +133,7 @@ async fn build_test_state() -> (AppState, UserId) {
         user_agent: Some("observability-test".to_owned()),
         created_at: now,
         amr: Vec::new(),
+        last_seen_at: now,
         expires_at: now + Duration::hours(24),
         revoked_at: None,
     };

@@ -376,7 +376,7 @@ export function AdminShell({ profile, children }: AdminShellProps) {
 
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-2 sm:gap-3 border-b bg-background/85 px-3 backdrop-blur-md sm:px-6">
+        <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-2 sm:gap-3 border-b bg-background px-3 isolate [transform:translateZ(0)] [backface-visibility:hidden] sm:px-6">
           <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
             {/* Mobile Drawer Trigger */}
             <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>

@@ -1010,6 +1010,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/others": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Alias endpoint `DELETE /api/v1/sessions/others` revoking all other active SSO sessions. */
+        delete: operations["revoke_other_sessions_alias"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{id}": {
         parameters: {
             query?: never;
@@ -1143,13 +1160,19 @@ export interface components {
         };
         /** @description Admin view of a user session (includes `revoked_at`, never exposes `session_hash`). */
         AdminSessionDto: {
+            amr: string[];
+            browser?: string | null;
             /** Format: date-time */
             created_at: string;
+            device_type: components["schemas"]["DeviceTypeDto"];
             /** Format: date-time */
             expires_at: string;
             /** Format: uuid */
             id: string;
             ip_address?: string | null;
+            /** Format: date-time */
+            last_seen_at: string;
+            os?: string | null;
             /** Format: date-time */
             revoked_at?: string | null;
             user_agent?: string | null;
@@ -1352,6 +1375,11 @@ export interface components {
             /** @description Resolution status: `"approved"` or `"denied"`. */
             status: string;
         };
+        /**
+         * @description Coarse device category parsed locally from a session's `User-Agent`.
+         * @enum {string}
+         */
+        DeviceTypeDto: "desktop" | "mobile" | "tablet" | "bot" | "unknown";
         /**
          * @description Pending RFC 8628 device authorization details returned by `GET /api/v1/oidc/device`.
          *
@@ -1816,14 +1844,20 @@ export interface components {
         };
         /** @description Active SSO session representation (never exposes `session_hash`). */
         SessionDto: {
+            amr: string[];
+            browser?: string | null;
             /** Format: date-time */
             created_at: string;
+            device_type: components["schemas"]["DeviceTypeDto"];
             /** Format: date-time */
             expires_at: string;
             /** Format: uuid */
             id: string;
             ip_address?: string | null;
             is_current: boolean;
+            /** Format: date-time */
+            last_seen_at: string;
+            os?: string | null;
             user_agent?: string | null;
         };
         /** @description Response body for `GET /api/v1/sessions`. */
@@ -5932,6 +5966,53 @@ export interface operations {
         };
     };
     revoke_other_sessions: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description All other sessions revoked */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevokeOtherSessionsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description CSRF verification failed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    revoke_other_sessions_alias: {
         parameters: {
             query?: never;
             header?: never;
