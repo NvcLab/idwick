@@ -11,10 +11,13 @@ use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use idwick_core::CoreError;
 use idwick_core::clock::{Clock, FakeClock};
 use idwick_core::domain::{OAuthClient, RetentionCleanupReport, SigningKeyStatus};
-use idwick_core::ports::{KeyCipher, Storage, UnitOfWork};
+use idwick_core::ids::KeyId;
+use idwick_core::ports::{AuditLogFilter, KeyCipher, Storage, UnitOfWork};
 use idwick_core::secrets::{ExposeSecret, SecretString};
 use idwick_crypto::{
-    AesGcmCipher, KeyManager, KeyRotationPolicy, SigningAlgorithm, parse_master_key,
+    AesGcmCipher, KeyManager, KeyRotationPolicy, SigningAlgorithm, compute_at_hash,
+    compute_at_hash_sha512, extract_jwt_kid, generate_keypair, parse_master_key, sign_jwt,
+    verify_jwt_with_jwk,
 };
 use idwick_storage::MemoryStorage;
 use jsonwebtoken::{Algorithm, Validation};
@@ -219,19 +222,26 @@ async fn concurrent_bootstrap_creates_single_active_key() {
         handles.push(tokio::spawn(async move { mgr.bootstrap().await.unwrap() }));
     }
 
-    let mut kids = Vec::new();
+    let mut kid_sets = Vec::new();
     for handle in handles {
-        kids.push(handle.await.unwrap().kid);
+        let keys = handle.await.unwrap();
+        assert_eq!(keys.len(), 3);
+        let kids: Vec<_> = keys.into_iter().map(|k| k.kid).collect();
+        kid_sets.push(kids);
     }
 
-    let first = &kids[0];
-    assert!(kids.iter().all(|k| k == first));
+    let first = &kid_sets[0];
+    assert!(kid_sets.iter().all(|k| k == first));
 
     let mut tx = storage.begin().await.unwrap();
     let all_keys = tx.list_signing_keys().await.unwrap();
     tx.commit().await.unwrap();
-    assert_eq!(all_keys.len(), 1);
-    assert_eq!(all_keys[0].status, SigningKeyStatus::Active);
+    assert_eq!(all_keys.len(), 3);
+    assert!(
+        all_keys
+            .iter()
+            .all(|k| k.status == SigningKeyStatus::Active)
+    );
 }
 
 #[tokio::test]
@@ -246,7 +256,11 @@ async fn zero_downtime_rotation_lifecycle_with_fake_clock() {
     let policy = KeyRotationPolicy::from_secs(SigningAlgorithm::EdDsa, 3600, 600, 60).unwrap();
     let manager = KeyManager::new(Arc::clone(&storage), cipher, clock, policy);
 
-    let key1 = manager.bootstrap().await.unwrap();
+    let bootstrapped = manager.bootstrap().await.unwrap();
+    let key1 = bootstrapped
+        .into_iter()
+        .find(|k| k.algorithm == "EdDSA")
+        .unwrap();
     let claims1 = TestClaims {
         sub: "user-1".into(),
         iss: "https://id.example.com".into(),
@@ -261,9 +275,9 @@ async fn zero_downtime_rotation_lifecycle_with_fake_clock() {
     assert_ne!(rot1.new_active_kid, key1.kid);
     assert!(rot1.retired_kids.is_empty());
 
-    // Both keys are published in JWKS.
+    // All 3 active keys + 1 verify_only EdDSA key are published in JWKS.
     let jwks_during_grace = manager.jwks().await.unwrap();
-    assert_eq!(jwks_during_grace.jwk_set.keys.len(), 2);
+    assert_eq!(jwks_during_grace.jwk_set.keys.len(), 4);
 
     // Token signed by verify_only key1 still validates.
     let decoded1 = manager
@@ -301,10 +315,20 @@ async fn zero_downtime_rotation_lifecycle_with_fake_clock() {
     assert_eq!(retired, vec![key1.kid.clone()]);
 
     let jwks_after_retire = manager.jwks().await.unwrap();
-    assert_eq!(jwks_after_retire.jwk_set.keys.len(), 1);
-    assert_eq!(
-        jwks_after_retire.jwk_set.keys[0].kid,
-        rot1.new_active_kid.as_str()
+    assert_eq!(jwks_after_retire.jwk_set.keys.len(), 3);
+    assert!(
+        jwks_after_retire
+            .jwk_set
+            .keys
+            .iter()
+            .any(|k| k.kid == rot1.new_active_kid.as_str())
+    );
+    assert!(
+        !jwks_after_retire
+            .jwk_set
+            .keys
+            .iter()
+            .any(|k| k.kid == key1.kid.as_str())
     );
 
     // Retired key token MUST be rejected.
@@ -354,7 +378,7 @@ async fn jwks_in_process_cache_avoids_repeated_storage_hits_and_invalidates_on_r
     manager.rotate().await.unwrap();
     let after_rotate = manager.jwks().await.unwrap();
     assert_ne!(after_rotate.etag, first.etag);
-    assert_eq!(after_rotate.jwk_set.keys.len(), 2);
+    assert_eq!(after_rotate.jwk_set.keys.len(), 4);
 }
 
 #[tokio::test]
@@ -383,9 +407,9 @@ async fn secrets_never_appear_in_debug_or_tracing_logs() {
         KeyRotationPolicy::default(),
     );
 
-    let key = {
+    let keys = {
         let _guard = tracing::subscriber::set_default(subscriber);
-        let key = manager.bootstrap().await.unwrap();
+        let keys = manager.bootstrap().await.unwrap();
         let _rot = manager.rotate().await.unwrap();
         let claims = TestClaims {
             sub: "u1".into(),
@@ -397,24 +421,26 @@ async fn secrets_never_appear_in_debug_or_tracing_logs() {
             .verify_jwt::<TestClaims>(&token, &test_validation())
             .await
             .unwrap();
-        key
+        keys
     };
-
-    // Debug output on SigningKey must redact private_key_encrypted.
-    let key_debug = format!("{key:?}");
-    assert!(key_debug.contains("REDACTED"));
-
-    // Decrypt the private key to verify its hex/base64 never leaked into tracing logs.
-    let decrypted = cipher
-        .decrypt(key.kek_version, &key.private_key_encrypted)
-        .unwrap();
-    let priv_hex = hex::encode(decrypted.expose_secret());
-    let priv_b64 = STANDARD.encode(decrypted.expose_secret());
 
     let logs = String::from_utf8(log_buf.0.lock().unwrap().clone()).unwrap();
     assert!(!logs.contains(TEST_HEX_KEY_V1));
-    assert!(!logs.contains(&priv_hex));
-    assert!(!logs.contains(&priv_b64));
+
+    for key in &keys {
+        // Debug output on SigningKey must redact private_key_encrypted.
+        let key_debug = format!("{key:?}");
+        assert!(key_debug.contains("REDACTED"));
+
+        // Decrypt each private key to verify its hex/base64 never leaked into tracing logs.
+        let decrypted = cipher
+            .decrypt(key.kek_version, &key.private_key_encrypted)
+            .unwrap();
+        let priv_hex = hex::encode(decrypted.expose_secret());
+        let priv_b64 = STANDARD.encode(decrypted.expose_secret());
+        assert!(!logs.contains(&priv_hex));
+        assert!(!logs.contains(&priv_b64));
+    }
 }
 
 #[tokio::test]
@@ -431,9 +457,21 @@ async fn verify_jwt_rejects_algorithm_confusion_and_throttles_unknown_kid_reload
     let clock: Arc<dyn Clock> = fake_clock.clone();
 
     let manager = KeyManager::new(storage, cipher, clock, KeyRotationPolicy::default());
-    let active = manager.bootstrap().await.unwrap();
+    let bootstrapped = manager.bootstrap().await.unwrap();
+    let active = bootstrapped
+        .into_iter()
+        .find(|k| k.algorithm == "EdDSA")
+        .unwrap();
     let jwks = manager.jwks().await.unwrap();
-    let pub_x = &jwks.jwk_set.keys[0].x;
+    let pub_x = jwks
+        .jwk_set
+        .keys
+        .iter()
+        .find(|k| k.kid == active.kid.as_str())
+        .unwrap()
+        .x
+        .as_deref()
+        .unwrap();
 
     // 1. Algorithm confusion: `alg: none` must be rejected.
     let none_header = URL_SAFE_NO_PAD.encode(format!(
@@ -511,12 +549,12 @@ async fn verify_only_key_expires_from_jwks_cache_without_overshoot() {
 
     // Rotate -> key1 enters verify_only for 20s; populate JWKS cache immediately.
     manager.rotate().await.unwrap();
-    assert_eq!(manager.jwks().await.unwrap().jwk_set.keys.len(), 2);
+    assert_eq!(manager.jwks().await.unwrap().jwk_set.keys.len(), 4);
 
     // Advance 20s (still well inside 60s JWKS cache TTL, but grace period has elapsed!).
     // Even without calling retire_expired_keys(), valid_until clamps the cache so key1 is dropped.
     fake_clock.advance(Duration::seconds(20));
-    assert_eq!(manager.jwks().await.unwrap().jwk_set.keys.len(), 1);
+    assert_eq!(manager.jwks().await.unwrap().jwk_set.keys.len(), 3);
     assert!(
         manager
             .verify_jwt::<TestClaims>(&token1, &test_validation())
@@ -543,8 +581,8 @@ async fn cross_process_rotation_keeps_sign_jwt_and_jwks_consistent() {
     let cli_process = KeyManager::new(storage, cipher, clock, policy);
 
     server_replica.bootstrap().await.unwrap();
-    // Warm server_replica's JWKS cache with K1.
-    assert_eq!(server_replica.jwks().await.unwrap().jwk_set.keys.len(), 1);
+    // Warm server_replica's JWKS cache with the 3 initial keys.
+    assert_eq!(server_replica.jwks().await.unwrap().jwk_set.keys.len(), 3);
 
     // External CLI process rotates K1 -> K2.
     fake_clock.advance(Duration::seconds(10));
@@ -573,4 +611,260 @@ async fn cross_process_rotation_keeps_sign_jwt_and_jwks_consistent() {
             .iter()
             .any(|k| k.kid == rot.new_active_kid.as_str())
     );
+}
+
+#[test]
+fn multi_algorithm_keygen_sign_verify_roundtrip() {
+    let claims = TestClaims {
+        sub: "user-multi-alg".into(),
+        iss: "https://id.example.com".into(),
+        exp: 2_000_000_000,
+    };
+
+    for alg in SigningAlgorithm::ALL {
+        let kid = KeyId::new(format!("test-{}-k1", alg.as_str().to_lowercase())).unwrap();
+        let (jwk, private_pkcs8) = generate_keypair(alg, &kid).unwrap();
+
+        assert_eq!(jwk.key_use, "sig");
+        assert_eq!(jwk.alg, alg.as_str());
+        assert_eq!(jwk.kid, kid.as_str());
+
+        let jwk_json = serde_json::to_value(&jwk).unwrap();
+        for forbidden in ["d", "p", "q", "dp", "dq", "qi"] {
+            assert!(
+                jwk_json.get(forbidden).is_none(),
+                "private field {forbidden} leaked into PublicJwk for {alg}"
+            );
+        }
+
+        match alg {
+            SigningAlgorithm::EdDsa => {
+                assert_eq!(jwk.kty, "OKP");
+                assert_eq!(jwk.crv.as_deref(), Some("Ed25519"));
+                assert!(jwk.x.as_deref().is_some_and(|v| !v.is_empty()));
+                assert!(jwk.y.is_none());
+                assert!(jwk.n.is_none());
+                assert!(jwk.e.is_none());
+                assert!(jwk_json.get("y").is_none());
+                assert!(jwk_json.get("n").is_none());
+                assert!(jwk_json.get("e").is_none());
+            }
+            SigningAlgorithm::Es256 => {
+                assert_eq!(jwk.kty, "EC");
+                assert_eq!(jwk.crv.as_deref(), Some("P-256"));
+                assert!(jwk.x.as_deref().is_some_and(|v| !v.is_empty()));
+                assert!(jwk.y.as_deref().is_some_and(|v| !v.is_empty()));
+                assert!(jwk.n.is_none());
+                assert!(jwk.e.is_none());
+                assert!(jwk_json.get("n").is_none());
+                assert!(jwk_json.get("e").is_none());
+            }
+            SigningAlgorithm::Rs256 => {
+                assert_eq!(jwk.kty, "RSA");
+                assert!(jwk.crv.is_none());
+                assert!(jwk.x.is_none());
+                assert!(jwk.y.is_none());
+                assert!(jwk.n.as_deref().is_some_and(|v| !v.is_empty()));
+                assert!(jwk.e.as_deref().is_some_and(|v| !v.is_empty()));
+                assert!(jwk_json.get("crv").is_none());
+                assert!(jwk_json.get("x").is_none());
+                assert!(jwk_json.get("y").is_none());
+            }
+        }
+
+        let token = sign_jwt(&kid, alg, &private_pkcs8, &claims).unwrap();
+        let verified = verify_jwt_with_jwk::<TestClaims>(&token, &jwk, &test_validation()).unwrap();
+        assert_eq!(verified.claims, claims);
+    }
+}
+
+#[test]
+fn algorithm_confusion_rejected_across_algorithms() {
+    let claims = TestClaims {
+        sub: "attacker".into(),
+        iss: "https://id.example.com".into(),
+        exp: 2_000_000_000,
+    };
+
+    // Use the same kid across all three keys so only algorithm/key checks can reject.
+    let shared_kid = KeyId::new("shared-confusion-kid").unwrap();
+    let (ed_jwk, ed_priv) = generate_keypair(SigningAlgorithm::EdDsa, &shared_kid).unwrap();
+    let (es_jwk, es_priv) = generate_keypair(SigningAlgorithm::Es256, &shared_kid).unwrap();
+    let (rs_jwk, rs_priv) = generate_keypair(SigningAlgorithm::Rs256, &shared_kid).unwrap();
+
+    let ed_token = sign_jwt(&shared_kid, SigningAlgorithm::EdDsa, &ed_priv, &claims).unwrap();
+    let es_token = sign_jwt(&shared_kid, SigningAlgorithm::Es256, &es_priv, &claims).unwrap();
+    let rs_token = sign_jwt(&shared_kid, SigningAlgorithm::Rs256, &rs_priv, &claims).unwrap();
+
+    // Cross-algorithm verification must be rejected in every direction.
+    for (token, wrong_jwk) in [
+        (&es_token, &ed_jwk),
+        (&rs_token, &ed_jwk),
+        (&ed_token, &es_jwk),
+        (&rs_token, &es_jwk),
+        (&ed_token, &rs_jwk),
+        (&es_token, &rs_jwk),
+    ] {
+        let err =
+            verify_jwt_with_jwk::<TestClaims>(token, wrong_jwk, &test_validation()).unwrap_err();
+        assert!(matches!(err, CoreError::Unauthorized(_)));
+    }
+
+    // Mismatched header.alg vs jwk.alg (even with matching key material) must be rejected.
+    let mut forged_alg_jwk = ed_jwk.clone();
+    forged_alg_jwk.alg = "RS256".to_owned();
+    assert!(
+        verify_jwt_with_jwk::<TestClaims>(&ed_token, &forged_alg_jwk, &test_validation()).is_err()
+    );
+
+    let mut mismatched_kty_jwk = rs_jwk.clone();
+    mismatched_kty_jwk.kty = "OKP".to_owned();
+    assert!(
+        verify_jwt_with_jwk::<TestClaims>(&rs_token, &mismatched_kty_jwk, &test_validation())
+            .is_err()
+    );
+}
+
+#[tokio::test]
+async fn key_manager_bootstraps_all_algorithms_and_rotates_independently() {
+    let storage: Arc<dyn Storage> = Arc::new(MemoryStorage::new());
+    let cipher: Arc<dyn KeyCipher> =
+        Arc::new(AesGcmCipher::from_single_key(1, &SecretString::from(TEST_HEX_KEY_V1)).unwrap());
+    let fake_clock = Arc::new(FakeClock::new(fixed_time()));
+    let clock: Arc<dyn Clock> = fake_clock.clone();
+
+    let policy = KeyRotationPolicy::from_secs(SigningAlgorithm::EdDsa, 3600, 600, 60).unwrap();
+    let manager = KeyManager::new(Arc::clone(&storage), cipher, clock, policy);
+
+    let bootstrapped = manager.bootstrap().await.unwrap();
+    assert_eq!(bootstrapped.len(), 3);
+
+    let jwks = manager.jwks().await.unwrap();
+    assert_eq!(jwks.jwk_set.keys.len(), 3);
+    for alg in SigningAlgorithm::ALL {
+        assert!(
+            jwks.jwk_set.keys.iter().any(|k| k.alg == alg.as_str()),
+            "JWKS missing active key for {alg}"
+        );
+    }
+
+    let claims = TestClaims {
+        sub: "user-rot".into(),
+        iss: "https://id.example.com".into(),
+        exp: 2_000_000_000,
+    };
+
+    let ed_token = manager
+        .sign_jwt_for(SigningAlgorithm::EdDsa, &claims)
+        .await
+        .unwrap();
+    let es_token = manager
+        .sign_jwt_for(SigningAlgorithm::Es256, &claims)
+        .await
+        .unwrap();
+    let rs_token_old = manager
+        .sign_jwt_for(SigningAlgorithm::Rs256, &claims)
+        .await
+        .unwrap();
+
+    let ed_kid_before = extract_jwt_kid(&ed_token).unwrap();
+    let es_kid_before = extract_jwt_kid(&es_token).unwrap();
+    let rs_kid_before = extract_jwt_kid(&rs_token_old).unwrap();
+
+    // All 3 tokens verify cleanly.
+    for tok in [&ed_token, &es_token, &rs_token_old] {
+        let verified = manager
+            .verify_jwt::<TestClaims>(tok, &test_validation())
+            .await
+            .unwrap();
+        assert_eq!(verified.claims, claims);
+    }
+
+    // Rotate only RS256.
+    fake_clock.advance(Duration::seconds(30));
+    let rot = manager.rotate_for(SigningAlgorithm::Rs256).await.unwrap();
+    assert_eq!(rot.previous_active_kid.as_ref(), Some(&rs_kid_before));
+    assert_ne!(rot.new_active_kid, rs_kid_before);
+
+    // Old RS256 token still verifies via verify_only.
+    assert!(
+        manager
+            .verify_jwt::<TestClaims>(&rs_token_old, &test_validation())
+            .await
+            .is_ok()
+    );
+
+    // New RS256 token uses new kid and verifies.
+    let rs_token_new = manager
+        .sign_jwt_for(SigningAlgorithm::Rs256, &claims)
+        .await
+        .unwrap();
+    let rs_kid_after = extract_jwt_kid(&rs_token_new).unwrap();
+    assert_eq!(rs_kid_after, rot.new_active_kid);
+    assert!(
+        manager
+            .verify_jwt::<TestClaims>(&rs_token_new, &test_validation())
+            .await
+            .is_ok()
+    );
+
+    // EdDSA and ES256 active keys are untouched.
+    let ed_token_after = manager
+        .sign_jwt_for(SigningAlgorithm::EdDsa, &claims)
+        .await
+        .unwrap();
+    let es_token_after = manager
+        .sign_jwt_for(SigningAlgorithm::Es256, &claims)
+        .await
+        .unwrap();
+    assert_eq!(extract_jwt_kid(&ed_token_after).unwrap(), ed_kid_before);
+    assert_eq!(extract_jwt_kid(&es_token_after).unwrap(), es_kid_before);
+
+    // Audit log records keys.signing_key_rotated without private key material.
+    let mut tx = storage.begin().await.unwrap();
+    let logs = tx
+        .list_audit_logs(&AuditLogFilter {
+            limit: 10,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let rot_log = logs
+        .items
+        .iter()
+        .find(|entry| entry.event_type == "keys.signing_key_rotated")
+        .expect("keys.signing_key_rotated audit log must be recorded");
+    assert_eq!(rot_log.metadata["algorithm"], "RS256");
+    assert_eq!(
+        rot_log.metadata["new_active_kid"],
+        rot.new_active_kid.as_str()
+    );
+    assert_eq!(
+        rot_log.metadata["previous_active_kid"],
+        rs_kid_before.as_str()
+    );
+    let meta_str = rot_log.metadata.to_string();
+    assert!(!meta_str.contains("private"));
+    assert!(!meta_str.contains("pkcs8"));
+    assert!(!meta_str.contains(TEST_HEX_KEY_V1));
+}
+
+#[test]
+fn compute_at_hash_uses_algorithm_specific_digest() {
+    let token = "sample-access-token-for-at-hash";
+
+    let ed_hash = compute_at_hash(token, SigningAlgorithm::EdDsa);
+    let es_hash = compute_at_hash(token, SigningAlgorithm::Es256);
+    let rs_hash = compute_at_hash(token, SigningAlgorithm::Rs256);
+
+    // EdDSA uses SHA-512 left-half (32 bytes -> 43 base64url chars) and matches compute_at_hash_sha512.
+    assert_eq!(ed_hash.len(), 43);
+    assert_eq!(ed_hash, compute_at_hash_sha512(token));
+
+    // ES256 and RS256 use SHA-256 left-half (16 bytes -> 22 base64url chars).
+    assert_eq!(es_hash.len(), 22);
+    assert_eq!(rs_hash.len(), 22);
+    assert_eq!(es_hash, rs_hash);
+    assert_ne!(ed_hash, es_hash);
 }

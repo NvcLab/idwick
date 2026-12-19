@@ -7,6 +7,7 @@ use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use idwick_core::CoreError;
+use idwick_core::domain::SigningAlgorithm;
 use idwick_core::secrets::{ExposeSecret, SecretString};
 use sha2::{Digest, Sha256, Sha512};
 use zeroize::Zeroize;
@@ -157,12 +158,30 @@ pub fn verify_client_secret_hash(plaintext: &SecretString, stored_hash: &SecretS
     verify_slices_are_equal(computed.as_slice(), expected_bytes.as_slice()).is_ok()
 }
 
+/// Computes OIDC Core §3.1.3.6 `at_hash` using the hash algorithm paired with `algorithm`:
+/// - `EdDSA` (`Ed25519`): left-most half (256 bits / 32 bytes) of `SHA-512(access_token)`
+/// - `ES256` / `RS256`: left-most half (128 bits / 16 bytes) of `SHA-256(access_token)`
+///
+/// Encoded as unpadded base64url.
+#[must_use]
+pub fn compute_at_hash(access_token: &str, algorithm: SigningAlgorithm) -> String {
+    match algorithm {
+        SigningAlgorithm::EdDsa => {
+            let digest = Sha512::digest(access_token.as_bytes());
+            URL_SAFE_NO_PAD.encode(&digest[..32])
+        }
+        SigningAlgorithm::Es256 | SigningAlgorithm::Rs256 => {
+            let digest = Sha256::digest(access_token.as_bytes());
+            URL_SAFE_NO_PAD.encode(&digest[..16])
+        }
+    }
+}
+
 /// Computes OIDC Core §3.1.3.6 `at_hash` for `EdDSA` (`Ed25519` uses SHA-512):
 /// left-most half (256 bits) of `SHA-512(access_token)` encoded as unpadded base64url.
 #[must_use]
 pub fn compute_at_hash_sha512(access_token: &str) -> String {
-    let digest = Sha512::digest(access_token.as_bytes());
-    URL_SAFE_NO_PAD.encode(&digest[..32])
+    compute_at_hash(access_token, SigningAlgorithm::EdDsa)
 }
 
 #[cfg(test)]
