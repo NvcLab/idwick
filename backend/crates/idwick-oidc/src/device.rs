@@ -681,6 +681,8 @@ impl OidcService {
                             None,
                             family_id,
                             issue_refresh,
+                            None,
+                            None,
                         )
                         .await?;
 
@@ -814,6 +816,7 @@ mod tests {
                 signing_algorithm: SigningAlgorithm::EdDsa,
                 is_public,
                 backchannel_logout_uri: None,
+                custom_claims_config: None,
                 created_at: now,
                 updated_at: now,
             };

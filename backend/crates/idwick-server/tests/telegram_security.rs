@@ -230,6 +230,8 @@ async fn seed_user_and_session(
         user_agent: None,
         ip_address: None,
         amr: Vec::new(),
+        impersonated_by: None,
+        impersonation_reason: None,
         last_seen_at: now,
         expires_at: now + Duration::hours(2),
         revoked_at: None,

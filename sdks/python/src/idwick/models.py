@@ -103,6 +103,14 @@ class TokenResponse(BaseModel):
     scope: str | None = None
 
 
+class ActorClaim(BaseModel):
+    """RFC 8693 §4.1 actor claim identifying the acting administrator during impersonation."""
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    sub: str
+
+
 class IntrospectResponse(BaseModel):
     """RFC 7662 §2.2 OAuth2 Token Introspection response."""
 
@@ -119,6 +127,7 @@ class IntrospectResponse(BaseModel):
     aud: str | list[str] | None = None
     iss: str | None = None
     jti: str | None = None
+    act: ActorClaim | None = None
 
 
 class DeviceAuthorizationResponse(BaseModel):
@@ -148,6 +157,8 @@ class AccessTokenClaims(BaseModel):
     scope: str = ""
     token_use: str = "access"  # noqa: S105
     role: str | None = None
+    roles: tuple[str, ...] = ()
+    act: ActorClaim | None = None
     email: str | None = None
     email_verified: bool | None = None
     name: str | None = None
@@ -180,6 +191,8 @@ class IdTokenClaims(BaseModel):
     locale: str | None = None
     zoneinfo: str | None = None
     role: str | None = None
+    roles: tuple[str, ...] = ()
+    act: ActorClaim | None = None
     email: str | None = None
     email_verified: bool | None = None
     claims: dict[str, Any] = Field(default_factory=dict)
@@ -198,6 +211,8 @@ class IdwickUser(BaseModel):
     jti: str | None = None
     scopes: tuple[str, ...] = ()
     role: str | None = None
+    roles: tuple[str, ...] = ()
+    act: ActorClaim | None = None
     email: str | None = None
     email_verified: bool | None = None
     name: str | None = None
@@ -222,6 +237,8 @@ class IdwickUser(BaseModel):
             jti=claims.jti,
             scopes=claims.scopes,
             role=claims.role,
+            roles=claims.roles,
+            act=claims.act,
             email=claims.email,
             email_verified=claims.email_verified,
             name=claims.name,

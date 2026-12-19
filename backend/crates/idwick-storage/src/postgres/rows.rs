@@ -2,9 +2,9 @@ use std::str::FromStr;
 
 use idwick_core::CoreError;
 use idwick_core::domain::{
-    AuditLogEntry, OAuthClient, RefreshToken, Session, SigningAlgorithm, SigningKey,
-    SigningKeyStatus, SmtpTlsMode, StoredEmailSmtpConfig, TelegramBot, User, UserCredential,
-    UserIdentity, UserMfaSettings, UserRole,
+    AuditLogEntry, ClientRoleAssignment, CustomClaimsConfig, OAuthClient, RefreshToken, Session,
+    SigningAlgorithm, SigningKey, SigningKeyStatus, SmtpTlsMode, StoredEmailSmtpConfig,
+    TelegramBot, User, UserCredential, UserIdentity, UserMfaSettings, UserRole,
 };
 use idwick_core::ids::{
     AuditLogId, ClientId, CredentialId, IdentityId, KeyId, RefreshTokenId, SessionId,
@@ -186,6 +186,7 @@ pub(crate) struct OAuthClientRow {
     pub signing_algorithm: String,
     pub is_public: bool,
     pub backchannel_logout_uri: Option<String>,
+    pub custom_claims_config: Option<Json<CustomClaimsConfig>>,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
 }
@@ -205,8 +206,32 @@ impl TryFrom<OAuthClientRow> for OAuthClient {
             signing_algorithm: row.signing_algorithm.parse::<SigningAlgorithm>()?,
             is_public: row.is_public,
             backchannel_logout_uri: row.backchannel_logout_uri,
+            custom_claims_config: row.custom_claims_config.map(|j| j.0),
             created_at: row.created_at,
             updated_at: row.updated_at,
+        })
+    }
+}
+
+#[derive(FromRow)]
+pub(crate) struct UserClientRoleRow {
+    pub user_id: Uuid,
+    pub client_id: String,
+    pub role: String,
+    pub granted_by: Option<Uuid>,
+    pub created_at: OffsetDateTime,
+}
+
+impl TryFrom<UserClientRoleRow> for ClientRoleAssignment {
+    type Error = CoreError;
+
+    fn try_from(row: UserClientRoleRow) -> Result<Self, Self::Error> {
+        Ok(Self {
+            user_id: UserId::from_uuid(row.user_id),
+            client_id: ClientId::new(row.client_id)?,
+            role: row.role,
+            granted_by: row.granted_by.map(UserId::from_uuid),
+            created_at: row.created_at,
         })
     }
 }
@@ -219,6 +244,8 @@ pub(crate) struct SessionRow {
     pub user_agent: Option<String>,
     pub ip_address: Option<String>,
     pub amr: Vec<String>,
+    pub impersonated_by: Option<Uuid>,
+    pub impersonation_reason: Option<String>,
     pub last_seen_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
     pub revoked_at: Option<OffsetDateTime>,
@@ -234,6 +261,8 @@ impl From<SessionRow> for Session {
             user_agent: row.user_agent,
             ip_address: row.ip_address,
             amr: row.amr,
+            impersonated_by: row.impersonated_by.map(UserId::from_uuid),
+            impersonation_reason: row.impersonation_reason,
             last_seen_at: row.last_seen_at,
             expires_at: row.expires_at,
             revoked_at: row.revoked_at,

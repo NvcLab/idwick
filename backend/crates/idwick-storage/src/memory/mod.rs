@@ -7,9 +7,10 @@ use async_trait::async_trait;
 use idwick_core::CoreError;
 use idwick_core::clock::{Clock, SystemClock};
 use idwick_core::domain::{
-    AuditLogEntry, OAuthClient, RefreshToken, RetentionCleanupReport, Session, SigningKey,
-    SigningKeyStatus, StoredEmailSmtpConfig, TelegramBot, User, UserCredential, UserIdentity,
-    UserMfaBackupCode, UserMfaSettings, UserRole, validate_user_preferences,
+    AuditLogEntry, ClientRoleAssignment, OAuthClient, RefreshToken, RetentionCleanupReport,
+    Session, SigningKey, SigningKeyStatus, StoredEmailSmtpConfig, TelegramBot, User,
+    UserCredential, UserIdentity, UserMfaBackupCode, UserMfaSettings, UserRole,
+    validate_client_role, validate_custom_claims_config, validate_user_preferences,
 };
 use idwick_core::ids::{
     AuditLogId, ClientId, CredentialId, IdentityId, KeyId, MfaBackupCodeId, RefreshTokenId,
@@ -18,7 +19,8 @@ use idwick_core::ids::{
 use idwick_core::ports::{
     AuditLogFilter, AuditLogRepo, CacheStore, CredentialRepo, EmailSmtpConfigRepo, IdentityRepo,
     MfaRepo, OAuthClientRepo, Paginated, RateLimitOutcome, RefreshTokenRepo, SessionRepo,
-    SigningKeyRepo, Storage, TelegramBotRepo, UnitOfWork, UserListFilter, UserRepo,
+    SigningKeyRepo, Storage, TelegramBotRepo, UnitOfWork, UserClientRoleRepo, UserListFilter,
+    UserRepo,
 };
 use idwick_core::secrets::ExposeSecret;
 use time::OffsetDateTime;
@@ -38,6 +40,7 @@ struct MemoryDb {
     email_smtp_config: Option<StoredEmailSmtpConfig>,
     mfa_settings: HashMap<UserId, UserMfaSettings>,
     mfa_backup_codes: HashMap<MfaBackupCodeId, UserMfaBackupCode>,
+    user_client_roles: HashMap<(UserId, ClientId, String), ClientRoleAssignment>,
 }
 
 /// Transactional in-memory `Storage` adapter for fast, Docker-free unit and contract tests.
@@ -93,6 +96,9 @@ fn upsert_client_in_db(db: &mut MemoryDb, client: &OAuthClient) -> Result<OAuthC
         return Err(CoreError::InvalidInput(
             "public oauth client must not have client_secret_hash".into(),
         ));
+    }
+    if let Some(cfg) = &client.custom_claims_config {
+        validate_custom_claims_config(cfg)?;
     }
     let mut stored = client.clone();
     if let Some(existing) = db.oauth_clients.get(&client.client_id) {
@@ -272,6 +278,19 @@ impl UserRepo for MemoryUnitOfWork {
             self.staging
                 .mfa_backup_codes
                 .retain(|_, row| row.user_id != id);
+            self.staging
+                .user_client_roles
+                .retain(|(uid, _, _), _| *uid != id);
+            for assignment in self.staging.user_client_roles.values_mut() {
+                if assignment.granted_by == Some(id) {
+                    assignment.granted_by = None;
+                }
+            }
+            for session in self.staging.sessions.values_mut() {
+                if session.impersonated_by == Some(id) {
+                    session.impersonated_by = None;
+                }
+            }
             for log in self.staging.audit_logs.values_mut() {
                 if log.user_id == Some(id) {
                     log.user_id = None;
@@ -468,6 +487,9 @@ impl OAuthClientRepo for MemoryUnitOfWork {
                 "public oauth client must not have client_secret_hash".into(),
             ));
         }
+        if let Some(cfg) = &client.custom_claims_config {
+            validate_custom_claims_config(cfg)?;
+        }
         if self.staging.oauth_clients.contains_key(&client.client_id) {
             return Err(CoreError::Conflict("oauth_clients_pkey violated".into()));
         }
@@ -492,6 +514,9 @@ impl OAuthClientRepo for MemoryUnitOfWork {
             return Err(CoreError::InvalidInput(
                 "public oauth client must not have client_secret_hash".into(),
             ));
+        }
+        if let Some(cfg) = &client.custom_claims_config {
+            validate_custom_claims_config(cfg)?;
         }
         let existing_created_at = self
             .staging
@@ -533,6 +558,9 @@ impl OAuthClientRepo for MemoryUnitOfWork {
             self.staging
                 .refresh_tokens
                 .retain(|_, row| &row.client_id != client_id);
+            self.staging
+                .user_client_roles
+                .retain(|(_, cid, _), _| cid != client_id);
         }
         Ok(existed)
     }
@@ -544,6 +572,25 @@ impl SessionRepo for MemoryUnitOfWork {
         if !self.staging.users.contains_key(&session.user_id) {
             return Err(CoreError::InvalidInput(
                 "sessions_user_id_fkey violated".into(),
+            ));
+        }
+        if let Some(actor_id) = session.impersonated_by {
+            if actor_id == session.user_id {
+                return Err(CoreError::InvalidInput(
+                    "sessions_no_self_impersonation violated".into(),
+                ));
+            }
+            if !self.staging.users.contains_key(&actor_id) {
+                return Err(CoreError::InvalidInput(
+                    "sessions_impersonated_by_fkey violated".into(),
+                ));
+            }
+        }
+        if let Some(reason) = &session.impersonation_reason
+            && reason.chars().count() > idwick_core::domain::MAX_IMPERSONATION_REASON_CHARS
+        {
+            return Err(CoreError::InvalidInput(
+                "sessions_impersonation_reason_check violated".into(),
             ));
         }
         if self.staging.sessions.contains_key(&session.id) {
@@ -588,6 +635,28 @@ impl SessionRepo for MemoryUnitOfWork {
             .cloned()
             .collect();
         items.sort_by_key(|a| std::cmp::Reverse((a.created_at, a.id)));
+        Ok(items)
+    }
+
+    async fn list_active_impersonation_sessions_for_user(
+        &mut self,
+        user_id: UserId,
+        now: OffsetDateTime,
+    ) -> Result<Vec<Session>, CoreError> {
+        let mut items: Vec<Session> = self
+            .staging
+            .sessions
+            .values()
+            .filter(|s| {
+                s.user_id == user_id
+                    && s.impersonated_by.is_some()
+                    && s.revoked_at.is_none()
+                    && s.expires_at > now
+            })
+            .cloned()
+            .collect();
+        items.sort_by_key(|a| std::cmp::Reverse((a.expires_at, a.id)));
+        items.truncate(50);
         Ok(items)
     }
 
@@ -1118,6 +1187,107 @@ impl MfaRepo for MemoryUnitOfWork {
             .retain(|_, row| row.user_id != user_id);
         let removed = before.saturating_sub(self.staging.mfa_backup_codes.len());
         u64::try_from(removed).map_err(|_| CoreError::Storage("backup code delete overflow".into()))
+    }
+}
+
+#[async_trait]
+impl UserClientRoleRepo for MemoryUnitOfWork {
+    async fn grant_user_client_role(
+        &mut self,
+        assignment: &ClientRoleAssignment,
+    ) -> Result<ClientRoleAssignment, CoreError> {
+        let validated_role = validate_client_role(&assignment.role)?;
+        if !self.staging.users.contains_key(&assignment.user_id) {
+            return Err(CoreError::InvalidInput(
+                "user_client_roles_user_id_fkey violated".into(),
+            ));
+        }
+        if !self
+            .staging
+            .oauth_clients
+            .contains_key(&assignment.client_id)
+        {
+            return Err(CoreError::InvalidInput(
+                "user_client_roles_client_id_fkey violated".into(),
+            ));
+        }
+        if let Some(granter) = assignment.granted_by
+            && !self.staging.users.contains_key(&granter)
+        {
+            return Err(CoreError::InvalidInput(
+                "user_client_roles_granted_by_fkey violated".into(),
+            ));
+        }
+
+        let key = (
+            assignment.user_id,
+            assignment.client_id.clone(),
+            validated_role.clone(),
+        );
+        if self.staging.user_client_roles.contains_key(&key) {
+            return Err(CoreError::Conflict(
+                "user_client_roles_pkey violated".into(),
+            ));
+        }
+
+        let stored = ClientRoleAssignment {
+            user_id: assignment.user_id,
+            client_id: assignment.client_id.clone(),
+            role: validated_role,
+            granted_by: assignment.granted_by,
+            created_at: assignment.created_at,
+        };
+        self.staging.user_client_roles.insert(key, stored.clone());
+        Ok(stored)
+    }
+
+    async fn revoke_user_client_role(
+        &mut self,
+        user_id: UserId,
+        client_id: &ClientId,
+        role: &str,
+    ) -> Result<bool, CoreError> {
+        Ok(self
+            .staging
+            .user_client_roles
+            .remove(&(user_id, client_id.clone(), role.to_owned()))
+            .is_some())
+    }
+
+    async fn list_user_client_roles(
+        &mut self,
+        user_id: UserId,
+        client_id: Option<&ClientId>,
+    ) -> Result<Vec<ClientRoleAssignment>, CoreError> {
+        let mut items: Vec<ClientRoleAssignment> = self
+            .staging
+            .user_client_roles
+            .values()
+            .filter(|a| a.user_id == user_id && client_id.is_none_or(|cid| &a.client_id == cid))
+            .cloned()
+            .collect();
+        items.sort_by(|a, b| a.client_id.cmp(&b.client_id).then(a.role.cmp(&b.role)));
+        Ok(items)
+    }
+
+    async fn list_client_role_assignments(
+        &mut self,
+        client_id: &ClientId,
+    ) -> Result<Vec<ClientRoleAssignment>, CoreError> {
+        let mut items: Vec<ClientRoleAssignment> = self
+            .staging
+            .user_client_roles
+            .values()
+            .filter(|a| &a.client_id == client_id)
+            .cloned()
+            .collect();
+        items.sort_by(|a, b| {
+            a.role
+                .cmp(&b.role)
+                .then(b.created_at.cmp(&a.created_at))
+                .then(a.user_id.as_uuid().cmp(&b.user_id.as_uuid()))
+        });
+        Ok(items)
     }
 }
 

@@ -673,6 +673,7 @@ async fn password_reset_getdel_replay_rejected_and_revokes_all_sessions_and_refr
             signing_algorithm: idwick_core::domain::SigningAlgorithm::EdDsa,
             is_public: true,
             backchannel_logout_uri: None,
+            custom_claims_config: None,
             created_at: now,
             updated_at: now,
         })
@@ -876,6 +877,8 @@ async fn profile_password_set_change_delete_and_lockout_protection() {
                 user_agent: None,
                 ip_address: None,
                 amr: Vec::new(),
+                impersonated_by: None,
+                impersonation_reason: None,
                 last_seen_at: now,
                 expires_at: now + Duration::hours(1),
                 revoked_at: None,

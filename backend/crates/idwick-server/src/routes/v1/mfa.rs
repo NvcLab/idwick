@@ -440,6 +440,7 @@ pub async fn update_mfa_preferences(
     payload: Result<Json<UpdateMfaPreferencesRequest>, JsonRejection>,
 ) -> Result<Json<UpdateMfaPreferencesResponse>, ApiProblem> {
     verify_csrf(&state, &headers)?;
+    crate::http::session::reject_if_impersonated(&auth.session)?;
     let Json(req) = payload
         .map_err(|_| ApiProblem::bad_request("invalid_json", "malformed JSON request body"))?;
 
@@ -647,6 +648,7 @@ pub async fn totp_enroll_start(
     headers: HeaderMap,
 ) -> Result<Json<MfaTotpEnrollStartResponse>, ApiProblem> {
     verify_csrf(&state, &headers)?;
+    crate::http::session::reject_if_impersonated(&auth.session)?;
 
     let runtime = state.runtime_config.load();
     let now = state.clock.now();
@@ -721,6 +723,7 @@ pub async fn totp_enroll_confirm(
     payload: Result<Json<MfaTotpEnrollConfirmRequest>, JsonRejection>,
 ) -> Result<Json<MfaTotpEnrollConfirmResponse>, ApiProblem> {
     verify_csrf(&state, &headers)?;
+    crate::http::session::reject_if_impersonated(&auth.session)?;
     let Json(req) = payload
         .map_err(|_| ApiProblem::bad_request("invalid_json", "malformed JSON request body"))?;
 
@@ -915,6 +918,7 @@ pub async fn disable_totp(
     raw_body: Bytes,
 ) -> Result<Json<MfaStatusResponse>, ApiProblem> {
     verify_csrf(&state, &headers)?;
+    crate::http::session::reject_if_impersonated(&auth.session)?;
     let req: MfaDisableTotpRequest = if raw_body.is_empty() {
         MfaDisableTotpRequest::default()
     } else {
@@ -1085,6 +1089,7 @@ pub async fn regenerate_backup_codes(
     raw_body: Bytes,
 ) -> Result<Json<MfaRegenerateBackupCodesResponse>, ApiProblem> {
     verify_csrf(&state, &headers)?;
+    crate::http::session::reject_if_impersonated(&auth.session)?;
     let req: MfaRegenerateBackupCodesRequest = if raw_body.is_empty() {
         MfaRegenerateBackupCodesRequest::default()
     } else {
@@ -1905,6 +1910,8 @@ pub async fn mfa_verify(
         user_agent: idwick_core::domain::sanitize_user_agent(user_agent.as_deref()),
         ip_address: Some(client_ip.to_string()),
         amr: amr.clone(),
+        impersonated_by: None,
+        impersonation_reason: None,
         last_seen_at: now,
         expires_at: now + runtime.session_ttl,
         revoked_at: None,

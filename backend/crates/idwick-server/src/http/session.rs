@@ -17,6 +17,20 @@ use crate::state::AppState;
 /// Cookie name used to bind an interactive OAuth login transaction to the initiating browser (Login-CSRF).
 pub const AUTH_TX_COOKIE_NAME: &str = "idwick_auth_tx";
 
+/// Short-lived HttpOnly cookie storing the acting admin's original session token while impersonating.
+pub const IMPERSONATOR_SESSION_COOKIE_NAME: &str = "idwick_impersonator_session";
+
+/// Rejects requests made from an active impersonation session on sensitive account/credential endpoints.
+pub fn reject_if_impersonated(session: &Session) -> Result<(), ApiProblem> {
+    if session.is_impersonated() {
+        return Err(ApiProblem::forbidden(
+            "impersonation_forbidden",
+            "this action is not permitted during an impersonation session",
+        ));
+    }
+    Ok(())
+}
+
 /// Header carrying the double-submit CSRF token on state-changing `/api/v1/*` requests.
 pub const CSRF_HEADER_NAME: HeaderName = HeaderName::from_static("x-csrf-token");
 
@@ -347,6 +361,12 @@ impl FromRequestParts<AppState> for AdminSession {
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
         let auth = AuthenticatedSession::from_request_parts(parts, state).await?;
+        if auth.session.is_impersonated() {
+            return Err(ApiProblem::forbidden(
+                "impersonation_forbidden",
+                "admin endpoints are not accessible during an impersonation session",
+            ));
+        }
         if auth.user.role != UserRole::Admin {
             return Err(ApiProblem::forbidden(
                 "admin_required",

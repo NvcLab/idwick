@@ -59,12 +59,31 @@ pub async fn get_profile(
         .iter()
         .any(|c| c.kind == CREDENTIAL_KIND_PASSWORD);
 
+    let impersonation = if let Some(actor_id) = auth.session.impersonated_by {
+        let actor = tx
+            .find_user_by_id(actor_id)
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+        Some(crate::routes::v1::dto::ActiveImpersonationBannerDto {
+            session_id: auth.session.id.as_uuid(),
+            actor_user_id: actor_id.as_uuid(),
+            actor_display_name: actor.as_ref().and_then(|u| u.display_name.clone()),
+            actor_email: actor.as_ref().and_then(|u| u.email.clone()),
+            reason: auth.session.impersonation_reason.clone(),
+            expires_at: auth.session.expires_at,
+        })
+    } else {
+        None
+    };
+
     tx.commit()
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
 
     Ok(Json(
-        ProfileResponse::from_domain(&auth.user, &identities).with_has_password(has_password),
+        ProfileResponse::from_domain(&auth.user, &identities)
+            .with_has_password(has_password)
+            .with_impersonation(impersonation),
     ))
 }
 
@@ -359,6 +378,7 @@ pub async fn start_link_identity(
     body: Bytes,
 ) -> Result<Response, ApiProblem> {
     verify_csrf(&state, &headers)?;
+    crate::http::session::reject_if_impersonated(&auth.session)?;
 
     let req: LinkIdentityStartRequest = if body.is_empty() {
         LinkIdentityStartRequest::default()
@@ -420,6 +440,7 @@ pub async fn unlink_identity(
     headers: HeaderMap,
 ) -> Result<Json<UnlinkIdentityResponse>, ApiProblem> {
     verify_csrf(&state, &headers)?;
+    crate::http::session::reject_if_impersonated(&auth.session)?;
 
     let runtime = state.runtime_config.load();
     let client_ip = extract_client_ip(

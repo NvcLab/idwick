@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration as StdDuration;
 
@@ -18,14 +19,14 @@ use idwick_crypto::{
     verify_client_secret_hash, verify_pkce_s256,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
 use time::OffsetDateTime;
 
 use crate::config::OidcConfig;
 use crate::error::OidcError;
 use crate::tokens::{
-    build_access_token_claims, build_client_credentials_access_token_claims, build_id_token_claims,
-    verify_access_token, verify_id_token_hint,
+    ActorClaim, build_access_token_claims, build_client_credentials_access_token_claims,
+    build_id_token_claims, filter_safe_extra_claims, verify_access_token, verify_id_token_hint,
 };
 use crate::validation::{append_query_params, match_exact_redirect_uri, parse_and_validate_scopes};
 
@@ -194,6 +195,10 @@ pub struct UserInfoResponse {
     pub zoneinfo: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub role: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub act: Option<ActorClaim>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
 }
 
 /// Parameters for `POST /oauth/revoke` (RFC 7009).
@@ -250,6 +255,8 @@ pub struct IntrospectResponse {
     pub iss: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub jti: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub act: Option<ActorClaim>,
 }
 
 impl IntrospectResponse {
@@ -268,6 +275,7 @@ impl IntrospectResponse {
             aud: None,
             iss: None,
             jti: None,
+            act: None,
         }
     }
 }
@@ -315,6 +323,10 @@ struct AuthCodeRecord {
     auth_time: OffsetDateTime,
     #[serde(default)]
     amr: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    impersonated_by: Option<UserId>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    impersonation_expires_at: Option<OffsetDateTime>,
     #[serde(with = "time::serde::rfc3339")]
     expires_at: OffsetDateTime,
 }
@@ -334,6 +346,10 @@ struct ConsentChallengeRecord {
     auth_time: OffsetDateTime,
     #[serde(default)]
     amr: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    impersonated_by: Option<UserId>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    impersonation_expires_at: Option<OffsetDateTime>,
     #[serde(with = "time::serde::rfc3339")]
     expires_at: OffsetDateTime,
 }
@@ -425,6 +441,7 @@ impl OidcService {
                 "openid".to_owned(),
                 "profile".to_owned(),
                 "email".to_owned(),
+                "roles".to_owned(),
                 "offline_access".to_owned(),
             ],
             token_endpoint_auth_methods_supported: vec![
@@ -464,6 +481,8 @@ impl OidcService {
                 "locale".to_owned(),
                 "zoneinfo".to_owned(),
                 "role".to_owned(),
+                "roles".to_owned(),
+                "act".to_owned(),
             ],
         }
     }
@@ -494,9 +513,15 @@ impl OidcService {
                 let hash = sha256_hex(raw_session.expose_secret());
                 if let Some(session) = tx.find_session_by_hash(&hash).await? {
                     if session.revoked_at.is_none() && session.expires_at > now {
-                        tx.find_user_by_id(session.user_id)
-                            .await?
-                            .map(|u| (u, session.created_at, session.amr))
+                        tx.find_user_by_id(session.user_id).await?.map(|u| {
+                            (
+                                u,
+                                session.created_at,
+                                session.amr,
+                                session.impersonated_by,
+                                session.expires_at,
+                            )
+                        })
                     } else {
                         None
                     }
@@ -570,13 +595,23 @@ impl OidcService {
             return Ok(AuthorizeOutcome::LoginRequired);
         }
 
-        let Some((user, auth_time, amr)) = authenticated_user else {
+        let Some((user, auth_time, amr, impersonated_by, session_expires_at)) = authenticated_user
+        else {
             if prompt_none {
                 return Ok(error_redirect(&OidcError::LoginRequired(
                     "authentication required".into(),
                 )));
             }
             return Ok(AuthorizeOutcome::LoginRequired);
+        };
+
+        let mut scopes = scopes;
+        let impersonation_expires_at = if impersonated_by.is_some() {
+            // Impersonated sessions must never mint long-lived refresh tokens.
+            scopes.retain(|s| s != "offline_access");
+            Some(session_expires_at)
+        } else {
+            None
         };
 
         let policy_decision = self
@@ -623,6 +658,8 @@ impl OidcService {
                 state: req.state,
                 auth_time,
                 amr,
+                impersonated_by,
+                impersonation_expires_at,
                 expires_at: now + consent_ttl,
             };
             let payload = serde_json::to_string(&record).map_err(|_| {
@@ -653,6 +690,8 @@ impl OidcService {
                 req.state.as_deref(),
                 auth_time,
                 amr,
+                impersonated_by,
+                impersonation_expires_at,
                 now,
             )
             .await?;
@@ -765,6 +804,8 @@ impl OidcService {
                     record.state.as_deref(),
                     record.auth_time,
                     record.amr,
+                    record.impersonated_by,
+                    record.impersonation_expires_at,
                     now,
                 )
                 .await
@@ -786,6 +827,8 @@ impl OidcService {
         state: Option<&str>,
         auth_time: OffsetDateTime,
         amr: Vec<String>,
+        impersonated_by: Option<UserId>,
+        impersonation_expires_at: Option<OffsetDateTime>,
         now: OffsetDateTime,
     ) -> Result<String, OidcError> {
         let raw_code = generate_opaque_token(32)?;
@@ -802,6 +845,8 @@ impl OidcService {
             nonce,
             auth_time,
             amr,
+            impersonated_by,
+            impersonation_expires_at,
             expires_at: now + cfg.auth_code_ttl,
         };
         let payload = serde_json::to_string(&record)
@@ -905,10 +950,27 @@ impl OidcService {
             user
         };
 
-        let issue_refresh = client
-            .allowed_grants
-            .iter()
-            .any(|g| g == GRANT_REFRESH_TOKEN);
+        let (act, max_ttl_override) = if let Some(actor_id) = record.impersonated_by {
+            let cap = match record.impersonation_expires_at {
+                Some(exp) if exp > now => Some(exp - now),
+                Some(_) => {
+                    return Err(OidcError::InvalidGrant(
+                        "impersonation session has expired".into(),
+                    ));
+                }
+                None => None,
+            };
+            (Some(ActorClaim::from_user_id(actor_id)), cap)
+        } else {
+            (None, None)
+        };
+
+        // Impersonation sessions must never receive long-lived refresh tokens.
+        let issue_refresh = act.is_none()
+            && client
+                .allowed_grants
+                .iter()
+                .any(|g| g == GRANT_REFRESH_TOKEN);
         let family_id = TokenFamilyId::new_at(now);
         // Mint JWTs (ClaimsEnricher + KeyManager) outside any open DB transaction.
         let (response, refresh_record) = self
@@ -923,6 +985,8 @@ impl OidcService {
                 record.nonce,
                 family_id,
                 issue_refresh,
+                act,
+                max_ttl_override,
             )
             .await?;
 
@@ -1063,6 +1127,8 @@ impl OidcService {
                 None,
                 stored.family_id,
                 true,
+                None,
+                None,
             )
             .await?;
         let next_refresh = next_refresh.ok_or_else(|| {
@@ -1275,6 +1341,41 @@ impl OidcService {
         let has_profile = scopes.contains(&"profile");
         let has_email = scopes.contains(&"email");
 
+        let client_id_str = claims.client_id.as_deref().unwrap_or(&claims.aud);
+        let enriched_userinfo = if let Ok(client_id) = ClientId::new(client_id_str) {
+            self.claims_enricher
+                .enrich(&ClaimsContext {
+                    user: user.clone(),
+                    client_id,
+                    scopes: scopes.iter().map(|s| (*s).to_owned()).collect(),
+                })
+                .await?
+                .userinfo
+        } else {
+            BTreeMap::new()
+        };
+
+        let mut extra = filter_safe_extra_claims(enriched_userinfo);
+        let enriched_role = extra
+            .remove("role")
+            .and_then(|v| v.as_str().map(str::to_owned));
+        let role = if has_profile {
+            Some(user.role.as_str().to_owned())
+        } else {
+            enriched_role
+        };
+        for standard_key in [
+            "preferred_username",
+            "name",
+            "picture",
+            "locale",
+            "zoneinfo",
+            "email",
+            "email_verified",
+        ] {
+            extra.remove(standard_key);
+        }
+
         Ok(UserInfoResponse {
             sub: user.id.to_string(),
             preferred_username: if has_profile { user.username } else { None },
@@ -1288,11 +1389,9 @@ impl OidcService {
             },
             locale: if has_profile { user.locale } else { None },
             zoneinfo: if has_profile { user.zoneinfo } else { None },
-            role: if has_profile {
-                Some(user.role.as_str().to_owned())
-            } else {
-                None
-            },
+            role,
+            act: claims.act,
+            extra,
         })
     }
 
@@ -1419,6 +1518,7 @@ impl OidcService {
             aud: Some(claims.aud),
             iss: Some(claims.iss),
             jti: Some(claims.jti),
+            act: claims.act,
         })
     }
 
@@ -1455,6 +1555,7 @@ impl OidcService {
             aud: Some(stored.client_id.as_str().to_owned()),
             iss: Some(config.issuer.clone()),
             jti: Some(stored.id.to_string()),
+            act: None,
         }))
     }
 
@@ -1632,6 +1733,8 @@ impl OidcService {
         nonce: Option<String>,
         family_id: TokenFamilyId,
         issue_refresh_token: bool,
+        act: Option<ActorClaim>,
+        max_ttl_override: Option<time::Duration>,
     ) -> Result<(TokenResponse, Option<RefreshToken>), OidcError> {
         let client_id = &client.client_id;
         let enriched = self
@@ -1643,14 +1746,24 @@ impl OidcService {
             })
             .await?;
 
+        let access_ttl = max_ttl_override.map_or(cfg.access_token_ttl, |cap| {
+            cfg.access_token_ttl
+                .min(cap)
+                .max(time::Duration::seconds(1))
+        });
+        let id_ttl = max_ttl_override.map_or(cfg.id_token_ttl, |cap| {
+            cfg.id_token_ttl.min(cap).max(time::Duration::seconds(1))
+        });
+
         let access_claims = build_access_token_claims(
             &cfg.issuer,
             user.id,
             client_id,
             scopes,
             now,
-            cfg.access_token_ttl,
-            enriched,
+            access_ttl,
+            act.clone(),
+            enriched.access_token,
         );
         let access_token = self
             .key_manager
@@ -1664,12 +1777,14 @@ impl OidcService {
                 client_id,
                 scopes,
                 now,
-                cfg.id_token_ttl,
+                id_ttl,
                 auth_time,
                 amr,
                 nonce,
                 &access_token,
                 client.signing_algorithm,
+                act,
+                enriched.id_token,
             );
             Some(
                 self.key_manager
@@ -1703,7 +1818,7 @@ impl OidcService {
         let response = TokenResponse {
             access_token,
             token_type: "Bearer".to_owned(),
-            expires_in: cfg.access_token_ttl.whole_seconds(),
+            expires_in: access_ttl.whole_seconds(),
             id_token,
             refresh_token,
             scope: scopes.join(" "),

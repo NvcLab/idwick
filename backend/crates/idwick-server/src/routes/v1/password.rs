@@ -544,6 +544,8 @@ pub async fn password_register(
         user_agent: idwick_core::domain::sanitize_user_agent(user_agent.as_deref()),
         ip_address: Some(client_ip.to_string()),
         amr: vec!["pwd".to_owned()],
+        impersonated_by: None,
+        impersonation_reason: None,
         last_seen_at: now,
         expires_at: now + runtime.session_ttl,
         revoked_at: None,
@@ -775,6 +777,8 @@ pub async fn password_login(
         user_agent: idwick_core::domain::sanitize_user_agent(user_agent.as_deref()),
         ip_address: Some(client_ip.to_string()),
         amr: vec!["pwd".to_owned()],
+        impersonated_by: None,
+        impersonation_reason: None,
         last_seen_at: now,
         expires_at: now + runtime.session_ttl,
         revoked_at: None,
@@ -1213,6 +1217,7 @@ pub async fn set_or_change_password(
     payload: Result<Json<ProfilePasswordRequest>, JsonRejection>,
 ) -> Result<Json<ProfilePasswordResponse>, ApiProblem> {
     verify_csrf(&state, &headers)?;
+    crate::http::session::reject_if_impersonated(&auth.session)?;
     ensure_password_enabled(&state)?;
     let runtime = state.runtime_config.load();
 
@@ -1405,6 +1410,7 @@ pub async fn delete_password(
     payload: Result<Json<ProfilePasswordDeleteRequest>, JsonRejection>,
 ) -> Result<Json<ProfilePasswordDeleteResponse>, ApiProblem> {
     verify_csrf(&state, &headers)?;
+    crate::http::session::reject_if_impersonated(&auth.session)?;
     ensure_password_enabled(&state)?;
 
     let Json(req) = payload

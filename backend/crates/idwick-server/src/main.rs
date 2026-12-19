@@ -11,7 +11,7 @@ use idwick_core::clock::{Clock, SystemClock};
 use idwick_core::domain::UserRole;
 use idwick_core::events::{EventBus, NoopEventBus};
 use idwick_core::ports::{
-    AuthPolicy, CacheStore, ClaimsEnricher, KeyCipher, NoopAuthPolicy, NoopClaimsEnricher, Storage,
+    AuthPolicy, CacheStore, ClaimsEnricher, KeyCipher, NoopAuthPolicy, Storage,
 };
 use idwick_crypto::{AesGcmCipher, KekFormat, KeyManager, SigningAlgorithm, generate_master_key};
 use idwick_oidc::OidcService;
@@ -461,7 +461,8 @@ async fn run_server(
         Arc::new(NoopEventBus),
         Arc::clone(&metrics),
     ));
-    let claims_enricher: Arc<dyn ClaimsEnricher> = Arc::new(NoopClaimsEnricher);
+    let claims_enricher: Arc<dyn ClaimsEnricher> =
+        Arc::new(idwick_oidc::RbacClaimsEnricher::new(Arc::clone(&storage)));
     let auth_policy: Arc<dyn AuthPolicy> = Arc::new(NoopAuthPolicy);
     let oidc = Arc::new(OidcService::with_hooks(
         Arc::clone(&storage),

@@ -2,12 +2,15 @@
 //!
 //! Intentionally depends only on `idwick-core` and `idwick-crypto` (no `sqlx`, no `axum`, no `chrono`).
 
+pub mod claims;
 pub mod config;
 pub mod device;
 pub mod error;
 pub mod service;
 pub mod tokens;
 pub mod validation;
+
+pub use claims::RbacClaimsEnricher;
 
 pub use config::{
     DEFAULT_ACCESS_TOKEN_TTL_SECS, DEFAULT_AUTH_CODE_TTL_SECS, DEFAULT_DEVICE_CODE_TTL_SECS,
@@ -27,7 +30,7 @@ pub use service::{
     OidcService, RefreshTokenGrantRequest, RequestContext, RevokeRequest, TokenResponse,
     UserInfoResponse,
 };
-pub use tokens::{AccessTokenClaims, IdTokenClaims};
+pub use tokens::{AccessTokenClaims, ActorClaim, IdTokenClaims, filter_safe_extra_claims};
 pub use validation::{
     append_query_params, match_exact_redirect_uri, parse_and_validate_scopes,
     validate_redirect_uri_syntax,

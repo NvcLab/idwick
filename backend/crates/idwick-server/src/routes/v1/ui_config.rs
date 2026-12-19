@@ -68,6 +68,7 @@ pub async fn get_ui_config(State(state): State<AppState>) -> Json<UiConfigRespon
         password_enabled: runtime.password.enabled,
         password_registration_enabled: runtime.password.enabled
             && runtime.password.registration_enabled,
+        impersonation_mode: runtime.impersonation.mode.as_str().to_owned(),
         anti_abuse: AntiAbuseUiConfigDto {
             provider: runtime.anti_abuse.provider.as_str().to_owned(),
             site_key: runtime.anti_abuse.site_key.clone(),

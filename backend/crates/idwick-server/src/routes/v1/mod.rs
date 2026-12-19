@@ -1,5 +1,6 @@
 pub mod admin;
 pub mod admin_email;
+pub mod admin_roles;
 pub mod admin_telegram;
 pub mod auth;
 pub mod consent;
@@ -7,6 +8,7 @@ pub mod device;
 pub mod dto;
 pub mod email;
 pub mod forward;
+pub mod impersonation;
 pub mod mfa;
 pub mod password;
 pub mod profile;
@@ -154,6 +156,10 @@ pub fn router(state: AppState) -> Router<AppState> {
             get(auth::login_callback).post(auth::login_callback_form_post),
         )
         .route("/api/v1/auth/logout", post(auth::logout))
+        .route(
+            "/api/v1/auth/impersonation/stop",
+            post(impersonation::stop_impersonation),
+        )
         .route("/api/v1/auth/forward", get(forward::forward_auth))
         .route(
             "/api/v1/profile",
@@ -207,6 +213,27 @@ pub fn router(state: AppState) -> Router<AppState> {
             post(mfa::regenerate_backup_codes),
         )
         .route(
+            "/api/v1/profile/impersonation",
+            get(impersonation::get_profile_impersonation_status),
+        )
+        .route(
+            "/api/v1/profile/impersonation/requests/{request_id}/approve",
+            post(impersonation::approve_impersonation_request),
+        )
+        .route(
+            "/api/v1/profile/impersonation/requests/{request_id}/deny",
+            post(impersonation::deny_impersonation_request),
+        )
+        .route(
+            "/api/v1/profile/impersonation/support-code",
+            post(impersonation::generate_user_support_code)
+                .delete(impersonation::revoke_user_support_code),
+        )
+        .route(
+            "/api/v1/profile/impersonation/sessions/{session_id}/terminate",
+            post(impersonation::terminate_impersonation_session),
+        )
+        .route(
             "/api/v1/sessions",
             get(sessions::list_sessions).delete(sessions::revoke_other_sessions),
         )
@@ -229,6 +256,10 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(
             "/api/v1/admin/clients/{client_id}/rotate-secret",
             post(admin::rotate_client_secret),
+        )
+        .route(
+            "/api/v1/admin/clients/{client_id}/roles",
+            get(admin_roles::list_client_roles),
         )
         .route(
             "/api/v1/admin/telegram-bots",
@@ -259,6 +290,34 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(
             "/api/v1/admin/users/{id}/revoke-sessions",
             post(admin::revoke_user_sessions),
+        )
+        .route(
+            "/api/v1/admin/users/{id}/roles",
+            get(admin_roles::list_user_roles).post(admin_roles::grant_user_role),
+        )
+        .route(
+            "/api/v1/admin/users/{id}/roles/{client_id}/{role}",
+            delete(admin_roles::revoke_user_role),
+        )
+        .route(
+            "/api/v1/admin/impersonation/requests",
+            post(impersonation::create_impersonation_request),
+        )
+        .route(
+            "/api/v1/admin/impersonation/requests/{request_id}",
+            get(impersonation::get_impersonation_request_status),
+        )
+        .route(
+            "/api/v1/admin/impersonation/requests/{request_id}/start",
+            post(impersonation::start_approved_impersonation),
+        )
+        .route(
+            "/api/v1/admin/impersonation/redeem-code",
+            post(impersonation::redeem_support_code),
+        )
+        .route(
+            "/api/v1/admin/impersonation/start",
+            post(impersonation::start_direct_impersonation),
         )
         .route("/api/v1/admin/audit-logs", get(admin::list_audit_logs))
         .layer(middleware::from_fn_with_state(state, v1_guard_middleware))

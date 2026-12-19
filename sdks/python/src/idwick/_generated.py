@@ -2,29 +2,34 @@
 #   filename:  idwick-openapi.json
 
 from __future__ import annotations
-from pydantic import AwareDatetime, BaseModel, Field, conint
 from uuid import UUID
+from pydantic import AwareDatetime, BaseModel, Field, conint
 from typing import Any
 from enum import StrEnum
 
 
-class AdminClientDto(BaseModel):
-    allowed_grants: list[str]
-    allowed_scopes: list[str]
-    backchannel_logout_uri: str | None = None
-    client_id: str
+class ActiveImpersonationBannerDto(BaseModel):
+    actor_display_name: str | None = None
+    actor_email: str | None = None
+    actor_user_id: UUID
+    expires_at: AwareDatetime
+    reason: str | None = None
+    session_id: UUID
+
+
+class ActiveSupportCodeSummaryDto(BaseModel):
+    duration_minutes: conint(ge=0)
+    expires_at: AwareDatetime
+
+
+class ActiveSupportSessionDto(BaseModel):
+    actor_display_name: str | None = None
+    actor_email: str | None = None
+    actor_user_id: UUID
     created_at: AwareDatetime
-    has_secret: bool
-    is_public: bool
-    name: str
-    post_logout_redirect_uris: list[str]
-    redirect_uris: list[str]
-    signing_algorithm: str
-    updated_at: AwareDatetime
-
-
-class AdminClientsListResponse(BaseModel):
-    clients: list[AdminClientDto]
+    expires_at: AwareDatetime
+    reason: str | None = None
+    session_id: UUID
 
 
 class AdminEmailSmtpConfigResponse(BaseModel):
@@ -121,6 +126,10 @@ class ApiProblem(BaseModel):
     type: str = Field(..., description="URI reference identifying the problem type.")
 
 
+class ApproveImpersonationRequestBody(BaseModel):
+    verification_code: str
+
+
 class AuditLogEntryDto(BaseModel):
     created_at: AwareDatetime
     event_type: str
@@ -136,6 +145,22 @@ class AuditLogsListResponse(BaseModel):
     limit: conint(ge=0)
     offset: conint(ge=0)
     total: conint(ge=0)
+
+
+class ClaimTargetDto(StrEnum):
+    id_token = "id_token"
+    access_token = "access_token"
+    userinfo = "userinfo"
+
+
+class ClientRoleAssignmentOverviewDto(BaseModel):
+    created_at: AwareDatetime
+    display_name: str | None = None
+    email: str | None = None
+    granted_by: UUID | None = None
+    role: str
+    user_id: UUID
+    username: str | None = None
 
 
 class ConsentChallengeResponse(BaseModel):
@@ -158,31 +183,89 @@ class ConsentDecisionResponse(BaseModel):
     )
 
 
-class CreateAdminClientRequest(BaseModel):
-    allowed_grants: list[str] | None = None
-    allowed_scopes: list[str] | None = None
-    backchannel_logout_uri: str | None = None
-    client_id: str
-    is_public: bool | None = None
-    name: str | None = None
-    post_logout_redirect_uris: list[str] | None = None
-    redirect_uris: list[str] | None = None
-    signing_algorithm: str | None = None
-
-
-class CreateAdminClientResponse(BaseModel):
-    client: AdminClientDto
-    client_secret: str | None = Field(
-        None,
-        description="Plaintext client secret returned only on initial creation of confidential clients.",
-    )
-
-
 class CreateAdminTelegramBotRequest(BaseModel):
     bot_id: str
     bot_token: str
     bot_username: str
     enabled: bool | None = None
+
+
+class CreateImpersonationRequestBody(BaseModel):
+    duration_minutes: conint(ge=0) | None = None
+    reason: str
+    target_user_id: UUID
+
+
+class CreateImpersonationRequestResponse(BaseModel):
+    duration_minutes: conint(ge=0)
+    expires_at: AwareDatetime
+    request_id: str
+    verification_code: str
+
+
+class Type(StrEnum):
+    username = "username"
+
+
+class CustomClaimSourceDto1(BaseModel):
+    type: Type
+
+
+class Type1(StrEnum):
+    display_name = "display_name"
+
+
+class CustomClaimSourceDto2(BaseModel):
+    type: Type1
+
+
+class Type2(StrEnum):
+    email = "email"
+
+
+class CustomClaimSourceDto3(BaseModel):
+    type: Type2
+
+
+class Type3(StrEnum):
+    email_verified = "email_verified"
+
+
+class CustomClaimSourceDto4(BaseModel):
+    type: Type3
+
+
+class Type4(StrEnum):
+    locale = "locale"
+
+
+class CustomClaimSourceDto5(BaseModel):
+    type: Type4
+
+
+class Type5(StrEnum):
+    zoneinfo = "zoneinfo"
+
+
+class CustomClaimSourceDto6(BaseModel):
+    type: Type5
+
+
+class Type6(StrEnum):
+    global_role = "global_role"
+
+
+class CustomClaimSourceDto7(BaseModel):
+    type: Type6
+
+
+class Type7(StrEnum):
+    preference = "preference"
+
+
+class CustomClaimSourceDto8(BaseModel):
+    key: str
+    type: Type7
 
 
 class DeleteAdminClientResponse(BaseModel):
@@ -233,6 +316,12 @@ class DeviceVerificationInfoResponse(BaseModel):
     user_email: str | None = None
 
 
+class DirectImpersonationStartRequest(BaseModel):
+    duration_minutes: conint(ge=0) | None = None
+    reason: str
+    target_user_id: UUID
+
+
 class EmailActionAcceptedResponse(BaseModel):
     expires_in_secs: conint(ge=0)
     status: str
@@ -280,6 +369,50 @@ class EmailVerifyStartRequest(BaseModel):
         None,
         description="Optional email address to verify (defaults to the authenticated user's current `email`).",
     )
+
+
+class GenerateSupportCodeRequest(BaseModel):
+    duration_minutes: conint(ge=0) | None = None
+
+
+class GenerateSupportCodeResponse(BaseModel):
+    code: str
+    duration_minutes: conint(ge=0)
+    expires_at: AwareDatetime
+
+
+class GrantUserClientRoleRequest(BaseModel):
+    client_id: str
+    role: str
+
+
+class ImpersonationDecisionResponse(BaseModel):
+    status: str
+
+
+class ImpersonationRequestStatusResponse(BaseModel):
+    expires_at: AwareDatetime | None = None
+    request_id: str
+    status: str = Field(
+        ..., description='One of `"pending"`, `"approved"`, `"denied"`, or `"expired"`.'
+    )
+
+
+class ImpersonationRevokedResponse(BaseModel):
+    revoked: bool
+
+
+class ImpersonationStartedResponse(BaseModel):
+    actor_user_id: UUID
+    expires_at: AwareDatetime
+    reason: str
+    session_id: UUID
+    target_user_id: UUID
+
+
+class ImpersonationStoppedResponse(BaseModel):
+    restored_admin_session: bool
+    stopped: bool
 
 
 class InternalPublicUserDto(BaseModel):
@@ -548,10 +681,27 @@ class PatchProfileRequest(BaseModel):
     zoneinfo: str | None = None
 
 
+class PendingImpersonationRequestDto(BaseModel):
+    actor_display_name: str | None = None
+    actor_email: str | None = None
+    actor_user_id: UUID
+    duration_minutes: conint(ge=0)
+    expires_at: AwareDatetime
+    reason: str
+    request_id: str
+
+
 class PowChallengeResponse(BaseModel):
     challenge: str
     difficulty_bits: conint(ge=0)
     expires_in_secs: conint(ge=0)
+
+
+class ProfileImpersonationStatusResponse(BaseModel):
+    active_sessions: list[ActiveSupportSessionDto]
+    active_support_code: ActiveSupportCodeSummaryDto | None = None
+    mode: str
+    pending_requests: list[PendingImpersonationRequestDto]
 
 
 class ProfilePasswordDeleteRequest(BaseModel):
@@ -583,6 +733,7 @@ class ProfileResponse(BaseModel):
     has_password: bool
     id: UUID
     identities: list[LinkedIdentityDto]
+    impersonation: ActiveImpersonationBannerDto | None = None
     locale: str | None = None
     preferences: Any
     role: str
@@ -603,6 +754,11 @@ class ProvidersListResponse(BaseModel):
     providers: list[ProviderInfoDto]
 
 
+class RedeemSupportCodeRequest(BaseModel):
+    code: str
+    reason: str
+
+
 class RevokeOtherSessionsResponse(BaseModel):
     revoked_count: conint(ge=0)
 
@@ -610,6 +766,10 @@ class RevokeOtherSessionsResponse(BaseModel):
 class RevokeSessionResponse(BaseModel):
     revoked: bool
     session_id: UUID
+
+
+class RevokeUserClientRoleResponse(BaseModel):
+    revoked: bool
 
 
 class RotateClientSecretResponse(BaseModel):
@@ -722,6 +882,10 @@ class UiConfigResponse(BaseModel):
     email_magic_link_enabled: bool
     email_otp_enabled: bool
     email_verification_enabled: bool
+    impersonation_mode: str = Field(
+        ...,
+        description='Active admin impersonation mode: `"disabled" | "admin_request" | "user_code" | "admin_only"`.',
+    )
     issuer: str
     languages: list[LanguageOptionDto]
     logo_url: str | None = None
@@ -736,16 +900,6 @@ class UiConfigResponse(BaseModel):
 class UnlinkIdentityResponse(BaseModel):
     identity_id: UUID
     unlinked: bool
-
-
-class UpdateAdminClientRequest(BaseModel):
-    allowed_grants: list[str] | None = None
-    allowed_scopes: list[str] | None = None
-    backchannel_logout_uri: str | None = None
-    name: str | None = None
-    post_logout_redirect_uris: list[str] | None = None
-    redirect_uris: list[str] | None = None
-    signing_algorithm: str | None = None
 
 
 class UpdateAdminTelegramBotRequest(BaseModel):
@@ -810,6 +964,19 @@ class UpsertAdminEmailSmtpRequest(BaseModel):
     username: str | None = None
 
 
+class UserClientRoleDto(BaseModel):
+    client_id: str
+    created_at: AwareDatetime
+    granted_by: UUID | None = None
+    role: str
+    user_id: UUID
+
+
+class AdminClientRolesResponse(BaseModel):
+    assignments: list[ClientRoleAssignmentOverviewDto]
+    client_id: str
+
+
 class AdminSessionDto(BaseModel):
     amr: list[str]
     browser: str | None = None
@@ -829,6 +996,11 @@ class AdminUserDetailResponse(BaseModel):
     user: ProfileResponse
 
 
+class AdminUserRolesResponse(BaseModel):
+    roles: list[UserClientRoleDto]
+    user_id: UUID
+
+
 class AuthCallbackResponse(BaseModel):
     created: bool
     mfa_challenge: str | None = None
@@ -837,6 +1009,28 @@ class AuthCallbackResponse(BaseModel):
     mfa_required: bool | None = None
     session_id: UUID | None = None
     user: ProfileResponse | None = None
+
+
+class CustomClaimMappingDto(BaseModel):
+    claim: str
+    required_scope: str | None = None
+    source: (
+        CustomClaimSourceDto1
+        | CustomClaimSourceDto2
+        | CustomClaimSourceDto3
+        | CustomClaimSourceDto4
+        | CustomClaimSourceDto5
+        | CustomClaimSourceDto6
+        | CustomClaimSourceDto7
+        | CustomClaimSourceDto8
+    ) = Field(..., description="Safe allowlisted user attribute source for a custom claim mapping.")
+    targets: list[ClaimTargetDto]
+
+
+class CustomClaimsConfigDto(BaseModel):
+    include_global_role: bool | None = None
+    include_roles_without_scope: bool | None = None
+    mappings: list[CustomClaimMappingDto] | None = None
 
 
 class EmailAuthResponse(BaseModel):
@@ -892,3 +1086,55 @@ class PasswordRegisterResponse(BaseModel):
         description='`"authenticated"` when a session cookie was issued, or `"verification_required"` when\nemail verification is required before signing in.',
     )
     user: ProfileResponse | None = None
+
+
+class UpdateAdminClientRequest(BaseModel):
+    allowed_grants: list[str] | None = None
+    allowed_scopes: list[str] | None = None
+    backchannel_logout_uri: str | None = None
+    custom_claims_config: CustomClaimsConfigDto | None = None
+    name: str | None = None
+    post_logout_redirect_uris: list[str] | None = None
+    redirect_uris: list[str] | None = None
+    signing_algorithm: str | None = None
+
+
+class AdminClientDto(BaseModel):
+    allowed_grants: list[str]
+    allowed_scopes: list[str]
+    backchannel_logout_uri: str | None = None
+    client_id: str
+    created_at: AwareDatetime
+    custom_claims_config: CustomClaimsConfigDto | None = None
+    has_secret: bool
+    is_public: bool
+    name: str
+    post_logout_redirect_uris: list[str]
+    redirect_uris: list[str]
+    signing_algorithm: str
+    updated_at: AwareDatetime
+
+
+class AdminClientsListResponse(BaseModel):
+    clients: list[AdminClientDto]
+
+
+class CreateAdminClientRequest(BaseModel):
+    allowed_grants: list[str] | None = None
+    allowed_scopes: list[str] | None = None
+    backchannel_logout_uri: str | None = None
+    client_id: str
+    custom_claims_config: CustomClaimsConfigDto | None = None
+    is_public: bool | None = None
+    name: str | None = None
+    post_logout_redirect_uris: list[str] | None = None
+    redirect_uris: list[str] | None = None
+    signing_algorithm: str | None = None
+
+
+class CreateAdminClientResponse(BaseModel):
+    client: AdminClientDto
+    client_secret: str | None = Field(
+        None,
+        description="Plaintext client secret returned only on initial creation of confidential clients.",
+    )

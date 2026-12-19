@@ -112,6 +112,8 @@ async fn make_harness_with_hooks(
         user_agent: Some("TestBrowser/1.0".into()),
         ip_address: Some("198.51.100.10".into()),
         amr: Vec::new(),
+        impersonated_by: None,
+        impersonation_reason: None,
         last_seen_at: base_now,
         expires_at: base_now + Duration::hours(24),
         revoked_at: None,
@@ -137,6 +139,7 @@ async fn make_harness_with_hooks(
         signing_algorithm: idwick_core::domain::SigningAlgorithm::EdDsa,
         is_public: true,
         backchannel_logout_uri: None,
+        custom_claims_config: None,
         created_at: base_now,
         updated_at: base_now,
     };
@@ -160,6 +163,7 @@ async fn make_harness_with_hooks(
         signing_algorithm: idwick_core::domain::SigningAlgorithm::EdDsa,
         is_public: false,
         backchannel_logout_uri: None,
+        custom_claims_config: None,
         created_at: base_now,
         updated_at: base_now,
     };
@@ -938,12 +942,19 @@ struct CustomClaimsEnricher;
 
 #[async_trait]
 impl ClaimsEnricher for CustomClaimsEnricher {
-    async fn enrich(&self, _ctx: &ClaimsContext) -> Result<BTreeMap<String, Value>, CoreError> {
+    async fn enrich(
+        &self,
+        _ctx: &ClaimsContext,
+    ) -> Result<idwick_core::ports::EnrichedClaims, CoreError> {
         let mut map = BTreeMap::new();
         map.insert("org_id".into(), json!("acme-corp"));
         // Attempt to overwrite reserved claim must be ignored.
         map.insert("sub".into(), json!("attacker-override"));
-        Ok(map)
+        Ok(idwick_core::ports::EnrichedClaims {
+            access_token: map.clone(),
+            id_token: map.clone(),
+            userinfo: map,
+        })
     }
 }
 
@@ -1216,6 +1227,7 @@ async fn client_auth_basic_preserves_equals_and_ampersand_and_rejects_ambiguous_
             signing_algorithm: idwick_core::domain::SigningAlgorithm::EdDsa,
             is_public: false,
             backchannel_logout_uri: None,
+            custom_claims_config: None,
             created_at: now,
             updated_at: now,
         })
@@ -1636,6 +1648,8 @@ async fn logout_rejects_access_token_hint_supports_post_and_preserves_mismatched
         user_agent: None,
         ip_address: None,
         amr: Vec::new(),
+        impersonated_by: None,
+        impersonation_reason: None,
         last_seen_at: now,
         expires_at: now + Duration::hours(24),
         revoked_at: None,
@@ -1955,6 +1969,7 @@ async fn seed_m2m_client(
         signing_algorithm: alg,
         is_public: false,
         backchannel_logout_uri: None,
+        custom_claims_config: None,
         created_at: now,
         updated_at: now,
     };
@@ -2321,6 +2336,7 @@ async fn introspect_validates_jwt_and_refresh_tokens_with_confidential_client_an
         client_id: Some("m2m-eddsa".to_owned()),
         scope: "api:read".to_owned(),
         token_use: "access".to_owned(),
+        act: None,
         extra: BTreeMap::new(),
     };
     let future_nbf_jwt = h

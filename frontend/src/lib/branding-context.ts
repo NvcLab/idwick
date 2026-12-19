@@ -34,6 +34,7 @@ export const DEFAULT_UI_CONFIG: UiConfigResponse = {
   email_verification_enabled: false,
   password_enabled: false,
   password_registration_enabled: false,
+  impersonation_mode: 'disabled',
   anti_abuse: {
     provider: 'none',
   },

@@ -84,6 +84,8 @@ pub struct ProfileResponse {
     pub zoneinfo: Option<String>,
     pub preferences: Value,
     pub identities: Vec<LinkedIdentityDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub impersonation: Option<ActiveImpersonationBannerDto>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339")]
@@ -106,6 +108,7 @@ impl ProfileResponse {
             zoneinfo: user.zoneinfo.clone(),
             preferences: user.preferences.clone(),
             identities: identities.iter().map(LinkedIdentityDto::from).collect(),
+            impersonation: None,
             created_at: user.created_at,
             updated_at: user.updated_at,
         }
@@ -114,6 +117,15 @@ impl ProfileResponse {
     #[must_use]
     pub const fn with_has_password(mut self, has_password: bool) -> Self {
         self.has_password = has_password;
+        self
+    }
+
+    #[must_use]
+    pub fn with_impersonation(
+        mut self,
+        impersonation: Option<ActiveImpersonationBannerDto>,
+    ) -> Self {
+        self.impersonation = impersonation;
         self
     }
 }
@@ -288,6 +300,8 @@ pub struct AdminClientDto {
     pub is_public: bool,
     pub has_secret: bool,
     pub backchannel_logout_uri: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub custom_claims_config: Option<CustomClaimsConfigDto>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339")]
@@ -307,6 +321,10 @@ impl From<&OAuthClient> for AdminClientDto {
             is_public: client.is_public,
             has_secret: client.client_secret_hash.is_some(),
             backchannel_logout_uri: client.backchannel_logout_uri.clone(),
+            custom_claims_config: client
+                .custom_claims_config
+                .as_ref()
+                .map(CustomClaimsConfigDto::from),
             created_at: client.created_at,
             updated_at: client.updated_at,
         }
@@ -339,6 +357,8 @@ pub struct CreateAdminClientRequest {
     pub is_public: bool,
     #[serde(default)]
     pub backchannel_logout_uri: Option<String>,
+    #[serde(default)]
+    pub custom_claims_config: Option<CustomClaimsConfigDto>,
 }
 
 /// Response body for `POST /api/v1/admin/clients` (plaintext `client_secret` returned ONCE).
@@ -362,6 +382,9 @@ pub struct UpdateAdminClientRequest {
     #[serde(default, deserialize_with = "deserialize_double_option")]
     #[schema(value_type = Option<String>, nullable = true)]
     pub backchannel_logout_uri: Option<Option<String>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    #[schema(value_type = Option<CustomClaimsConfigDto>, nullable = true)]
+    pub custom_claims_config: Option<Option<CustomClaimsConfigDto>>,
 }
 
 /// Response body for `POST /api/v1/admin/clients/{client_id}/rotate-secret`.
@@ -610,6 +633,8 @@ pub struct UiConfigResponse {
     pub email_verification_enabled: bool,
     pub password_enabled: bool,
     pub password_registration_enabled: bool,
+    /// Active admin impersonation mode: `"disabled" | "admin_request" | "user_code" | "admin_only"`.
+    pub impersonation_mode: String,
     pub anti_abuse: AntiAbuseUiConfigDto,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub telegram: Option<TelegramUiConfigDto>,
@@ -1797,4 +1822,397 @@ pub struct MfaVerifyResponse {
     pub amr: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub redirect_to: Option<String>,
+}
+
+// =============================================================================
+// Per-Client RBAC Roles & Custom Claims DTOs
+// =============================================================================
+
+/// OIDC surface targeted by a custom claim mapping.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ClaimTargetDto {
+    IdToken,
+    AccessToken,
+    Userinfo,
+}
+
+impl From<idwick_core::domain::ClaimTarget> for ClaimTargetDto {
+    fn from(value: idwick_core::domain::ClaimTarget) -> Self {
+        match value {
+            idwick_core::domain::ClaimTarget::IdToken => Self::IdToken,
+            idwick_core::domain::ClaimTarget::AccessToken => Self::AccessToken,
+            idwick_core::domain::ClaimTarget::Userinfo => Self::Userinfo,
+        }
+    }
+}
+
+impl From<ClaimTargetDto> for idwick_core::domain::ClaimTarget {
+    fn from(value: ClaimTargetDto) -> Self {
+        match value {
+            ClaimTargetDto::IdToken => Self::IdToken,
+            ClaimTargetDto::AccessToken => Self::AccessToken,
+            ClaimTargetDto::Userinfo => Self::Userinfo,
+        }
+    }
+}
+
+/// Safe allowlisted user attribute source for a custom claim mapping.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum CustomClaimSourceDto {
+    Username,
+    DisplayName,
+    Email,
+    EmailVerified,
+    Locale,
+    Zoneinfo,
+    GlobalRole,
+    Preference { key: String },
+}
+
+impl From<&idwick_core::domain::CustomClaimSource> for CustomClaimSourceDto {
+    fn from(value: &idwick_core::domain::CustomClaimSource) -> Self {
+        match value {
+            idwick_core::domain::CustomClaimSource::Username => Self::Username,
+            idwick_core::domain::CustomClaimSource::DisplayName => Self::DisplayName,
+            idwick_core::domain::CustomClaimSource::Email => Self::Email,
+            idwick_core::domain::CustomClaimSource::EmailVerified => Self::EmailVerified,
+            idwick_core::domain::CustomClaimSource::Locale => Self::Locale,
+            idwick_core::domain::CustomClaimSource::Zoneinfo => Self::Zoneinfo,
+            idwick_core::domain::CustomClaimSource::GlobalRole => Self::GlobalRole,
+            idwick_core::domain::CustomClaimSource::Preference { key } => {
+                Self::Preference { key: key.clone() }
+            }
+        }
+    }
+}
+
+impl From<CustomClaimSourceDto> for idwick_core::domain::CustomClaimSource {
+    fn from(value: CustomClaimSourceDto) -> Self {
+        match value {
+            CustomClaimSourceDto::Username => Self::Username,
+            CustomClaimSourceDto::DisplayName => Self::DisplayName,
+            CustomClaimSourceDto::Email => Self::Email,
+            CustomClaimSourceDto::EmailVerified => Self::EmailVerified,
+            CustomClaimSourceDto::Locale => Self::Locale,
+            CustomClaimSourceDto::Zoneinfo => Self::Zoneinfo,
+            CustomClaimSourceDto::GlobalRole => Self::GlobalRole,
+            CustomClaimSourceDto::Preference { key } => Self::Preference { key },
+        }
+    }
+}
+
+/// Single custom claim mapping rule.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct CustomClaimMappingDto {
+    pub claim: String,
+    pub source: CustomClaimSourceDto,
+    pub targets: Vec<ClaimTargetDto>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required_scope: Option<String>,
+}
+
+/// Declarative per-client RBAC and custom claims configuration.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct CustomClaimsConfigDto {
+    #[serde(default)]
+    pub include_roles_without_scope: bool,
+    #[serde(default = "default_dto_true")]
+    pub include_global_role: bool,
+    #[serde(default)]
+    pub mappings: Vec<CustomClaimMappingDto>,
+}
+
+const fn default_dto_true() -> bool {
+    true
+}
+
+impl From<&idwick_core::domain::CustomClaimsConfig> for CustomClaimsConfigDto {
+    fn from(cfg: &idwick_core::domain::CustomClaimsConfig) -> Self {
+        Self {
+            include_roles_without_scope: cfg.include_roles_without_scope,
+            include_global_role: cfg.include_global_role,
+            mappings: cfg
+                .mappings
+                .iter()
+                .map(|m| CustomClaimMappingDto {
+                    claim: m.claim.clone(),
+                    source: CustomClaimSourceDto::from(&m.source),
+                    targets: m
+                        .targets
+                        .iter()
+                        .copied()
+                        .map(ClaimTargetDto::from)
+                        .collect(),
+                    required_scope: m.required_scope.clone(),
+                })
+                .collect(),
+        }
+    }
+}
+
+impl From<CustomClaimsConfigDto> for idwick_core::domain::CustomClaimsConfig {
+    fn from(dto: CustomClaimsConfigDto) -> Self {
+        Self {
+            include_roles_without_scope: dto.include_roles_without_scope,
+            include_global_role: dto.include_global_role,
+            mappings: dto
+                .mappings
+                .into_iter()
+                .map(|m| idwick_core::domain::CustomClaimMapping {
+                    claim: m.claim,
+                    source: idwick_core::domain::CustomClaimSource::from(m.source),
+                    targets: m
+                        .targets
+                        .into_iter()
+                        .map(idwick_core::domain::ClaimTarget::from)
+                        .collect(),
+                    required_scope: m.required_scope,
+                })
+                .collect(),
+        }
+    }
+}
+
+/// Per-client role assignment returned by Admin RBAC endpoints.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct UserClientRoleDto {
+    pub user_id: Uuid,
+    pub client_id: String,
+    pub role: String,
+    pub granted_by: Option<Uuid>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+}
+
+impl From<&idwick_core::domain::ClientRoleAssignment> for UserClientRoleDto {
+    fn from(a: &idwick_core::domain::ClientRoleAssignment) -> Self {
+        Self {
+            user_id: a.user_id.as_uuid(),
+            client_id: a.client_id.as_str().to_owned(),
+            role: a.role.clone(),
+            granted_by: a.granted_by.map(|id| id.as_uuid()),
+            created_at: a.created_at,
+        }
+    }
+}
+
+/// Response body for `GET /api/v1/admin/users/{id}/roles`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AdminUserRolesResponse {
+    pub user_id: Uuid,
+    pub roles: Vec<UserClientRoleDto>,
+}
+
+/// Request body for `POST /api/v1/admin/users/{id}/roles`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct GrantUserClientRoleRequest {
+    pub client_id: String,
+    pub role: String,
+}
+
+/// Response body for `DELETE /api/v1/admin/users/{id}/roles/{client_id}/{role}`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct RevokeUserClientRoleResponse {
+    pub revoked: bool,
+}
+
+/// Enriched client role assignment row returned by `GET /api/v1/admin/clients/{client_id}/roles`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ClientRoleAssignmentOverviewDto {
+    pub user_id: Uuid,
+    pub username: Option<String>,
+    pub display_name: Option<String>,
+    pub email: Option<String>,
+    pub role: String,
+    pub granted_by: Option<Uuid>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+}
+
+/// Response body for `GET /api/v1/admin/clients/{client_id}/roles`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AdminClientRolesResponse {
+    pub client_id: String,
+    pub assignments: Vec<ClientRoleAssignmentOverviewDto>,
+}
+
+// =============================================================================
+// Audited Admin Impersonation DTOs
+// =============================================================================
+
+/// Banner metadata embedded in `GET /api/v1/profile` when the current session is an impersonation session.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ActiveImpersonationBannerDto {
+    pub session_id: Uuid,
+    pub actor_user_id: Uuid,
+    pub actor_display_name: Option<String>,
+    pub actor_email: Option<String>,
+    pub reason: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub expires_at: OffsetDateTime,
+}
+
+/// Request body for `POST /api/v1/admin/impersonation/requests` (`admin_request` mode).
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CreateImpersonationRequestBody {
+    pub target_user_id: Uuid,
+    pub reason: String,
+    #[serde(default)]
+    pub duration_minutes: Option<u32>,
+}
+
+/// Response body for `POST /api/v1/admin/impersonation/requests`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CreateImpersonationRequestResponse {
+    pub request_id: String,
+    pub verification_code: String,
+    pub duration_minutes: u32,
+    #[serde(with = "time::serde::rfc3339")]
+    pub expires_at: OffsetDateTime,
+}
+
+/// Response body for `GET /api/v1/admin/impersonation/requests/{request_id}`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ImpersonationRequestStatusResponse {
+    pub request_id: String,
+    /// One of `"pending"`, `"approved"`, `"denied"`, or `"expired"`.
+    pub status: String,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "time::serde::rfc3339::option"
+    )]
+    pub expires_at: Option<OffsetDateTime>,
+}
+
+/// Request body for `POST /api/v1/admin/impersonation/redeem-code` (`user_code` mode).
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct RedeemSupportCodeRequest {
+    pub code: String,
+    pub reason: String,
+}
+
+impl std::fmt::Debug for RedeemSupportCodeRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RedeemSupportCodeRequest")
+            .field("code", &"[REDACTED]")
+            .field("reason", &self.reason)
+            .finish()
+    }
+}
+
+/// Request body for `POST /api/v1/admin/impersonation/start` (`admin_only` mode).
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct DirectImpersonationStartRequest {
+    pub target_user_id: Uuid,
+    pub reason: String,
+    #[serde(default)]
+    pub duration_minutes: Option<u32>,
+}
+
+/// Response body when an impersonation session starts.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ImpersonationStartedResponse {
+    pub session_id: Uuid,
+    pub target_user_id: Uuid,
+    pub actor_user_id: Uuid,
+    pub reason: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub expires_at: OffsetDateTime,
+}
+
+/// Response body for `POST /api/v1/auth/impersonation/stop`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ImpersonationStoppedResponse {
+    pub stopped: bool,
+    pub restored_admin_session: bool,
+}
+
+/// Pending admin impersonation request visible to the target user in `/profile`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct PendingImpersonationRequestDto {
+    pub request_id: String,
+    pub actor_user_id: Uuid,
+    pub actor_display_name: Option<String>,
+    pub actor_email: Option<String>,
+    pub reason: String,
+    pub duration_minutes: u32,
+    #[serde(with = "time::serde::rfc3339")]
+    pub expires_at: OffsetDateTime,
+}
+
+/// Metadata for an active unused user-generated support code (never exposes raw code after creation).
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ActiveSupportCodeSummaryDto {
+    pub duration_minutes: u32,
+    #[serde(with = "time::serde::rfc3339")]
+    pub expires_at: OffsetDateTime,
+}
+
+/// Active impersonation session visible to the target user in `/profile` (with kill switch).
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ActiveSupportSessionDto {
+    pub session_id: Uuid,
+    pub actor_user_id: Uuid,
+    pub actor_display_name: Option<String>,
+    pub actor_email: Option<String>,
+    pub reason: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(with = "time::serde::rfc3339")]
+    pub expires_at: OffsetDateTime,
+}
+
+/// Response body for `GET /api/v1/profile/impersonation`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ProfileImpersonationStatusResponse {
+    pub mode: String,
+    pub pending_requests: Vec<PendingImpersonationRequestDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active_support_code: Option<ActiveSupportCodeSummaryDto>,
+    pub active_sessions: Vec<ActiveSupportSessionDto>,
+}
+
+/// Request body for `POST /api/v1/profile/impersonation/requests/{request_id}/approve`.
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct ApproveImpersonationRequestBody {
+    pub verification_code: String,
+}
+
+impl std::fmt::Debug for ApproveImpersonationRequestBody {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ApproveImpersonationRequestBody")
+            .field("verification_code", &"[REDACTED]")
+            .finish()
+    }
+}
+
+/// Response body for approve/deny impersonation request endpoints.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ImpersonationDecisionResponse {
+    pub status: String,
+}
+
+/// Request body for `POST /api/v1/profile/impersonation/support-code`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+pub struct GenerateSupportCodeRequest {
+    #[serde(default)]
+    pub duration_minutes: Option<u32>,
+}
+
+/// Response body for `POST /api/v1/profile/impersonation/support-code` (raw code returned ONCE).
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct GenerateSupportCodeResponse {
+    pub code: String,
+    pub duration_minutes: u32,
+    #[serde(with = "time::serde::rfc3339")]
+    pub expires_at: OffsetDateTime,
+}
+
+/// Response body for `DELETE /api/v1/profile/impersonation/support-code` and session terminate kill switch.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ImpersonationRevokedResponse {
+    pub revoked: bool,
 }
