@@ -285,4 +285,87 @@ describe('JWT verification and JWKS caching', () => {
     await expect(client.verifyAccessToken(bogusToken)).rejects.toBeInstanceOf(IdwickTokenError)
     expect(getCallCount()).toBe(3)
   })
+
+  it('verifies EdDSA, ES256, and RS256 access tokens by default and pins header.alg to JWK alg', async () => {
+    const edKey = await makeEd25519Key('ed-key-1')
+    const { publicKey: esPub, privateKey: esPriv } = await generateKeyPair('ES256')
+    const esJwk: JWK = { ...(await exportJWK(esPub)), kid: 'es-key-1', use: 'sig', alg: 'ES256' }
+    const { publicKey: rsPub, privateKey: rsPriv } = await generateKeyPair('RS256')
+    const rsJwk: JWK = { ...(await exportJWK(rsPub)), kid: 'rs-key-1', use: 'sig', alg: 'RS256' }
+
+    const state = { keys: [edKey.publicJwk, esJwk, rsJwk], etag: '"etag-multi"' }
+    const { mockFetch } = makeJwksFetch(state)
+    const cache = new JwksCache({ jwksUri: JWKS_URI, fetch: mockFetch })
+    const nowSec = Math.floor(Date.now() / 1000)
+
+    const edToken = await signAccessJwt(edKey.privateKey, 'ed-key-1', { sub: 'sub-ed' })
+    const esToken = await new SignJWT({
+      jti: 'jti-es',
+      scope: 'api:read',
+      token_use: 'access',
+    })
+      .setProtectedHeader({ alg: 'ES256', kid: 'es-key-1', typ: 'JWT' })
+      .setIssuer(ISSUER)
+      .setSubject('sub-es')
+      .setAudience(AUDIENCE)
+      .setIssuedAt(nowSec - 10)
+      .setExpirationTime(nowSec + 300)
+      .sign(esPriv)
+
+    const rsToken = await new SignJWT({
+      jti: 'jti-rs',
+      scope: 'api:write',
+      token_use: 'access',
+    })
+      .setProtectedHeader({ alg: 'RS256', kid: 'rs-key-1', typ: 'JWT' })
+      .setIssuer(ISSUER)
+      .setSubject('sub-rs')
+      .setAudience(AUDIENCE)
+      .setIssuedAt(nowSec - 10)
+      .setExpirationTime(nowSec + 300)
+      .sign(rsPriv)
+
+    const edClaims = await verifyAccessToken(edToken, {
+      issuer: ISSUER,
+      audience: AUDIENCE,
+      jwksCache: cache,
+    })
+    expect(edClaims.sub).toBe('sub-ed')
+
+    const esClaims = await verifyAccessToken(esToken, {
+      issuer: ISSUER,
+      audience: AUDIENCE,
+      jwksCache: cache,
+    })
+    expect(esClaims.sub).toBe('sub-es')
+
+    const rsClaims = await verifyAccessToken(rsToken, {
+      issuer: ISSUER,
+      audience: AUDIENCE,
+      jwksCache: cache,
+    })
+    expect(rsClaims.sub).toBe('sub-rs')
+
+    // Algorithm confusion: token claims RS256 while referencing ES256 JWK kid -> must fail with invalid_algorithm
+    const mismatchedToken = await new SignJWT({
+      jti: 'jti-mismatch',
+      scope: 'api:read',
+      token_use: 'access',
+    })
+      .setProtectedHeader({ alg: 'RS256', kid: 'es-key-1', typ: 'JWT' })
+      .setIssuer(ISSUER)
+      .setSubject('sub-mismatch')
+      .setAudience(AUDIENCE)
+      .setIssuedAt(nowSec - 10)
+      .setExpirationTime(nowSec + 300)
+      .sign(rsPriv)
+
+    await expect(
+      verifyAccessToken(mismatchedToken, {
+        issuer: ISSUER,
+        audience: AUDIENCE,
+        jwksCache: cache,
+      }),
+    ).rejects.toMatchObject({ code: 'invalid_algorithm' })
+  })
 })

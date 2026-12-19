@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from urllib.parse import parse_qs
 from uuid import UUID
 
 import httpx
@@ -10,10 +11,13 @@ import pytest
 
 from idwick import (
     AsyncIdwickClient,
+    DeviceAuthorizationResponse,
     IdwickApiError,
     IdwickClient,
     IdwickConfigError,
+    IntrospectResponse,
     PasskeyDto,
+    TokenResponse,
     __version__,
 )
 
@@ -231,3 +235,179 @@ def test_sync_ui_config_auth_providers_and_passkey_models() -> None:
     )
     assert passkey.label == "MacBook Pro"
     assert passkey.backup_state is True
+
+
+def _make_oauth_handler(captured: list[dict[str, object]]) -> httpx.MockTransport:
+    def handler(request: httpx.Request) -> httpx.Response:
+        form_raw = parse_qs(request.content.decode()) if request.content else {}
+        form = {k: v[0] for k, v in form_raw.items()}
+        captured.append(
+            {
+                "method": request.method,
+                "path": request.url.path,
+                "auth": request.headers.get("authorization"),
+                "form": form,
+            }
+        )
+
+        if request.url.path == "/.well-known/openid-configuration":
+            return httpx.Response(
+                200,
+                json={
+                    "issuer": BASE_URL,
+                    "authorization_endpoint": f"{BASE_URL}/oauth/authorize",
+                    "token_endpoint": f"{BASE_URL}/oauth/token",
+                    "userinfo_endpoint": f"{BASE_URL}/oauth/userinfo",
+                    "jwks_uri": f"{BASE_URL}/.well-known/jwks.json",
+                    "revocation_endpoint": f"{BASE_URL}/oauth/revoke",
+                    "introspection_endpoint": f"{BASE_URL}/oauth/introspect",
+                    "device_authorization_endpoint": f"{BASE_URL}/oauth/device_authorization",
+                    "end_session_endpoint": f"{BASE_URL}/oauth/logout",
+                    "introspection_endpoint_auth_methods_supported": [
+                        "client_secret_basic",
+                        "client_secret_post",
+                    ],
+                },
+            )
+
+        if request.url.path == "/oauth/token" and form.get("grant_type") == "client_credentials":
+            return httpx.Response(
+                200,
+                json={
+                    "access_token": "m2m-at-1",
+                    "token_type": "Bearer",
+                    "expires_in": 600,
+                    "scope": "metrics:read",
+                },
+            )
+
+        if request.url.path == "/oauth/introspect":
+            if form.get("token") == "revoked-token":
+                return httpx.Response(200, json={"active": False})
+            return httpx.Response(
+                200,
+                json={
+                    "active": True,
+                    "sub": "svc-client",
+                    "client_id": "svc-client",
+                    "scope": "metrics:read",
+                    "token_type": "Bearer",
+                    "exp": 1_900_000_000,
+                    "iat": 1_899_999_400,
+                    "iss": BASE_URL,
+                    "aud": "svc-client",
+                },
+            )
+
+        if request.url.path == "/oauth/device_authorization":
+            return httpx.Response(
+                200,
+                json={
+                    "device_code": "dev-code-123",
+                    "user_code": "ABCD-EFGH",
+                    "verification_uri": f"{BASE_URL}/device",
+                    "verification_uri_complete": f"{BASE_URL}/device?user_code=ABCD-EFGH",
+                    "expires_in": 600,
+                    "interval": 5,
+                },
+            )
+
+        if (
+            request.url.path == "/oauth/token"
+            and form.get("grant_type") == "urn:ietf:params:oauth:grant-type:device_code"
+        ):
+            if form.get("device_code") == "pending-code":
+                return httpx.Response(
+                    400,
+                    json={
+                        "error": "authorization_pending",
+                        "error_description": "user has not completed authorization yet",
+                    },
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "access_token": "device-at-1",
+                    "token_type": "Bearer",
+                    "expires_in": 900,
+                    "id_token": "device-id-1",
+                    "refresh_token": "device-rt-1",
+                    "scope": "openid profile",
+                },
+            )
+
+        return httpx.Response(404)
+
+    return httpx.MockTransport(handler)
+
+
+def test_sync_client_m2m_introspect_and_device_flow() -> None:
+    captured: list[dict[str, object]] = []
+    with IdwickClient(
+        BASE_URL,
+        internal_api_key="internal-secret",
+        transport=_make_oauth_handler(captured),
+    ) as client:
+        discovery = client.get_discovery()
+        assert discovery.introspection_endpoint == f"{BASE_URL}/oauth/introspect"
+        assert discovery.device_authorization_endpoint == f"{BASE_URL}/oauth/device_authorization"
+
+        m2m = client.client_credentials_token(
+            client_id="svc-client",
+            client_secret="svc-secret",
+            scope="metrics:read",
+        )
+        assert isinstance(m2m, TokenResponse)
+        assert m2m.access_token == "m2m-at-1"
+
+        active = client.introspect_token(
+            "m2m-at-1",
+            token_type_hint="access_token",
+            client_id="svc-client",
+            client_secret="svc-secret",
+        )
+        assert isinstance(active, IntrospectResponse)
+        assert active.active is True
+        assert active.sub == "svc-client"
+
+        inactive = client.introspect_token("revoked-token")
+        assert inactive.active is False
+        assert captured[-1]["auth"] == "Bearer internal-secret"
+
+        dev = client.request_device_authorization(client_id="cli-app", scope="openid profile")
+        assert isinstance(dev, DeviceAuthorizationResponse)
+        assert dev.user_code == "ABCD-EFGH"
+
+        with pytest.raises(IdwickApiError) as exc_info:
+            client.exchange_device_code(client_id="cli-app", device_code="pending-code")
+        assert exc_info.value.status == 400
+        assert exc_info.value.code == "authorization_pending"
+
+        tokens = client.exchange_device_code(client_id="cli-app", device_code=dev.device_code)
+        assert tokens.access_token == "device-at-1"
+        assert tokens.refresh_token == "device-rt-1"
+
+
+async def test_async_client_m2m_introspect_and_device_flow() -> None:
+    captured: list[dict[str, object]] = []
+    async with AsyncIdwickClient(
+        BASE_URL,
+        internal_api_key="internal-secret",
+        transport=_make_oauth_handler(captured),
+    ) as client:
+        m2m = await client.client_credentials_token(
+            client_id="svc-client",
+            client_secret="svc-secret",
+            scope="metrics:read",
+        )
+        assert m2m.access_token == "m2m-at-1"
+
+        active = await client.introspect_token("m2m-at-1")
+        assert active.active is True
+        assert captured[-1]["auth"] == "Bearer internal-secret"
+
+        dev = await client.request_device_authorization(client_id="cli-app", scope="openid")
+        assert dev.interval == 5
+
+        tokens = await client.exchange_device_code(client_id="cli-app", device_code=dev.device_code)
+        assert tokens.access_token == "device-at-1"

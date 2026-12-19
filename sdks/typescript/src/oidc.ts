@@ -10,6 +10,8 @@ export interface DiscoveryDocument {
   userinfo_endpoint: string
   jwks_uri: string
   revocation_endpoint: string
+  introspection_endpoint?: string
+  device_authorization_endpoint?: string
   end_session_endpoint: string
   response_types_supported: string[]
   subject_types_supported: string[]
@@ -17,6 +19,7 @@ export interface DiscoveryDocument {
   scopes_supported: string[]
   token_endpoint_auth_methods_supported: string[]
   revocation_endpoint_auth_methods_supported: string[]
+  introspection_endpoint_auth_methods_supported?: string[]
   grant_types_supported: string[]
   code_challenge_methods_supported: string[]
   claims_supported: string[]
@@ -45,6 +48,59 @@ export interface ExchangeAuthorizationCodeParams {
   redirectUri: string
   code: string
   codeVerifier: string
+  clientSecret?: string
+}
+
+export interface ClientCredentialsTokenParams {
+  tokenEndpoint: string
+  clientId: string
+  clientSecret: string
+  scope?: string
+}
+
+export interface IntrospectTokenParams {
+  introspectionEndpoint: string
+  token: string
+  tokenTypeHint?: 'access_token' | 'refresh_token' | (string & {})
+  clientId?: string
+  clientSecret?: string
+  internalApiKey?: string
+}
+
+export interface IntrospectResponse {
+  active: boolean
+  scope?: string
+  client_id?: string
+  token_type?: string
+  exp?: number
+  iat?: number
+  nbf?: number
+  sub?: string
+  aud?: string
+  iss?: string
+  jti?: string
+}
+
+export interface DeviceAuthorizationParams {
+  deviceAuthorizationEndpoint: string
+  clientId: string
+  clientSecret?: string
+  scope?: string
+}
+
+export interface DeviceAuthorizationResponse {
+  device_code: string
+  user_code: string
+  verification_uri: string
+  verification_uri_complete: string
+  expires_in: number
+  interval: number
+}
+
+export interface ExchangeDeviceCodeParams {
+  tokenEndpoint: string
+  clientId: string
+  deviceCode: string
   clientSecret?: string
 }
 
@@ -271,4 +327,165 @@ export async function fetchUserInfo(
   }
 
   return (await response.json()) as UserInfoResponse
+}
+
+async function postOAuthForm<T>(
+  endpoint: string,
+  body: URLSearchParams,
+  extraHeaders: Record<string, string>,
+  errorTitle: string,
+  fallbackCode: string,
+  options: OidcHttpOptions = {},
+): Promise<T> {
+  const fetchImpl = options.fetch ?? globalThis.fetch
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+
+  const response = await fetchImpl(endpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/x-www-form-urlencoded',
+      Accept: 'application/json',
+      ...extraHeaders,
+    },
+    body,
+    signal: AbortSignal.timeout(timeoutMs),
+  })
+
+  const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null
+  if (!response.ok) {
+    const code = typeof payload?.error === 'string' ? payload.error : fallbackCode
+    const detail =
+      typeof payload?.error_description === 'string'
+        ? payload.error_description
+        : `OAuth endpoint returned HTTP ${response.status}`
+    throw new IdwickApiError({
+      status: response.status,
+      code,
+      title: errorTitle,
+      detail,
+    })
+  }
+
+  return payload as unknown as T
+}
+
+/** Requests an M2M access token via `grant_type=client_credentials` (RFC 6749 §4.4). */
+export async function requestClientCredentialsToken(
+  params: ClientCredentialsTokenParams,
+  options: OidcHttpOptions = {},
+): Promise<TokenResponse> {
+  if (!params.clientId || !params.clientSecret) {
+    throw new IdwickConfigError('clientId and clientSecret are required for client_credentials')
+  }
+  const body = new URLSearchParams({
+    grant_type: 'client_credentials',
+    client_id: params.clientId,
+    client_secret: params.clientSecret,
+  })
+  if (params.scope) {
+    body.set('scope', params.scope)
+  }
+  return postOAuthForm<TokenResponse>(
+    params.tokenEndpoint,
+    body,
+    {},
+    'OAuth2 client_credentials request failed',
+    'token_exchange_failed',
+    options,
+  )
+}
+
+/** Calls `POST /oauth/introspect` (RFC 7662) using either client credentials or `internalApiKey`. */
+export async function introspectToken(
+  params: IntrospectTokenParams,
+  options: OidcHttpOptions = {},
+): Promise<IntrospectResponse> {
+  if (!params.token) {
+    throw new IdwickConfigError('token must not be empty')
+  }
+  const hasInternalKey = Boolean(params.internalApiKey)
+  const hasClientAuth = Boolean(params.clientId || params.clientSecret)
+  if (hasInternalKey && hasClientAuth) {
+    throw new IdwickConfigError(
+      'Provide either internalApiKey or clientId+clientSecret for introspectToken, not both',
+    )
+  }
+  if (!hasInternalKey && (!params.clientId || !params.clientSecret)) {
+    throw new IdwickConfigError(
+      'Either internalApiKey or clientId and clientSecret are required for introspectToken',
+    )
+  }
+
+  const body = new URLSearchParams({ token: params.token })
+  if (params.tokenTypeHint) {
+    body.set('token_type_hint', params.tokenTypeHint)
+  }
+
+  const headers: Record<string, string> = {}
+  if (params.internalApiKey) {
+    headers.Authorization = `Bearer ${params.internalApiKey}`
+  } else if (params.clientId && params.clientSecret) {
+    body.set('client_id', params.clientId)
+    body.set('client_secret', params.clientSecret)
+  }
+
+  return postOAuthForm<IntrospectResponse>(
+    params.introspectionEndpoint,
+    body,
+    headers,
+    'OAuth2 token introspection failed',
+    'introspect_failed',
+    options,
+  )
+}
+
+/** Initiates an RFC 8628 Device Authorization Grant via `POST /oauth/device_authorization`. */
+export async function requestDeviceAuthorization(
+  params: DeviceAuthorizationParams,
+  options: OidcHttpOptions = {},
+): Promise<DeviceAuthorizationResponse> {
+  if (!params.clientId) {
+    throw new IdwickConfigError('clientId is required for device authorization')
+  }
+  const body = new URLSearchParams({ client_id: params.clientId })
+  if (params.clientSecret) {
+    body.set('client_secret', params.clientSecret)
+  }
+  if (params.scope) {
+    body.set('scope', params.scope)
+  }
+  return postOAuthForm<DeviceAuthorizationResponse>(
+    params.deviceAuthorizationEndpoint,
+    body,
+    {},
+    'OAuth2 device authorization failed',
+    'device_authorization_failed',
+    options,
+  )
+}
+
+/** Polls `POST /oauth/token` with `grant_type=urn:ietf:params:oauth:grant-type:device_code` (RFC 8628 §3.4). */
+export async function exchangeDeviceCode(
+  params: ExchangeDeviceCodeParams,
+  options: OidcHttpOptions = {},
+): Promise<TokenResponse> {
+  if (!params.clientId || !params.deviceCode) {
+    throw new IdwickConfigError('clientId and deviceCode are required for exchangeDeviceCode')
+  }
+  const body = new URLSearchParams({
+    grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+    client_id: params.clientId,
+    device_code: params.deviceCode,
+  })
+  if (params.clientSecret) {
+    body.set('client_secret', params.clientSecret)
+  }
+  return postOAuthForm<TokenResponse>(
+    params.tokenEndpoint,
+    body,
+    {},
+    'OAuth2 device code exchange failed',
+    'device_token_exchange_failed',
+    options,
+  )
 }

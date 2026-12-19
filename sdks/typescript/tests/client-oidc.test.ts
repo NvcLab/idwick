@@ -3,6 +3,7 @@ import {
   buildAuthorizationUrl,
   computePkceChallengeS256,
   exchangeAuthorizationCode,
+  exchangeDeviceCode,
   fetchDiscovery,
   generatePkcePair,
   generateRandomNonce,
@@ -10,6 +11,9 @@ import {
   IdwickApiError,
   IdwickClient,
   IdwickConfigError,
+  introspectToken,
+  requestClientCredentialsToken,
+  requestDeviceAuthorization,
 } from '../src/index.js'
 
 const BASE_URL = 'https://auth.example.com'
@@ -248,5 +252,172 @@ describe('OIDC PKCE helpers and IdwickClient internal APIs', () => {
     expect(authProviders.passkeys_enabled).toBe(true)
     expect(authProviders.providers).toHaveLength(1)
     expect(authProviders.providers[0]?.id).toBe('github')
+  })
+
+  it('supports client_credentials, introspect, and device authorization/polling helpers', async () => {
+    const calls: Array<{ url: string; auth: string | null; form: Record<string, string> }> = []
+    const mockFetch: typeof globalThis.fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      const headers = new Headers(init?.headers)
+      const params = new URLSearchParams(
+        init?.body instanceof URLSearchParams ? init.body.toString() : String(init?.body ?? ''),
+      )
+      const form: Record<string, string> = {}
+      params.forEach((v, k) => {
+        form[k] = v
+      })
+      calls.push({ url, auth: headers.get('authorization'), form })
+
+      if (url === `${BASE_URL}/oauth/token` && form.grant_type === 'client_credentials') {
+        return new Response(
+          JSON.stringify({
+            access_token: 'm2m-at-1',
+            token_type: 'Bearer',
+            expires_in: 600,
+            scope: 'metrics:read',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+
+      if (url === `${BASE_URL}/oauth/introspect`) {
+        if (form.token === 'revoked-token') {
+          return new Response(JSON.stringify({ active: false }), {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          })
+        }
+        return new Response(
+          JSON.stringify({
+            active: true,
+            sub: 'svc-client',
+            client_id: 'svc-client',
+            scope: 'metrics:read',
+            token_type: 'Bearer',
+            exp: 1_900_000_000,
+            iat: 1_899_999_400,
+            iss: BASE_URL,
+            aud: 'svc-client',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+
+      if (url === `${BASE_URL}/oauth/device_authorization`) {
+        return new Response(
+          JSON.stringify({
+            device_code: 'dev-code-123',
+            user_code: 'ABCD-EFGH',
+            verification_uri: `${BASE_URL}/device`,
+            verification_uri_complete: `${BASE_URL}/device?user_code=ABCD-EFGH`,
+            expires_in: 600,
+            interval: 5,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+
+      if (
+        url === `${BASE_URL}/oauth/token` &&
+        form.grant_type === 'urn:ietf:params:oauth:grant-type:device_code'
+      ) {
+        if (form.device_code === 'pending-code') {
+          return new Response(
+            JSON.stringify({
+              error: 'authorization_pending',
+              error_description: 'user has not completed authorization yet',
+            }),
+            { status: 400, headers: { 'Content-Type': 'application/json' } },
+          )
+        }
+        return new Response(
+          JSON.stringify({
+            access_token: 'device-at-1',
+            token_type: 'Bearer',
+            expires_in: 900,
+            id_token: 'device-id-1',
+            refresh_token: 'device-rt-1',
+            scope: 'openid profile',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+
+      return new Response(null, { status: 404 })
+    }
+
+    const m2m = await requestClientCredentialsToken(
+      {
+        tokenEndpoint: `${BASE_URL}/oauth/token`,
+        clientId: 'svc-client',
+        clientSecret: 'svc-secret',
+        scope: 'metrics:read',
+      },
+      { fetch: mockFetch },
+    )
+    expect(m2m.access_token).toBe('m2m-at-1')
+    expect(calls[0]?.form).toMatchObject({
+      grant_type: 'client_credentials',
+      client_id: 'svc-client',
+      client_secret: 'svc-secret',
+      scope: 'metrics:read',
+    })
+
+    const active = await introspectToken(
+      {
+        introspectionEndpoint: `${BASE_URL}/oauth/introspect`,
+        token: 'm2m-at-1',
+        tokenTypeHint: 'access_token',
+        clientId: 'svc-client',
+        clientSecret: 'svc-secret',
+      },
+      { fetch: mockFetch },
+    )
+    expect(active.active).toBe(true)
+    expect(active.sub).toBe('svc-client')
+
+    const inactive = await introspectToken(
+      {
+        introspectionEndpoint: `${BASE_URL}/oauth/introspect`,
+        token: 'revoked-token',
+        internalApiKey: 'test-key',
+      },
+      { fetch: mockFetch },
+    )
+    expect(inactive.active).toBe(false)
+    expect(calls[2]?.auth).toBe('Bearer test-key')
+
+    const deviceAuth = await requestDeviceAuthorization(
+      {
+        deviceAuthorizationEndpoint: `${BASE_URL}/oauth/device_authorization`,
+        clientId: 'cli-app',
+        scope: 'openid profile',
+      },
+      { fetch: mockFetch },
+    )
+    expect(deviceAuth.user_code).toBe('ABCD-EFGH')
+    expect(deviceAuth.interval).toBe(5)
+
+    await expect(
+      exchangeDeviceCode(
+        {
+          tokenEndpoint: `${BASE_URL}/oauth/token`,
+          clientId: 'cli-app',
+          deviceCode: 'pending-code',
+        },
+        { fetch: mockFetch },
+      ),
+    ).rejects.toMatchObject({ status: 400, code: 'authorization_pending' })
+
+    const deviceTokens = await exchangeDeviceCode(
+      {
+        tokenEndpoint: `${BASE_URL}/oauth/token`,
+        clientId: 'cli-app',
+        deviceCode: deviceAuth.device_code,
+      },
+      { fetch: mockFetch },
+    )
+    expect(deviceTokens.access_token).toBe('device-at-1')
+    expect(deviceTokens.refresh_token).toBe('device-rt-1')
   })
 })

@@ -9,7 +9,7 @@ import {
 import { IdwickConfigError, IdwickTokenError } from './errors.js'
 import { JwksCache, type FetchLike } from './jwks.js'
 
-const DEFAULT_ALLOWED_ALGORITHMS = ['EdDSA'] as const
+export const DEFAULT_ALLOWED_ALGORITHMS = ['EdDSA', 'ES256', 'RS256'] as const
 const SUPPORTED_ASYMMETRIC_ALGORITHMS = new Set([
   'EdDSA',
   'RS256',
@@ -65,7 +65,7 @@ export interface VerifyTokenOptions {
   jwksCache?: JwksCache
   /** Explicit JWKS URI (defaults to `<issuer>/.well-known/jwks.json` when `jwksCache` is omitted). */
   jwksUri?: string
-  /** Explicit asymmetric algorithm allowlist (default: `["EdDSA"]`). */
+  /** Explicit asymmetric algorithm allowlist (default: `["EdDSA", "ES256", "RS256"]`). */
   algorithms?: readonly string[]
   /** Allowed clock skew in seconds (default: `0`). */
   clockToleranceSeconds?: number
@@ -146,6 +146,26 @@ function mapJoseError(error: unknown): IdwickTokenError {
   return new IdwickTokenError('malformed_token', 'JWT verification failed', { cause: error })
 }
 
+function assertJwkAlgorithmMatch(
+  jwks: JSONWebKeySet,
+  kid: string | undefined,
+  headerAlg: string,
+): void {
+  const sigKeys = jwks.keys.filter((k) => k.use === undefined || k.use === 'sig')
+  const matched =
+    kid !== undefined
+      ? sigKeys.find((k) => k.kid === kid)
+      : sigKeys.length === 1
+        ? sigKeys[0]
+        : undefined
+  if (matched && typeof matched.alg === 'string' && matched.alg !== headerAlg) {
+    throw new IdwickTokenError(
+      'invalid_algorithm',
+      `JWT algorithm "${headerAlg}" does not match JWK algorithm "${matched.alg}"`,
+    )
+  }
+}
+
 async function verifyJwtWithJwks(
   token: string,
   options: VerifyTokenOptions,
@@ -179,14 +199,16 @@ async function verifyJwtWithJwks(
     )
   }
 
+  const headerAlg = header.alg
   const jwksCache = resolveJwksCache(options)
   const kid = typeof header.kid === 'string' && header.kid.length > 0 ? header.kid : undefined
 
   const verifyWithSet = async (jwks: JSONWebKeySet): Promise<JWTPayload> => {
+    assertJwkAlgorithmMatch(jwks, kid, headerAlg)
     const { payload } = await jwtVerify(token, createLocalJWKSet(jwks), {
       issuer: options.issuer,
       audience: options.audience,
-      algorithms: allowedAlgorithms,
+      algorithms: [headerAlg],
       clockTolerance: options.clockToleranceSeconds ?? 0,
       currentDate: options.now ? new Date(options.now()) : undefined,
       requiredClaims: ['iss', 'sub', 'aud', 'exp', 'iat'],
@@ -217,8 +239,8 @@ async function verifyJwtWithJwks(
 }
 
 /**
- * Verifies an idwick JWT `access_token` using `jose` with strict `EdDSA`, `iss`, `aud`, `exp`,
- * and `token_use === "access"` enforcement.
+ * Verifies an idwick JWT `access_token` using `jose` with strict asymmetric algorithm pinning
+ * (`EdDSA`, `ES256`, `RS256` by default), `iss`, `aud`, `exp`, and `token_use === "access"` enforcement.
  */
 export async function verifyAccessToken(
   token: string,

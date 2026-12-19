@@ -10,8 +10,9 @@ from typing import Any
 import httpx
 import jwt
 import pytest
+from cryptography.hazmat.primitives.asymmetric import ec, rsa
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from jwt.algorithms import OKPAlgorithm
+from jwt.algorithms import ECAlgorithm, OKPAlgorithm, RSAAlgorithm
 
 from idwick import (
     AsyncIdwickClient,
@@ -272,3 +273,87 @@ async def test_jwks_etag_304_rotation_reload_and_unknown_kid_throttling() -> Non
         with pytest.raises(IdwickTokenError):
             await client.verify_access_token(bogus_token)
         assert stats["calls"] == 3
+
+
+def test_verifies_eddsa_es256_rs256_by_default_and_pins_jwk_alg() -> None:
+    ed_priv, ed_jwk = _make_ed25519_key("ed-1")
+
+    es_priv = ec.generate_private_key(ec.SECP256R1())
+    es_jwk = json.loads(ECAlgorithm.to_jwk(es_priv.public_key()))
+    es_jwk.update({"kid": "es-1", "use": "sig", "alg": "ES256"})
+
+    rs_priv = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    rs_jwk = json.loads(RSAAlgorithm.to_jwk(rs_priv.public_key()))
+    rs_jwk.update({"kid": "rs-1", "use": "sig", "alg": "RS256"})
+
+    state = {"keys": [ed_jwk, es_jwk, rs_jwk], "etag": '"etag-multi"'}
+    handler, _ = _make_jwks_handler(state)
+    http_client = httpx.Client(transport=httpx.MockTransport(handler))
+    cache = SyncJwksCache(JWKS_URI, http_client=http_client)
+    now = int(time.time())
+
+    ed_token = _sign_access_jwt(ed_priv, "ed-1", sub="sub-ed")
+    es_token = jwt.encode(
+        {
+            "iss": ISSUER,
+            "sub": "sub-es",
+            "aud": AUDIENCE,
+            "iat": now - 10,
+            "exp": now + 300,
+            "jti": "jti-es",
+            "scope": "api:read",
+            "token_use": "access",
+        },
+        es_priv,
+        algorithm="ES256",
+        headers={"kid": "es-1"},
+    )
+    rs_token = jwt.encode(
+        {
+            "iss": ISSUER,
+            "sub": "sub-rs",
+            "aud": AUDIENCE,
+            "iat": now - 10,
+            "exp": now + 300,
+            "jti": "jti-rs",
+            "scope": "api:write",
+            "token_use": "access",
+        },
+        rs_priv,
+        algorithm="RS256",
+        headers={"kid": "rs-1"},
+    )
+
+    assert (
+        verify_access_token_sync(ed_token, issuer=ISSUER, audience=AUDIENCE, jwks_cache=cache).sub
+        == "sub-ed"
+    )
+    assert (
+        verify_access_token_sync(es_token, issuer=ISSUER, audience=AUDIENCE, jwks_cache=cache).sub
+        == "sub-es"
+    )
+    assert (
+        verify_access_token_sync(rs_token, issuer=ISSUER, audience=AUDIENCE, jwks_cache=cache).sub
+        == "sub-rs"
+    )
+
+    # Algorithm confusion: RS256 header referencing ES256 JWK kid must fail with invalid_algorithm
+    confused_token = jwt.encode(
+        {
+            "iss": ISSUER,
+            "sub": "sub-confused",
+            "aud": AUDIENCE,
+            "iat": now - 10,
+            "exp": now + 300,
+            "jti": "jti-confused",
+            "scope": "api:read",
+            "token_use": "access",
+        },
+        rs_priv,
+        algorithm="RS256",
+        headers={"kid": "es-1"},
+    )
+    with pytest.raises(IdwickTokenError) as exc_info:
+        verify_access_token_sync(confused_token, issuer=ISSUER, audience=AUDIENCE, jwks_cache=cache)
+    assert exc_info.value.code == "invalid_algorithm"
+    http_client.close()
