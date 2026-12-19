@@ -236,6 +236,7 @@ pub async fn register_passkey_start(
     raw_body: Bytes,
 ) -> Result<Json<PasskeyRegisterStartResponse>, ApiProblem> {
     verify_csrf(&state, &headers)?;
+    crate::http::session::reject_if_impersonated(&auth.session)?;
 
     let body: PasskeyRegisterStartRequest = if raw_body.is_empty() {
         PasskeyRegisterStartRequest::default()
@@ -364,6 +365,7 @@ pub async fn register_passkey_finish(
     payload: Result<Json<PasskeyRegisterFinishRequest>, JsonRejection>,
 ) -> Result<(StatusCode, Json<PasskeyDto>), ApiProblem> {
     verify_csrf(&state, &headers)?;
+    crate::http::session::reject_if_impersonated(&auth.session)?;
 
     let Json(body) = payload
         .map_err(|_| ApiProblem::bad_request("invalid_json", "malformed JSON request body"))?;
@@ -529,6 +531,7 @@ pub async fn rename_passkey(
     payload: Result<Json<UpdatePasskeyLabelRequest>, JsonRejection>,
 ) -> Result<Json<PasskeyDto>, ApiProblem> {
     verify_csrf(&state, &headers)?;
+    crate::http::session::reject_if_impersonated(&auth.session)?;
 
     let Json(body) = payload
         .map_err(|_| ApiProblem::bad_request("invalid_json", "malformed JSON request body"))?;
@@ -620,6 +623,7 @@ pub async fn delete_passkey(
     headers: HeaderMap,
 ) -> Result<Json<DeletePasskeyResponse>, ApiProblem> {
     verify_csrf(&state, &headers)?;
+    crate::http::session::reject_if_impersonated(&auth.session)?;
 
     let (client_ip, user_agent) = extract_ip_and_ua(&state, peer_ip, &headers);
     let target_id = CredentialId::from_uuid(credential_id);
@@ -1147,6 +1151,8 @@ pub async fn login_passkey_finish(
             user_agent: idwick_core::domain::sanitize_user_agent(user_agent.as_deref()),
             ip_address: Some(client_ip.to_string()),
             amr: vec!["hwk".to_owned(), "user".to_owned()],
+            impersonated_by: None,
+            impersonation_reason: None,
             last_seen_at: now,
             expires_at: now + runtime.session_ttl,
             revoked_at: None,

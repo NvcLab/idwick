@@ -18,6 +18,7 @@ import { PasskeysSection } from '@/features/profile/PasskeysSection'
 import { PasswordSection } from '@/features/profile/PasswordSection'
 import { ProfileDetailsSection } from '@/features/profile/ProfileDetailsSection'
 import { SecuritySessionsSection } from '@/features/profile/SecuritySessionsSection'
+import { SupportAccessSection } from '@/features/profile/SupportAccessSection'
 import { PROFILE_QUERY_KEY } from '@/hooks/useProfile'
 import { useBranding } from '@/lib/branding-context'
 
@@ -148,6 +149,8 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
           <p className="mt-1 text-sm text-muted-foreground text-pretty">{currentHeader.subtitle}</p>
         </div>
 
+        <SupportAccessSection alertsOnly isImpersonated={Boolean(profile.impersonation)} />
+
         {activeSection === 'general' ? (
           <ProfileDetailsSection
             profile={profile}
@@ -172,6 +175,7 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
             ) : null}
             <MfaSection />
             {config.password_enabled ? <PasswordSection profile={profile} /> : null}
+            <SupportAccessSection isImpersonated={Boolean(profile.impersonation)} />
           </div>
         ) : (
           <SecuritySessionsSection />

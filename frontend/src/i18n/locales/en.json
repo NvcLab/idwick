@@ -593,7 +593,15 @@
         "admin": "Admin",
         "user": "User"
       },
-      "passkeyCount": "{{count}} passkeys"
+      "passkeyCount": "{{count}} passkeys",
+      "clientRolesTitle": "Per-Client RBAC Roles",
+      "noClientRoles": "No per-client roles assigned yet.",
+      "selectClientPlaceholder": "Select client…",
+      "roleNamePlaceholder": "e.g. billing_admin",
+      "grantRoleButton": "Grant",
+      "revokeClientRole": "Revoke role",
+      "clientRoleGranted": "Client role granted.",
+      "clientRoleRevoked": "Client role revoked."
     },
     "audit": {
       "title": "Audit Logs",
@@ -672,6 +680,52 @@
       "jwtExpired": "Expired",
       "jwtHeader": "Header",
       "jwtPayload": "Payload"
+    }
+  },
+  "impersonation": {
+    "durationLabel": "Session duration",
+    "durationMinutes": "{{count}} minutes",
+    "banner": {
+      "title": "Impersonating {{target}}",
+      "meta": "Actor: {{actor}} · Expires {{expiresAt}}",
+      "exitButton": "Exit Impersonation",
+      "stopped": "Impersonation session ended."
+    },
+    "admin": {
+      "title": "Admin Impersonation",
+      "shareCodeHint": "Share this 6-digit verification code with the user so they can approve in /profile:",
+      "statusLabel": "Status",
+      "startSessionButton": "Start Impersonation",
+      "supportCodeLabel": "User Support Code",
+      "reasonLabel": "Audit Reason (required)",
+      "reasonPlaceholder": "e.g. Support ticket #1234",
+      "requestConsentButton": "Request User Consent",
+      "redeemCodeButton": "Redeem Code & Impersonate",
+      "startDirectButton": "Start Impersonation",
+      "requestCreatedToast": "Impersonation request sent. Share the 6-digit code with the user.",
+      "startedToast": "Impersonation session started."
+    },
+    "profile": {
+      "activeSessionTitle": "Active Support Session",
+      "liveBadge": "Live",
+      "activeSessionDesc": "{{actor}} is currently impersonating your account (expires {{expiresAt}}).",
+      "terminateButton": "Terminate Support Session",
+      "terminatedToast": "Support session terminated immediately.",
+      "pendingRequestTitle": "Support Access Request",
+      "pendingRequestDesc": "{{actor}} requested temporary access for {{duration}} min. Reason: {{reason}}",
+      "codeInputLabel": "6-digit verification code",
+      "approveButton": "Approve",
+      "denyButton": "Deny",
+      "approvedToast": "Support access approved.",
+      "deniedToast": "Support access denied.",
+      "supportCodeTitle": "Support Access Code",
+      "supportCodeDesc": "Generate a single-use support code (valid for 10 minutes) to grant temporary audited access to an administrator.",
+      "oneTimeCodeHint": "Single-use code ({{duration}} min session) · Expires {{expiresAt}}",
+      "activeCodeMetadata": "An active unused support code is set ({{duration}} min session, expires {{expiresAt}}).",
+      "generateCodeButton": "Generate Support Code",
+      "revokeCodeButton": "Revoke Code",
+      "codeGeneratedToast": "Support code generated.",
+      "codeRevokedToast": "Support code revoked."
     }
   }
 }

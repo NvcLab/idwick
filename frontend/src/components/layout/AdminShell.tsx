@@ -22,6 +22,7 @@ import { Link, useLocation } from 'react-router'
 import type { ProfileResponse } from '@/api/client'
 import { BrandMark } from '@/components/branding/BrandMark'
 import { AdminCommandPalette } from '@/components/command/AdminCommandPalette'
+import { ImpersonationBanner } from '@/components/layout/ImpersonationBanner'
 import { ThemeLangMenu } from '@/components/layout/ThemeLangMenu'
 import { SPRING_SNAPPY } from '@/components/motion/motion-tokens'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
@@ -490,6 +491,8 @@ export function AdminShell({ profile, children }: AdminShellProps) {
             <ThemeLangMenu />
           </div>
         </header>
+
+        <ImpersonationBanner profile={profile} />
 
         <main
           id="main-content"

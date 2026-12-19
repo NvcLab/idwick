@@ -1,5 +1,6 @@
 import { IdwickApiError, IdwickConfigError, IdwickError } from './errors.js'
 import type { FetchLike } from './jwks.js'
+import type { ActorClaim } from './jwt.js'
 
 const DEFAULT_TIMEOUT_MS = 10_000
 
@@ -79,6 +80,7 @@ export interface IntrospectResponse {
   aud?: string
   iss?: string
   jti?: string
+  act?: ActorClaim
 }
 
 export interface DeviceAuthorizationParams {
@@ -123,6 +125,8 @@ export interface UserInfoResponse {
   locale?: string
   zoneinfo?: string
   role?: string
+  roles?: string[]
+  act?: ActorClaim
   [claim: string]: unknown
 }
 

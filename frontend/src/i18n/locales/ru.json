@@ -593,7 +593,15 @@
         "admin": "Админ",
         "user": "Пользователь"
       },
-      "passkeyCount": "Passkeys: {{count}}"
+      "passkeyCount": "Passkeys: {{count}}",
+      "clientRolesTitle": "Роли RBAC по клиентам",
+      "noClientRoles": "Роли по клиентам ещё не назначены.",
+      "selectClientPlaceholder": "Выберите клиента…",
+      "roleNamePlaceholder": "напр. billing_admin",
+      "grantRoleButton": "Выдать",
+      "revokeClientRole": "Отозвать роль",
+      "clientRoleGranted": "Роль клиента назначена.",
+      "clientRoleRevoked": "Роль клиента отозвана."
     },
     "audit": {
       "title": "Журнал аудита",
@@ -672,6 +680,52 @@
       "jwtExpired": "Истёк",
       "jwtHeader": "Header",
       "jwtPayload": "Payload"
+    }
+  },
+  "impersonation": {
+    "durationLabel": "Длительность сессии",
+    "durationMinutes": "{{count}} мин",
+    "banner": {
+      "title": "Режим имперсонации: {{target}}",
+      "meta": "Администратор: {{actor}} · Истекает {{expiresAt}}",
+      "exitButton": "Выйти из имперсонации",
+      "stopped": "Сессия имперсонации завершена."
+    },
+    "admin": {
+      "title": "Имперсонация пользователя",
+      "shareCodeHint": "Передайте этот 6-значный код пользователю для подтверждения в /profile:",
+      "statusLabel": "Статус",
+      "startSessionButton": "Начать имперсонацию",
+      "supportCodeLabel": "Код поддержки от пользователя",
+      "reasonLabel": "Причина для аудита (обязательно)",
+      "reasonPlaceholder": "напр. Тикет поддержки #1234",
+      "requestConsentButton": "Запросить согласие пользователя",
+      "redeemCodeButton": "Активировать код и войти",
+      "startDirectButton": "Начать имперсонацию",
+      "requestCreatedToast": "Запрос создан. Передайте 6-значный код пользователю.",
+      "startedToast": "Сессия имперсонации запущена."
+    },
+    "profile": {
+      "activeSessionTitle": "Активная сессия поддержки",
+      "liveBadge": "Активна",
+      "activeSessionDesc": "{{actor}} сейчас использует ваш аккаунт в режиме поддержки (истекает {{expiresAt}}).",
+      "terminateButton": "Прервать сессию поддержки",
+      "terminatedToast": "Сессия поддержки немедленно завершена.",
+      "pendingRequestTitle": "Запрос доступа поддержки",
+      "pendingRequestDesc": "{{actor}} запрашивает временный доступ на {{duration}} мин. Причина: {{reason}}",
+      "codeInputLabel": "6-значный код подтверждения",
+      "approveButton": "Подтвердить",
+      "denyButton": "Отклонить",
+      "approvedToast": "Доступ поддержки подтверждён.",
+      "deniedToast": "Доступ поддержки отклонён.",
+      "supportCodeTitle": "Код доступа для поддержки",
+      "supportCodeDesc": "Создайте одноразовый код (действует 10 минут), чтобы предоставить администратору временный аудируемый доступ.",
+      "oneTimeCodeHint": "Одноразовый код (сессия {{duration}} мин) · Истекает {{expiresAt}}",
+      "activeCodeMetadata": "Создан активный неиспользованный код поддержки (сессия {{duration}} мин, истекает {{expiresAt}}).",
+      "generateCodeButton": "Создать код поддержки",
+      "revokeCodeButton": "Отозвать код",
+      "codeGeneratedToast": "Код поддержки создан.",
+      "codeRevokedToast": "Код поддержки отозван."
     }
   }
 }

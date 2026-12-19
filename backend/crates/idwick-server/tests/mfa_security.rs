@@ -194,6 +194,8 @@ async fn seed_user_with_password_and_session(
         user_agent: Some("test-agent".to_owned()),
         ip_address: Some("127.0.0.1".to_owned()),
         amr: vec!["pwd".to_owned()],
+        impersonated_by: None,
+        impersonation_reason: None,
         last_seen_at: now,
         expires_at: now + Duration::hours(24),
         revoked_at: None,
@@ -430,6 +432,7 @@ async fn totp_enrollment_login_replay_rejection_lockout_and_oidc_amr() {
             signing_algorithm: idwick_core::domain::SigningAlgorithm::EdDsa,
             is_public: true,
             backchannel_logout_uri: None,
+            custom_claims_config: None,
             created_at: now,
             updated_at: now,
         })

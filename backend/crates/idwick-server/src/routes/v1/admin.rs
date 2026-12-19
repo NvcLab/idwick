@@ -380,6 +380,14 @@ pub async fn create_client(
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
 
+    let custom_claims_config = req
+        .custom_claims_config
+        .map(idwick_core::domain::CustomClaimsConfig::from);
+    if let Some(ref cfg) = custom_claims_config {
+        idwick_core::domain::validate_custom_claims_config(cfg)
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+    }
+
     let domain_client = OAuthClient {
         client_id: client_id.clone(),
         name,
@@ -391,6 +399,7 @@ pub async fn create_client(
         signing_algorithm,
         is_public: req.is_public,
         backchannel_logout_uri,
+        custom_claims_config,
         created_at: now,
         updated_at: now,
     };
@@ -522,6 +531,14 @@ pub async fn update_client(
     if let Some(bcl_opt) = req.backchannel_logout_uri {
         client.backchannel_logout_uri =
             validate_optional_uri(bcl_opt.as_deref(), "backchannel_logout_uri")?;
+    }
+    if let Some(claims_opt) = req.custom_claims_config {
+        let converted = claims_opt.map(idwick_core::domain::CustomClaimsConfig::from);
+        if let Some(ref cfg) = converted {
+            idwick_core::domain::validate_custom_claims_config(cfg)
+                .map_err(|err| ApiProblem::from_core_error(&err))?;
+        }
+        client.custom_claims_config = converted;
     }
     client.updated_at = now;
 

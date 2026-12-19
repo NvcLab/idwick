@@ -246,6 +246,17 @@ anti_abuse:
   disposable_email_use_builtin: true
   disposable_email_domains: []
 
+# Audited admin impersonation (disabled by default; zero SMTP/Telegram dependency).
+# Modes: "disabled" | "admin_request" | "user_code" | "admin_only" (overridden by IMPERSONATION_MODE).
+impersonation:
+  mode: "disabled"
+  default_duration_mins: 15
+  max_duration_mins: 60
+  request_ttl_secs: 300
+  support_code_ttl_secs: 600
+  max_code_attempts: 5
+  allow_admin_target: false
+
 # Optional declarative OAuth2/OIDC clients synced idempotently under pg_advisory_lock at startup.
 # Each entry supports optional:
 #   allowed_grants: ["authorization_code", "refresh_token"] # also "client_credentials" (confidential only), "urn:ietf:params:oauth:grant-type:device_code"

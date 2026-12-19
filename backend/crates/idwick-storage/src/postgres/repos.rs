@@ -1,9 +1,10 @@
 use async_trait::async_trait;
 use idwick_core::CoreError;
 use idwick_core::domain::{
-    AuditLogEntry, OAuthClient, RefreshToken, Session, SigningKey, SigningKeyStatus,
-    StoredEmailSmtpConfig, TelegramBot, User, UserCredential, UserIdentity, UserMfaBackupCode,
-    UserMfaSettings, validate_user_preferences,
+    AuditLogEntry, ClientRoleAssignment, OAuthClient, RefreshToken, Session, SigningKey,
+    SigningKeyStatus, StoredEmailSmtpConfig, TelegramBot, User, UserCredential, UserIdentity,
+    UserMfaBackupCode, UserMfaSettings, validate_client_role, validate_custom_claims_config,
+    validate_user_preferences,
 };
 use idwick_core::ids::{
     ClientId, CredentialId, IdentityId, KeyId, RefreshTokenId, SessionId, TelegramBotId,
@@ -12,7 +13,7 @@ use idwick_core::ids::{
 use idwick_core::ports::{
     AuditLogFilter, AuditLogRepo, CredentialRepo, EmailSmtpConfigRepo, IdentityRepo, MfaRepo,
     OAuthClientRepo, Paginated, RefreshTokenRepo, SessionRepo, SigningKeyRepo, TelegramBotRepo,
-    UserListFilter, UserRepo,
+    UserClientRoleRepo, UserListFilter, UserRepo,
 };
 use idwick_core::secrets::ExposeSecret;
 use sqlx::types::Json;
@@ -20,17 +21,18 @@ use time::OffsetDateTime;
 
 use crate::postgres::rows::{
     AuditLogRow, EmailSmtpConfigRow, OAuthClientRow, RefreshTokenRow, SessionRow, SigningKeyRow,
-    TelegramBotRow, UserCredentialRow, UserIdentityRow, UserMfaSettingsRow, UserRow,
-    map_sqlx_error,
+    TelegramBotRow, UserClientRoleRow, UserCredentialRow, UserIdentityRow, UserMfaSettingsRow,
+    UserRow, map_sqlx_error,
 };
 use crate::postgres::{ADMIN_ROLE_ADVISORY_LOCK_KEY, PostgresUnitOfWork};
 
 pub(crate) const UPSERT_OAUTH_CLIENT_SQL: &str = r#"
 INSERT INTO oauth_clients (
     client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris, allowed_scopes,
-    allowed_grants, signing_algorithm, is_public, backchannel_logout_uri, created_at, updated_at
+    allowed_grants, signing_algorithm, is_public, backchannel_logout_uri, custom_claims_config,
+    created_at, updated_at
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 ON CONFLICT (client_id) DO UPDATE SET
     name = EXCLUDED.name,
     client_secret_hash = EXCLUDED.client_secret_hash,
@@ -41,10 +43,12 @@ ON CONFLICT (client_id) DO UPDATE SET
     signing_algorithm = EXCLUDED.signing_algorithm,
     is_public = EXCLUDED.is_public,
     backchannel_logout_uri = EXCLUDED.backchannel_logout_uri,
+    custom_claims_config = EXCLUDED.custom_claims_config,
     updated_at = EXCLUDED.updated_at
 RETURNING
     client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris, allowed_scopes,
-    allowed_grants, signing_algorithm, is_public, backchannel_logout_uri, created_at, updated_at
+    allowed_grants, signing_algorithm, is_public, backchannel_logout_uri, custom_claims_config,
+    created_at, updated_at
 "#;
 
 fn escape_like_pattern(input: &str) -> String {
@@ -612,6 +616,9 @@ impl OAuthClientRepo for PostgresUnitOfWork {
         &mut self,
         client: &OAuthClient,
     ) -> Result<OAuthClient, CoreError> {
+        if let Some(cfg) = &client.custom_claims_config {
+            validate_custom_claims_config(cfg)?;
+        }
         let secret_hash = client
             .client_secret_hash
             .as_ref()
@@ -622,13 +629,13 @@ impl OAuthClientRepo for PostgresUnitOfWork {
             INSERT INTO oauth_clients (
                 client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris,
                 allowed_scopes, allowed_grants, signing_algorithm, is_public,
-                backchannel_logout_uri, created_at, updated_at
+                backchannel_logout_uri, custom_claims_config, created_at, updated_at
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
             RETURNING
                 client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris,
                 allowed_scopes, allowed_grants, signing_algorithm, is_public,
-                backchannel_logout_uri, created_at, updated_at
+                backchannel_logout_uri, custom_claims_config, created_at, updated_at
             "#,
         )
         .bind(client.client_id.as_str())
@@ -641,6 +648,7 @@ impl OAuthClientRepo for PostgresUnitOfWork {
         .bind(client.signing_algorithm.as_str())
         .bind(client.is_public)
         .bind(&client.backchannel_logout_uri)
+        .bind(client.custom_claims_config.as_ref().map(Json))
         .bind(client.created_at)
         .bind(client.updated_at)
         .fetch_one(self.conn())
@@ -654,6 +662,9 @@ impl OAuthClientRepo for PostgresUnitOfWork {
         &mut self,
         client: &OAuthClient,
     ) -> Result<OAuthClient, CoreError> {
+        if let Some(cfg) = &client.custom_claims_config {
+            validate_custom_claims_config(cfg)?;
+        }
         let secret_hash = client
             .client_secret_hash
             .as_ref()
@@ -670,6 +681,7 @@ impl OAuthClientRepo for PostgresUnitOfWork {
             .bind(client.signing_algorithm.as_str())
             .bind(client.is_public)
             .bind(&client.backchannel_logout_uri)
+            .bind(client.custom_claims_config.as_ref().map(Json))
             .bind(client.created_at)
             .bind(client.updated_at)
             .fetch_one(self.conn())
@@ -683,6 +695,9 @@ impl OAuthClientRepo for PostgresUnitOfWork {
         &mut self,
         client: &OAuthClient,
     ) -> Result<OAuthClient, CoreError> {
+        if let Some(cfg) = &client.custom_claims_config {
+            validate_custom_claims_config(cfg)?;
+        }
         let secret_hash = client
             .client_secret_hash
             .as_ref()
@@ -701,12 +716,13 @@ impl OAuthClientRepo for PostgresUnitOfWork {
                 signing_algorithm = $8,
                 is_public = $9,
                 backchannel_logout_uri = $10,
-                updated_at = $11
+                custom_claims_config = $11,
+                updated_at = $12
             WHERE client_id = $1
             RETURNING
                 client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris,
                 allowed_scopes, allowed_grants, signing_algorithm, is_public,
-                backchannel_logout_uri, created_at, updated_at
+                backchannel_logout_uri, custom_claims_config, created_at, updated_at
             "#,
         )
         .bind(client.client_id.as_str())
@@ -719,6 +735,7 @@ impl OAuthClientRepo for PostgresUnitOfWork {
         .bind(client.signing_algorithm.as_str())
         .bind(client.is_public)
         .bind(&client.backchannel_logout_uri)
+        .bind(client.custom_claims_config.as_ref().map(Json))
         .bind(client.updated_at)
         .fetch_optional(self.conn())
         .await
@@ -737,7 +754,7 @@ impl OAuthClientRepo for PostgresUnitOfWork {
             SELECT
                 client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris,
                 allowed_scopes, allowed_grants, signing_algorithm, is_public,
-                backchannel_logout_uri, created_at, updated_at
+                backchannel_logout_uri, custom_claims_config, created_at, updated_at
             FROM oauth_clients
             WHERE client_id = $1
             "#,
@@ -759,7 +776,7 @@ impl OAuthClientRepo for PostgresUnitOfWork {
             SELECT
                 client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris,
                 allowed_scopes, allowed_grants, signing_algorithm, is_public,
-                backchannel_logout_uri, created_at, updated_at
+                backchannel_logout_uri, custom_claims_config, created_at, updated_at
             FROM oauth_clients
             WHERE client_id = $1
             FOR UPDATE
@@ -779,7 +796,7 @@ impl OAuthClientRepo for PostgresUnitOfWork {
             SELECT
                 client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris,
                 allowed_scopes, allowed_grants, signing_algorithm, is_public,
-                backchannel_logout_uri, created_at, updated_at
+                backchannel_logout_uri, custom_claims_config, created_at, updated_at
             FROM oauth_clients
             ORDER BY client_id ASC
             "#,
@@ -808,11 +825,13 @@ impl SessionRepo for PostgresUnitOfWork {
         let row = sqlx::query_as::<_, SessionRow>(
             r#"
             INSERT INTO sessions (
-                id, user_id, session_hash, user_agent, ip_address, amr, last_seen_at, expires_at, revoked_at, created_at
+                id, user_id, session_hash, user_agent, ip_address, amr,
+                impersonated_by, impersonation_reason, last_seen_at, expires_at, revoked_at, created_at
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
             RETURNING
-                id, user_id, session_hash, user_agent, ip_address, amr, last_seen_at, expires_at, revoked_at, created_at
+                id, user_id, session_hash, user_agent, ip_address, amr,
+                impersonated_by, impersonation_reason, last_seen_at, expires_at, revoked_at, created_at
             "#,
         )
         .bind(session.id.as_uuid())
@@ -821,6 +840,8 @@ impl SessionRepo for PostgresUnitOfWork {
         .bind(&session.user_agent)
         .bind(&session.ip_address)
         .bind(&session.amr)
+        .bind(session.impersonated_by.as_ref().map(UserId::as_uuid))
+        .bind(&session.impersonation_reason)
         .bind(session.last_seen_at)
         .bind(session.expires_at)
         .bind(session.revoked_at)
@@ -836,7 +857,8 @@ impl SessionRepo for PostgresUnitOfWork {
         let row = sqlx::query_as::<_, SessionRow>(
             r#"
             SELECT
-                id, user_id, session_hash, user_agent, ip_address, amr, last_seen_at, expires_at, revoked_at, created_at
+                id, user_id, session_hash, user_agent, ip_address, amr,
+                impersonated_by, impersonation_reason, last_seen_at, expires_at, revoked_at, created_at
             FROM sessions
             WHERE id = $1
             "#,
@@ -856,7 +878,8 @@ impl SessionRepo for PostgresUnitOfWork {
         let row = sqlx::query_as::<_, SessionRow>(
             r#"
             SELECT
-                id, user_id, session_hash, user_agent, ip_address, amr, last_seen_at, expires_at, revoked_at, created_at
+                id, user_id, session_hash, user_agent, ip_address, amr,
+                impersonated_by, impersonation_reason, last_seen_at, expires_at, revoked_at, created_at
             FROM sessions
             WHERE session_hash = $1
             "#,
@@ -873,7 +896,8 @@ impl SessionRepo for PostgresUnitOfWork {
         let rows = sqlx::query_as::<_, SessionRow>(
             r#"
             SELECT
-                id, user_id, session_hash, user_agent, ip_address, amr, last_seen_at, expires_at, revoked_at, created_at
+                id, user_id, session_hash, user_agent, ip_address, amr,
+                impersonated_by, impersonation_reason, last_seen_at, expires_at, revoked_at, created_at
             FROM sessions
             WHERE user_id = $1
             ORDER BY created_at DESC, id DESC
@@ -884,6 +908,34 @@ impl SessionRepo for PostgresUnitOfWork {
         .fetch_all(self.conn())
         .await
         .map_err(|err| map_sqlx_error(&err, "list_sessions_for_user"))?;
+
+        Ok(rows.into_iter().map(Session::from).collect())
+    }
+
+    async fn list_active_impersonation_sessions_for_user(
+        &mut self,
+        user_id: UserId,
+        now: OffsetDateTime,
+    ) -> Result<Vec<Session>, CoreError> {
+        let rows = sqlx::query_as::<_, SessionRow>(
+            r#"
+            SELECT
+                id, user_id, session_hash, user_agent, ip_address, amr,
+                impersonated_by, impersonation_reason, last_seen_at, expires_at, revoked_at, created_at
+            FROM sessions
+            WHERE user_id = $1
+              AND impersonated_by IS NOT NULL
+              AND revoked_at IS NULL
+              AND expires_at > $2
+            ORDER BY expires_at DESC, id DESC
+            LIMIT 50
+            "#,
+        )
+        .bind(user_id.as_uuid())
+        .bind(now)
+        .fetch_all(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "list_active_impersonation_sessions_for_user"))?;
 
         Ok(rows.into_iter().map(Session::from).collect())
     }
@@ -1683,5 +1735,111 @@ impl MfaRepo for PostgresUnitOfWork {
             .map_err(|err| map_sqlx_error(&err, "delete_all_backup_codes"))?;
 
         Ok(res.rows_affected())
+    }
+}
+
+#[async_trait]
+impl UserClientRoleRepo for PostgresUnitOfWork {
+    async fn grant_user_client_role(
+        &mut self,
+        assignment: &ClientRoleAssignment,
+    ) -> Result<ClientRoleAssignment, CoreError> {
+        let validated_role = validate_client_role(&assignment.role)?;
+        let row = sqlx::query_as::<_, UserClientRoleRow>(
+            r#"
+            INSERT INTO user_client_roles (user_id, client_id, role, granted_by, created_at)
+            VALUES ($1, $2, $3, $4, $5)
+            RETURNING user_id, client_id, role, granted_by, created_at
+            "#,
+        )
+        .bind(assignment.user_id.as_uuid())
+        .bind(assignment.client_id.as_str())
+        .bind(validated_role)
+        .bind(assignment.granted_by.as_ref().map(UserId::as_uuid))
+        .bind(assignment.created_at)
+        .fetch_one(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "grant_user_client_role"))?;
+
+        ClientRoleAssignment::try_from(row)
+    }
+
+    async fn revoke_user_client_role(
+        &mut self,
+        user_id: UserId,
+        client_id: &ClientId,
+        role: &str,
+    ) -> Result<bool, CoreError> {
+        let res = sqlx::query(
+            "DELETE FROM user_client_roles WHERE user_id = $1 AND client_id = $2 AND role = $3",
+        )
+        .bind(user_id.as_uuid())
+        .bind(client_id.as_str())
+        .bind(role)
+        .execute(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "revoke_user_client_role"))?;
+
+        Ok(res.rows_affected() > 0)
+    }
+
+    async fn list_user_client_roles(
+        &mut self,
+        user_id: UserId,
+        client_id: Option<&ClientId>,
+    ) -> Result<Vec<ClientRoleAssignment>, CoreError> {
+        let rows = match client_id {
+            Some(cid) => sqlx::query_as::<_, UserClientRoleRow>(
+                r#"
+                SELECT user_id, client_id, role, granted_by, created_at
+                FROM user_client_roles
+                WHERE user_id = $1 AND client_id = $2
+                ORDER BY client_id ASC, role ASC
+                "#,
+            )
+            .bind(user_id.as_uuid())
+            .bind(cid.as_str())
+            .fetch_all(self.conn())
+            .await
+            .map_err(|err| map_sqlx_error(&err, "list_user_client_roles"))?,
+            None => sqlx::query_as::<_, UserClientRoleRow>(
+                r#"
+                SELECT user_id, client_id, role, granted_by, created_at
+                FROM user_client_roles
+                WHERE user_id = $1
+                ORDER BY client_id ASC, role ASC
+                "#,
+            )
+            .bind(user_id.as_uuid())
+            .fetch_all(self.conn())
+            .await
+            .map_err(|err| map_sqlx_error(&err, "list_user_client_roles"))?,
+        };
+
+        rows.into_iter()
+            .map(ClientRoleAssignment::try_from)
+            .collect()
+    }
+
+    async fn list_client_role_assignments(
+        &mut self,
+        client_id: &ClientId,
+    ) -> Result<Vec<ClientRoleAssignment>, CoreError> {
+        let rows = sqlx::query_as::<_, UserClientRoleRow>(
+            r#"
+            SELECT user_id, client_id, role, granted_by, created_at
+            FROM user_client_roles
+            WHERE client_id = $1
+            ORDER BY role ASC, created_at DESC, user_id ASC
+            "#,
+        )
+        .bind(client_id.as_str())
+        .fetch_all(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "list_client_role_assignments"))?;
+
+        rows.into_iter()
+            .map(ClientRoleAssignment::try_from)
+            .collect()
     }
 }

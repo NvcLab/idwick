@@ -99,6 +99,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub branding: BrandingConfig,
     #[serde(default)]
+    pub impersonation: ImpersonationServerConfig,
+    #[serde(default)]
     pub oauth_clients: Vec<DeclarativeOAuthClientConfig>,
     #[serde(skip)]
     pub dev_mode: bool,
@@ -905,6 +907,139 @@ pub struct RuntimeConfig {
     pub email: EmailRuntimeConfig,
     pub password: PasswordRuntimeConfig,
     pub anti_abuse: AntiAbuseRuntimeConfig,
+    pub impersonation: ImpersonationRuntimeConfig,
+}
+
+/// Configurable audited admin impersonation mode (`impersonation.mode` / `IMPERSONATION_MODE`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImpersonationMode {
+    #[default]
+    Disabled,
+    AdminRequest,
+    UserCode,
+    AdminOnly,
+}
+
+impl ImpersonationMode {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Disabled => "disabled",
+            Self::AdminRequest => "admin_request",
+            Self::UserCode => "user_code",
+            Self::AdminOnly => "admin_only",
+        }
+    }
+}
+
+fn default_impersonation_duration_mins() -> u32 {
+    15
+}
+fn default_impersonation_max_duration_mins() -> u32 {
+    60
+}
+fn default_impersonation_request_ttl_secs() -> u64 {
+    300
+}
+fn default_impersonation_support_code_ttl_secs() -> u64 {
+    600
+}
+fn default_impersonation_max_code_attempts() -> u32 {
+    5
+}
+
+/// Declarative YAML/env configuration for audited admin impersonation.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ImpersonationServerConfig {
+    #[serde(default)]
+    pub mode: ImpersonationMode,
+    #[serde(default = "default_impersonation_duration_mins")]
+    pub default_duration_mins: u32,
+    #[serde(default = "default_impersonation_max_duration_mins")]
+    pub max_duration_mins: u32,
+    #[serde(default = "default_impersonation_request_ttl_secs")]
+    pub request_ttl_secs: u64,
+    #[serde(default = "default_impersonation_support_code_ttl_secs")]
+    pub support_code_ttl_secs: u64,
+    #[serde(default = "default_impersonation_max_code_attempts")]
+    pub max_code_attempts: u32,
+    #[serde(default)]
+    pub allow_admin_target: bool,
+}
+
+impl Default for ImpersonationServerConfig {
+    fn default() -> Self {
+        Self {
+            mode: ImpersonationMode::Disabled,
+            default_duration_mins: default_impersonation_duration_mins(),
+            max_duration_mins: default_impersonation_max_duration_mins(),
+            request_ttl_secs: default_impersonation_request_ttl_secs(),
+            support_code_ttl_secs: default_impersonation_support_code_ttl_secs(),
+            max_code_attempts: default_impersonation_max_code_attempts(),
+            allow_admin_target: false,
+        }
+    }
+}
+
+/// Validated hot-reloadable impersonation runtime settings.
+#[derive(Debug, Clone)]
+pub struct ImpersonationRuntimeConfig {
+    pub mode: ImpersonationMode,
+    pub default_duration_mins: u32,
+    pub max_duration_mins: u32,
+    pub request_ttl_secs: u64,
+    pub support_code_ttl_secs: u64,
+    pub max_code_attempts: u32,
+    pub allow_admin_target: bool,
+}
+
+impl Default for ImpersonationRuntimeConfig {
+    fn default() -> Self {
+        Self {
+            mode: ImpersonationMode::Disabled,
+            default_duration_mins: default_impersonation_duration_mins(),
+            max_duration_mins: default_impersonation_max_duration_mins(),
+            request_ttl_secs: default_impersonation_request_ttl_secs(),
+            support_code_ttl_secs: default_impersonation_support_code_ttl_secs(),
+            max_code_attempts: default_impersonation_max_code_attempts(),
+            allow_admin_target: false,
+        }
+    }
+}
+
+fn validate_impersonation_config(
+    cfg: &ImpersonationServerConfig,
+) -> anyhow::Result<ImpersonationRuntimeConfig> {
+    if cfg.default_duration_mins < 15 || cfg.default_duration_mins > 60 {
+        anyhow::bail!("impersonation.default_duration_mins must be between 15 and 60");
+    }
+    if cfg.max_duration_mins < 15 || cfg.max_duration_mins > 60 {
+        anyhow::bail!("impersonation.max_duration_mins must be between 15 and 60");
+    }
+    if cfg.default_duration_mins > cfg.max_duration_mins {
+        anyhow::bail!(
+            "impersonation.default_duration_mins must not exceed impersonation.max_duration_mins"
+        );
+    }
+    if cfg.request_ttl_secs < 60 || cfg.request_ttl_secs > 1800 {
+        anyhow::bail!("impersonation.request_ttl_secs must be between 60 and 1800");
+    }
+    if cfg.support_code_ttl_secs < 60 || cfg.support_code_ttl_secs > 1800 {
+        anyhow::bail!("impersonation.support_code_ttl_secs must be between 60 and 1800");
+    }
+    if cfg.max_code_attempts == 0 || cfg.max_code_attempts > 10 {
+        anyhow::bail!("impersonation.max_code_attempts must be between 1 and 10");
+    }
+    Ok(ImpersonationRuntimeConfig {
+        mode: cfg.mode,
+        default_duration_mins: cfg.default_duration_mins,
+        max_duration_mins: cfg.max_duration_mins,
+        request_ttl_secs: cfg.request_ttl_secs,
+        support_code_ttl_secs: cfg.support_code_ttl_secs,
+        max_code_attempts: cfg.max_code_attempts,
+        allow_admin_target: cfg.allow_admin_target,
+    })
 }
 
 /// Email delivery backend selector (`email.provider` / `EMAIL_PROVIDER`).
@@ -1443,6 +1578,7 @@ impl RuntimeConfig {
             email: EmailRuntimeConfig::default(),
             password: PasswordRuntimeConfig::default(),
             anti_abuse: AntiAbuseRuntimeConfig::default(),
+            impersonation: ImpersonationRuntimeConfig::default(),
         })
     }
 }
@@ -2022,6 +2158,8 @@ pub struct DeclarativeOAuthClientConfig {
     pub is_public: bool,
     #[serde(default)]
     pub backchannel_logout_uri: Option<String>,
+    #[serde(default)]
+    pub custom_claims_config: Option<idwick_core::domain::CustomClaimsConfig>,
 }
 
 impl DeclarativeOAuthClientConfig {
@@ -2143,6 +2281,15 @@ impl DeclarativeOAuthClientConfig {
             None => idwick_core::domain::SigningAlgorithm::EdDsa,
         };
 
+        if let Some(ref cfg) = self.custom_claims_config {
+            idwick_core::domain::validate_custom_claims_config(cfg).with_context(|| {
+                format!(
+                    "invalid custom_claims_config for oauth client '{}'",
+                    id.as_str()
+                )
+            })?;
+        }
+
         Ok(OAuthClient {
             client_id: id,
             name: self.name.clone(),
@@ -2154,6 +2301,7 @@ impl DeclarativeOAuthClientConfig {
             signing_algorithm,
             is_public: self.is_public,
             backchannel_logout_uri: self.backchannel_logout_uri.clone(),
+            custom_claims_config: self.custom_claims_config.clone(),
             created_at: now,
             updated_at: now,
         })
@@ -2371,6 +2519,13 @@ impl AppConfig {
         }
         if let Some(ui_dir) = non_empty_env("UI_DIR") {
             figment = figment.merge(("server.ui_dir", ui_dir));
+        }
+        if let Some(impersonation_mode) = non_empty_env("IMPERSONATION_MODE") {
+            figment = figment.merge(("impersonation.mode", impersonation_mode));
+        }
+        if let Some(allow_admin) = non_empty_env("IMPERSONATION_ALLOW_ADMIN_TARGET") {
+            let parsed = parse_bool_env("IMPERSONATION_ALLOW_ADMIN_TARGET", &allow_admin)?;
+            figment = figment.merge(("impersonation.allow_admin_target", parsed));
         }
         if let Some(brand_name) = non_empty_env("BRAND_NAME") {
             figment = figment.merge(("branding.name", brand_name));
@@ -3213,6 +3368,7 @@ impl AppConfig {
         let email_runtime = validate_email_config(&self.email, self.dev_mode)?;
         let password_runtime = validate_password_config(&self.password, self.dev_mode)?;
         let anti_abuse_runtime = validate_anti_abuse_config(&self.anti_abuse, self.dev_mode)?;
+        let impersonation_runtime = validate_impersonation_config(&self.impersonation)?;
 
         Ok(RuntimeConfig {
             oidc,
@@ -3234,6 +3390,7 @@ impl AppConfig {
             email: email_runtime,
             password: password_runtime,
             anti_abuse: anti_abuse_runtime,
+            impersonation: impersonation_runtime,
         })
     }
 
@@ -3612,6 +3769,7 @@ mod tests {
             signing_algorithm: None,
             is_public: true,
             backchannel_logout_uri: None,
+            custom_claims_config: None,
         };
         let domain = valid_public.to_domain(OffsetDateTime::UNIX_EPOCH).unwrap();
         assert_eq!(
@@ -3661,6 +3819,7 @@ mod tests {
             signing_algorithm: Some("RS256".into()),
             is_public: false,
             backchannel_logout_uri: None,
+            custom_claims_config: None,
         };
         let domain = valid_m2m.to_domain(OffsetDateTime::UNIX_EPOCH).unwrap();
         assert_eq!(domain.allowed_grants, vec!["client_credentials"]);

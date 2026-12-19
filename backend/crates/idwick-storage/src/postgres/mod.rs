@@ -229,6 +229,9 @@ impl Storage for PostgresStorage {
             .map_err(|err| map_sqlx_error(&err, "acquire oauth_clients sync advisory lock"))?;
 
         for client in clients {
+            if let Some(cfg) = &client.custom_claims_config {
+                idwick_core::domain::validate_custom_claims_config(cfg)?;
+            }
             let secret_hash = client
                 .client_secret_hash
                 .as_ref()
@@ -245,6 +248,7 @@ impl Storage for PostgresStorage {
                 .bind(client.signing_algorithm.as_str())
                 .bind(client.is_public)
                 .bind(&client.backchannel_logout_uri)
+                .bind(client.custom_claims_config.as_ref().map(sqlx::types::Json))
                 .bind(client.created_at)
                 .bind(client.updated_at)
                 .fetch_one(&mut *tx)

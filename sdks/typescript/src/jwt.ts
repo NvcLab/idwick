@@ -23,6 +23,11 @@ const SUPPORTED_ASYMMETRIC_ALGORITHMS = new Set([
   'PS512',
 ])
 
+/** RFC 8693 §4.1 actor claim present on tokens issued during admin impersonation. */
+export interface ActorClaim {
+  sub: string
+}
+
 export interface AccessTokenClaims extends JWTPayload {
   iss: string
   sub: string
@@ -33,6 +38,8 @@ export interface AccessTokenClaims extends JWTPayload {
   scope: string
   token_use: 'access'
   role?: string
+  roles?: string[]
+  act?: ActorClaim
   [claim: string]: unknown
 }
 
@@ -51,6 +58,8 @@ export interface IdTokenClaims extends JWTPayload {
   locale?: string
   zoneinfo?: string
   role?: string
+  roles?: string[]
+  act?: ActorClaim
   email?: string
   email_verified?: boolean
   [claim: string]: unknown

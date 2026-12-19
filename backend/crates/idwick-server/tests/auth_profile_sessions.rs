@@ -575,6 +575,7 @@ async fn oauth_authorize_login_continuation_end_to_end() {
             signing_algorithm: idwick_core::domain::SigningAlgorithm::EdDsa,
             is_public: true,
             backchannel_logout_uri: None,
+            custom_claims_config: None,
             created_at: now,
             updated_at: now,
         }])
@@ -1472,6 +1473,8 @@ async fn sessions_enrichment_last_seen_throttling_and_revoke_others_alias() {
         ),
         ip_address: Some("203.0.113.55".to_owned()),
         amr: vec!["pwd".to_owned(), "totp".to_owned(), "mfa".to_owned()],
+        impersonated_by: None,
+        impersonation_reason: None,
         last_seen_at: now,
         expires_at: now + Duration::hours(24),
         revoked_at: None,

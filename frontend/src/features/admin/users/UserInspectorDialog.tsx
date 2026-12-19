@@ -18,6 +18,7 @@ import { ConfirmDialog } from '@/components/feedback/ConfirmDialog'
 import { EmptyState } from '@/components/feedback/EmptyState'
 import { CopyButton } from '@/components/motion/MotionPrimitives'
 import { ProblemAlert } from '@/components/ProblemAlert'
+import { UserRolesAndImpersonationSection } from '@/features/admin/users/UserRolesAndImpersonationSection'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
@@ -364,6 +365,12 @@ export function UserInspectorDialog({ userId, onClose }: UserInspectorDialogProp
                     </div>
                   )}
                 </div>
+
+                <UserRolesAndImpersonationSection
+                  userId={detail.user.id}
+                  onError={setActionError}
+                  onImpersonationStarted={onClose}
+                />
               </>
             ) : null}
           </div>

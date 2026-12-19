@@ -884,6 +884,8 @@ pub(crate) async fn resolve_or_create_user_session(
             user_agent: idwick_core::domain::sanitize_user_agent(user_agent.as_deref()),
             ip_address: ip_address.clone(),
             amr: vec!["fed".to_owned()],
+            impersonated_by: None,
+            impersonation_reason: None,
             last_seen_at: now,
             expires_at: now + session_ttl,
             revoked_at: None,

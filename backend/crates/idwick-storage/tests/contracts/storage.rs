@@ -323,6 +323,7 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             signing_algorithm: SigningAlgorithm::EdDsa,
             is_public: true,
             backchannel_logout_uri: None,
+            custom_claims_config: None,
             created_at: now,
             updated_at: now,
         },
@@ -340,6 +341,7 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             signing_algorithm: SigningAlgorithm::Rs256,
             is_public: false,
             backchannel_logout_uri: Some("https://api.example.com/logout".into()),
+            custom_claims_config: None,
             created_at: now,
             updated_at: now,
         },
@@ -405,6 +407,7 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             signing_algorithm: SigningAlgorithm::Rs256,
             is_public: false,
             backchannel_logout_uri: None,
+            custom_claims_config: None,
             created_at: now,
             updated_at: now,
         };
@@ -448,6 +451,8 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
         user_agent: Some("Firefox".into()),
         ip_address: Some("198.51.100.42".into()),
         amr: vec!["pwd".into(), "otp".into(), "mfa".into()],
+        impersonated_by: None,
+        impersonation_reason: None,
         last_seen_at: now,
         expires_at: now + Duration::hours(24),
         revoked_at: None,
@@ -480,6 +485,8 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             user_agent: Some("Chrome".into()),
             ip_address: Some("198.51.100.43".into()),
             amr: Vec::new(),
+            impersonated_by: None,
+            impersonation_reason: None,
             last_seen_at: now + Duration::seconds(1),
             expires_at: now + Duration::hours(24),
             revoked_at: None,
@@ -492,6 +499,8 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             user_agent: Some("Safari".into()),
             ip_address: Some("198.51.100.44".into()),
             amr: Vec::new(),
+            impersonated_by: None,
+            impersonation_reason: None,
             last_seen_at: now + Duration::seconds(2),
             expires_at: now + Duration::hours(24),
             revoked_at: None,
@@ -774,6 +783,8 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
         user_agent: None,
         ip_address: None,
         amr: Vec::new(),
+        impersonated_by: None,
+        impersonation_reason: None,
         last_seen_at: now - Duration::days(2),
         expires_at: now - Duration::seconds(1),
         revoked_at: None,
@@ -1006,6 +1017,159 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
         assert_eq!(tx.count_unused_backup_codes(user.id).await.unwrap(), 1);
         assert_eq!(tx.delete_all_backup_codes(user.id).await.unwrap(), 2);
         assert_eq!(tx.count_unused_backup_codes(user.id).await.unwrap(), 0);
+        tx.commit().await.unwrap();
+    }
+
+    // 10. Per-client RBAC roles, custom_claims_config, and impersonated sessions contract.
+    {
+        let admin_actor = sample_user(now + Duration::seconds(50), &format!("actor_{suffix}"));
+        let mut admin_actor = admin_actor;
+        admin_actor.role = UserRole::Admin;
+        let rbac_client_id = ClientId::new(format!("rbac-{suffix}")).unwrap();
+        let claims_cfg = idwick_core::domain::CustomClaimsConfig {
+            include_roles_without_scope: true,
+            include_global_role: true,
+            mappings: vec![idwick_core::domain::CustomClaimMapping {
+                claim: "department".into(),
+                source: idwick_core::domain::CustomClaimSource::Preference {
+                    key: "department".into(),
+                },
+                targets: vec![
+                    idwick_core::domain::ClaimTarget::IdToken,
+                    idwick_core::domain::ClaimTarget::Userinfo,
+                ],
+                required_scope: None,
+            }],
+        };
+
+        let mut tx = storage.begin().await.unwrap();
+        tx.create_user(&admin_actor).await.unwrap();
+        let rbac_client = OAuthClient {
+            client_id: rbac_client_id.clone(),
+            name: "RBAC App".into(),
+            client_secret_hash: None,
+            redirect_uris: vec!["https://rbac.example.com/cb".into()],
+            post_logout_redirect_uris: vec![],
+            allowed_scopes: vec!["openid".into(), "roles".into()],
+            allowed_grants: default_grants.clone(),
+            signing_algorithm: SigningAlgorithm::EdDsa,
+            is_public: true,
+            backchannel_logout_uri: None,
+            custom_claims_config: Some(claims_cfg.clone()),
+            created_at: now,
+            updated_at: now,
+        };
+        let saved_client = tx.create_oauth_client(&rbac_client).await.unwrap();
+        assert_eq!(saved_client.custom_claims_config, Some(claims_cfg));
+
+        let assignment = idwick_core::domain::ClientRoleAssignment {
+            user_id: user.id,
+            client_id: rbac_client_id.clone(),
+            role: "billing_admin".into(),
+            granted_by: Some(admin_actor.id),
+            created_at: now,
+        };
+        let granted = tx.grant_user_client_role(&assignment).await.unwrap();
+        assert_eq!(granted.role, "billing_admin");
+        tx.commit().await.unwrap();
+
+        // Duplicate grant returns Conflict (isolated tx so PostgreSQL doesn't abort subsequent queries).
+        {
+            let mut tx_dup = storage.begin().await.unwrap();
+            assert!(matches!(
+                tx_dup.grant_user_client_role(&assignment).await,
+                Err(CoreError::Conflict(_))
+            ));
+            tx_dup.rollback().await.unwrap();
+        }
+
+        // Invalid role syntax returns InvalidInput.
+        {
+            let mut tx_bad = storage.begin().await.unwrap();
+            let bad_role = idwick_core::domain::ClientRoleAssignment {
+                role: "INVALID ROLE!".into(),
+                ..assignment.clone()
+            };
+            assert!(matches!(
+                tx_bad.grant_user_client_role(&bad_role).await,
+                Err(CoreError::InvalidInput(_))
+            ));
+            tx_bad.rollback().await.unwrap();
+        }
+
+        // Self-impersonation is rejected by constraint.
+        {
+            let mut tx_self = storage.begin().await.unwrap();
+            let self_imp = Session {
+                id: SessionId::new_at(now + Duration::seconds(55)),
+                user_id: admin_actor.id,
+                session_hash: SecretString::from(format!("self-imp-{suffix}")),
+                user_agent: None,
+                ip_address: None,
+                amr: vec!["impersonation".into()],
+                impersonated_by: Some(admin_actor.id),
+                impersonation_reason: Some("self".into()),
+                last_seen_at: now,
+                expires_at: now + Duration::minutes(15),
+                revoked_at: None,
+                created_at: now,
+            };
+            assert!(matches!(
+                tx_self.create_session(&self_imp).await,
+                Err(CoreError::InvalidInput(_))
+            ));
+            tx_self.rollback().await.unwrap();
+        }
+
+        let mut tx = storage.begin().await.unwrap();
+        let user_roles = tx
+            .list_user_client_roles(user.id, Some(&rbac_client_id))
+            .await
+            .unwrap();
+        assert_eq!(user_roles.len(), 1);
+        assert_eq!(user_roles[0].role, "billing_admin");
+
+        let client_roles = tx
+            .list_client_role_assignments(&rbac_client_id)
+            .await
+            .unwrap();
+        assert_eq!(client_roles.len(), 1);
+
+        // Valid impersonation session is listed as active.
+        let imp_session = Session {
+            id: SessionId::new_at(now + Duration::seconds(56)),
+            user_id: user.id,
+            session_hash: SecretString::from(format!("imp-sess-{suffix}")),
+            user_agent: Some("SupportBrowser".into()),
+            ip_address: Some("198.51.100.99".into()),
+            amr: vec!["impersonation".into()],
+            impersonated_by: Some(admin_actor.id),
+            impersonation_reason: Some("Ticket #123".into()),
+            last_seen_at: now,
+            expires_at: now + Duration::minutes(15),
+            revoked_at: None,
+            created_at: now,
+        };
+        tx.create_session(&imp_session).await.unwrap();
+        let active_imp = tx
+            .list_active_impersonation_sessions_for_user(user.id, now)
+            .await
+            .unwrap();
+        assert_eq!(active_imp.len(), 1);
+        assert_eq!(active_imp[0].impersonated_by, Some(admin_actor.id));
+        assert_eq!(
+            active_imp[0].impersonation_reason.as_deref(),
+            Some("Ticket #123")
+        );
+
+        // Deleting client cascades user_client_roles.
+        assert!(tx.delete_oauth_client(&rbac_client_id).await.unwrap());
+        assert!(
+            tx.list_user_client_roles(user.id, Some(&rbac_client_id))
+                .await
+                .unwrap()
+                .is_empty()
+        );
         tx.commit().await.unwrap();
     }
 }

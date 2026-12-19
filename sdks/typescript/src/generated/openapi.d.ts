@@ -58,6 +58,23 @@ export interface paths {
         patch: operations["update_client"];
         trace?: never;
     };
+    "/api/v1/admin/clients/{client_id}/roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists all per-client role assignments for an OAuth client with user summaries (admin only). */
+        get: operations["list_client_roles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/clients/{client_id}/rotate-secret": {
         parameters: {
             query?: never;
@@ -108,6 +125,91 @@ export interface paths {
         put?: never;
         /** Sends a test email using the currently active email configuration to verify SMTP connectivity. */
         post: operations["test_admin_email_smtp"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/impersonation/redeem-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Redeems a user-generated single-use support code (`impersonation.mode = "user_code"`) via atomic `GETDEL`. */
+        post: operations["redeem_support_code"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/impersonation/requests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Creates a 5-minute on-site impersonation consent request (`impersonation.mode = "admin_request"`). */
+        post: operations["create_impersonation_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/impersonation/requests/{request_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Polls the status of an impersonation consent request created by the current admin. */
+        get: operations["get_impersonation_request_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/impersonation/requests/{request_id}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Atomically consumes an approved consent grant (`GETDEL`) and starts the impersonation session. */
+        post: operations["start_approved_impersonation"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/impersonation/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Directly starts an audited impersonation session without pre-consent (`impersonation.mode = "admin_only"`). */
+        post: operations["start_direct_impersonation"];
         delete?: never;
         options?: never;
         head?: never;
@@ -217,6 +319,41 @@ export interface paths {
         head?: never;
         /** Updates a user's RBAC role with last-admin and self-demotion protection (admin only). */
         patch: operations["update_user_role"];
+        trace?: never;
+    };
+    "/api/v1/admin/users/{id}/roles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists all per-client RBAC role assignments for a user (admin only). */
+        get: operations["list_user_roles"];
+        put?: never;
+        /** Grants a per-client RBAC role to a user transactionally with an audit log entry (admin only). */
+        post: operations["grant_user_role"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/users/{id}/roles/{client_id}/{role}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Revokes a per-client RBAC role from a user transactionally with an audit log entry (admin only). */
+        delete: operations["revoke_user_role"];
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/auth/anti-abuse/pow/challenge": {
@@ -333,6 +470,26 @@ export interface paths {
         get: operations["forward_auth"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/impersonation/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Stops the active impersonation session, writes an `impersonation.ended` audit log, and restores
+         *     the acting admin's original session cookie when a valid backup cookie is present.
+         */
+        post: operations["stop_impersonation"];
         delete?: never;
         options?: never;
         head?: never;
@@ -788,6 +945,101 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/profile/impersonation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Returns pending impersonation requests, active support code metadata, and active support sessions
+         *     for the authenticated user (`/profile`).
+         */
+        get: operations["get_profile_impersonation_status"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/profile/impersonation/requests/{request_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approves a pending `admin_request` impersonation by verifying the 6-digit code (atomic `GETDEL`,
+         *     max 5 attempts before invalidating the request).
+         */
+        post: operations["approve_impersonation_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/profile/impersonation/requests/{request_id}/deny": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Denies a pending `admin_request` impersonation. */
+        post: operations["deny_impersonation_request"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/profile/impersonation/sessions/{session_id}/terminate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * One-click target-user kill switch: immediately revokes an active impersonation session targeting
+         *     the authenticated user and records `impersonation.ended` in `audit_logs`.
+         */
+        post: operations["terminate_impersonation_session"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/profile/impersonation/support-code": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Generates a single-use 10-minute support code for the authenticated user (`impersonation.mode = "user_code"`). */
+        post: operations["generate_user_support_code"];
+        /** Revokes the authenticated user's currently active unused support code. */
+        delete: operations["revoke_user_support_code"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/profile/mfa": {
         parameters: {
             query?: never;
@@ -1106,6 +1358,39 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description Banner metadata embedded in `GET /api/v1/profile` when the current session is an impersonation session. */
+        ActiveImpersonationBannerDto: {
+            actor_display_name?: string | null;
+            actor_email?: string | null;
+            /** Format: uuid */
+            actor_user_id: string;
+            /** Format: date-time */
+            expires_at: string;
+            reason?: string | null;
+            /** Format: uuid */
+            session_id: string;
+        };
+        /** @description Metadata for an active unused user-generated support code (never exposes raw code after creation). */
+        ActiveSupportCodeSummaryDto: {
+            /** Format: int32 */
+            duration_minutes: number;
+            /** Format: date-time */
+            expires_at: string;
+        };
+        /** @description Active impersonation session visible to the target user in `/profile` (with kill switch). */
+        ActiveSupportSessionDto: {
+            actor_display_name?: string | null;
+            actor_email?: string | null;
+            /** Format: uuid */
+            actor_user_id: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            expires_at: string;
+            reason?: string | null;
+            /** Format: uuid */
+            session_id: string;
+        };
         /** @description OAuth2/OIDC client representation returned by Admin API endpoints (never exposes secret hash). */
         AdminClientDto: {
             allowed_grants: string[];
@@ -1114,6 +1399,7 @@ export interface components {
             client_id: string;
             /** Format: date-time */
             created_at: string;
+            custom_claims_config?: null | components["schemas"]["CustomClaimsConfigDto"];
             has_secret: boolean;
             is_public: boolean;
             name: string;
@@ -1122,6 +1408,11 @@ export interface components {
             signing_algorithm: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        /** @description Response body for `GET /api/v1/admin/clients/{client_id}/roles`. */
+        AdminClientRolesResponse: {
+            assignments: components["schemas"]["ClientRoleAssignmentOverviewDto"][];
+            client_id: string;
         };
         /** @description Response body for `GET /api/v1/admin/clients`. */
         AdminClientsListResponse: {
@@ -1198,6 +1489,12 @@ export interface components {
             sessions: components["schemas"]["AdminSessionDto"][];
             user: components["schemas"]["ProfileResponse"];
         };
+        /** @description Response body for `GET /api/v1/admin/users/{id}/roles`. */
+        AdminUserRolesResponse: {
+            roles: components["schemas"]["UserClientRoleDto"][];
+            /** Format: uuid */
+            user_id: string;
+        };
         /** @description Summary user DTO returned in paginated admin listings. */
         AdminUserSummaryDto: {
             avatar_url?: string | null;
@@ -1257,6 +1554,10 @@ export interface components {
             /** @description URI reference identifying the problem type. */
             type: string;
         };
+        /** @description Request body for `POST /api/v1/profile/impersonation/requests/{request_id}/approve`. */
+        ApproveImpersonationRequestBody: {
+            verification_code: string;
+        };
         /** @description Audit log record DTO returned by `GET /api/v1/admin/audit-logs`. */
         AuditLogEntryDto: {
             /** Format: date-time */
@@ -1295,6 +1596,24 @@ export interface components {
             session_id?: string | null;
             user?: null | components["schemas"]["ProfileResponse"];
         };
+        /**
+         * @description OIDC surface targeted by a custom claim mapping.
+         * @enum {string}
+         */
+        ClaimTargetDto: "id_token" | "access_token" | "userinfo";
+        /** @description Enriched client role assignment row returned by `GET /api/v1/admin/clients/{client_id}/roles`. */
+        ClientRoleAssignmentOverviewDto: {
+            /** Format: date-time */
+            created_at: string;
+            display_name?: string | null;
+            email?: string | null;
+            /** Format: uuid */
+            granted_by?: string | null;
+            role: string;
+            /** Format: uuid */
+            user_id: string;
+            username?: string | null;
+        };
         /** @description Pending OIDC consent challenge details returned by `GET /api/v1/oidc/consent/{challenge}`. */
         ConsentChallengeResponse: {
             client_id: string;
@@ -1320,6 +1639,7 @@ export interface components {
             allowed_scopes?: string[];
             backchannel_logout_uri?: string | null;
             client_id: string;
+            custom_claims_config?: null | components["schemas"]["CustomClaimsConfigDto"];
             is_public?: boolean;
             name?: string;
             post_logout_redirect_uris?: string[];
@@ -1338,6 +1658,63 @@ export interface components {
             bot_token: string;
             bot_username: string;
             enabled?: boolean | null;
+        };
+        /** @description Request body for `POST /api/v1/admin/impersonation/requests` (`admin_request` mode). */
+        CreateImpersonationRequestBody: {
+            /** Format: int32 */
+            duration_minutes?: number | null;
+            reason: string;
+            /** Format: uuid */
+            target_user_id: string;
+        };
+        /** @description Response body for `POST /api/v1/admin/impersonation/requests`. */
+        CreateImpersonationRequestResponse: {
+            /** Format: int32 */
+            duration_minutes: number;
+            /** Format: date-time */
+            expires_at: string;
+            request_id: string;
+            verification_code: string;
+        };
+        /** @description Single custom claim mapping rule. */
+        CustomClaimMappingDto: {
+            claim: string;
+            required_scope?: string | null;
+            source: components["schemas"]["CustomClaimSourceDto"];
+            targets: components["schemas"]["ClaimTargetDto"][];
+        };
+        /** @description Safe allowlisted user attribute source for a custom claim mapping. */
+        CustomClaimSourceDto: {
+            /** @enum {string} */
+            type: "username";
+        } | {
+            /** @enum {string} */
+            type: "display_name";
+        } | {
+            /** @enum {string} */
+            type: "email";
+        } | {
+            /** @enum {string} */
+            type: "email_verified";
+        } | {
+            /** @enum {string} */
+            type: "locale";
+        } | {
+            /** @enum {string} */
+            type: "zoneinfo";
+        } | {
+            /** @enum {string} */
+            type: "global_role";
+        } | {
+            key: string;
+            /** @enum {string} */
+            type: "preference";
+        };
+        /** @description Declarative per-client RBAC and custom claims configuration. */
+        CustomClaimsConfigDto: {
+            include_global_role?: boolean;
+            include_roles_without_scope?: boolean;
+            mappings?: components["schemas"]["CustomClaimMappingDto"][];
         };
         /** @description Response body for `DELETE /api/v1/admin/clients/{client_id}`. */
         DeleteAdminClientResponse: {
@@ -1396,6 +1773,14 @@ export interface components {
             user_display_name?: string | null;
             user_email?: string | null;
         };
+        /** @description Request body for `POST /api/v1/admin/impersonation/start` (`admin_only` mode). */
+        DirectImpersonationStartRequest: {
+            /** Format: int32 */
+            duration_minutes?: number | null;
+            reason: string;
+            /** Format: uuid */
+            target_user_id: string;
+        };
         /** @description Uniform anti-enumeration `202 Accepted` response returned by email start endpoints. */
         EmailActionAcceptedResponse: {
             /** Format: int64 */
@@ -1449,6 +1834,57 @@ export interface components {
         EmailVerifyStartRequest: {
             /** @description Optional email address to verify (defaults to the authenticated user's current `email`). */
             email?: string | null;
+        };
+        /** @description Request body for `POST /api/v1/profile/impersonation/support-code`. */
+        GenerateSupportCodeRequest: {
+            /** Format: int32 */
+            duration_minutes?: number | null;
+        };
+        /** @description Response body for `POST /api/v1/profile/impersonation/support-code` (raw code returned ONCE). */
+        GenerateSupportCodeResponse: {
+            code: string;
+            /** Format: int32 */
+            duration_minutes: number;
+            /** Format: date-time */
+            expires_at: string;
+        };
+        /** @description Request body for `POST /api/v1/admin/users/{id}/roles`. */
+        GrantUserClientRoleRequest: {
+            client_id: string;
+            role: string;
+        };
+        /** @description Response body for approve/deny impersonation request endpoints. */
+        ImpersonationDecisionResponse: {
+            status: string;
+        };
+        /** @description Response body for `GET /api/v1/admin/impersonation/requests/{request_id}`. */
+        ImpersonationRequestStatusResponse: {
+            /** Format: date-time */
+            expires_at?: string | null;
+            request_id: string;
+            /** @description One of `"pending"`, `"approved"`, `"denied"`, or `"expired"`. */
+            status: string;
+        };
+        /** @description Response body for `DELETE /api/v1/profile/impersonation/support-code` and session terminate kill switch. */
+        ImpersonationRevokedResponse: {
+            revoked: boolean;
+        };
+        /** @description Response body when an impersonation session starts. */
+        ImpersonationStartedResponse: {
+            /** Format: uuid */
+            actor_user_id: string;
+            /** Format: date-time */
+            expires_at: string;
+            reason: string;
+            /** Format: uuid */
+            session_id: string;
+            /** Format: uuid */
+            target_user_id: string;
+        };
+        /** @description Response body for `POST /api/v1/auth/impersonation/stop`. */
+        ImpersonationStoppedResponse: {
+            restored_admin_session: boolean;
+            stopped: boolean;
         };
         /** @description Minimal public profile fields returned by `POST /internal/users/batch`. */
         InternalPublicUserDto: {
@@ -1763,6 +2199,19 @@ export interface components {
             username?: string | null;
             zoneinfo?: string | null;
         };
+        /** @description Pending admin impersonation request visible to the target user in `/profile`. */
+        PendingImpersonationRequestDto: {
+            actor_display_name?: string | null;
+            actor_email?: string | null;
+            /** Format: uuid */
+            actor_user_id: string;
+            /** Format: int32 */
+            duration_minutes: number;
+            /** Format: date-time */
+            expires_at: string;
+            reason: string;
+            request_id: string;
+        };
         /** @description Response body for `POST /api/v1/auth/anti-abuse/pow/challenge`. */
         PowChallengeResponse: {
             challenge: string;
@@ -1770,6 +2219,13 @@ export interface components {
             difficulty_bits: number;
             /** Format: int64 */
             expires_in_secs: number;
+        };
+        /** @description Response body for `GET /api/v1/profile/impersonation`. */
+        ProfileImpersonationStatusResponse: {
+            active_sessions: components["schemas"]["ActiveSupportSessionDto"][];
+            active_support_code?: null | components["schemas"]["ActiveSupportCodeSummaryDto"];
+            mode: string;
+            pending_requests: components["schemas"]["PendingImpersonationRequestDto"][];
         };
         /** @description Request body for `DELETE /api/v1/profile/password`. */
         ProfilePasswordDeleteRequest: {
@@ -1803,6 +2259,7 @@ export interface components {
             /** Format: uuid */
             id: string;
             identities: components["schemas"]["LinkedIdentityDto"][];
+            impersonation?: null | components["schemas"]["ActiveImpersonationBannerDto"];
             locale?: string | null;
             preferences: unknown;
             role: string;
@@ -1823,6 +2280,11 @@ export interface components {
             passkeys_enabled: boolean;
             providers: components["schemas"]["ProviderInfoDto"][];
         };
+        /** @description Request body for `POST /api/v1/admin/impersonation/redeem-code` (`user_code` mode). */
+        RedeemSupportCodeRequest: {
+            code: string;
+            reason: string;
+        };
         /** @description Response body for `DELETE /api/v1/sessions`. */
         RevokeOtherSessionsResponse: {
             /** Format: int64 */
@@ -1833,6 +2295,10 @@ export interface components {
             revoked: boolean;
             /** Format: uuid */
             session_id: string;
+        };
+        /** @description Response body for `DELETE /api/v1/admin/users/{id}/roles/{client_id}/{role}`. */
+        RevokeUserClientRoleResponse: {
+            revoked: boolean;
         };
         /** @description Response body for `POST /api/v1/admin/clients/{client_id}/rotate-secret`. */
         RotateClientSecretResponse: {
@@ -1945,6 +2411,8 @@ export interface components {
             email_magic_link_enabled: boolean;
             email_otp_enabled: boolean;
             email_verification_enabled: boolean;
+            /** @description Active admin impersonation mode: `"disabled" | "admin_request" | "user_code" | "admin_only"`. */
+            impersonation_mode: string;
             issuer: string;
             languages: components["schemas"]["LanguageOptionDto"][];
             logo_url?: string | null;
@@ -1966,6 +2434,7 @@ export interface components {
             allowed_grants?: string[] | null;
             allowed_scopes?: string[] | null;
             backchannel_logout_uri?: string | null;
+            custom_claims_config?: null | components["schemas"]["CustomClaimsConfigDto"];
             name?: string | null;
             post_logout_redirect_uris?: string[] | null;
             redirect_uris?: string[] | null;
@@ -2025,6 +2494,17 @@ export interface components {
             /** @description Transport security mode: `"starttls"`, `"smtps"`, or `"none"`. */
             tls_mode: string;
             username?: string | null;
+        };
+        /** @description Per-client role assignment returned by Admin RBAC endpoints. */
+        UserClientRoleDto: {
+            client_id: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: uuid */
+            granted_by?: string | null;
+            role: string;
+            /** Format: uuid */
+            user_id: string;
         };
     };
     responses: never;
@@ -2392,6 +2872,65 @@ export interface operations {
             };
         };
     };
+    list_client_roles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description OAuth client identifier */
+                client_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Client role assignment overview */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminClientRolesResponse"];
+                };
+            };
+            /** @description Invalid client_id */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Admin privileges required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description OAuth client not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
     rotate_client_secret: {
         parameters: {
             query?: never;
@@ -2620,6 +3159,286 @@ export interface operations {
             };
             /** @description Admin privileges or valid CSRF token required */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    redeem_support_code: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RedeemSupportCodeRequest"];
+            };
+        };
+        responses: {
+            /** @description Impersonation session started */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImpersonationStartedResponse"];
+                };
+            };
+            /** @description Invalid or expired support code */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Impersonation disabled, wrong mode, or target forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Too many redemption attempts */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    create_impersonation_request: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateImpersonationRequestBody"];
+            };
+        };
+        responses: {
+            /** @description Impersonation request created with 6-digit verification code */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateImpersonationRequestResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Impersonation disabled, wrong mode, or target forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Target user not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Rate limit exceeded */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    get_impersonation_request_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Impersonation request identifier */
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current request status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImpersonationRequestStatusResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Impersonation disabled or wrong mode */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    start_approved_impersonation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Approved impersonation request identifier */
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Impersonation session started */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImpersonationStartedResponse"];
+                };
+            };
+            /** @description Request not approved or expired */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Impersonation disabled, wrong mode, or actor mismatch */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    start_direct_impersonation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DirectImpersonationStartRequest"];
+            };
+        };
+        responses: {
+            /** @description Impersonation session started */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImpersonationStartedResponse"];
+                };
+            };
+            /** @description Validation error */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Impersonation disabled, wrong mode, or target forbidden */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Target user not found */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3145,6 +3964,203 @@ export interface operations {
             };
         };
     };
+    list_user_roles: {
+        parameters: {
+            query?: {
+                /** @description Optional OAuth client_id filter */
+                client_id?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Target user UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description User's per-client role assignments */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminUserRolesResponse"];
+                };
+            };
+            /** @description Invalid client_id filter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Admin privileges required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description User not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    grant_user_role: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Target user UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GrantUserClientRoleRequest"];
+            };
+        };
+        responses: {
+            /** @description Role granted */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UserClientRoleDto"];
+                };
+            };
+            /** @description Invalid client_id or role name */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Admin privileges or CSRF check failed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description User or OAuth client not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Role already granted */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    revoke_user_role: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Target user UUID */
+                id: string;
+                /** @description OAuth client identifier */
+                client_id: string;
+                /** @description Role name to revoke */
+                role: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Role revoked */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevokeUserClientRoleResponse"];
+                };
+            };
+            /** @description Invalid client_id or role name */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Admin privileges or CSRF check failed */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Role assignment not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
     create_pow_challenge: {
         parameters: {
             query?: never;
@@ -3453,6 +4469,53 @@ export interface operations {
             };
             /** @description Rate limit exceeded */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    stop_impersonation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Impersonation session stopped */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImpersonationStoppedResponse"];
+                };
+            };
+            /** @description Current session is not an impersonation session */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description CSRF verification failed */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -5111,6 +6174,278 @@ export interface operations {
             };
             /** @description Rate limit exceeded */
             429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    get_profile_impersonation_status: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Current user's impersonation and support access status */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProfileImpersonationStatusResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    approve_impersonation_request: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Pending impersonation request identifier */
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproveImpersonationRequestBody"];
+            };
+        };
+        responses: {
+            /** @description Request approved */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImpersonationDecisionResponse"];
+                };
+            };
+            /** @description Invalid verification code or expired request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Impersonation disabled, wrong mode, or forbidden during impersonation */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    deny_impersonation_request: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Pending impersonation request identifier */
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Request denied */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImpersonationDecisionResponse"];
+                };
+            };
+            /** @description Invalid or expired request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Impersonation disabled, wrong mode, or forbidden during impersonation */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    terminate_impersonation_session: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Active impersonation session UUID to terminate */
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Impersonation session terminated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImpersonationRevokedResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description CSRF verification failed or forbidden during impersonation */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Active impersonation session not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    generate_user_support_code: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GenerateSupportCodeRequest"];
+            };
+        };
+        responses: {
+            /** @description Single-use support code generated */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GenerateSupportCodeResponse"];
+                };
+            };
+            /** @description Invalid duration */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Impersonation disabled, wrong mode, or forbidden during impersonation */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    revoke_user_support_code: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Support code revoked */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImpersonationRevokedResponse"];
+                };
+            };
+            /** @description Authentication required */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description CSRF verification failed or forbidden during impersonation */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

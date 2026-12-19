@@ -619,6 +619,235 @@ pub const SUPPORTED_OAUTH_GRANTS: &[&str] = &[
     GRANT_DEVICE_CODE,
 ];
 
+/// Maximum serialized JSON byte size for `oauth_clients.custom_claims_config`.
+pub const MAX_CUSTOM_CLAIMS_CONFIG_BYTES: usize = 4096;
+
+/// Maximum number of custom claim mapping rules per OAuth client.
+pub const MAX_CUSTOM_CLAIM_MAPPINGS: usize = 32;
+
+/// Maximum character length for an admin impersonation reason.
+pub const MAX_IMPERSONATION_REASON_CHARS: usize = 500;
+
+/// Standard JWT / OIDC claim names that custom claims and `ClaimsEnricher` are strictly forbidden from overwriting.
+pub const RESERVED_JWT_CLAIMS: &[&str] = &[
+    "iss",
+    "sub",
+    "aud",
+    "exp",
+    "iat",
+    "nbf",
+    "jti",
+    "nonce",
+    "auth_time",
+    "amr",
+    "at_hash",
+    "scope",
+    "token_use",
+    "azp",
+    "client_id",
+    "act",
+];
+
+/// Validates a per-client RBAC role name against `^[a-z0-9][a-z0-9_.:-]{0,63}$`.
+pub fn validate_client_role(raw: &str) -> Result<String, CoreError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 64 {
+        return Err(CoreError::InvalidInput(
+            "role must be between 1 and 64 characters".to_owned(),
+        ));
+    }
+    let bytes = trimmed.as_bytes();
+    if !(bytes[0].is_ascii_lowercase() || bytes[0].is_ascii_digit()) {
+        return Err(CoreError::InvalidInput(
+            "role must start with a lowercase ASCII letter or digit".to_owned(),
+        ));
+    }
+    if !bytes[1..].iter().all(|b| {
+        b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'.' | b':' | b'-')
+    }) {
+        return Err(CoreError::InvalidInput(
+            "role may contain only lowercase ASCII letters, digits, '_', '.', ':', and '-'"
+                .to_owned(),
+        ));
+    }
+    Ok(trimmed.to_owned())
+}
+
+/// Validates an admin impersonation reason (non-blank, <= `MAX_IMPERSONATION_REASON_CHARS`, no control chars).
+pub fn validate_impersonation_reason(raw: &str) -> Result<String, CoreError> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(CoreError::InvalidInput(
+            "impersonation reason is required".to_owned(),
+        ));
+    }
+    if trimmed.chars().count() > MAX_IMPERSONATION_REASON_CHARS {
+        return Err(CoreError::InvalidInput(format!(
+            "impersonation reason must not exceed {MAX_IMPERSONATION_REASON_CHARS} characters"
+        )));
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err(CoreError::InvalidInput(
+            "impersonation reason must not contain control characters".to_owned(),
+        ));
+    }
+    Ok(trimmed.to_owned())
+}
+
+/// Per-client RBAC role assignment (`user_client_roles`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClientRoleAssignment {
+    pub user_id: UserId,
+    pub client_id: ClientId,
+    pub role: String,
+    pub granted_by: Option<UserId>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+}
+
+/// OIDC surface where a custom claim may be emitted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClaimTarget {
+    IdToken,
+    AccessToken,
+    Userinfo,
+}
+
+/// Safe allowlisted user attribute source for a custom claim mapping.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum CustomClaimSource {
+    Username,
+    DisplayName,
+    Email,
+    EmailVerified,
+    Locale,
+    Zoneinfo,
+    GlobalRole,
+    Preference { key: String },
+}
+
+/// Single declarative custom claim mapping rule.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomClaimMapping {
+    pub claim: String,
+    pub source: CustomClaimSource,
+    pub targets: Vec<ClaimTarget>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required_scope: Option<String>,
+}
+
+fn default_include_global_role() -> bool {
+    true
+}
+
+/// Per-client declarative RBAC and custom claims configuration (`oauth_clients.custom_claims_config`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CustomClaimsConfig {
+    #[serde(default)]
+    pub include_roles_without_scope: bool,
+    #[serde(default = "default_include_global_role")]
+    pub include_global_role: bool,
+    #[serde(default)]
+    pub mappings: Vec<CustomClaimMapping>,
+}
+
+impl Default for CustomClaimsConfig {
+    fn default() -> Self {
+        Self {
+            include_roles_without_scope: false,
+            include_global_role: true,
+            mappings: Vec::new(),
+        }
+    }
+}
+
+/// Validates a `CustomClaimsConfig` for size, reserved claim protection, and syntax.
+pub fn validate_custom_claims_config(config: &CustomClaimsConfig) -> Result<(), CoreError> {
+    if config.mappings.len() > MAX_CUSTOM_CLAIM_MAPPINGS {
+        return Err(CoreError::InvalidInput(format!(
+            "custom_claims_config supports at most {MAX_CUSTOM_CLAIM_MAPPINGS} mappings"
+        )));
+    }
+
+    let serialized = serde_json::to_vec(config)
+        .map_err(|err| CoreError::InvalidInput(format!("invalid custom_claims_config: {err}")))?;
+    if serialized.len() > MAX_CUSTOM_CLAIMS_CONFIG_BYTES {
+        return Err(CoreError::InvalidInput(format!(
+            "custom_claims_config exceeds maximum size of {MAX_CUSTOM_CLAIMS_CONFIG_BYTES} bytes"
+        )));
+    }
+
+    let mut seen_pairs = std::collections::BTreeSet::new();
+    for mapping in &config.mappings {
+        let claim = mapping.claim.trim();
+        if claim.is_empty() || claim.len() > 64 {
+            return Err(CoreError::InvalidInput(
+                "custom claim name must be between 1 and 64 characters".to_owned(),
+            ));
+        }
+        let bytes = claim.as_bytes();
+        if !(bytes[0].is_ascii_alphabetic() || bytes[0] == b'_')
+            || !bytes[1..]
+                .iter()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'-' | b':'))
+        {
+            return Err(CoreError::InvalidInput(format!(
+                "invalid custom claim name '{claim}'"
+            )));
+        }
+        if RESERVED_JWT_CLAIMS.contains(&claim) || claim == "roles" || claim == "role" {
+            return Err(CoreError::InvalidInput(format!(
+                "custom claim name '{claim}' is reserved and cannot be overridden"
+            )));
+        }
+        if mapping.targets.is_empty() {
+            return Err(CoreError::InvalidInput(format!(
+                "custom claim '{claim}' must specify at least one target"
+            )));
+        }
+        for target in &mapping.targets {
+            if !seen_pairs.insert((claim.to_owned(), *target)) {
+                return Err(CoreError::InvalidInput(format!(
+                    "duplicate custom claim mapping for '{claim}'"
+                )));
+            }
+        }
+        if let CustomClaimSource::Preference { key } = &mapping.source {
+            let trimmed_key = key.trim();
+            if trimmed_key.is_empty()
+                || trimmed_key.len() > 128
+                || trimmed_key.split('.').any(|seg| {
+                    seg.is_empty()
+                        || !seg
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+                })
+            {
+                return Err(CoreError::InvalidInput(format!(
+                    "invalid preference key '{key}' for custom claim '{claim}'"
+                )));
+            }
+        }
+        if let Some(scope) = &mapping.required_scope {
+            let trimmed_scope = scope.trim();
+            if trimmed_scope.is_empty()
+                || trimmed_scope.len() > 64
+                || trimmed_scope
+                    .bytes()
+                    .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+            {
+                return Err(CoreError::InvalidInput(format!(
+                    "invalid required_scope '{scope}' for custom claim '{claim}'"
+                )));
+            }
+        }
+    }
+
+    Ok(())
+}
+
 /// Registered OAuth2/OIDC client metadata.
 #[derive(Debug, Clone)]
 pub struct OAuthClient {
@@ -632,6 +861,7 @@ pub struct OAuthClient {
     pub signing_algorithm: SigningAlgorithm,
     pub is_public: bool,
     pub backchannel_logout_uri: Option<String>,
+    pub custom_claims_config: Option<CustomClaimsConfig>,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
 }
@@ -645,10 +875,20 @@ pub struct Session {
     pub user_agent: Option<String>,
     pub ip_address: Option<String>,
     pub amr: Vec<String>,
+    pub impersonated_by: Option<UserId>,
+    pub impersonation_reason: Option<String>,
     pub last_seen_at: OffsetDateTime,
     pub expires_at: OffsetDateTime,
     pub revoked_at: Option<OffsetDateTime>,
     pub created_at: OffsetDateTime,
+}
+
+impl Session {
+    /// Returns `true` when this session was created via admin impersonation.
+    #[must_use]
+    pub const fn is_impersonated(&self) -> bool {
+        self.impersonated_by.is_some()
+    }
 }
 
 /// Per-user multi-factor authentication (2FA) preferences and TOTP replay guard.
@@ -1175,5 +1415,63 @@ mod tests {
         // Consecutive or non-standard whitespace
         assert!(validate_display_name("Alice  Bob").is_err());
         assert!(validate_display_name("Alice\u{00A0}Bob").is_err());
+    }
+
+    #[test]
+    fn validate_client_role_enforces_strict_allowlist() {
+        assert_eq!(
+            validate_client_role("billing_admin").unwrap(),
+            "billing_admin"
+        );
+        assert_eq!(
+            validate_client_role("org:editor-1.0").unwrap(),
+            "org:editor-1.0"
+        );
+        assert_eq!(validate_client_role("a").unwrap(), "a");
+        assert_eq!(validate_client_role(&"a".repeat(64)).unwrap().len(), 64);
+
+        assert!(validate_client_role("").is_err());
+        assert!(validate_client_role(&"a".repeat(65)).is_err());
+        assert!(validate_client_role("Admin").is_err());
+        assert!(validate_client_role("_leading").is_err());
+        assert!(validate_client_role("-leading").is_err());
+        assert!(validate_client_role("role with space").is_err());
+        assert!(validate_client_role("role/slash").is_err());
+    }
+
+    #[test]
+    fn validate_custom_claims_config_blocks_reserved_claims_and_oversize() {
+        let valid = CustomClaimsConfig {
+            include_roles_without_scope: true,
+            include_global_role: true,
+            mappings: vec![CustomClaimMapping {
+                claim: "department".to_owned(),
+                source: CustomClaimSource::Preference {
+                    key: "org.department".to_owned(),
+                },
+                targets: vec![ClaimTarget::IdToken, ClaimTarget::Userinfo],
+                required_scope: Some("profile".to_owned()),
+            }],
+        };
+        assert!(validate_custom_claims_config(&valid).is_ok());
+
+        for reserved in [
+            "iss", "sub", "aud", "exp", "iat", "nbf", "jti", "nonce", "azp", "amr", "act", "role",
+            "roles",
+        ] {
+            let bad = CustomClaimsConfig {
+                mappings: vec![CustomClaimMapping {
+                    claim: reserved.to_owned(),
+                    source: CustomClaimSource::Username,
+                    targets: vec![ClaimTarget::AccessToken],
+                    required_scope: None,
+                }],
+                ..Default::default()
+            };
+            assert!(
+                validate_custom_claims_config(&bad).is_err(),
+                "expected reserved claim '{reserved}' to be rejected"
+            );
+        }
     }
 }

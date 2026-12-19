@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use idwick_core::clock::Clock;
-use idwick_core::domain::{SigningAlgorithm, User};
+use idwick_core::domain::{RESERVED_JWT_CLAIMS, SigningAlgorithm, User};
 use idwick_core::ids::{ClientId, UserId};
 use idwick_crypto::{JwtValidation, KeyManager, compute_at_hash};
 use serde::{Deserialize, Serialize};
@@ -11,24 +11,29 @@ use uuid::{NoContext, Timestamp, Uuid};
 
 use crate::error::OidcError;
 
-/// Standard JWT / OIDC claim names that `ClaimsEnricher` is forbidden from overwriting.
-const RESERVED_CLAIMS: &[&str] = &[
-    "iss",
-    "sub",
-    "aud",
-    "exp",
-    "iat",
-    "nbf",
-    "jti",
-    "nonce",
-    "auth_time",
-    "amr",
-    "at_hash",
-    "scope",
-    "token_use",
-    "azp",
-    "client_id",
-];
+/// RFC 8693 §4.1 actor claim identifying the acting admin during an impersonation session.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ActorClaim {
+    pub sub: String,
+}
+
+impl ActorClaim {
+    #[must_use]
+    pub fn from_user_id(user_id: UserId) -> Self {
+        Self {
+            sub: user_id.to_string(),
+        }
+    }
+}
+
+/// Strips all standard/reserved JWT and OIDC claim names from enriched custom claims (defense in depth).
+#[must_use]
+pub fn filter_safe_extra_claims(claims: BTreeMap<String, Value>) -> BTreeMap<String, Value> {
+    claims
+        .into_iter()
+        .filter(|(k, _)| !RESERVED_JWT_CLAIMS.contains(&k.as_str()))
+        .collect()
+}
 
 /// Claims embedded in an idwick JWT `access_token`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -45,6 +50,8 @@ pub struct AccessTokenClaims {
     pub client_id: Option<String>,
     pub scope: String,
     pub token_use: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub act: Option<ActorClaim>,
     #[serde(flatten)]
     pub extra: BTreeMap<String, Value>,
 }
@@ -81,9 +88,14 @@ pub struct IdTokenClaims {
     pub email: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub email_verified: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub act: Option<ActorClaim>,
+    #[serde(flatten)]
+    pub extra: BTreeMap<String, Value>,
 }
 
 /// Builds `AccessTokenClaims` while filtering out any reserved claim keys returned by `ClaimsEnricher`.
+#[allow(clippy::too_many_arguments)]
 #[must_use]
 pub fn build_access_token_claims(
     issuer: &str,
@@ -92,14 +104,12 @@ pub fn build_access_token_claims(
     scopes: &[String],
     now: OffsetDateTime,
     ttl: Duration,
+    act: Option<ActorClaim>,
     enriched_claims: BTreeMap<String, Value>,
 ) -> AccessTokenClaims {
     let iat = now.unix_timestamp();
     let exp = iat.saturating_add(ttl.whole_seconds());
-    let extra = enriched_claims
-        .into_iter()
-        .filter(|(k, _)| !RESERVED_CLAIMS.contains(&k.as_str()))
-        .collect();
+    let extra = filter_safe_extra_claims(enriched_claims);
 
     let secs = u64::try_from(now.unix_timestamp()).unwrap_or(0);
     let jti = Uuid::new_v7(Timestamp::from_unix(NoContext, secs, now.nanosecond())).to_string();
@@ -115,6 +125,7 @@ pub fn build_access_token_claims(
         client_id: Some(client_id.as_str().to_owned()),
         scope: scopes.join(" "),
         token_use: "access".to_owned(),
+        act,
         extra,
     }
 }
@@ -144,11 +155,12 @@ pub fn build_client_credentials_access_token_claims(
         client_id: Some(client_id.as_str().to_owned()),
         scope: scopes.join(" "),
         token_use: "access".to_owned(),
+        act: None,
         extra: BTreeMap::new(),
     }
 }
 
-/// Builds `IdTokenClaims` scoped to the granted OIDC scopes (`openid`, `profile`, `email`).
+/// Builds `IdTokenClaims` scoped to the granted OIDC scopes (`openid`, `profile`, `email`, `roles`).
 #[allow(clippy::too_many_arguments)]
 #[must_use]
 pub fn build_id_token_claims(
@@ -163,10 +175,35 @@ pub fn build_id_token_claims(
     nonce: Option<String>,
     access_token: &str,
     signing_algorithm: SigningAlgorithm,
+    act: Option<ActorClaim>,
+    enriched_claims: BTreeMap<String, Value>,
 ) -> IdTokenClaims {
     let has_profile = scopes.iter().any(|s| s == "profile");
     let has_email = scopes.iter().any(|s| s == "email");
     let amr = amr.filter(|methods| !methods.is_empty());
+
+    let mut extra = filter_safe_extra_claims(enriched_claims);
+    let enriched_role = extra
+        .remove("role")
+        .and_then(|v| v.as_str().map(str::to_owned));
+    let role = if has_profile {
+        Some(user.role.as_str().to_owned())
+    } else {
+        enriched_role
+    };
+
+    // Strip standard profile/email keys from `extra` to prevent duplicate JSON fields via flatten.
+    for standard_key in [
+        "preferred_username",
+        "name",
+        "picture",
+        "locale",
+        "zoneinfo",
+        "email",
+        "email_verified",
+    ] {
+        extra.remove(standard_key);
+    }
 
     IdTokenClaims {
         iss: issuer.to_owned(),
@@ -203,17 +240,15 @@ pub fn build_id_token_claims(
         } else {
             None
         },
-        role: if has_profile {
-            Some(user.role.as_str().to_owned())
-        } else {
-            None
-        },
+        role,
         email: if has_email { user.email.clone() } else { None },
         email_verified: if has_email {
             Some(user.email_verified_at.is_some())
         } else {
             None
         },
+        act,
+        extra,
     }
 }
 

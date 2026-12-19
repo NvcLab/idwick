@@ -99,6 +99,8 @@ async fn make_harness(runtime_cfg: RuntimeConfig) -> TestHarness {
         user_agent: Some("DeviceTestBrowser/1.0".into()),
         ip_address: Some("198.51.100.10".into()),
         amr: vec!["pwd".into(), "otp".into()],
+        impersonated_by: None,
+        impersonation_reason: None,
         last_seen_at: base_now,
         expires_at: base_now + Duration::hours(24),
         revoked_at: None,
@@ -121,6 +123,7 @@ async fn make_harness(runtime_cfg: RuntimeConfig) -> TestHarness {
         signing_algorithm: idwick_core::domain::SigningAlgorithm::EdDsa,
         is_public: true,
         backchannel_logout_uri: None,
+        custom_claims_config: None,
         created_at: base_now,
         updated_at: base_now,
     };
@@ -138,6 +141,7 @@ async fn make_harness(runtime_cfg: RuntimeConfig) -> TestHarness {
         signing_algorithm: idwick_core::domain::SigningAlgorithm::EdDsa,
         is_public: false,
         backchannel_logout_uri: None,
+        custom_claims_config: None,
         created_at: base_now,
         updated_at: base_now,
     };
@@ -153,6 +157,7 @@ async fn make_harness(runtime_cfg: RuntimeConfig) -> TestHarness {
         signing_algorithm: idwick_core::domain::SigningAlgorithm::EdDsa,
         is_public: true,
         backchannel_logout_uri: None,
+        custom_claims_config: None,
         created_at: base_now,
         updated_at: base_now,
     };

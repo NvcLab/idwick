@@ -10,7 +10,7 @@ from jwt import PyJWK
 
 from idwick.errors import IdwickConfigError, IdwickTokenError
 from idwick.jwks import AsyncJwksCache, SyncJwksCache
-from idwick.models import AccessTokenClaims, IdTokenClaims
+from idwick.models import AccessTokenClaims, ActorClaim, IdTokenClaims
 
 DEFAULT_ALLOWED_ALGORITHMS: tuple[str, ...] = ("EdDSA", "ES256", "RS256")
 _SUPPORTED_ASYMMETRIC_ALGORITHMS: frozenset[str] = frozenset(
@@ -129,6 +129,20 @@ def _decode_with_key(
     return payload
 
 
+def _extract_roles(payload: dict[str, Any]) -> tuple[str, ...]:
+    raw = payload.get("roles")
+    if isinstance(raw, list):
+        return tuple(item for item in raw if isinstance(item, str))
+    return ()
+
+
+def _extract_actor(payload: dict[str, Any]) -> ActorClaim | None:
+    raw = payload.get("act")
+    if isinstance(raw, dict) and isinstance(raw.get("sub"), str) and raw["sub"]:
+        return ActorClaim(sub=raw["sub"])
+    return None
+
+
 def _to_access_claims(payload: dict[str, Any]) -> AccessTokenClaims:
     if payload.get("token_use") != "access":
         raise IdwickTokenError(
@@ -148,6 +162,8 @@ def _to_access_claims(payload: dict[str, Any]) -> AccessTokenClaims:
         scope=str(payload.get("scope", "")),
         token_use="access",  # noqa: S106
         role=payload["role"] if isinstance(payload.get("role"), str) else None,
+        roles=_extract_roles(payload),
+        act=_extract_actor(payload),
         email=payload["email"] if isinstance(payload.get("email"), str) else None,
         email_verified=(
             payload["email_verified"] if isinstance(payload.get("email_verified"), bool) else None
@@ -193,6 +209,8 @@ def _to_id_claims(payload: dict[str, Any], *, expected_nonce: str | None) -> IdT
         locale=payload["locale"] if isinstance(payload.get("locale"), str) else None,
         zoneinfo=payload["zoneinfo"] if isinstance(payload.get("zoneinfo"), str) else None,
         role=payload["role"] if isinstance(payload.get("role"), str) else None,
+        roles=_extract_roles(payload),
+        act=_extract_actor(payload),
         email=payload["email"] if isinstance(payload.get("email"), str) else None,
         email_verified=(
             payload["email_verified"] if isinstance(payload.get("email_verified"), bool) else None

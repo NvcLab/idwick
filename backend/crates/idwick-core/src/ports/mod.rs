@@ -7,9 +7,9 @@ use time::OffsetDateTime;
 
 use crate::CoreError;
 use crate::domain::{
-    AuditLogEntry, OAuthClient, RefreshToken, RetentionCleanupReport, Session, SigningKey,
-    SigningKeyStatus, StoredEmailSmtpConfig, TelegramBot, User, UserCredential, UserIdentity,
-    UserMfaBackupCode, UserMfaSettings, UserRole,
+    AuditLogEntry, ClientRoleAssignment, OAuthClient, RefreshToken, RetentionCleanupReport,
+    Session, SigningKey, SigningKeyStatus, StoredEmailSmtpConfig, TelegramBot, User,
+    UserCredential, UserIdentity, UserMfaBackupCode, UserMfaSettings, UserRole,
 };
 use crate::ids::{
     ClientId, CredentialId, IdentityId, KeyId, RefreshTokenId, SessionId, TelegramBotId,
@@ -162,6 +162,11 @@ pub trait SessionRepo: Send {
         session_hash: &str,
     ) -> Result<Option<Session>, CoreError>;
     async fn list_sessions_for_user(&mut self, user_id: UserId) -> Result<Vec<Session>, CoreError>;
+    async fn list_active_impersonation_sessions_for_user(
+        &mut self,
+        user_id: UserId,
+        now: OffsetDateTime,
+    ) -> Result<Vec<Session>, CoreError>;
     async fn touch_session_last_seen(
         &mut self,
         id: SessionId,
@@ -317,6 +322,30 @@ pub trait MfaRepo: Send {
     async fn delete_all_backup_codes(&mut self, user_id: UserId) -> Result<u64, CoreError>;
 }
 
+/// Transactional repository for per-client RBAC role assignments (`user_client_roles`).
+#[async_trait]
+pub trait UserClientRoleRepo: Send {
+    async fn grant_user_client_role(
+        &mut self,
+        assignment: &ClientRoleAssignment,
+    ) -> Result<ClientRoleAssignment, CoreError>;
+    async fn revoke_user_client_role(
+        &mut self,
+        user_id: UserId,
+        client_id: &ClientId,
+        role: &str,
+    ) -> Result<bool, CoreError>;
+    async fn list_user_client_roles(
+        &mut self,
+        user_id: UserId,
+        client_id: Option<&ClientId>,
+    ) -> Result<Vec<ClientRoleAssignment>, CoreError>;
+    async fn list_client_role_assignments(
+        &mut self,
+        client_id: &ClientId,
+    ) -> Result<Vec<ClientRoleAssignment>, CoreError>;
+}
+
 /// Transactional unit of work ensuring multi-table mutations commit atomically.
 #[async_trait]
 pub trait UnitOfWork:
@@ -331,6 +360,7 @@ pub trait UnitOfWork:
     + TelegramBotRepo
     + EmailSmtpConfigRepo
     + MfaRepo
+    + UserClientRoleRepo
     + Send
 {
     async fn commit(self: Box<Self>) -> Result<(), CoreError>;
@@ -607,14 +637,23 @@ pub struct ClaimsContext {
     pub scopes: Vec<String>,
 }
 
+/// Per-surface custom claims returned by `ClaimsEnricher`.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct EnrichedClaims {
+    pub id_token: BTreeMap<String, Value>,
+    pub access_token: BTreeMap<String, Value>,
+    pub userinfo: BTreeMap<String, Value>,
+}
+
 /// Extensibility hook for adding custom claims (e.g., per-client RBAC roles, orgs, tenant IDs)
-/// to minted access tokens without modifying `idwick-oidc`.
+/// to minted OIDC tokens and `/oauth/userinfo` without coupling `idwick-oidc` to admin internals.
 ///
 /// Reserved standard JWT/OIDC claims (`iss`, `sub`, `aud`, `exp`, `iat`, `nbf`, `jti`, `nonce`,
-/// `auth_time`, `scope`, `token_use`, `azp`) are protected and ignored if returned.
+/// `auth_time`, `amr`, `at_hash`, `scope`, `token_use`, `azp`, `client_id`, `act`) are protected
+/// and stripped by `idwick-oidc` if returned.
 #[async_trait]
 pub trait ClaimsEnricher: Send + Sync {
-    async fn enrich(&self, ctx: &ClaimsContext) -> Result<BTreeMap<String, Value>, CoreError>;
+    async fn enrich(&self, ctx: &ClaimsContext) -> Result<EnrichedClaims, CoreError>;
 }
 
 /// Default no-op `ClaimsEnricher` emitting no additional custom claims.
@@ -623,8 +662,8 @@ pub struct NoopClaimsEnricher;
 
 #[async_trait]
 impl ClaimsEnricher for NoopClaimsEnricher {
-    async fn enrich(&self, _ctx: &ClaimsContext) -> Result<BTreeMap<String, Value>, CoreError> {
-        Ok(BTreeMap::new())
+    async fn enrich(&self, _ctx: &ClaimsContext) -> Result<EnrichedClaims, CoreError> {
+        Ok(EnrichedClaims::default())
     }
 }
 

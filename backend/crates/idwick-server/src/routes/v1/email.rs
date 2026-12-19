@@ -493,6 +493,8 @@ async fn resolve_or_create_email_user_session(
             user_agent: idwick_core::domain::sanitize_user_agent(user_agent.as_deref()),
             ip_address: ip_str.clone(),
             amr: vec!["otp".to_owned()],
+            impersonated_by: None,
+            impersonation_reason: None,
             last_seen_at: now,
             expires_at: now + session_ttl,
             revoked_at: None,
@@ -1165,6 +1167,7 @@ pub async fn profile_email_verify_start(
     body: axum::body::Bytes,
 ) -> Result<(StatusCode, Json<EmailActionAcceptedResponse>), ApiProblem> {
     verify_csrf(&state, &headers)?;
+    crate::http::session::reject_if_impersonated(&auth.session)?;
 
     let effective = resolve_effective_email(&state).await?;
     if !effective.capabilities.verification_enabled {
