@@ -39,7 +39,8 @@ idwick/
 │       │       ├── google.rs         # v0.2: Google OAuth2/OIDC
 │       │       ├── telegram.rs       # v0.3: Multi-bot Telegram Mini App + Login Widget
 │       │       ├── webauthn.rs       # v0.4: Passkeys (webauthn-rs)
-│       │       └── password.rs       # v0.5: Optional Email + Password (Argon2id) + TOTP
+│       │       ├── email/            # v0.5: Pluggable SMTP EmailSender, Magic Links, Email OTP
+│       │       └── password.rs       # v0.5: Optional Email + Password (Argon2id) & HIBP k-Anonymity
 │       │
 │       └── idwick-server/            # Thin HTTP transport (Axum), DI wiring (AppState), OpenAPI, observability, optional SPA
 │           └── src/
