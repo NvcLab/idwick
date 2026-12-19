@@ -24,8 +24,9 @@ use idwick_crypto::{
     DEFAULT_ARGON2_PARALLELISM, KeyRotationPolicy, SigningAlgorithm,
 };
 use idwick_oidc::{
-    DEFAULT_ACCESS_TOKEN_TTL_SECS, DEFAULT_AUTH_CODE_TTL_SECS, DEFAULT_ID_TOKEN_TTL_SECS,
-    DEFAULT_REFRESH_TOKEN_TTL_SECS, OidcConfig, validate_redirect_uri_syntax,
+    DEFAULT_ACCESS_TOKEN_TTL_SECS, DEFAULT_AUTH_CODE_TTL_SECS, DEFAULT_DEVICE_CODE_TTL_SECS,
+    DEFAULT_DEVICE_POLL_INTERVAL_SECS, DEFAULT_ID_TOKEN_TTL_SECS, DEFAULT_REFRESH_TOKEN_TTL_SECS,
+    OidcConfig, validate_redirect_uri_syntax,
 };
 #[cfg(feature = "provider-apple")]
 use idwick_providers::{
@@ -338,6 +339,14 @@ where
     Ok(parsed)
 }
 
+const fn default_device_code_ttl_secs() -> u64 {
+    DEFAULT_DEVICE_CODE_TTL_SECS as u64
+}
+
+const fn default_device_poll_interval_secs() -> u64 {
+    DEFAULT_DEVICE_POLL_INTERVAL_SECS as u64
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OidcServerConfig {
     pub issuer: String,
@@ -345,6 +354,12 @@ pub struct OidcServerConfig {
     pub id_token_ttl_secs: u64,
     pub refresh_token_ttl_secs: u64,
     pub auth_code_ttl_secs: u64,
+    #[serde(default = "default_device_code_ttl_secs")]
+    pub device_code_ttl_secs: u64,
+    #[serde(default = "default_device_poll_interval_secs")]
+    pub device_poll_interval_secs: u64,
+    #[serde(default)]
+    pub device_verification_url: Option<String>,
     pub session_ttl_secs: u64,
     pub session_cookie_name: String,
     pub csrf_cookie_name: String,
@@ -2174,6 +2189,9 @@ impl Default for DefaultConfig {
                 refresh_token_ttl_secs: u64::try_from(DEFAULT_REFRESH_TOKEN_TTL_SECS)
                     .unwrap_or(2_592_000),
                 auth_code_ttl_secs: u64::try_from(DEFAULT_AUTH_CODE_TTL_SECS).unwrap_or(60),
+                device_code_ttl_secs: default_device_code_ttl_secs(),
+                device_poll_interval_secs: default_device_poll_interval_secs(),
+                device_verification_url: None,
                 session_ttl_secs: DEFAULT_SESSION_TTL_SECS,
                 session_cookie_name: "idwick_session".to_owned(),
                 csrf_cookie_name: "idwick_csrf".to_owned(),
@@ -2854,6 +2872,10 @@ impl AppConfig {
             .context("oidc.refresh_token_ttl_secs out of range")?;
         let code_ttl = i64::try_from(self.oidc.auth_code_ttl_secs)
             .context("oidc.auth_code_ttl_secs out of range")?;
+        let device_code_ttl = i64::try_from(self.oidc.device_code_ttl_secs)
+            .context("oidc.device_code_ttl_secs out of range")?;
+        let device_poll_interval = i64::try_from(self.oidc.device_poll_interval_secs)
+            .context("oidc.device_poll_interval_secs out of range")?;
 
         let oidc = OidcConfig::new(
             &self.oidc.issuer,
@@ -2862,6 +2884,13 @@ impl AppConfig {
             time::Duration::seconds(refresh_ttl),
             time::Duration::seconds(code_ttl),
         )
+        .and_then(|cfg| {
+            cfg.with_device_config(
+                time::Duration::seconds(device_code_ttl),
+                time::Duration::seconds(device_poll_interval),
+                self.oidc.device_verification_url.clone(),
+            )
+        })
         .map_err(|err| anyhow::anyhow!("{err}"))?;
 
         let cookie_name = self.oidc.session_cookie_name.trim();

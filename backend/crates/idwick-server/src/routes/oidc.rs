@@ -15,8 +15,9 @@ use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use idwick_core::secrets::SecretString;
 use idwick_oidc::{
     AuthorizationCodeGrantRequest, AuthorizeOutcome, AuthorizeRequest, ClientAuth,
-    ClientCredentialsGrantRequest, IntrospectCaller, IntrospectRequest, LogoutRequest, OidcError,
-    RefreshTokenGrantRequest, RequestContext, RevokeRequest,
+    ClientCredentialsGrantRequest, DeviceAuthorizationRequest, DeviceCodeGrantRequest,
+    IntrospectCaller, IntrospectRequest, LogoutRequest, OidcError, RefreshTokenGrantRequest,
+    RequestContext, RevokeRequest,
 };
 use serde::{Deserialize, Serialize};
 use url::form_urlencoded;
@@ -425,12 +426,79 @@ pub async fn authorize(
 }
 
 #[derive(Deserialize)]
+pub struct DeviceAuthorizationForm {
+    pub client_id: Option<String>,
+    pub client_secret: Option<String>,
+    pub scope: Option<String>,
+}
+
+/// `POST /oauth/device_authorization` (RFC 8628 §3.1-3.2)
+pub async fn device_authorization(
+    State(state): State<AppState>,
+    OptionalPeerIp(peer_ip): OptionalPeerIp,
+    headers: HeaderMap,
+    form: Result<Form<DeviceAuthorizationForm>, FormRejection>,
+) -> Response {
+    let (client_ip, ctx) = extract_request_context(&state, peer_ip, &headers);
+    if let Err(resp) = enforce_rate_limit(&state, RateLimitBucket::Auth, client_ip).await {
+        return resp;
+    }
+
+    let Form(payload) = match form {
+        Ok(f) => f,
+        Err(_) => {
+            return oauth2_error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "expected application/x-www-form-urlencoded device authorization request body",
+            );
+        }
+    };
+
+    let client_auth = match extract_client_auth(
+        &headers,
+        payload.client_id.as_deref(),
+        payload.client_secret.as_deref(),
+    ) {
+        Ok(auth) => auth,
+        Err(err) => return map_oidc_error(&err),
+    };
+
+    let runtime = state.runtime_config.load();
+    match state
+        .oidc
+        .request_device_authorization(
+            &runtime.oidc,
+            &client_auth,
+            DeviceAuthorizationRequest {
+                scope: payload.scope,
+            },
+            &ctx,
+        )
+        .await
+    {
+        Ok(resp) => {
+            let mut response = (StatusCode::OK, Json(resp)).into_response();
+            response
+                .headers_mut()
+                .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            response
+                .headers_mut()
+                .insert(PRAGMA, HeaderValue::from_static("no-cache"));
+            response
+        }
+        Err(err) => map_oidc_error(&err),
+    }
+}
+
+#[derive(Deserialize)]
 pub struct TokenForm {
     pub grant_type: Option<String>,
     pub code: Option<String>,
     pub redirect_uri: Option<String>,
     pub code_verifier: Option<String>,
     pub refresh_token: Option<String>,
+    pub device_code: Option<String>,
     pub scope: Option<String>,
     pub client_id: Option<String>,
     pub client_secret: Option<String>,
@@ -474,6 +542,7 @@ pub async fn token(
         "authorization_code" => OidcGrantType::AuthorizationCode,
         "refresh_token" => OidcGrantType::RefreshToken,
         "client_credentials" => OidcGrantType::ClientCredentials,
+        "urn:ietf:params:oauth:grant-type:device_code" => OidcGrantType::DeviceCode,
         _ => OidcGrantType::Other,
     };
 
@@ -560,8 +629,31 @@ pub async fn token(
                 )
                 .await
         }
+        "urn:ietf:params:oauth:grant-type:device_code" => {
+            let Some(device_code) = payload.device_code.filter(|s| !s.is_empty()) else {
+                state
+                    .metrics
+                    .record_oidc_token(grant_label, OidcTokenOutcome::Error);
+                return oauth2_error_response(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_request",
+                    "missing required parameter 'device_code'",
+                );
+            };
+            state
+                .oidc
+                .exchange_device_code(
+                    &runtime.oidc,
+                    &client_auth,
+                    DeviceCodeGrantRequest {
+                        device_code: SecretString::from(device_code),
+                    },
+                    &ctx,
+                )
+                .await
+        }
         _ => Err(OidcError::UnsupportedGrantType(
-            "supported grant_types are authorization_code, refresh_token, and client_credentials"
+            "supported grant_types are authorization_code, refresh_token, client_credentials, and urn:ietf:params:oauth:grant-type:device_code"
                 .into(),
         )),
     };

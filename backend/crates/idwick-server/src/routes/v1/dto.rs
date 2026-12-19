@@ -1016,6 +1016,66 @@ pub struct ConsentDecisionResponse {
     pub redirect_to: String,
 }
 
+/// Pending RFC 8628 device authorization details returned by `GET /api/v1/oidc/device`.
+///
+/// Custom `Debug` redacts `user_code` so codes never leak into logs.
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct DeviceVerificationInfoResponse {
+    pub client_id: String,
+    pub client_name: String,
+    pub scopes: Vec<String>,
+    /// Canonical normalized `XXXX-XXXX` user code.
+    pub user_code: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub expires_at: OffsetDateTime,
+    pub user_email: Option<String>,
+    pub user_display_name: Option<String>,
+}
+
+impl std::fmt::Debug for DeviceVerificationInfoResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DeviceVerificationInfoResponse")
+            .field("client_id", &self.client_id)
+            .field("client_name", &self.client_name)
+            .field("scopes", &self.scopes)
+            .field("user_code", &"[REDACTED]")
+            .field("expires_at", &self.expires_at)
+            .field(
+                "user_email",
+                &self.user_email.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("user_display_name", &self.user_display_name)
+            .finish()
+    }
+}
+
+/// Request body for `POST /api/v1/oidc/device`.
+///
+/// Custom `Debug` redacts `user_code` so codes never leak into logs.
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct DeviceDecisionRequest {
+    /// User code displayed on the device (normalized server-side).
+    pub user_code: String,
+    /// User decision: `"approve"` or `"deny"`.
+    pub decision: String,
+}
+
+impl std::fmt::Debug for DeviceDecisionRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DeviceDecisionRequest")
+            .field("user_code", &"[REDACTED]")
+            .field("decision", &self.decision)
+            .finish()
+    }
+}
+
+/// Response body for `POST /api/v1/oidc/device`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct DeviceDecisionResponse {
+    /// Resolution status: `"approved"` or `"denied"`.
+    pub status: String,
+}
+
 // =============================================================================
 // WebAuthn / Passkey Management & Passwordless Sign-In DTOs
 // =============================================================================

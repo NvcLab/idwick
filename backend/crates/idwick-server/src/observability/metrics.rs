@@ -115,6 +115,7 @@ pub enum OidcGrantType {
     AuthorizationCode,
     RefreshToken,
     ClientCredentials,
+    DeviceCode,
     Other,
 }
 

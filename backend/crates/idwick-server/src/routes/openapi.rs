@@ -7,8 +7,8 @@ use utoipa::{Modify, OpenApi};
 use crate::http::problem::ApiProblem;
 use crate::routes::internal;
 use crate::routes::v1::{
-    admin, admin_email, admin_telegram, auth, consent, dto, email, forward, mfa, password, profile,
-    sessions, telegram, ui_config, webauthn,
+    admin, admin_email, admin_telegram, auth, consent, device, dto, email, forward, mfa, password,
+    profile, sessions, telegram, ui_config, webauthn,
 };
 
 struct SecurityAddon;
@@ -52,6 +52,8 @@ impl Modify for SecurityAddon {
         ui_config::get_ui_config,
         consent::get_consent,
         consent::submit_consent,
+        device::get_device_verification,
+        device::submit_device_decision,
         auth::list_providers,
         auth::login_start,
         auth::login_callback,
@@ -175,6 +177,9 @@ impl Modify for SecurityAddon {
             dto::ConsentChallengeResponse,
             dto::ConsentDecisionRequest,
             dto::ConsentDecisionResponse,
+            dto::DeviceVerificationInfoResponse,
+            dto::DeviceDecisionRequest,
+            dto::DeviceDecisionResponse,
             dto::PasskeyDto,
             dto::PasskeysListResponse,
             dto::PasskeyRegisterStartRequest,
