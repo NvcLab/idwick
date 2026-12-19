@@ -2,7 +2,10 @@ use std::sync::Arc;
 use std::time::Duration as StdDuration;
 
 use idwick_core::clock::Clock;
-use idwick_core::domain::{AuditLogEntry, OAuthClient, RefreshToken, User};
+use idwick_core::domain::{
+    AuditLogEntry, GRANT_AUTHORIZATION_CODE, GRANT_CLIENT_CREDENTIALS, GRANT_REFRESH_TOKEN,
+    OAuthClient, RefreshToken, SUPPORTED_OAUTH_GRANTS, SigningAlgorithm, User,
+};
 use idwick_core::events::{DomainEvent, EventBus};
 use idwick_core::ids::{AuditLogId, ClientId, RefreshTokenId, TokenFamilyId, UserId};
 use idwick_core::ports::{
@@ -21,7 +24,8 @@ use time::OffsetDateTime;
 use crate::config::OidcConfig;
 use crate::error::OidcError;
 use crate::tokens::{
-    build_access_token_claims, build_id_token_claims, verify_access_token, verify_id_token_hint,
+    build_access_token_claims, build_client_credentials_access_token_claims, build_id_token_claims,
+    verify_access_token, verify_id_token_hint,
 };
 use crate::validation::{append_query_params, match_exact_redirect_uri, parse_and_validate_scopes};
 
@@ -64,6 +68,8 @@ pub struct DiscoveryDocument {
     pub userinfo_endpoint: String,
     pub jwks_uri: String,
     pub revocation_endpoint: String,
+    pub introspection_endpoint: String,
+    pub device_authorization_endpoint: String,
     pub end_session_endpoint: String,
     pub response_types_supported: Vec<String>,
     pub subject_types_supported: Vec<String>,
@@ -71,6 +77,7 @@ pub struct DiscoveryDocument {
     pub scopes_supported: Vec<String>,
     pub token_endpoint_auth_methods_supported: Vec<String>,
     pub revocation_endpoint_auth_methods_supported: Vec<String>,
+    pub introspection_endpoint_auth_methods_supported: Vec<String>,
     pub grant_types_supported: Vec<String>,
     pub code_challenge_methods_supported: Vec<String>,
     pub claims_supported: Vec<String>,
@@ -132,14 +139,22 @@ pub struct RefreshTokenGrantRequest {
     pub scope: Option<String>,
 }
 
+/// Parameters for `POST /oauth/token` with `grant_type=client_credentials` (RFC 6749 §4.4).
+#[derive(Debug, Clone, Default)]
+pub struct ClientCredentialsGrantRequest {
+    pub scope: Option<String>,
+}
+
 /// Standardized OAuth2 / OIDC token response payload.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct TokenResponse {
     pub access_token: String,
     pub token_type: String,
     pub expires_in: i64,
-    pub id_token: String,
-    pub refresh_token: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id_token: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub refresh_token: Option<String>,
     pub scope: String,
 }
 
@@ -149,8 +164,11 @@ impl std::fmt::Debug for TokenResponse {
             .field("access_token", &"[REDACTED]")
             .field("token_type", &self.token_type)
             .field("expires_in", &self.expires_in)
-            .field("id_token", &"[REDACTED]")
-            .field("refresh_token", &"[REDACTED]")
+            .field("id_token", &self.id_token.as_ref().map(|_| "[REDACTED]"))
+            .field(
+                "refresh_token",
+                &self.refresh_token.as_ref().map(|_| "[REDACTED]"),
+            )
             .field("scope", &self.scope)
             .finish()
     }
@@ -324,10 +342,15 @@ impl OidcService {
             userinfo_endpoint: cfg.endpoint("/oauth/userinfo"),
             jwks_uri: cfg.endpoint("/.well-known/jwks.json"),
             revocation_endpoint: cfg.endpoint("/oauth/revoke"),
+            introspection_endpoint: cfg.endpoint("/oauth/introspect"),
+            device_authorization_endpoint: cfg.endpoint("/oauth/device_authorization"),
             end_session_endpoint: cfg.endpoint("/oauth/logout"),
             response_types_supported: vec!["code".to_owned()],
             subject_types_supported: vec!["public".to_owned()],
-            id_token_signing_alg_values_supported: vec!["EdDSA".to_owned()],
+            id_token_signing_alg_values_supported: SigningAlgorithm::ALL
+                .iter()
+                .map(|alg| alg.as_str().to_owned())
+                .collect(),
             scopes_supported: vec![
                 "openid".to_owned(),
                 "profile".to_owned(),
@@ -344,10 +367,14 @@ impl OidcService {
                 "client_secret_post".to_owned(),
                 "none".to_owned(),
             ],
-            grant_types_supported: vec![
-                "authorization_code".to_owned(),
-                "refresh_token".to_owned(),
+            introspection_endpoint_auth_methods_supported: vec![
+                "client_secret_basic".to_owned(),
+                "client_secret_post".to_owned(),
             ],
+            grant_types_supported: SUPPORTED_OAUTH_GRANTS
+                .iter()
+                .map(|grant| (*grant).to_owned())
+                .collect(),
             code_challenge_methods_supported: vec!["S256".to_owned()],
             claims_supported: vec![
                 "sub".to_owned(),
@@ -737,6 +764,15 @@ impl OidcService {
         ctx: &RequestContext,
     ) -> Result<TokenResponse, OidcError> {
         let client = self.authenticate_client(client_auth).await?;
+        if !client
+            .allowed_grants
+            .iter()
+            .any(|g| g == GRANT_AUTHORIZATION_CODE)
+        {
+            return Err(OidcError::UnauthorizedClient(
+                "client is not authorized for the authorization_code grant".into(),
+            ));
+        }
 
         // Single-use atomic GETDEL consumption.
         let code_key = format!(
@@ -799,24 +835,31 @@ impl OidcService {
             user
         };
 
+        let issue_refresh = client
+            .allowed_grants
+            .iter()
+            .any(|g| g == GRANT_REFRESH_TOKEN);
         let family_id = TokenFamilyId::new_at(now);
         // Mint JWTs (ClaimsEnricher + KeyManager) outside any open DB transaction.
         let (response, refresh_record) = self
             .mint_token_bundle(
                 cfg,
                 &user,
-                &client.client_id,
+                &client,
                 &record.scopes,
                 now,
                 Some(record.auth_time),
                 Some(record.amr),
                 record.nonce,
                 family_id,
+                issue_refresh,
             )
             .await?;
 
         let mut tx = self.storage.begin().await?;
-        tx.create_refresh_token(&refresh_record).await?;
+        if let Some(ref refresh_record) = refresh_record {
+            tx.create_refresh_token(refresh_record).await?;
+        }
         tx.insert_audit_log(&AuditLogEntry {
             id: AuditLogId::new_at(now),
             user_id: Some(user.id),
@@ -825,8 +868,8 @@ impl OidcService {
             user_agent: ctx.user_agent.clone(),
             metadata: json!({
                 "client_id": client.client_id.as_str(),
-                "grant_type": "authorization_code",
-                "family_id": family_id.to_string(),
+                "grant_type": GRANT_AUTHORIZATION_CODE,
+                "family_id": refresh_record.as_ref().map(|r| r.family_id.to_string()),
             }),
             created_at: now,
         })
@@ -854,6 +897,15 @@ impl OidcService {
         ctx: &RequestContext,
     ) -> Result<TokenResponse, OidcError> {
         let client = self.authenticate_client(client_auth).await?;
+        if !client
+            .allowed_grants
+            .iter()
+            .any(|g| g == GRANT_REFRESH_TOKEN)
+        {
+            return Err(OidcError::UnauthorizedClient(
+                "client is not authorized for the refresh_token grant".into(),
+            ));
+        }
         let now = self.clock.now();
         let token_hash = sha256_hex(req.refresh_token.expose_secret());
 
@@ -893,8 +945,9 @@ impl OidcService {
             ));
         }
 
+        let stored_has_openid = stored.scopes.iter().any(|s| s == "openid");
         let effective_scopes = if let Some(ref requested_scope) = req.scope {
-            parse_and_validate_scopes(requested_scope, &stored.scopes, true)?
+            parse_and_validate_scopes(requested_scope, &stored.scopes, stored_has_openid)?
         } else {
             stored.scopes.clone()
         };
@@ -932,15 +985,19 @@ impl OidcService {
             .mint_token_bundle(
                 cfg,
                 &user,
-                &client.client_id,
+                &client,
                 &effective_scopes,
                 now,
                 None,
                 None,
                 None,
                 stored.family_id,
+                true,
             )
             .await?;
+        let next_refresh = next_refresh.ok_or_else(|| {
+            OidcError::ServerError("refresh token minting unexpectedly returned None".into())
+        })?;
 
         // 3. Atomic single-UnitOfWork rotation: consume old + insert new + synchronous audit log.
         let mut tx = self.storage.begin().await?;
@@ -981,6 +1038,86 @@ impl OidcService {
             "rotated refresh token and issued fresh OIDC tokens"
         );
         Ok(response)
+    }
+
+    /// Handles `POST /oauth/token` with `grant_type=client_credentials` (RFC 6749 §4.4).
+    ///
+    /// Restricted to confidential clients explicitly granted `client_credentials` in `allowed_grants`.
+    /// Issues a signed JWT `access_token` (`sub == client_id`, `client_id == Some(client_id)`)
+    /// with `id_token: None` and `refresh_token: None`, and writes a synchronous
+    /// `oidc.client_credentials_issued` audit log entry.
+    pub async fn issue_client_credentials(
+        &self,
+        config: &OidcConfig,
+        client_auth: &ClientAuth,
+        req: ClientCredentialsGrantRequest,
+        ctx: &RequestContext,
+    ) -> Result<TokenResponse, OidcError> {
+        let client = self.authenticate_client(client_auth).await?;
+        if client.is_public {
+            return Err(OidcError::InvalidClient(
+                "public clients cannot use the client_credentials grant".into(),
+            ));
+        }
+        if !client
+            .allowed_grants
+            .iter()
+            .any(|g| g == GRANT_CLIENT_CREDENTIALS)
+        {
+            return Err(OidcError::UnauthorizedClient(
+                "client is not authorized for the client_credentials grant".into(),
+            ));
+        }
+
+        let scopes = if let Some(ref requested_scope) = req.scope {
+            parse_and_validate_scopes(requested_scope, &client.allowed_scopes, false)?
+        } else {
+            client.allowed_scopes.clone()
+        };
+
+        let now = self.clock.now();
+        let access_claims = build_client_credentials_access_token_claims(
+            &config.issuer,
+            &client.client_id,
+            &scopes,
+            now,
+            config.access_token_ttl,
+        );
+        let access_token = self
+            .key_manager
+            .sign_jwt_for(client.signing_algorithm, &access_claims)
+            .await?;
+
+        let mut tx = self.storage.begin().await?;
+        tx.insert_audit_log(&AuditLogEntry {
+            id: AuditLogId::new_at(now),
+            user_id: None,
+            event_type: "oidc.client_credentials_issued".into(),
+            ip_address: ctx.ip_address.clone(),
+            user_agent: ctx.user_agent.clone(),
+            metadata: json!({
+                "client_id": client.client_id.as_str(),
+                "grant_type": GRANT_CLIENT_CREDENTIALS,
+                "scopes": &scopes,
+            }),
+            created_at: now,
+        })
+        .await?;
+        tx.commit().await?;
+
+        tracing::info!(
+            client_id = %client.client_id,
+            "issued client_credentials M2M access token"
+        );
+
+        Ok(TokenResponse {
+            access_token,
+            token_type: "Bearer".to_owned(),
+            expires_in: config.access_token_ttl.whole_seconds(),
+            id_token: None,
+            refresh_token: None,
+            scope: scopes.join(" "),
+        })
     }
 
     async fn handle_refresh_token_reuse(
@@ -1299,14 +1436,16 @@ impl OidcService {
         &self,
         cfg: &OidcConfig,
         user: &User,
-        client_id: &ClientId,
+        client: &OAuthClient,
         scopes: &[String],
         now: OffsetDateTime,
         auth_time: Option<OffsetDateTime>,
         amr: Option<Vec<String>>,
         nonce: Option<String>,
         family_id: TokenFamilyId,
-    ) -> Result<(TokenResponse, RefreshToken), OidcError> {
+        issue_refresh_token: bool,
+    ) -> Result<(TokenResponse, Option<RefreshToken>), OidcError> {
+        let client_id = &client.client_id;
         let enriched = self
             .claims_enricher
             .enrich(&ClaimsContext {
@@ -1325,35 +1464,52 @@ impl OidcService {
             cfg.access_token_ttl,
             enriched,
         );
-        let access_token = self.key_manager.sign_jwt(&access_claims).await?;
+        let access_token = self
+            .key_manager
+            .sign_jwt_for(client.signing_algorithm, &access_claims)
+            .await?;
 
-        let id_claims = build_id_token_claims(
-            &cfg.issuer,
-            user,
-            client_id,
-            scopes,
-            now,
-            cfg.id_token_ttl,
-            auth_time,
-            amr,
-            nonce,
-            &access_token,
-        );
-        let id_token = self.key_manager.sign_jwt(&id_claims).await?;
+        let id_token = if scopes.iter().any(|s| s == "openid") {
+            let id_claims = build_id_token_claims(
+                &cfg.issuer,
+                user,
+                client_id,
+                scopes,
+                now,
+                cfg.id_token_ttl,
+                auth_time,
+                amr,
+                nonce,
+                &access_token,
+                client.signing_algorithm,
+            );
+            Some(
+                self.key_manager
+                    .sign_jwt_for(client.signing_algorithm, &id_claims)
+                    .await?,
+            )
+        } else {
+            None
+        };
 
-        let raw_refresh = generate_opaque_token(32)?;
-        let refresh_hash = SecretString::from(sha256_hex(raw_refresh.expose_secret()));
-        let refresh_record = RefreshToken {
-            id: RefreshTokenId::new_at(now),
-            family_id,
-            user_id: user.id,
-            client_id: client_id.clone(),
-            token_hash: refresh_hash,
-            scopes: scopes.to_vec(),
-            expires_at: now + cfg.refresh_token_ttl,
-            used_at: None,
-            revoked_at: None,
-            created_at: now,
+        let (refresh_token, refresh_record) = if issue_refresh_token {
+            let raw_refresh = generate_opaque_token(32)?;
+            let refresh_hash = SecretString::from(sha256_hex(raw_refresh.expose_secret()));
+            let record = RefreshToken {
+                id: RefreshTokenId::new_at(now),
+                family_id,
+                user_id: user.id,
+                client_id: client_id.clone(),
+                token_hash: refresh_hash,
+                scopes: scopes.to_vec(),
+                expires_at: now + cfg.refresh_token_ttl,
+                used_at: None,
+                revoked_at: None,
+                created_at: now,
+            };
+            (Some(raw_refresh.expose_secret().to_owned()), Some(record))
+        } else {
+            (None, None)
         };
 
         let response = TokenResponse {
@@ -1361,7 +1517,7 @@ impl OidcService {
             token_type: "Bearer".to_owned(),
             expires_in: cfg.access_token_ttl.whole_seconds(),
             id_token,
-            refresh_token: raw_refresh.expose_secret().to_owned(),
+            refresh_token,
             scope: scopes.join(" "),
         };
 

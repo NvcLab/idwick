@@ -84,7 +84,10 @@ fn map_oidc_error(err: &OidcError) -> Response {
         | OidcError::UnsupportedResponseType(_)
         | OidcError::InvalidScope(_)
         | OidcError::InvalidGrant(_)
-        | OidcError::UnsupportedGrantType(_) => StatusCode::BAD_REQUEST,
+        | OidcError::UnsupportedGrantType(_)
+        | OidcError::AuthorizationPending(_)
+        | OidcError::SlowDown(_)
+        | OidcError::ExpiredToken(_) => StatusCode::BAD_REQUEST,
     };
 
     let mut response = oauth2_error_response(status, err.error_code(), err.error_description());

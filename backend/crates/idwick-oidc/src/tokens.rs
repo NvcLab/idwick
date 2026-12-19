@@ -1,9 +1,9 @@
 use std::collections::BTreeMap;
 
 use idwick_core::clock::Clock;
-use idwick_core::domain::User;
+use idwick_core::domain::{SigningAlgorithm, User};
 use idwick_core::ids::{ClientId, UserId};
-use idwick_crypto::{JwtValidation, KeyManager, compute_at_hash_sha512};
+use idwick_crypto::{JwtValidation, KeyManager, compute_at_hash};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use time::{Duration, OffsetDateTime};
@@ -27,6 +27,7 @@ const RESERVED_CLAIMS: &[&str] = &[
     "scope",
     "token_use",
     "azp",
+    "client_id",
 ];
 
 /// Claims embedded in an idwick JWT `access_token`.
@@ -37,7 +38,11 @@ pub struct AccessTokenClaims {
     pub aud: String,
     pub exp: i64,
     pub iat: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nbf: Option<i64>,
     pub jti: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<String>,
     pub scope: String,
     pub token_use: String,
     #[serde(flatten)]
@@ -105,10 +110,41 @@ pub fn build_access_token_claims(
         aud: client_id.as_str().to_owned(),
         exp,
         iat,
+        nbf: Some(iat),
         jti,
+        client_id: Some(client_id.as_str().to_owned()),
         scope: scopes.join(" "),
         token_use: "access".to_owned(),
         extra,
+    }
+}
+
+/// Builds `AccessTokenClaims` for a `client_credentials` (M2M) grant where `sub == client_id`.
+#[must_use]
+pub fn build_client_credentials_access_token_claims(
+    issuer: &str,
+    client_id: &ClientId,
+    scopes: &[String],
+    now: OffsetDateTime,
+    ttl: Duration,
+) -> AccessTokenClaims {
+    let iat = now.unix_timestamp();
+    let exp = iat.saturating_add(ttl.whole_seconds());
+    let secs = u64::try_from(now.unix_timestamp()).unwrap_or(0);
+    let jti = Uuid::new_v7(Timestamp::from_unix(NoContext, secs, now.nanosecond())).to_string();
+
+    AccessTokenClaims {
+        iss: issuer.to_owned(),
+        sub: client_id.as_str().to_owned(),
+        aud: client_id.as_str().to_owned(),
+        exp,
+        iat,
+        nbf: Some(iat),
+        jti,
+        client_id: Some(client_id.as_str().to_owned()),
+        scope: scopes.join(" "),
+        token_use: "access".to_owned(),
+        extra: BTreeMap::new(),
     }
 }
 
@@ -126,6 +162,7 @@ pub fn build_id_token_claims(
     amr: Option<Vec<String>>,
     nonce: Option<String>,
     access_token: &str,
+    signing_algorithm: SigningAlgorithm,
 ) -> IdTokenClaims {
     let has_profile = scopes.iter().any(|s| s == "profile");
     let has_email = scopes.iter().any(|s| s == "email");
@@ -140,7 +177,7 @@ pub fn build_id_token_claims(
         auth_time: auth_time.map(OffsetDateTime::unix_timestamp),
         amr,
         nonce,
-        at_hash: Some(compute_at_hash_sha512(access_token)),
+        at_hash: Some(compute_at_hash(access_token, signing_algorithm)),
         preferred_username: if has_profile {
             user.username.clone()
         } else {
