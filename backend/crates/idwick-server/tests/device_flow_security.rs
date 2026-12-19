@@ -598,7 +598,7 @@ async fn device_flow_denial_and_wrong_client_and_unauthorized_client() {
         ))
         .await
         .unwrap();
-    assert_eq!(denied_poll.status(), StatusCode::FORBIDDEN);
+    assert_eq!(denied_poll.status(), StatusCode::BAD_REQUEST);
     assert_eq!(read_json(denied_poll).await["error"], "access_denied");
 
     let after_denial = app

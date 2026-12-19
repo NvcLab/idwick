@@ -682,7 +682,17 @@ pub async fn token(
                 _ => OidcTokenOutcome::Error,
             };
             state.metrics.record_oidc_token(grant_label, outcome);
-            map_oidc_error(&err)
+            if matches!(err, OidcError::AccessDenied(_)) {
+                // RFC 6749 §5.2 / RFC 8628 §3.5: token endpoint error responses (including
+                // `access_denied`) MUST use HTTP 400 Bad Request.
+                oauth2_error_response(
+                    StatusCode::BAD_REQUEST,
+                    err.error_code(),
+                    err.error_description(),
+                )
+            } else {
+                map_oidc_error(&err)
+            }
         }
     }
 }
