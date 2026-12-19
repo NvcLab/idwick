@@ -154,6 +154,11 @@ async fn seed_public_client(harness: &TestHarness) {
             "profile".to_owned(),
             "email".to_owned(),
         ],
+        allowed_grants: idwick_core::domain::DEFAULT_OAUTH_GRANTS
+            .iter()
+            .map(|g| (*g).to_owned())
+            .collect(),
+        signing_algorithm: idwick_core::domain::SigningAlgorithm::EdDsa,
         is_public: true,
         backchannel_logout_uri: None,
         created_at: now,

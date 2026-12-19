@@ -666,6 +666,11 @@ async fn password_reset_getdel_replay_rejected_and_revokes_all_sessions_and_refr
             redirect_uris: vec!["https://app.example.com/cb".into()],
             post_logout_redirect_uris: vec![],
             allowed_scopes: vec!["openid".into()],
+            allowed_grants: idwick_core::domain::DEFAULT_OAUTH_GRANTS
+                .iter()
+                .map(|g| (*g).to_owned())
+                .collect(),
+            signing_algorithm: idwick_core::domain::SigningAlgorithm::EdDsa,
             is_public: true,
             backchannel_logout_uri: None,
             created_at: now,

@@ -367,6 +367,18 @@ pub struct RateLimitOutcome {
 pub trait CacheStore: Send + Sync {
     async fn get(&self, key: &str) -> Result<Option<String>, CoreError>;
     async fn set_ex(&self, key: &str, value: &str, ttl: Duration) -> Result<(), CoreError>;
+    /// Atomically sets `key` to `value` with expiration `ttl` only if `key` does not currently
+    /// exist (Valkey `SET ... PX ... NX`). Returns `Ok(true)` if set, or `Ok(false)` otherwise.
+    async fn set_nx_ex(&self, key: &str, value: &str, ttl: Duration) -> Result<bool, CoreError>;
+    /// Atomically updates `key` to `new_value` with expiration `ttl` only if its current value
+    /// equals `expected`. Returns `Ok(true)` if swapped, or `Ok(false)` if missing or mismatched.
+    async fn compare_and_swap(
+        &self,
+        key: &str,
+        expected: &str,
+        new_value: &str,
+        ttl: Duration,
+    ) -> Result<bool, CoreError>;
     /// Atomically fetches and deletes `key` in a single operation (Valkey `GETDEL`).
     async fn get_del(&self, key: &str) -> Result<Option<String>, CoreError>;
     async fn delete(&self, key: &str) -> Result<(), CoreError>;

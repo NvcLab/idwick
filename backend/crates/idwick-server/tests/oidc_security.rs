@@ -129,6 +129,11 @@ async fn make_harness_with_hooks(
             "email".into(),
             "offline_access".into(),
         ],
+        allowed_grants: idwick_core::domain::DEFAULT_OAUTH_GRANTS
+            .iter()
+            .map(|g| (*g).to_owned())
+            .collect(),
+        signing_algorithm: idwick_core::domain::SigningAlgorithm::EdDsa,
         is_public: true,
         backchannel_logout_uri: None,
         created_at: base_now,
@@ -147,6 +152,11 @@ async fn make_harness_with_hooks(
             "email".into(),
             "offline_access".into(),
         ],
+        allowed_grants: idwick_core::domain::DEFAULT_OAUTH_GRANTS
+            .iter()
+            .map(|g| (*g).to_owned())
+            .collect(),
+        signing_algorithm: idwick_core::domain::SigningAlgorithm::EdDsa,
         is_public: false,
         backchannel_logout_uri: None,
         created_at: base_now,
@@ -1198,6 +1208,11 @@ async fn client_auth_basic_preserves_equals_and_ampersand_and_rejects_ambiguous_
                 "email".into(),
                 "offline_access".into(),
             ],
+            allowed_grants: idwick_core::domain::DEFAULT_OAUTH_GRANTS
+                .iter()
+                .map(|g| (*g).to_owned())
+                .collect(),
+            signing_algorithm: idwick_core::domain::SigningAlgorithm::EdDsa,
             is_public: false,
             backchannel_logout_uri: None,
             created_at: now,

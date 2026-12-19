@@ -4,8 +4,9 @@ use std::sync::Arc;
 
 use idwick_core::CoreError;
 use idwick_core::domain::{
-    AuditLogEntry, MAX_USER_PREFERENCES_BYTES, OAuthClient, RefreshToken, Session, SigningKey,
-    SigningKeyStatus, User, UserCredential, UserIdentity, UserRole,
+    AuditLogEntry, DEFAULT_OAUTH_GRANTS, GRANT_AUTHORIZATION_CODE, GRANT_CLIENT_CREDENTIALS,
+    GRANT_DEVICE_CODE, MAX_USER_PREFERENCES_BYTES, OAuthClient, RefreshToken, Session,
+    SigningAlgorithm, SigningKey, SigningKeyStatus, User, UserCredential, UserIdentity, UserRole,
 };
 use idwick_core::ids::{
     AuditLogId, ClientId, CredentialId, IdentityId, KeyId, RefreshTokenId, SessionId,
@@ -306,9 +307,10 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
         tx.rollback().await.unwrap();
     }
 
-    // 6. Idempotent declarative oauth_clients sync.
+    // 6. Idempotent declarative oauth_clients sync and CRUD with allowed_grants & signing_algorithm.
     let public_client_id = ClientId::new(format!("spa-{suffix}")).unwrap();
     let conf_client_id = ClientId::new(format!("srv-{suffix}")).unwrap();
+    let default_grants: Vec<String> = DEFAULT_OAUTH_GRANTS.iter().map(|s| (*s).into()).collect();
     let initial_clients = vec![
         OAuthClient {
             client_id: public_client_id.clone(),
@@ -317,6 +319,8 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             redirect_uris: vec!["https://spa.example.com/cb".into()],
             post_logout_redirect_uris: vec!["https://spa.example.com/logout-done".into()],
             allowed_scopes: vec!["openid".into(), "profile".into()],
+            allowed_grants: default_grants.clone(),
+            signing_algorithm: SigningAlgorithm::EdDsa,
             is_public: true,
             backchannel_logout_uri: None,
             created_at: now,
@@ -329,6 +333,11 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             redirect_uris: vec!["https://api.example.com/cb".into()],
             post_logout_redirect_uris: vec![],
             allowed_scopes: vec!["openid".into(), "email".into()],
+            allowed_grants: vec![
+                GRANT_AUTHORIZATION_CODE.into(),
+                GRANT_CLIENT_CREDENTIALS.into(),
+            ],
+            signing_algorithm: SigningAlgorithm::Rs256,
             is_public: false,
             backchannel_logout_uri: Some("https://api.example.com/logout".into()),
             created_at: now,
@@ -346,6 +355,8 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             "https://spa.example.com/cb".into(),
             "https://spa.example.com/cb2".into(),
         ],
+        allowed_grants: vec![GRANT_AUTHORIZATION_CODE.into(), GRANT_DEVICE_CODE.into()],
+        signing_algorithm: SigningAlgorithm::Es256,
         updated_at: now + Duration::seconds(60),
         ..initial_clients[0].clone()
     }];
@@ -363,7 +374,69 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             .unwrap();
         assert_eq!(fetched.name, "SPA v2");
         assert_eq!(fetched.redirect_uris.len(), 2);
+        assert_eq!(
+            fetched.allowed_grants,
+            vec![GRANT_AUTHORIZATION_CODE, GRANT_DEVICE_CODE]
+        );
+        assert_eq!(fetched.signing_algorithm, SigningAlgorithm::Es256);
         assert_eq!(fetched.created_at, now);
+
+        let fetched_conf = tx
+            .find_oauth_client(&conf_client_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            fetched_conf.allowed_grants,
+            vec![GRANT_AUTHORIZATION_CODE, GRANT_CLIENT_CREDENTIALS]
+        );
+        assert_eq!(fetched_conf.signing_algorithm, SigningAlgorithm::Rs256);
+
+        // Create, find, update, and upsert round-trip for allowed_grants and signing_algorithm.
+        let crud_client_id = ClientId::new(format!("crud-{suffix}")).unwrap();
+        let mut crud_client = OAuthClient {
+            client_id: crud_client_id.clone(),
+            name: "CRUD Client".into(),
+            client_secret_hash: Some(SecretString::from("crud-secret")),
+            redirect_uris: vec![],
+            post_logout_redirect_uris: vec![],
+            allowed_scopes: vec!["api:read".into()],
+            allowed_grants: vec![GRANT_CLIENT_CREDENTIALS.into()],
+            signing_algorithm: SigningAlgorithm::Rs256,
+            is_public: false,
+            backchannel_logout_uri: None,
+            created_at: now,
+            updated_at: now,
+        };
+        let created = tx.create_oauth_client(&crud_client).await.unwrap();
+        assert_eq!(created.allowed_grants, vec![GRANT_CLIENT_CREDENTIALS]);
+        assert_eq!(created.signing_algorithm, SigningAlgorithm::Rs256);
+
+        crud_client.allowed_grants =
+            vec![GRANT_CLIENT_CREDENTIALS.into(), GRANT_DEVICE_CODE.into()];
+        crud_client.signing_algorithm = SigningAlgorithm::Es256;
+        crud_client.updated_at = now + Duration::seconds(120);
+        let updated = tx.update_oauth_client(&crud_client).await.unwrap();
+        assert_eq!(
+            updated.allowed_grants,
+            vec![GRANT_CLIENT_CREDENTIALS, GRANT_DEVICE_CODE]
+        );
+        assert_eq!(updated.signing_algorithm, SigningAlgorithm::Es256);
+
+        crud_client.allowed_grants = default_grants.clone();
+        crud_client.signing_algorithm = SigningAlgorithm::EdDsa;
+        crud_client.updated_at = now + Duration::seconds(180);
+        let upserted = tx.upsert_oauth_client(&crud_client).await.unwrap();
+        assert_eq!(upserted.allowed_grants, default_grants);
+        assert_eq!(upserted.signing_algorithm, SigningAlgorithm::EdDsa);
+
+        let refetched = tx
+            .find_oauth_client(&crud_client_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(refetched.allowed_grants, default_grants);
+        assert_eq!(refetched.signing_algorithm, SigningAlgorithm::EdDsa);
         tx.commit().await.unwrap();
     }
 

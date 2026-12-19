@@ -395,6 +395,73 @@ impl fmt::Debug for UserCredential {
     }
 }
 
+/// Supported JWS signing algorithms for OIDC/OAuth2 JWTs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+pub enum SigningAlgorithm {
+    #[default]
+    #[serde(rename = "EdDSA")]
+    EdDsa,
+    #[serde(rename = "ES256")]
+    Es256,
+    #[serde(rename = "RS256")]
+    Rs256,
+}
+
+impl SigningAlgorithm {
+    /// All supported signing algorithms in canonical order.
+    pub const ALL: [Self; 3] = [Self::EdDsa, Self::Es256, Self::Rs256];
+
+    #[must_use]
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::EdDsa => "EdDSA",
+            Self::Es256 => "ES256",
+            Self::Rs256 => "RS256",
+        }
+    }
+}
+
+impl fmt::Display for SigningAlgorithm {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for SigningAlgorithm {
+    type Err = CoreError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "EdDSA" => Ok(Self::EdDsa),
+            "ES256" => Ok(Self::Es256),
+            "RS256" => Ok(Self::Rs256),
+            _ => Err(CoreError::InvalidInput(format!(
+                "unsupported signing algorithm: '{s}'"
+            ))),
+        }
+    }
+}
+
+/// OAuth2 Authorization Code grant type identifier (RFC 6749).
+pub const GRANT_AUTHORIZATION_CODE: &str = "authorization_code";
+/// OAuth2 Refresh Token grant type identifier (RFC 6749).
+pub const GRANT_REFRESH_TOKEN: &str = "refresh_token";
+/// OAuth2 Client Credentials grant type identifier (RFC 6749 §4.4).
+pub const GRANT_CLIENT_CREDENTIALS: &str = "client_credentials";
+/// OAuth2 Device Authorization Grant type identifier (RFC 8628).
+pub const GRANT_DEVICE_CODE: &str = "urn:ietf:params:oauth:grant-type:device_code";
+
+/// Default OAuth2 grant types enabled for newly created clients.
+pub const DEFAULT_OAUTH_GRANTS: &[&str] = &[GRANT_AUTHORIZATION_CODE, GRANT_REFRESH_TOKEN];
+
+/// All OAuth2 grant types supported by idwick.
+pub const SUPPORTED_OAUTH_GRANTS: &[&str] = &[
+    GRANT_AUTHORIZATION_CODE,
+    GRANT_REFRESH_TOKEN,
+    GRANT_CLIENT_CREDENTIALS,
+    GRANT_DEVICE_CODE,
+];
+
 /// Registered OAuth2/OIDC client metadata.
 #[derive(Debug, Clone)]
 pub struct OAuthClient {
@@ -404,6 +471,8 @@ pub struct OAuthClient {
     pub redirect_uris: Vec<String>,
     pub post_logout_redirect_uris: Vec<String>,
     pub allowed_scopes: Vec<String>,
+    pub allowed_grants: Vec<String>,
+    pub signing_algorithm: SigningAlgorithm,
     pub is_public: bool,
     pub backchannel_logout_uri: Option<String>,
     pub created_at: OffsetDateTime,
@@ -777,5 +846,71 @@ impl fmt::Debug for StoredEmailSmtpConfig {
             .field("otp_enabled", &self.otp_enabled)
             .field("updated_at", &self.updated_at)
             .finish()
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn signing_algorithm_roundtrip_and_default() {
+        assert_eq!(SigningAlgorithm::default(), SigningAlgorithm::EdDsa);
+        assert_eq!(
+            SigningAlgorithm::ALL,
+            [
+                SigningAlgorithm::EdDsa,
+                SigningAlgorithm::Es256,
+                SigningAlgorithm::Rs256
+            ]
+        );
+        for (alg, wire) in [
+            (SigningAlgorithm::EdDsa, "EdDSA"),
+            (SigningAlgorithm::Es256, "ES256"),
+            (SigningAlgorithm::Rs256, "RS256"),
+        ] {
+            assert_eq!(alg.as_str(), wire);
+            assert_eq!(alg.to_string(), wire);
+            assert_eq!(wire.parse::<SigningAlgorithm>().unwrap(), alg);
+            let serialized = serde_json::to_string(&alg).unwrap();
+            assert_eq!(serialized, format!("\"{wire}\""));
+            assert_eq!(
+                serde_json::from_str::<SigningAlgorithm>(&serialized).unwrap(),
+                alg
+            );
+        }
+        assert!(matches!(
+            "HS256".parse::<SigningAlgorithm>(),
+            Err(CoreError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            "eddsa".parse::<SigningAlgorithm>(),
+            Err(CoreError::InvalidInput(_))
+        ));
+    }
+
+    #[test]
+    fn oauth_grant_constants_match_rfc_values() {
+        assert_eq!(GRANT_AUTHORIZATION_CODE, "authorization_code");
+        assert_eq!(GRANT_REFRESH_TOKEN, "refresh_token");
+        assert_eq!(GRANT_CLIENT_CREDENTIALS, "client_credentials");
+        assert_eq!(
+            GRANT_DEVICE_CODE,
+            "urn:ietf:params:oauth:grant-type:device_code"
+        );
+        assert_eq!(
+            DEFAULT_OAUTH_GRANTS,
+            &[GRANT_AUTHORIZATION_CODE, GRANT_REFRESH_TOKEN]
+        );
+        assert_eq!(
+            SUPPORTED_OAUTH_GRANTS,
+            &[
+                GRANT_AUTHORIZATION_CODE,
+                GRANT_REFRESH_TOKEN,
+                GRANT_CLIENT_CREDENTIALS,
+                GRANT_DEVICE_CODE
+            ]
+        );
     }
 }

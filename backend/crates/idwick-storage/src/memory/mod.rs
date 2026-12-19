@@ -1306,6 +1306,75 @@ impl CacheStore for MemoryCache {
         Ok(())
     }
 
+    async fn set_nx_ex(&self, key: &str, value: &str, ttl: Duration) -> Result<bool, CoreError> {
+        if !self.healthy.load(Ordering::SeqCst) {
+            return Err(CoreError::Cache("in-memory cache marked unhealthy".into()));
+        }
+        if ttl.is_zero() {
+            return Err(CoreError::InvalidInput(
+                "cache ttl must be greater than zero".into(),
+            ));
+        }
+        let time_ttl = time::Duration::try_from(ttl)
+            .map_err(|_| CoreError::InvalidInput("cache ttl out of range".into()))?;
+        let now = self.clock.now();
+        let expires_at = now
+            .checked_add(time_ttl)
+            .ok_or_else(|| CoreError::InvalidInput("cache ttl out of range".into()))?;
+        let mut guard = self
+            .entries
+            .write()
+            .map_err(|_| CoreError::Cache("cache lock poisoned".into()))?;
+        guard.retain(|_, entry| entry.expires_at > now);
+        if guard.contains_key(key) {
+            return Ok(false);
+        }
+        guard.insert(
+            key.to_owned(),
+            CacheEntry {
+                value: value.to_owned(),
+                expires_at,
+            },
+        );
+        Ok(true)
+    }
+
+    async fn compare_and_swap(
+        &self,
+        key: &str,
+        expected: &str,
+        new_value: &str,
+        ttl: Duration,
+    ) -> Result<bool, CoreError> {
+        if !self.healthy.load(Ordering::SeqCst) {
+            return Err(CoreError::Cache("in-memory cache marked unhealthy".into()));
+        }
+        if ttl.is_zero() {
+            return Err(CoreError::InvalidInput(
+                "cache ttl must be greater than zero".into(),
+            ));
+        }
+        let time_ttl = time::Duration::try_from(ttl)
+            .map_err(|_| CoreError::InvalidInput("cache ttl out of range".into()))?;
+        let now = self.clock.now();
+        let expires_at = now
+            .checked_add(time_ttl)
+            .ok_or_else(|| CoreError::InvalidInput("cache ttl out of range".into()))?;
+        let mut guard = self
+            .entries
+            .write()
+            .map_err(|_| CoreError::Cache("cache lock poisoned".into()))?;
+        guard.retain(|_, entry| entry.expires_at > now);
+        match guard.get_mut(key) {
+            Some(entry) if entry.value == expected => {
+                entry.value = new_value.to_owned();
+                entry.expires_at = expires_at;
+                Ok(true)
+            }
+            _ => Ok(false),
+        }
+    }
+
     async fn get_del(&self, key: &str) -> Result<Option<String>, CoreError> {
         if !self.healthy.load(Ordering::SeqCst) {
             return Err(CoreError::Cache("in-memory cache marked unhealthy".into()));
@@ -1449,6 +1518,48 @@ mod tests {
             .unwrap();
         cache.delete("k2").await.unwrap();
         assert_eq!(cache.get("k2").await.unwrap(), None);
+
+        // Deterministic set_nx_ex and compare_and_swap via FakeClock.
+        assert!(
+            cache
+                .set_nx_ex("nx:1", "a", Duration::from_secs(10))
+                .await
+                .unwrap()
+        );
+        assert!(
+            !cache
+                .set_nx_ex("nx:1", "b", Duration::from_secs(10))
+                .await
+                .unwrap()
+        );
+        assert_eq!(cache.get("nx:1").await.unwrap().as_deref(), Some("a"));
+        assert!(
+            !cache
+                .compare_and_swap("nx:1", "wrong", "c", Duration::from_secs(10))
+                .await
+                .unwrap()
+        );
+        assert!(
+            cache
+                .compare_and_swap("nx:1", "a", "c", Duration::from_secs(10))
+                .await
+                .unwrap()
+        );
+        assert_eq!(cache.get("nx:1").await.unwrap().as_deref(), Some("c"));
+        clock.advance(time::Duration::seconds(11));
+        assert!(
+            !cache
+                .compare_and_swap("nx:1", "c", "d", Duration::from_secs(10))
+                .await
+                .unwrap()
+        );
+        assert!(
+            cache
+                .set_nx_ex("nx:1", "reborn", Duration::from_secs(10))
+                .await
+                .unwrap()
+        );
+        assert_eq!(cache.get("nx:1").await.unwrap().as_deref(), Some("reborn"));
 
         cache.set_healthy(false);
         assert!(cache.health_check().await.is_err());

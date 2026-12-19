@@ -2077,6 +2077,11 @@ impl DeclarativeOAuthClientConfig {
             redirect_uris: self.redirect_uris.clone(),
             post_logout_redirect_uris: self.post_logout_redirect_uris.clone(),
             allowed_scopes: self.allowed_scopes.clone(),
+            allowed_grants: idwick_core::domain::DEFAULT_OAUTH_GRANTS
+                .iter()
+                .map(|g| (*g).to_owned())
+                .collect(),
+            signing_algorithm: idwick_core::domain::SigningAlgorithm::EdDsa,
             is_public: self.is_public,
             backchannel_logout_uri: self.backchannel_logout_uri.clone(),
             created_at: now,

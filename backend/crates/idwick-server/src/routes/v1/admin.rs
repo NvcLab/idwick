@@ -338,6 +338,11 @@ pub async fn create_client(
         redirect_uris,
         post_logout_redirect_uris,
         allowed_scopes,
+        allowed_grants: idwick_core::domain::DEFAULT_OAUTH_GRANTS
+            .iter()
+            .map(|g| (*g).to_owned())
+            .collect(),
+        signing_algorithm: idwick_core::domain::SigningAlgorithm::EdDsa,
         is_public: req.is_public,
         backchannel_logout_uri,
         created_at: now,
