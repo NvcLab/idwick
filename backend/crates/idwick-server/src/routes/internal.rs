@@ -24,7 +24,7 @@ use crate::http::problem::ApiProblem;
 use crate::http::rate_limit::RateLimitBucket;
 use crate::routes::oidc::OptionalPeerIp;
 #[cfg(feature = "provider-telegram")]
-use crate::routes::v1::auth::resolve_or_create_user_session;
+use crate::routes::v1::auth::{ResolvedUserSession, resolve_or_create_user_session};
 #[cfg(feature = "provider-telegram")]
 use crate::routes::v1::dto::ProfileResponse;
 use crate::routes::v1::dto::{
@@ -247,23 +247,35 @@ pub async fn telegram_miniapp_exchange(
             .and_then(|v| v.to_str().ok())
             .map(str::to_owned);
 
-        let (user, identities, session, raw_session_token, created) =
-            resolve_or_create_user_session(
-                &state,
-                &external_identity,
-                runtime.session_ttl,
-                Some(client_ip.to_string()),
-                user_agent,
-            )
-            .await?;
+        let resolved = resolve_or_create_user_session(
+            &state,
+            &external_identity,
+            runtime.session_ttl,
+            None,
+            Some(client_ip.to_string()),
+            user_agent,
+        )
+        .await?;
 
-        Ok(Json(InternalTelegramMiniAppResponse {
-            user: ProfileResponse::from_domain(&user, &identities),
-            session_id: session.id.as_uuid(),
-            session_token: raw_session_token.expose_secret().to_owned(),
-            session_expires_at: session.expires_at,
-            created,
-        }))
+        match resolved {
+            ResolvedUserSession::Authenticated {
+                user,
+                identities,
+                session,
+                raw_session_token,
+                created,
+            } => Ok(Json(InternalTelegramMiniAppResponse {
+                user: ProfileResponse::from_domain(&user, &identities),
+                session_id: session.id.as_uuid(),
+                session_token: raw_session_token.expose_secret().to_owned(),
+                session_expires_at: session.expires_at,
+                created,
+            })),
+            ResolvedUserSession::MfaRequired { .. } => Err(ApiProblem::forbidden(
+                "mfa_required",
+                "user has two-factor authentication enabled; interactive MFA verification is required",
+            )),
+        }
     }
 }
 

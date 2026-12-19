@@ -374,6 +374,7 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
         session_hash: SecretString::from(format!("sess-hash-{suffix}")),
         user_agent: Some("Firefox".into()),
         ip_address: Some("198.51.100.42".into()),
+        amr: vec!["pwd".into(), "otp".into(), "mfa".into()],
         expires_at: now + Duration::hours(24),
         revoked_at: None,
         created_at: now,
@@ -396,6 +397,7 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             session_hash: SecretString::from(format!("sess-keep-{suffix}")),
             user_agent: Some("Chrome".into()),
             ip_address: Some("198.51.100.43".into()),
+            amr: Vec::new(),
             expires_at: now + Duration::hours(24),
             revoked_at: None,
             created_at: now + Duration::seconds(1),
@@ -406,6 +408,7 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             session_hash: SecretString::from(format!("sess-other-{suffix}")),
             user_agent: Some("Safari".into()),
             ip_address: Some("198.51.100.44".into()),
+            amr: Vec::new(),
             expires_at: now + Duration::hours(24),
             revoked_at: None,
             created_at: now + Duration::seconds(2),
@@ -686,6 +689,7 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
         session_hash: SecretString::from(format!("expired-sess-{suffix}")),
         user_agent: None,
         ip_address: None,
+        amr: Vec::new(),
         expires_at: now - Duration::seconds(1),
         revoked_at: None,
         created_at: now - Duration::days(2),
@@ -864,6 +868,59 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
         );
         assert!(tx.delete_telegram_bot(&bot_id).await.unwrap());
         assert!(!tx.delete_telegram_bot(&bot_id).await.unwrap());
+        tx.commit().await.unwrap();
+    }
+
+    // 9. MFA settings & atomic single-use backup codes contract.
+    {
+        let mut tx = storage.begin().await.unwrap();
+        assert!(tx.get_mfa_settings(user.id).await.unwrap().is_none());
+        let settings = idwick_core::domain::UserMfaSettings {
+            user_id: user.id,
+            totp_enabled: true,
+            email_otp_enabled: true,
+            webauthn_enabled: false,
+            require_mfa_on_magic_link: true,
+            require_mfa_after_passkey: false,
+            totp_last_step: Some(56_666_666),
+            updated_at: now,
+        };
+        let saved = tx.upsert_mfa_settings(&settings).await.unwrap();
+        assert_eq!(saved, settings);
+
+        let code1 = idwick_core::domain::UserMfaBackupCode {
+            id: idwick_core::ids::MfaBackupCodeId::new_at(now),
+            user_id: user.id,
+            code_hash: SecretString::from(format!("backup-hash-1-{suffix}")),
+            used_at: None,
+            created_at: now,
+        };
+        let code2 = idwick_core::domain::UserMfaBackupCode {
+            id: idwick_core::ids::MfaBackupCodeId::new_at(now + Duration::seconds(1)),
+            user_id: user.id,
+            code_hash: SecretString::from(format!("backup-hash-2-{suffix}")),
+            used_at: None,
+            created_at: now,
+        };
+        tx.replace_backup_codes(user.id, &[code1.clone(), code2])
+            .await
+            .unwrap();
+        assert_eq!(tx.count_unused_backup_codes(user.id).await.unwrap(), 2);
+
+        // First consumption succeeds; immediate replay returns false.
+        assert!(
+            tx.consume_backup_code(user.id, code1.code_hash.expose_secret(), now)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !tx.consume_backup_code(user.id, code1.code_hash.expose_secret(), now)
+                .await
+                .unwrap()
+        );
+        assert_eq!(tx.count_unused_backup_codes(user.id).await.unwrap(), 1);
+        assert_eq!(tx.delete_all_backup_codes(user.id).await.unwrap(), 2);
+        assert_eq!(tx.count_unused_backup_codes(user.id).await.unwrap(), 0);
         tx.commit().await.unwrap();
     }
 }

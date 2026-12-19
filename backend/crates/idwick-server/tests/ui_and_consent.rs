@@ -129,6 +129,7 @@ async fn seed_user_and_session(
         ip_address: Some("127.0.0.1".to_owned()),
         user_agent: Some("test-agent".to_owned()),
         created_at: now,
+        amr: Vec::new(),
         expires_at: now + Duration::hours(24),
         revoked_at: None,
     };

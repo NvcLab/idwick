@@ -870,6 +870,7 @@ async fn profile_password_set_change_delete_and_lockout_protection() {
                 session_hash: SecretString::from(sha256_hex(tok)),
                 user_agent: None,
                 ip_address: None,
+                amr: Vec::new(),
                 expires_at: now + Duration::hours(1),
                 revoked_at: None,
                 created_at: now,

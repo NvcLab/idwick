@@ -12,6 +12,7 @@ import { AppShell } from '@/components/layout/AppShell'
 import { ProtectedRoute } from '@/components/layout/ProtectedRoute'
 import { FadeIn } from '@/components/motion/MotionPrimitives'
 import { ConnectedAccountsSection } from '@/features/profile/ConnectedAccountsSection'
+import { MfaSection } from '@/features/profile/MfaSection'
 import { PasskeysSection } from '@/features/profile/PasskeysSection'
 import { PasswordSection } from '@/features/profile/PasswordSection'
 import { ProfileDetailsSection } from '@/features/profile/ProfileDetailsSection'
@@ -206,6 +207,7 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
                   />
                 ) : (
                   <div className="flex flex-col gap-6">
+                    <MfaSection />
                     {config.password_enabled ? <PasswordSection profile={profile} /> : null}
                     <SecuritySessionsSection />
                   </div>

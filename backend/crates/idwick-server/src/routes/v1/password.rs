@@ -33,7 +33,7 @@ use idwick_core::secrets::{ExposeSecret, SecretBox, SecretString};
 use idwick_crypto::{generate_opaque_token, hash_password, sha256_hex, verify_password};
 #[cfg(feature = "provider-password")]
 use idwick_providers::HibpCheckOutcome;
-use idwick_providers::{EmailLocale, render_password_reset};
+use idwick_providers::{EmailLocale, render_password_recovery};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
@@ -53,7 +53,11 @@ use crate::routes::v1::dto::{
     ProfilePasswordDeleteRequest, ProfilePasswordDeleteResponse, ProfilePasswordRequest,
     ProfilePasswordResponse, ProfileResponse,
 };
-use crate::routes::v1::email::{resolve_effective_email, send_verification_email_if_enabled};
+use crate::routes::v1::email::{
+    MAGIC_LINK_CACHE_PREFIX, StoredMagicLink, resolve_effective_email,
+    send_verification_email_if_enabled,
+};
+use crate::routes::v1::mfa::{MfaTriggerContext, maybe_start_mfa_challenge};
 use crate::state::AppState;
 
 const PASSWORD_RESET_CACHE_PREFIX: &str = "password:reset:";
@@ -539,6 +543,7 @@ pub async fn password_register(
         session_hash: SecretString::from(sha256_hex(raw_session_token.expose_secret())),
         user_agent,
         ip_address: Some(client_ip.to_string()),
+        amr: vec!["pwd".to_owned()],
         expires_at: now + runtime.session_ttl,
         revoked_at: None,
         created_at: now,
@@ -722,6 +727,44 @@ pub async fn password_login(
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
 
+    tx.commit()
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    // Clear account backoff on successful primary credential verification.
+    let _ = state.cache.delete(&acct_backoff_key).await;
+
+    if let Some(pending) = maybe_start_mfa_challenge(
+        &state,
+        &user,
+        "pwd",
+        MfaTriggerContext::Standard,
+        return_to.clone(),
+        Some(client_ip.to_string()),
+        user_agent.clone(),
+    )
+    .await?
+    {
+        return Ok((
+            StatusCode::OK,
+            Json(PasswordLoginResponse {
+                user: None,
+                redirect_to: return_to,
+                mfa_required: true,
+                mfa_challenge: Some(pending.mfa_challenge),
+                mfa_methods: pending.mfa_methods,
+                mfa_expires_in_secs: Some(pending.expires_in_secs),
+            }),
+        )
+            .into_response());
+    }
+
+    let mut tx = state
+        .storage
+        .begin()
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+
     let raw_session_token =
         generate_opaque_token(32).map_err(|err| ApiProblem::from_core_error(&err))?;
     let session = Session {
@@ -730,6 +773,7 @@ pub async fn password_login(
         session_hash: SecretString::from(sha256_hex(raw_session_token.expose_secret())),
         user_agent: user_agent.clone(),
         ip_address: Some(client_ip.to_string()),
+        amr: vec!["pwd".to_owned()],
         expires_at: now + runtime.session_ttl,
         revoked_at: None,
         created_at: now,
@@ -754,17 +798,18 @@ pub async fn password_login(
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
 
-    // Clear account backoff on successful login.
-    let _ = state.cache.delete(&acct_backoff_key).await;
-
     let profile = ProfileResponse::from_domain(&user, &identities).with_has_password(true);
     build_session_json_response(
         &state,
         StatusCode::OK,
         &raw_session_token,
         PasswordLoginResponse {
-            user: profile,
+            user: Some(profile),
             redirect_to: return_to,
+            mfa_required: false,
+            mfa_challenge: None,
+            mfa_methods: Vec::new(),
+            mfa_expires_in_secs: None,
         },
     )
 }
@@ -805,6 +850,10 @@ pub async fn password_reset_start(
 
     let email = normalize_and_validate_email(&req.email)
         .map_err(|err| ApiProblem::from_core_error(&err))?;
+    let return_to = match req.return_to.as_deref() {
+        Some(raw) if !raw.trim().is_empty() => Some(validate_return_to(raw)?),
+        _ => None,
+    };
 
     let norm_ip = normalize_rate_limit_ip(client_ip);
     let email_hash = sha256_hex(&email);
@@ -830,19 +879,37 @@ pub async fn password_reset_start(
     let effective_email = resolve_effective_email(&state).await?;
 
     if effective_email.capabilities.verification_enabled {
-        let mut tx = state
-            .storage
-            .begin()
-            .await
-            .map_err(|err| ApiProblem::from_core_error(&err))?;
-        let cred = tx
-            .find_credential_by_external_id(CREDENTIAL_KIND_PASSWORD, &email)
-            .await
-            .map_err(|err| ApiProblem::from_core_error(&err))?;
-        tx.commit()
-            .await
-            .map_err(|err| ApiProblem::from_core_error(&err))?;
+        let (cred, has_unique_verified_user) = {
+            let mut tx = state
+                .storage
+                .begin()
+                .await
+                .map_err(|err| ApiProblem::from_core_error(&err))?;
+            let cred = tx
+                .find_credential_by_external_id(CREDENTIAL_KIND_PASSWORD, &email)
+                .await
+                .map_err(|err| ApiProblem::from_core_error(&err))?;
+            let has_verified = if cred.is_none() {
+                let matching = tx
+                    .find_users_by_email(&email)
+                    .await
+                    .map_err(|err| ApiProblem::from_core_error(&err))?;
+                matching
+                    .iter()
+                    .filter(|u| u.email_verified_at.is_some())
+                    .count()
+                    == 1
+            } else {
+                true
+            };
+            tx.commit()
+                .await
+                .map_err(|err| ApiProblem::from_core_error(&err))?;
+            (cred, has_verified)
+        };
 
+        let mut reset_cache_key: Option<String> = None;
+        let mut reset_url: Option<String> = None;
         if let Some(cred) = cred {
             let raw_token =
                 generate_opaque_token(32).map_err(|err| ApiProblem::from_core_error(&err))?;
@@ -867,16 +934,57 @@ pub async fn password_reset_start(
                 .await
                 .map_err(|err| ApiProblem::from_core_error(&err))?;
 
-            let action_url = format!(
+            reset_url = Some(format!(
                 "{}?token={}",
                 runtime.oidc.endpoint("/reset-password"),
                 raw_token.expose_secret()
-            );
+            ));
+            reset_cache_key = Some(cache_key);
+        }
+
+        let mut magic_cache_key: Option<String> = None;
+        let mut magic_link_url: Option<String> = None;
+        if has_unique_verified_user && effective_email.capabilities.magic_link_enabled {
+            let magic_ttl_secs = runtime.email.magic_link_ttl_secs.min(ttl_secs).max(60);
+            let raw_magic =
+                generate_opaque_token(32).map_err(|err| ApiProblem::from_core_error(&err))?;
+            let magic_hash = sha256_hex(raw_magic.expose_secret());
+            let m_key = format!("{MAGIC_LINK_CACHE_PREFIX}{magic_hash}");
+            let magic_expires_at = now
+                .unix_timestamp()
+                .saturating_add(i64::try_from(magic_ttl_secs).unwrap_or(900));
+            let stored_magic = StoredMagicLink {
+                email: email.clone(),
+                return_to,
+                expires_at_unix: magic_expires_at,
+            };
+            let serialized_magic = serde_json::to_string(&stored_magic)
+                .map_err(|_| ApiProblem::internal("failed to serialize recovery magic link"))?;
+            state
+                .cache
+                .set_ex(
+                    &m_key,
+                    &serialized_magic,
+                    Duration::from_secs(magic_ttl_secs),
+                )
+                .await
+                .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+            magic_link_url = Some(format!(
+                "{}?token={}",
+                runtime.oidc.endpoint("/login/magic-link"),
+                raw_magic.expose_secret()
+            ));
+            magic_cache_key = Some(m_key);
+        }
+
+        if reset_url.is_some() || magic_link_url.is_some() {
             let locale = resolve_locale(req.locale.as_deref(), &headers);
-            let rendered = render_password_reset(
+            let rendered = render_password_recovery(
                 locale,
                 &runtime.branding.name,
-                &action_url,
+                reset_url.as_deref(),
+                magic_link_url.as_deref(),
                 (ttl_secs / 60).max(1),
             );
 
@@ -890,8 +998,13 @@ pub async fn password_reset_start(
                 })
                 .await
             {
-                let _ = state.cache.delete(&cache_key).await;
-                tracing::warn!(error = %err, "failed to send password reset email");
+                if let Some(k) = reset_cache_key {
+                    let _ = state.cache.delete(&k).await;
+                }
+                if let Some(k) = magic_cache_key {
+                    let _ = state.cache.delete(&k).await;
+                }
+                tracing::warn!(error = %err, "failed to send password recovery email");
             }
         }
     }

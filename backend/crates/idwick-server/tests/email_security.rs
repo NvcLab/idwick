@@ -168,6 +168,7 @@ async fn create_authenticated_user(
         session_hash: SecretString::from(sha256_hex(&raw_session)),
         user_agent: None,
         ip_address: None,
+        amr: Vec::new(),
         expires_at: now + Duration::hours(24),
         revoked_at: None,
         created_at: now,

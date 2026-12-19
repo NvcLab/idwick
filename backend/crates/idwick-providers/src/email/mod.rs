@@ -15,7 +15,7 @@ use idwick_core::ports::{EmailMessage, EmailSender};
 pub use smtp::{SmtpEmailConfig, SmtpEmailSender};
 pub use templates::{
     EmailLocale, RenderedEmail, render_email_otp, render_email_verification, render_magic_link,
-    render_password_reset, render_smtp_test,
+    render_mfa_email_otp, render_password_recovery, render_password_reset, render_smtp_test,
 };
 
 /// No-op `EmailSender` used when `email.provider` is `none`.

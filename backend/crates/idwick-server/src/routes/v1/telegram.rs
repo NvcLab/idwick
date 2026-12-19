@@ -29,7 +29,7 @@ use crate::http::problem::ApiProblem;
 use crate::http::rate_limit::normalize_rate_limit_ip;
 use crate::http::session::{build_csrf_cookie, build_session_cookie, validate_return_to};
 use crate::routes::oidc::OptionalPeerIp;
-use crate::routes::v1::auth::resolve_or_create_user_session;
+use crate::routes::v1::auth::{ResolvedUserSession, resolve_or_create_user_session};
 use crate::routes::v1::dto::{
     ProfileResponse, TelegramAuthResponse, TelegramLoginWidgetRequest, TelegramOtpStartRequest,
     TelegramOtpStartResponse, TelegramOtpVerifyRequest,
@@ -277,26 +277,52 @@ pub async fn telegram_widget_login(
         }
 
         let (client_ip, user_agent) = extract_ip_and_ua(&state, peer_ip, &headers);
-        let (user, identities, session, raw_session_token, created) =
-            resolve_or_create_user_session(
-                &state,
-                &external_identity,
-                runtime.session_ttl,
-                Some(client_ip.to_string()),
-                user_agent,
-            )
-            .await?;
-
-        build_sso_json_response(
+        let resolved = resolve_or_create_user_session(
             &state,
-            &raw_session_token,
-            TelegramAuthResponse {
-                user: ProfileResponse::from_domain(&user, &identities),
-                session_id: session.id.as_uuid(),
-                created,
-                redirect_to,
-            },
+            &external_identity,
+            runtime.session_ttl,
+            redirect_to.clone(),
+            Some(client_ip.to_string()),
+            user_agent,
         )
+        .await?;
+
+        match resolved {
+            ResolvedUserSession::Authenticated {
+                user,
+                identities,
+                session,
+                raw_session_token,
+                created,
+            } => build_sso_json_response(
+                &state,
+                &raw_session_token,
+                TelegramAuthResponse {
+                    user: Some(ProfileResponse::from_domain(&user, &identities)),
+                    session_id: Some(session.id.as_uuid()),
+                    created,
+                    redirect_to,
+                    mfa_required: false,
+                    mfa_challenge: None,
+                    mfa_methods: Vec::new(),
+                    mfa_expires_in_secs: None,
+                },
+            ),
+            ResolvedUserSession::MfaRequired { pending, created } => Ok((
+                StatusCode::OK,
+                Json(TelegramAuthResponse {
+                    user: None,
+                    session_id: None,
+                    created,
+                    redirect_to,
+                    mfa_required: true,
+                    mfa_challenge: Some(pending.mfa_challenge),
+                    mfa_methods: pending.mfa_methods,
+                    mfa_expires_in_secs: Some(pending.expires_in_secs),
+                }),
+            )
+                .into_response()),
+        }
     }
 }
 
@@ -330,13 +356,6 @@ pub async fn telegram_otp_start(
     let Json(req) = payload
         .map_err(|_| ApiProblem::bad_request("invalid_json", "request body must be valid JSON"))?;
 
-    if req.telegram_user_id <= 0 {
-        return Err(ApiProblem::bad_request(
-            "invalid_telegram_user_id",
-            "telegram_user_id must be a positive integer",
-        ));
-    }
-
     let (client_ip, _) = extract_ip_and_ua(&state, peer_ip, &headers);
     let norm_ip = normalize_rate_limit_ip(client_ip);
 
@@ -349,12 +368,109 @@ pub async fn telegram_otp_start(
     )
     .await?;
 
+    let resolved_telegram_user_id: i64 = if let Some(uid) = req.telegram_user_id {
+        if uid <= 0 {
+            return Err(ApiProblem::bad_request(
+                "invalid_telegram_user_id",
+                "telegram_user_id must be a positive integer",
+            ));
+        }
+        uid
+    } else if let Some(raw_username) = req.telegram_username.as_deref() {
+        let trimmed = raw_username.trim().trim_start_matches('@');
+        if trimmed.is_empty()
+            || trimmed.len() > 64
+            || !trimmed
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        {
+            return Err(ApiProblem::bad_request(
+                "invalid_telegram_username",
+                "telegram_username must be a valid Telegram @username",
+            ));
+        }
+        let target_lower = trimmed.to_ascii_lowercase();
+        let mut tx = state
+            .storage
+            .begin()
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+        let found_user = tx
+            .find_user_by_username(trimmed)
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+        let mut resolved_id: Option<i64> = None;
+        if let Some(user) = found_user {
+            let identities = tx
+                .list_identities_for_user(user.id)
+                .await
+                .map_err(|err| ApiProblem::from_core_error(&err))?;
+            for ident in identities {
+                if ident.provider == "telegram"
+                    && let Ok(parsed) = ident.provider_user_id.parse::<i64>()
+                    && parsed > 0
+                {
+                    resolved_id = Some(parsed);
+                    break;
+                }
+            }
+        }
+        if resolved_id.is_none() {
+            let page = tx
+                .list_users(&idwick_core::ports::UserListFilter {
+                    query: Some(target_lower.clone()),
+                    role: None,
+                    limit: 25,
+                    offset: 0,
+                })
+                .await
+                .map_err(|err| ApiProblem::from_core_error(&err))?;
+            'outer: for u in page.items {
+                let identities = tx
+                    .list_identities_for_user(u.id)
+                    .await
+                    .map_err(|err| ApiProblem::from_core_error(&err))?;
+                for ident in identities {
+                    if ident.provider == "telegram" {
+                        let meta_matches = ident
+                            .metadata
+                            .get("username")
+                            .and_then(|v| v.as_str())
+                            .is_some_and(|un| un.eq_ignore_ascii_case(&target_lower));
+                        if meta_matches
+                            && let Ok(parsed) = ident.provider_user_id.parse::<i64>()
+                            && parsed > 0
+                        {
+                            resolved_id = Some(parsed);
+                            break 'outer;
+                        }
+                    }
+                }
+            }
+        }
+        tx.commit()
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+        resolved_id.ok_or_else(|| {
+            ApiProblem::bad_request(
+                "telegram_username_not_found",
+                "could not resolve @username to a linked Telegram account; please enter your numeric Telegram User ID",
+            )
+        })?
+    } else {
+        return Err(ApiProblem::bad_request(
+            "invalid_telegram_user_id",
+            "telegram_user_id or telegram_username is required",
+        ));
+    };
+
     // Resolve and validate enabled bot before consuming per-account quota.
     let bot = resolve_enabled_telegram_bot(&state, req.bot_id.as_deref()).await?;
 
     check_otp_rate_limit(
         &state,
-        &format!("rl:tg:otp:start:acct:{}", req.telegram_user_id),
+        &format!("rl:tg:otp:start:acct:{resolved_telegram_user_id}"),
         runtime.telegram.otp_max_requests,
         runtime.telegram.otp_window_secs,
     )
@@ -387,7 +503,7 @@ pub async fn telegram_otp_start(
 
         let stored = StoredTelegramOtp {
             bot_id: bot.bot_id.as_str().to_owned(),
-            telegram_user_id: req.telegram_user_id,
+            telegram_user_id: resolved_telegram_user_id,
             code_hash: otp_code_hash(&challenge_id, otp_code.expose_secret()),
         };
         let serialized = serde_json::to_string(&stored)
@@ -410,7 +526,7 @@ pub async fn telegram_otp_start(
         ));
 
         if let Err(err) = bot_api
-            .send_otp_message(&bot_token, req.telegram_user_id, &message)
+            .send_otp_message(&bot_token, resolved_telegram_user_id, &message)
             .await
         {
             let _ = state.cache.delete(&cache_key).await;
@@ -532,23 +648,50 @@ pub async fn telegram_otp_verify(
         }),
     };
 
-    let (user, identities, session, raw_session_token, created) = resolve_or_create_user_session(
+    let resolved = resolve_or_create_user_session(
         &state,
         &external_identity,
         runtime.session_ttl,
+        redirect_to.clone(),
         Some(client_ip.to_string()),
         user_agent,
     )
     .await?;
 
-    build_sso_json_response(
-        &state,
-        &raw_session_token,
-        TelegramAuthResponse {
-            user: ProfileResponse::from_domain(&user, &identities),
-            session_id: session.id.as_uuid(),
+    match resolved {
+        ResolvedUserSession::Authenticated {
+            user,
+            identities,
+            session,
+            raw_session_token,
             created,
-            redirect_to,
-        },
-    )
+        } => build_sso_json_response(
+            &state,
+            &raw_session_token,
+            TelegramAuthResponse {
+                user: Some(ProfileResponse::from_domain(&user, &identities)),
+                session_id: Some(session.id.as_uuid()),
+                created,
+                redirect_to,
+                mfa_required: false,
+                mfa_challenge: None,
+                mfa_methods: Vec::new(),
+                mfa_expires_in_secs: None,
+            },
+        ),
+        ResolvedUserSession::MfaRequired { pending, created } => Ok((
+            StatusCode::OK,
+            Json(TelegramAuthResponse {
+                user: None,
+                session_id: None,
+                created,
+                redirect_to,
+                mfa_required: true,
+                mfa_challenge: Some(pending.mfa_challenge),
+                mfa_methods: pending.mfa_methods,
+                mfa_expires_in_secs: Some(pending.expires_in_secs),
+            }),
+        )
+            .into_response()),
+    }
 }

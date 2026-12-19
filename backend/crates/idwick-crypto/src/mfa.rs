@@ -1,0 +1,277 @@
+//! Multi-Factor Authentication (2FA) cryptographic helpers:
+//! - RFC 6238 TOTP (SHA-1, 6 digits, 30s period, +/-1 step skew) via `totp-rs`
+//! - At-rest TOTP seed encryption via `KeyCipher` (`AesGcmCipher` + `kek_version`)
+//! - CSPRNG single-use Backup Codes with domain-separated SHA-256 hashing
+
+use aws_lc_rs::rand::{SecureRandom, SystemRandom};
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+use idwick_core::CoreError;
+use idwick_core::ports::KeyCipher;
+use idwick_core::secrets::{ExposeSecret, SecretString};
+use serde::{Deserialize, Serialize};
+use totp_rs::{Algorithm, Secret, TOTP};
+
+use crate::oidc::{constant_time_eq, sha256_hex};
+
+/// Standard RFC 6238 TOTP digit count.
+pub const TOTP_DIGITS: usize = 6;
+
+/// Standard RFC 6238 TOTP step period in seconds.
+pub const TOTP_PERIOD_SECS: u64 = 30;
+
+/// Accepted clock skew in steps (+/- 1 step = +/- 30s).
+pub const TOTP_SKEW_STEPS: u8 = 1;
+
+/// Number of single-use backup codes generated per enrollment/regeneration.
+pub const BACKUP_CODE_COUNT: usize = 10;
+
+/// Unambiguous 32-character alphabet (no 0/O, 1/I/L) for human-readable backup codes.
+const BACKUP_CODE_ALPHABET: &[u8; 32] = b"ABCDEFGHJKMNPQRSTUVWXYZ234567890";
+
+const BACKUP_CODE_HASH_PREFIX: &str = "idwick:mfa:backup:v1:";
+
+#[derive(Debug, Serialize, Deserialize)]
+struct EncryptedTotpEnvelope {
+    v: i16,
+    ct: String,
+}
+
+/// Generates a new 160-bit (20-byte) CSPRNG TOTP secret encoded as unpadded Base32.
+pub fn generate_totp_secret() -> Result<SecretString, CoreError> {
+    let mut raw = [0u8; 20];
+    SystemRandom::new()
+        .fill(&mut raw)
+        .map_err(|_| CoreError::Crypto("failed to generate CSPRNG TOTP secret".into()))?;
+    let encoded = Secret::Raw(raw.to_vec()).to_encoded().to_string();
+    Ok(SecretString::from(encoded))
+}
+
+fn build_totp_instance(
+    secret_base32: &SecretString,
+    issuer: Option<String>,
+    account_name: String,
+) -> Result<TOTP, CoreError> {
+    let secret_bytes = Secret::Encoded(secret_base32.expose_secret().to_owned())
+        .to_bytes()
+        .map_err(|err| CoreError::Crypto(format!("invalid Base32 TOTP secret: {err}")))?;
+    TOTP::new(
+        Algorithm::SHA1,
+        TOTP_DIGITS,
+        TOTP_SKEW_STEPS,
+        TOTP_PERIOD_SECS,
+        secret_bytes,
+        issuer,
+        account_name,
+    )
+    .map_err(|err| CoreError::Crypto(format!("failed to construct TOTP instance: {err}")))
+}
+
+/// Builds a standard `otpauth://totp/...` provisioning URI for authenticator apps.
+pub fn build_totp_otpauth_uri(
+    issuer: &str,
+    account_name: &str,
+    secret_base32: &SecretString,
+) -> Result<SecretString, CoreError> {
+    let clean_issuer = issuer.trim();
+    let issuer_opt = if clean_issuer.is_empty() {
+        Some("idwick".to_owned())
+    } else {
+        Some(clean_issuer.to_owned())
+    };
+    let clean_account = account_name.trim();
+    let account = if clean_account.is_empty() {
+        "user".to_owned()
+    } else {
+        clean_account.to_owned()
+    };
+    let totp = build_totp_instance(secret_base32, issuer_opt, account)?;
+    Ok(SecretString::from(totp.get_url()))
+}
+
+/// Generates the 6-digit TOTP code for `secret_base32` at `unix_secs` (useful for deterministic tests).
+pub fn generate_totp_code_at(
+    secret_base32: &SecretString,
+    unix_secs: u64,
+) -> Result<String, CoreError> {
+    let totp = build_totp_instance(secret_base32, None, "user".to_owned())?;
+    Ok(totp.generate(unix_secs))
+}
+
+/// Verifies a 6-digit TOTP `code` at `unix_secs` within `+/- TOTP_SKEW_STEPS` steps,
+/// rejecting any matched time-step `<= last_accepted_step` to prevent same-step replay.
+///
+/// Returns `Ok(Some(matched_step))` when valid and non-replayed, or `Ok(None)` otherwise.
+pub fn verify_totp_code_at(
+    secret_base32: &SecretString,
+    code: &str,
+    unix_secs: u64,
+    last_accepted_step: Option<i64>,
+) -> Result<Option<i64>, CoreError> {
+    let normalized: String = code
+        .chars()
+        .filter(|c| !c.is_whitespace() && *c != '-')
+        .collect();
+    if normalized.len() != TOTP_DIGITS || !normalized.bytes().all(|b| b.is_ascii_digit()) {
+        return Ok(None);
+    }
+
+    let totp = build_totp_instance(secret_base32, None, "user".to_owned())?;
+    let current_step = i64::try_from(unix_secs / TOTP_PERIOD_SECS)
+        .map_err(|_| CoreError::Crypto("timestamp out of range for TOTP step".into()))?;
+    let skew = i64::from(TOTP_SKEW_STEPS);
+
+    for delta in -skew..=skew {
+        let candidate_step = current_step.saturating_add(delta);
+        if candidate_step < 0 {
+            continue;
+        }
+        let Ok(step_u64) = u64::try_from(candidate_step) else {
+            continue;
+        };
+        let expected = totp.generate(step_u64.saturating_mul(TOTP_PERIOD_SECS));
+        if constant_time_eq(expected.as_bytes(), normalized.as_bytes()) {
+            if let Some(last_step) = last_accepted_step
+                && candidate_step <= last_step
+            {
+                return Ok(None);
+            }
+            return Ok(Some(candidate_step));
+        }
+    }
+
+    Ok(None)
+}
+
+/// Encrypts a Base32 TOTP secret at rest using `KeyCipher` (`AesGcmCipher` + `kek_version`).
+pub fn encrypt_totp_secret(
+    cipher: &dyn KeyCipher,
+    secret_base32: &SecretString,
+) -> Result<Vec<u8>, CoreError> {
+    let (kek_version, ciphertext) = cipher.encrypt(secret_base32.expose_secret().as_bytes())?;
+    let envelope = EncryptedTotpEnvelope {
+        v: kek_version,
+        ct: BASE64_STANDARD.encode(ciphertext),
+    };
+    serde_json::to_vec(&envelope)
+        .map_err(|err| CoreError::Crypto(format!("failed to serialize encrypted TOTP: {err}")))
+}
+
+/// Decrypts a TOTP secret encrypted by [`encrypt_totp_secret`].
+pub fn decrypt_totp_secret(
+    cipher: &dyn KeyCipher,
+    encrypted_blob: &[u8],
+) -> Result<SecretString, CoreError> {
+    let envelope: EncryptedTotpEnvelope = serde_json::from_slice(encrypted_blob)
+        .map_err(|err| CoreError::Crypto(format!("corrupted encrypted TOTP envelope: {err}")))?;
+    let ciphertext = BASE64_STANDARD
+        .decode(&envelope.ct)
+        .map_err(|err| CoreError::Crypto(format!("invalid base64 TOTP ciphertext: {err}")))?;
+    let plaintext = cipher.decrypt(envelope.v, &ciphertext)?;
+    let decoded = String::from_utf8(plaintext.expose_secret().to_vec())
+        .map_err(|_| CoreError::Crypto("decrypted TOTP secret is not valid UTF-8".into()))?;
+    Ok(SecretString::from(decoded))
+}
+
+/// Generates `count` CSPRNG single-use backup codes formatted as `XXXX-XXXX` (40 bits entropy each).
+pub fn generate_backup_codes(count: usize) -> Result<Vec<SecretString>, CoreError> {
+    let rng = SystemRandom::new();
+    let mut codes = Vec::with_capacity(count);
+    let mut raw = [0u8; 8];
+    for _ in 0..count {
+        rng.fill(&mut raw)
+            .map_err(|_| CoreError::Crypto("failed to generate CSPRNG backup code".into()))?;
+        let mut s = String::with_capacity(9);
+        for (idx, byte) in raw.iter().enumerate() {
+            if idx == 4 {
+                s.push('-');
+            }
+            let ch = BACKUP_CODE_ALPHABET[usize::from(byte & 0x1f)] as char;
+            s.push(ch);
+        }
+        codes.push(SecretString::from(s));
+    }
+    Ok(codes)
+}
+
+/// Normalizes a user-submitted backup code by stripping whitespace/hyphens and uppercasing.
+#[must_use]
+pub fn normalize_backup_code(raw: &str) -> String {
+    raw.chars()
+        .filter(|c| c.is_ascii_alphanumeric())
+        .map(|c| c.to_ascii_uppercase())
+        .collect()
+}
+
+/// Computes the domain-separated SHA-256 hash of a normalized single-use backup code.
+#[must_use]
+pub fn hash_backup_code(raw: &str) -> String {
+    let normalized = normalize_backup_code(raw);
+    sha256_hex(&format!("{BACKUP_CODE_HASH_PREFIX}{normalized}"))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+    use crate::cipher::{AesGcmCipher, KekFormat, generate_master_key};
+
+    #[test]
+    fn totp_generate_verify_skew_and_replay_guard() {
+        let secret = generate_totp_secret().expect("secret");
+        let uri = build_totp_otpauth_uri("idwick", "alice@example.com", &secret).expect("uri");
+        assert!(uri.expose_secret().starts_with("otpauth://totp/"));
+        assert!(uri.expose_secret().contains("issuer=idwick"));
+
+        let t0: u64 = 1_700_000_010;
+        let code_t0 = generate_totp_code_at(&secret, t0).expect("code");
+        assert_eq!(code_t0.len(), 6);
+
+        // Current step succeeds
+        let step0 = verify_totp_code_at(&secret, &code_t0, t0, None)
+            .expect("verify")
+            .expect("accepted");
+        assert_eq!(step0, i64::try_from(t0 / 30).expect("step"));
+
+        // Same-step replay is rejected
+        let replay = verify_totp_code_at(&secret, &code_t0, t0 + 5, Some(step0)).expect("verify");
+        assert!(replay.is_none());
+
+        // +1 step skew is accepted when step > last_accepted_step
+        let t1 = t0 + 30;
+        let code_t1 = generate_totp_code_at(&secret, t1).expect("code t1");
+        let step1 = verify_totp_code_at(&secret, &code_t1, t0, Some(step0))
+            .expect("verify")
+            .expect("skew +1 accepted");
+        assert_eq!(step1, step0 + 1);
+
+        // -1 step code is rejected once step1 was accepted
+        let old_code = verify_totp_code_at(&secret, &code_t0, t1, Some(step1)).expect("verify");
+        assert!(old_code.is_none());
+    }
+
+    #[test]
+    fn totp_secret_encrypt_decrypt_roundtrip() {
+        let kek = generate_master_key(KekFormat::Hex).expect("kek");
+        let cipher = AesGcmCipher::from_single_key(1, &kek).expect("cipher");
+
+        let secret = generate_totp_secret().expect("secret");
+        let encrypted = encrypt_totp_secret(&cipher, &secret).expect("encrypt");
+        let decrypted = decrypt_totp_secret(&cipher, &encrypted).expect("decrypt");
+        assert_eq!(secret.expose_secret(), decrypted.expose_secret());
+    }
+
+    #[test]
+    fn backup_codes_format_and_normalization() {
+        let codes = generate_backup_codes(BACKUP_CODE_COUNT).expect("codes");
+        assert_eq!(codes.len(), BACKUP_CODE_COUNT);
+        for code in &codes {
+            let s = code.expose_secret();
+            assert_eq!(s.len(), 9);
+            assert_eq!(&s[4..5], "-");
+            let h1 = hash_backup_code(s);
+            let h2 = hash_backup_code(&format!("  {} ", s.to_lowercase().replace('-', "")));
+            assert_eq!(h1, h2);
+        }
+    }
+}

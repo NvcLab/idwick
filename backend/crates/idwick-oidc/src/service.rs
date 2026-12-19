@@ -225,6 +225,8 @@ struct AuthCodeRecord {
     nonce: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     auth_time: OffsetDateTime,
+    #[serde(default)]
+    amr: Vec<String>,
     #[serde(with = "time::serde::rfc3339")]
     expires_at: OffsetDateTime,
 }
@@ -242,6 +244,8 @@ struct ConsentChallengeRecord {
     state: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     auth_time: OffsetDateTime,
+    #[serde(default)]
+    amr: Vec<String>,
     #[serde(with = "time::serde::rfc3339")]
     expires_at: OffsetDateTime,
 }
@@ -353,6 +357,7 @@ impl OidcService {
                 "iat".to_owned(),
                 "nonce".to_owned(),
                 "auth_time".to_owned(),
+                "amr".to_owned(),
                 "at_hash".to_owned(),
                 "preferred_username".to_owned(),
                 "name".to_owned(),
@@ -394,7 +399,7 @@ impl OidcService {
                     if session.revoked_at.is_none() && session.expires_at > now {
                         tx.find_user_by_id(session.user_id)
                             .await?
-                            .map(|u| (u, session.created_at))
+                            .map(|u| (u, session.created_at, session.amr))
                     } else {
                         None
                     }
@@ -468,7 +473,7 @@ impl OidcService {
             return Ok(AuthorizeOutcome::LoginRequired);
         }
 
-        let Some((user, auth_time)) = authenticated_user else {
+        let Some((user, auth_time, amr)) = authenticated_user else {
             if prompt_none {
                 return Ok(error_redirect(&OidcError::LoginRequired(
                     "authentication required".into(),
@@ -520,6 +525,7 @@ impl OidcService {
                 nonce: req.nonce,
                 state: req.state,
                 auth_time,
+                amr,
                 expires_at: now + consent_ttl,
             };
             let payload = serde_json::to_string(&record).map_err(|_| {
@@ -549,6 +555,7 @@ impl OidcService {
                 req.nonce,
                 req.state.as_deref(),
                 auth_time,
+                amr,
                 now,
             )
             .await?;
@@ -660,6 +667,7 @@ impl OidcService {
                     record.nonce,
                     record.state.as_deref(),
                     record.auth_time,
+                    record.amr,
                     now,
                 )
                 .await
@@ -680,6 +688,7 @@ impl OidcService {
         nonce: Option<String>,
         state: Option<&str>,
         auth_time: OffsetDateTime,
+        amr: Vec<String>,
         now: OffsetDateTime,
     ) -> Result<String, OidcError> {
         let raw_code = generate_opaque_token(32)?;
@@ -695,6 +704,7 @@ impl OidcService {
             code_challenge: code_challenge.to_owned(),
             nonce,
             auth_time,
+            amr,
             expires_at: now + cfg.auth_code_ttl,
         };
         let payload = serde_json::to_string(&record)
@@ -799,6 +809,7 @@ impl OidcService {
                 &record.scopes,
                 now,
                 Some(record.auth_time),
+                Some(record.amr),
                 record.nonce,
                 family_id,
             )
@@ -924,6 +935,7 @@ impl OidcService {
                 &client.client_id,
                 &effective_scopes,
                 now,
+                None,
                 None,
                 None,
                 stored.family_id,
@@ -1291,6 +1303,7 @@ impl OidcService {
         scopes: &[String],
         now: OffsetDateTime,
         auth_time: Option<OffsetDateTime>,
+        amr: Option<Vec<String>>,
         nonce: Option<String>,
         family_id: TokenFamilyId,
     ) -> Result<(TokenResponse, RefreshToken), OidcError> {
@@ -1322,6 +1335,7 @@ impl OidcService {
             now,
             cfg.id_token_ttl,
             auth_time,
+            amr,
             nonce,
             &access_token,
         );

@@ -45,16 +45,18 @@ use crate::http::session::{
     AuthenticatedSession, build_csrf_cookie, build_session_cookie, validate_return_to, verify_csrf,
 };
 use crate::routes::oidc::OptionalPeerIp;
+use crate::routes::v1::auth::ResolvedUserSession;
 use crate::routes::v1::dto::{
     EmailActionAcceptedResponse, EmailAuthResponse, EmailAuthStartRequest,
     EmailMagicLinkVerifyRequest, EmailOtpVerifyRequest, EmailVerifyConfirmRequest,
     EmailVerifyConfirmResponse, EmailVerifyStartRequest, ProfileResponse,
 };
+use crate::routes::v1::mfa::{MfaTriggerContext, maybe_start_mfa_challenge};
 use crate::state::AppState;
 
 const EMAIL_PROVIDER_ID: &str = "email";
 const EMAIL_OTP_DIGITS: usize = 6;
-const MAGIC_LINK_CACHE_PREFIX: &str = "email:magic:";
+pub(crate) const MAGIC_LINK_CACHE_PREFIX: &str = "email:magic:";
 const EMAIL_OTP_CACHE_PREFIX: &str = "email:otp:";
 const EMAIL_OTP_ATTEMPTS_PREFIX: &str = "email:otp:attempts:";
 const EMAIL_VERIFY_CACHE_PREFIX: &str = "email:verify:";
@@ -74,10 +76,10 @@ pub(crate) struct EffectiveEmailRuntime {
 }
 
 #[derive(Serialize, Deserialize)]
-struct StoredMagicLink {
-    email: String,
-    return_to: Option<String>,
-    expires_at_unix: i64,
+pub(crate) struct StoredMagicLink {
+    pub(crate) email: String,
+    pub(crate) return_to: Option<String>,
+    pub(crate) expires_at_unix: i64,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -314,15 +316,17 @@ fn build_sso_json_response(
     Ok(response)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn resolve_or_create_email_user_session(
     state: &AppState,
     normalized_email: &str,
     method: &str,
     event_type: &str,
     session_ttl: time::Duration,
+    return_to: Option<String>,
     client_ip: IpAddr,
     user_agent: Option<String>,
-) -> Result<(User, Vec<UserIdentity>, Session, SecretString, bool), ApiProblem> {
+) -> Result<ResolvedUserSession, ApiProblem> {
     let raw_session_token =
         generate_opaque_token(32).map_err(|err| ApiProblem::from_core_error(&err))?;
     let session_hash = SecretString::from(sha256_hex(raw_session_token.expose_secret()));
@@ -446,12 +450,49 @@ async fn resolve_or_create_email_user_session(
             }
         };
 
+        if !created {
+            let has_mfa = tx
+                .get_mfa_settings(user.id)
+                .await
+                .map_err(|err| ApiProblem::from_core_error(&err))?
+                .is_some_and(|s| s.any_enabled());
+            if has_mfa {
+                tx.commit()
+                    .await
+                    .map_err(|err| ApiProblem::from_core_error(&err))?;
+                let trigger = if method == "magic_link" {
+                    MfaTriggerContext::MagicLink
+                } else {
+                    MfaTriggerContext::Standard
+                };
+                if let Some(pending) = maybe_start_mfa_challenge(
+                    state,
+                    &user,
+                    "otp",
+                    trigger,
+                    return_to.clone(),
+                    ip_str.clone(),
+                    user_agent.clone(),
+                )
+                .await?
+                {
+                    return Ok(ResolvedUserSession::MfaRequired { pending, created });
+                }
+                tx = state
+                    .storage
+                    .begin()
+                    .await
+                    .map_err(|err| ApiProblem::from_core_error(&err))?;
+            }
+        }
+
         let session = Session {
             id: SessionId::new_at(now),
             user_id: user.id,
             session_hash: session_hash.clone(),
             user_agent: user_agent.clone(),
             ip_address: ip_str.clone(),
+            amr: vec!["otp".to_owned()],
             expires_at: now + session_ttl,
             revoked_at: None,
             created_at: now,
@@ -505,13 +546,13 @@ async fn resolve_or_create_email_user_session(
             })
             .await;
 
-        return Ok((
+        return Ok(ResolvedUserSession::Authenticated {
             user,
             identities,
-            created_session,
+            session: created_session,
             raw_session_token,
             created,
-        ));
+        });
     }
 
     Err(ApiProblem::internal(
@@ -725,29 +766,55 @@ pub async fn email_magic_link_verify(
         ));
     }
 
-    let (user, identities, session, raw_session_token, created) =
-        resolve_or_create_email_user_session(
-            &state,
-            &stored.email,
-            "magic_link",
-            "auth.email_magic_link_login",
-            runtime.session_ttl,
-            client_ip,
-            user_agent,
-        )
-        .await?;
-
     let redirect_to = override_return_to.or(stored.return_to);
-    build_sso_json_response(
+    let resolved = resolve_or_create_email_user_session(
         &state,
-        &raw_session_token,
-        EmailAuthResponse {
-            user: ProfileResponse::from_domain(&user, &identities),
-            session_id: session.id.as_uuid(),
-            created,
-            redirect_to,
-        },
+        &stored.email,
+        "magic_link",
+        "auth.email_magic_link_login",
+        runtime.session_ttl,
+        redirect_to.clone(),
+        client_ip,
+        user_agent,
     )
+    .await?;
+
+    match resolved {
+        ResolvedUserSession::Authenticated {
+            user,
+            identities,
+            session,
+            raw_session_token,
+            created,
+        } => build_sso_json_response(
+            &state,
+            &raw_session_token,
+            EmailAuthResponse {
+                user: Some(ProfileResponse::from_domain(&user, &identities)),
+                session_id: Some(session.id.as_uuid()),
+                created,
+                redirect_to,
+                mfa_required: false,
+                mfa_challenge: None,
+                mfa_methods: Vec::new(),
+                mfa_expires_in_secs: None,
+            },
+        ),
+        ResolvedUserSession::MfaRequired { pending, created } => Ok((
+            StatusCode::OK,
+            Json(EmailAuthResponse {
+                user: None,
+                session_id: None,
+                created,
+                redirect_to,
+                mfa_required: true,
+                mfa_challenge: Some(pending.mfa_challenge),
+                mfa_methods: pending.mfa_methods,
+                mfa_expires_in_secs: Some(pending.expires_in_secs),
+            }),
+        )
+            .into_response()),
+    }
 }
 
 /// Generates a 6-digit CSPRNG Email OTP, stores its hash in `CacheStore`, sends it via `EmailSender`,
@@ -1020,29 +1087,55 @@ pub async fn email_otp_verify(
     }
     let _ = state.cache.delete(&attempts_key).await;
 
-    let (user, identities, session, raw_session_token, created) =
-        resolve_or_create_email_user_session(
-            &state,
-            &email,
-            "email_otp",
-            "auth.email_otp_login",
-            runtime.session_ttl,
-            client_ip,
-            user_agent,
-        )
-        .await?;
-
     let redirect_to = override_return_to.or(consumed.return_to);
-    build_sso_json_response(
+    let resolved = resolve_or_create_email_user_session(
         &state,
-        &raw_session_token,
-        EmailAuthResponse {
-            user: ProfileResponse::from_domain(&user, &identities),
-            session_id: session.id.as_uuid(),
-            created,
-            redirect_to,
-        },
+        &email,
+        "email_otp",
+        "auth.email_otp_login",
+        runtime.session_ttl,
+        redirect_to.clone(),
+        client_ip,
+        user_agent,
     )
+    .await?;
+
+    match resolved {
+        ResolvedUserSession::Authenticated {
+            user,
+            identities,
+            session,
+            raw_session_token,
+            created,
+        } => build_sso_json_response(
+            &state,
+            &raw_session_token,
+            EmailAuthResponse {
+                user: Some(ProfileResponse::from_domain(&user, &identities)),
+                session_id: Some(session.id.as_uuid()),
+                created,
+                redirect_to,
+                mfa_required: false,
+                mfa_challenge: None,
+                mfa_methods: Vec::new(),
+                mfa_expires_in_secs: None,
+            },
+        ),
+        ResolvedUserSession::MfaRequired { pending, created } => Ok((
+            StatusCode::OK,
+            Json(EmailAuthResponse {
+                user: None,
+                session_id: None,
+                created,
+                redirect_to,
+                mfa_required: true,
+                mfa_challenge: Some(pending.mfa_challenge),
+                mfa_methods: pending.mfa_methods,
+                mfa_expires_in_secs: Some(pending.expires_in_secs),
+            }),
+        )
+            .into_response()),
+    }
 }
 
 /// Sends a single-use email verification link for the authenticated user's email address

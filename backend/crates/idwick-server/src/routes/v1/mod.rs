@@ -6,6 +6,7 @@ pub mod consent;
 pub mod dto;
 pub mod email;
 pub mod forward;
+pub mod mfa;
 pub mod password;
 pub mod profile;
 pub mod sessions;
@@ -132,6 +133,16 @@ pub fn router(state: AppState) -> Router<AppState> {
             "/api/v1/auth/password/reset/finish",
             post(password::password_reset_finish),
         )
+        .route(
+            "/api/v1/auth/mfa/challenge/info",
+            post(mfa::mfa_challenge_info),
+        )
+        .route("/api/v1/auth/mfa/email/send", post(mfa::mfa_email_send))
+        .route(
+            "/api/v1/auth/mfa/webauthn/start",
+            post(mfa::mfa_webauthn_start),
+        )
+        .route("/api/v1/auth/mfa/verify", post(mfa::mfa_verify))
         .route("/api/v1/auth/{provider}/login", get(auth::login_start))
         .route(
             "/api/v1/auth/{provider}/callback",
@@ -171,6 +182,24 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(
             "/api/v1/profile/passkeys/{id}",
             patch(webauthn::rename_passkey).delete(webauthn::delete_passkey),
+        )
+        .route("/api/v1/profile/mfa", get(mfa::get_mfa_status))
+        .route(
+            "/api/v1/profile/mfa/preferences",
+            patch(mfa::update_mfa_preferences),
+        )
+        .route(
+            "/api/v1/profile/mfa/totp/enroll/start",
+            post(mfa::totp_enroll_start),
+        )
+        .route(
+            "/api/v1/profile/mfa/totp/enroll/confirm",
+            post(mfa::totp_enroll_confirm),
+        )
+        .route("/api/v1/profile/mfa/totp", delete(mfa::disable_totp))
+        .route(
+            "/api/v1/profile/mfa/backup-codes/regenerate",
+            post(mfa::regenerate_backup_codes),
         )
         .route(
             "/api/v1/sessions",

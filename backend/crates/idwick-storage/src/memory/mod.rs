@@ -9,16 +9,16 @@ use idwick_core::clock::{Clock, SystemClock};
 use idwick_core::domain::{
     AuditLogEntry, OAuthClient, RefreshToken, RetentionCleanupReport, Session, SigningKey,
     SigningKeyStatus, StoredEmailSmtpConfig, TelegramBot, User, UserCredential, UserIdentity,
-    UserRole, validate_user_preferences,
+    UserMfaBackupCode, UserMfaSettings, UserRole, validate_user_preferences,
 };
 use idwick_core::ids::{
-    AuditLogId, ClientId, CredentialId, IdentityId, KeyId, RefreshTokenId, SessionId,
-    TelegramBotId, TokenFamilyId, UserId,
+    AuditLogId, ClientId, CredentialId, IdentityId, KeyId, MfaBackupCodeId, RefreshTokenId,
+    SessionId, TelegramBotId, TokenFamilyId, UserId,
 };
 use idwick_core::ports::{
     AuditLogFilter, AuditLogRepo, CacheStore, CredentialRepo, EmailSmtpConfigRepo, IdentityRepo,
-    OAuthClientRepo, Paginated, RateLimitOutcome, RefreshTokenRepo, SessionRepo, SigningKeyRepo,
-    Storage, TelegramBotRepo, UnitOfWork, UserListFilter, UserRepo,
+    MfaRepo, OAuthClientRepo, Paginated, RateLimitOutcome, RefreshTokenRepo, SessionRepo,
+    SigningKeyRepo, Storage, TelegramBotRepo, UnitOfWork, UserListFilter, UserRepo,
 };
 use idwick_core::secrets::ExposeSecret;
 use time::OffsetDateTime;
@@ -36,6 +36,8 @@ struct MemoryDb {
     audit_logs: HashMap<AuditLogId, AuditLogEntry>,
     telegram_bots: HashMap<TelegramBotId, TelegramBot>,
     email_smtp_config: Option<StoredEmailSmtpConfig>,
+    mfa_settings: HashMap<UserId, UserMfaSettings>,
+    mfa_backup_codes: HashMap<MfaBackupCodeId, UserMfaBackupCode>,
 }
 
 /// Transactional in-memory `Storage` adapter for fast, Docker-free unit and contract tests.
@@ -260,6 +262,10 @@ impl UserRepo for MemoryUnitOfWork {
             self.staging.sessions.retain(|_, row| row.user_id != id);
             self.staging
                 .refresh_tokens
+                .retain(|_, row| row.user_id != id);
+            self.staging.mfa_settings.remove(&id);
+            self.staging
+                .mfa_backup_codes
                 .retain(|_, row| row.user_id != id);
             for log in self.staging.audit_logs.values_mut() {
                 if log.user_id == Some(id) {
@@ -1001,6 +1007,97 @@ impl EmailSmtpConfigRepo for MemoryUnitOfWork {
 
     async fn delete_email_smtp_config(&mut self) -> Result<bool, CoreError> {
         Ok(self.staging.email_smtp_config.take().is_some())
+    }
+}
+
+#[async_trait]
+impl MfaRepo for MemoryUnitOfWork {
+    async fn get_mfa_settings(
+        &mut self,
+        user_id: UserId,
+    ) -> Result<Option<UserMfaSettings>, CoreError> {
+        Ok(self.staging.mfa_settings.get(&user_id).cloned())
+    }
+
+    async fn upsert_mfa_settings(
+        &mut self,
+        settings: &UserMfaSettings,
+    ) -> Result<UserMfaSettings, CoreError> {
+        if !self.staging.users.contains_key(&settings.user_id) {
+            return Err(CoreError::InvalidInput(
+                "user_mfa_settings_user_id_fkey violated".into(),
+            ));
+        }
+        self.staging
+            .mfa_settings
+            .insert(settings.user_id, settings.clone());
+        Ok(settings.clone())
+    }
+
+    async fn replace_backup_codes(
+        &mut self,
+        user_id: UserId,
+        codes: &[UserMfaBackupCode],
+    ) -> Result<(), CoreError> {
+        if !self.staging.users.contains_key(&user_id) {
+            return Err(CoreError::InvalidInput(
+                "user_mfa_backup_codes_user_id_fkey violated".into(),
+            ));
+        }
+        self.staging
+            .mfa_backup_codes
+            .retain(|_, row| row.user_id != user_id);
+        for code in codes {
+            if self.staging.mfa_backup_codes.values().any(|existing| {
+                existing.user_id == user_id
+                    && existing.code_hash.expose_secret() == code.code_hash.expose_secret()
+            }) {
+                return Err(CoreError::Conflict(
+                    "user_mfa_backup_codes_user_hash_unique violated".into(),
+                ));
+            }
+            let mut stored = code.clone();
+            stored.user_id = user_id;
+            self.staging.mfa_backup_codes.insert(stored.id, stored);
+        }
+        Ok(())
+    }
+
+    async fn count_unused_backup_codes(&mut self, user_id: UserId) -> Result<u64, CoreError> {
+        let count = self
+            .staging
+            .mfa_backup_codes
+            .values()
+            .filter(|c| c.user_id == user_id && c.used_at.is_none())
+            .count();
+        u64::try_from(count).map_err(|_| CoreError::Storage("backup code count overflow".into()))
+    }
+
+    async fn consume_backup_code(
+        &mut self,
+        user_id: UserId,
+        code_hash: &str,
+        used_at: OffsetDateTime,
+    ) -> Result<bool, CoreError> {
+        for code in self.staging.mfa_backup_codes.values_mut() {
+            if code.user_id == user_id
+                && code.used_at.is_none()
+                && code.code_hash.expose_secret() == code_hash
+            {
+                code.used_at = Some(used_at);
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    async fn delete_all_backup_codes(&mut self, user_id: UserId) -> Result<u64, CoreError> {
+        let before = self.staging.mfa_backup_codes.len();
+        self.staging
+            .mfa_backup_codes
+            .retain(|_, row| row.user_id != user_id);
+        let removed = before.saturating_sub(self.staging.mfa_backup_codes.len());
+        u64::try_from(removed).map_err(|_| CoreError::Storage("backup code delete overflow".into()))
     }
 }
 

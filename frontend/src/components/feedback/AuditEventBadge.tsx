@@ -5,13 +5,29 @@ type EventTone = 'success' | 'danger' | 'warning' | 'neutral'
 
 function classifyEventTone(eventType: string): EventTone {
   const lower = eventType.toLowerCase()
-  if (lower === 'passkey.deleted' || lower === 'passkey.login_failed') {
+  if (
+    lower === 'passkey.deleted' ||
+    lower === 'passkey.login_failed' ||
+    lower === 'mfa.totp.disabled' ||
+    lower === 'mfa.verify.failed' ||
+    lower === 'mfa.challenge.locked'
+  ) {
     return 'danger'
   }
-  if (lower === 'passkey.renamed') {
+  if (
+    lower === 'passkey.renamed' ||
+    lower === 'mfa.backup_codes.regenerated' ||
+    lower === 'mfa.preferences.updated' ||
+    lower === 'mfa.challenge.issued'
+  ) {
     return 'warning'
   }
-  if (lower === 'passkey.registered' || lower === 'passkey.login_succeeded') {
+  if (
+    lower === 'passkey.registered' ||
+    lower === 'passkey.login_succeeded' ||
+    lower === 'mfa.totp.enabled' ||
+    lower === 'mfa.verify.succeeded'
+  ) {
     return 'success'
   }
   if (

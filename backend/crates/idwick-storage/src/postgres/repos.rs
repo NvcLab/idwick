@@ -2,15 +2,15 @@ use async_trait::async_trait;
 use idwick_core::CoreError;
 use idwick_core::domain::{
     AuditLogEntry, OAuthClient, RefreshToken, Session, SigningKey, SigningKeyStatus,
-    StoredEmailSmtpConfig, TelegramBot, User, UserCredential, UserIdentity,
-    validate_user_preferences,
+    StoredEmailSmtpConfig, TelegramBot, User, UserCredential, UserIdentity, UserMfaBackupCode,
+    UserMfaSettings, validate_user_preferences,
 };
 use idwick_core::ids::{
     ClientId, CredentialId, IdentityId, KeyId, RefreshTokenId, SessionId, TelegramBotId,
     TokenFamilyId, UserId,
 };
 use idwick_core::ports::{
-    AuditLogFilter, AuditLogRepo, CredentialRepo, EmailSmtpConfigRepo, IdentityRepo,
+    AuditLogFilter, AuditLogRepo, CredentialRepo, EmailSmtpConfigRepo, IdentityRepo, MfaRepo,
     OAuthClientRepo, Paginated, RefreshTokenRepo, SessionRepo, SigningKeyRepo, TelegramBotRepo,
     UserListFilter, UserRepo,
 };
@@ -20,7 +20,8 @@ use time::OffsetDateTime;
 
 use crate::postgres::rows::{
     AuditLogRow, EmailSmtpConfigRow, OAuthClientRow, RefreshTokenRow, SessionRow, SigningKeyRow,
-    TelegramBotRow, UserCredentialRow, UserIdentityRow, UserRow, map_sqlx_error,
+    TelegramBotRow, UserCredentialRow, UserIdentityRow, UserMfaSettingsRow, UserRow,
+    map_sqlx_error,
 };
 use crate::postgres::{ADMIN_ROLE_ADVISORY_LOCK_KEY, PostgresUnitOfWork};
 
@@ -791,11 +792,11 @@ impl SessionRepo for PostgresUnitOfWork {
         let row = sqlx::query_as::<_, SessionRow>(
             r#"
             INSERT INTO sessions (
-                id, user_id, session_hash, user_agent, ip_address, expires_at, revoked_at, created_at
+                id, user_id, session_hash, user_agent, ip_address, amr, expires_at, revoked_at, created_at
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
             RETURNING
-                id, user_id, session_hash, user_agent, ip_address, expires_at, revoked_at, created_at
+                id, user_id, session_hash, user_agent, ip_address, amr, expires_at, revoked_at, created_at
             "#,
         )
         .bind(session.id.as_uuid())
@@ -803,6 +804,7 @@ impl SessionRepo for PostgresUnitOfWork {
         .bind(session.session_hash.expose_secret())
         .bind(&session.user_agent)
         .bind(&session.ip_address)
+        .bind(&session.amr)
         .bind(session.expires_at)
         .bind(session.revoked_at)
         .bind(session.created_at)
@@ -817,7 +819,7 @@ impl SessionRepo for PostgresUnitOfWork {
         let row = sqlx::query_as::<_, SessionRow>(
             r#"
             SELECT
-                id, user_id, session_hash, user_agent, ip_address, expires_at, revoked_at, created_at
+                id, user_id, session_hash, user_agent, ip_address, amr, expires_at, revoked_at, created_at
             FROM sessions
             WHERE id = $1
             "#,
@@ -837,7 +839,7 @@ impl SessionRepo for PostgresUnitOfWork {
         let row = sqlx::query_as::<_, SessionRow>(
             r#"
             SELECT
-                id, user_id, session_hash, user_agent, ip_address, expires_at, revoked_at, created_at
+                id, user_id, session_hash, user_agent, ip_address, amr, expires_at, revoked_at, created_at
             FROM sessions
             WHERE session_hash = $1
             "#,
@@ -854,7 +856,7 @@ impl SessionRepo for PostgresUnitOfWork {
         let rows = sqlx::query_as::<_, SessionRow>(
             r#"
             SELECT
-                id, user_id, session_hash, user_agent, ip_address, expires_at, revoked_at, created_at
+                id, user_id, session_hash, user_agent, ip_address, amr, expires_at, revoked_at, created_at
             FROM sessions
             WHERE user_id = $1
             ORDER BY created_at DESC, id DESC
@@ -1508,5 +1510,144 @@ impl EmailSmtpConfigRepo for PostgresUnitOfWork {
             .map_err(|err| map_sqlx_error(&err, "delete_email_smtp_config"))?;
 
         Ok(res.rows_affected() > 0)
+    }
+}
+
+#[async_trait]
+impl MfaRepo for PostgresUnitOfWork {
+    async fn get_mfa_settings(
+        &mut self,
+        user_id: UserId,
+    ) -> Result<Option<UserMfaSettings>, CoreError> {
+        let row = sqlx::query_as::<_, UserMfaSettingsRow>(
+            r#"
+            SELECT
+                user_id, totp_enabled, email_otp_enabled, webauthn_enabled,
+                require_mfa_on_magic_link, require_mfa_after_passkey, totp_last_step, updated_at
+            FROM user_mfa_settings
+            WHERE user_id = $1
+            "#,
+        )
+        .bind(user_id.as_uuid())
+        .fetch_optional(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "get_mfa_settings"))?;
+
+        Ok(row.map(UserMfaSettings::from))
+    }
+
+    async fn upsert_mfa_settings(
+        &mut self,
+        settings: &UserMfaSettings,
+    ) -> Result<UserMfaSettings, CoreError> {
+        let row = sqlx::query_as::<_, UserMfaSettingsRow>(
+            r#"
+            INSERT INTO user_mfa_settings (
+                user_id, totp_enabled, email_otp_enabled, webauthn_enabled,
+                require_mfa_on_magic_link, require_mfa_after_passkey, totp_last_step, updated_at
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            ON CONFLICT (user_id) DO UPDATE SET
+                totp_enabled = EXCLUDED.totp_enabled,
+                email_otp_enabled = EXCLUDED.email_otp_enabled,
+                webauthn_enabled = EXCLUDED.webauthn_enabled,
+                require_mfa_on_magic_link = EXCLUDED.require_mfa_on_magic_link,
+                require_mfa_after_passkey = EXCLUDED.require_mfa_after_passkey,
+                totp_last_step = EXCLUDED.totp_last_step,
+                updated_at = EXCLUDED.updated_at
+            RETURNING
+                user_id, totp_enabled, email_otp_enabled, webauthn_enabled,
+                require_mfa_on_magic_link, require_mfa_after_passkey, totp_last_step, updated_at
+            "#,
+        )
+        .bind(settings.user_id.as_uuid())
+        .bind(settings.totp_enabled)
+        .bind(settings.email_otp_enabled)
+        .bind(settings.webauthn_enabled)
+        .bind(settings.require_mfa_on_magic_link)
+        .bind(settings.require_mfa_after_passkey)
+        .bind(settings.totp_last_step)
+        .bind(settings.updated_at)
+        .fetch_one(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "upsert_mfa_settings"))?;
+
+        Ok(UserMfaSettings::from(row))
+    }
+
+    async fn replace_backup_codes(
+        &mut self,
+        user_id: UserId,
+        codes: &[UserMfaBackupCode],
+    ) -> Result<(), CoreError> {
+        sqlx::query("DELETE FROM user_mfa_backup_codes WHERE user_id = $1")
+            .bind(user_id.as_uuid())
+            .execute(self.conn())
+            .await
+            .map_err(|err| map_sqlx_error(&err, "replace_backup_codes.delete"))?;
+
+        for code in codes {
+            sqlx::query(
+                r#"
+                INSERT INTO user_mfa_backup_codes (id, user_id, code_hash, used_at, created_at)
+                VALUES ($1, $2, $3, $4, $5)
+                "#,
+            )
+            .bind(code.id.as_uuid())
+            .bind(user_id.as_uuid())
+            .bind(code.code_hash.expose_secret())
+            .bind(code.used_at)
+            .bind(code.created_at)
+            .execute(self.conn())
+            .await
+            .map_err(|err| map_sqlx_error(&err, "replace_backup_codes.insert"))?;
+        }
+
+        Ok(())
+    }
+
+    async fn count_unused_backup_codes(&mut self, user_id: UserId) -> Result<u64, CoreError> {
+        let count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM user_mfa_backup_codes WHERE user_id = $1 AND used_at IS NULL",
+        )
+        .bind(user_id.as_uuid())
+        .fetch_one(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "count_unused_backup_codes"))?;
+
+        u64::try_from(count).map_err(|_| CoreError::Storage("negative backup code count".into()))
+    }
+
+    async fn consume_backup_code(
+        &mut self,
+        user_id: UserId,
+        code_hash: &str,
+        used_at: OffsetDateTime,
+    ) -> Result<bool, CoreError> {
+        let res = sqlx::query(
+            r#"
+            UPDATE user_mfa_backup_codes
+            SET used_at = $3
+            WHERE user_id = $1 AND code_hash = $2 AND used_at IS NULL
+            "#,
+        )
+        .bind(user_id.as_uuid())
+        .bind(code_hash)
+        .bind(used_at)
+        .execute(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "consume_backup_code"))?;
+
+        Ok(res.rows_affected() > 0)
+    }
+
+    async fn delete_all_backup_codes(&mut self, user_id: UserId) -> Result<u64, CoreError> {
+        let res = sqlx::query("DELETE FROM user_mfa_backup_codes WHERE user_id = $1")
+            .bind(user_id.as_uuid())
+            .execute(self.conn())
+            .await
+            .map_err(|err| map_sqlx_error(&err, "delete_all_backup_codes"))?;
+
+        Ok(res.rows_affected())
     }
 }

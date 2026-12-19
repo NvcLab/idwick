@@ -316,6 +316,95 @@ class LogoutResponse(BaseModel):
     logged_out: bool
 
 
+class MfaChallengeInfoRequest(BaseModel):
+    mfa_challenge: str
+
+
+class MfaChallengeInfoResponse(BaseModel):
+    expires_in_secs: conint(ge=0)
+    mfa_methods: list[str]
+    redirect_to: str | None = None
+
+
+class MfaDisableTotpRequest(BaseModel):
+    backup_code: str | None = None
+    code: str | None = None
+
+
+class MfaEmailSendRequest(BaseModel):
+    locale: str | None = None
+    mfa_challenge: str
+
+
+class MfaEmailSendResponse(BaseModel):
+    expires_in_secs: conint(ge=0)
+    sent: bool
+
+
+class MfaRegenerateBackupCodesRequest(BaseModel):
+    backup_code: str | None = None
+    code: str | None = None
+    password: str | None = None
+
+
+class MfaRegenerateBackupCodesResponse(BaseModel):
+    backup_codes: list[str]
+    backup_codes_remaining: conint(ge=0)
+
+
+class MfaStatusResponse(BaseModel):
+    backup_codes_remaining: conint(ge=0)
+    can_enable_email_otp: bool
+    can_enable_webauthn: bool
+    email_otp_enabled: bool
+    enabled: bool
+    has_verified_email: bool
+    passkey_count: conint(ge=0)
+    require_mfa_after_passkey: bool
+    require_mfa_on_magic_link: bool
+    totp_enabled: bool
+    webauthn_enabled: bool
+
+
+class MfaTotpEnrollConfirmRequest(BaseModel):
+    code: str
+    enrollment_token: str
+
+
+class MfaTotpEnrollConfirmResponse(BaseModel):
+    backup_codes: list[str] = Field(
+        ...,
+        description="Single-use backup codes returned in plaintext exactly once upon enrollment.",
+    )
+    mfa: MfaStatusResponse
+
+
+class MfaTotpEnrollStartResponse(BaseModel):
+    enrollment_token: str
+    expires_in_secs: conint(ge=0)
+    otpauth_uri: str
+    secret: str
+
+
+class MfaVerifyRequest(BaseModel):
+    code: str | None = None
+    credential: Any | None = None
+    method: str = Field(
+        ...,
+        description='Second factor method: `"totp"`, `"email_otp"`, `"webauthn"`, or `"backup_code"`.',
+    )
+    mfa_challenge: str
+
+
+class MfaWebAuthnStartRequest(BaseModel):
+    mfa_challenge: str
+
+
+class MfaWebAuthnStartResponse(BaseModel):
+    expires_in_secs: conint(ge=0)
+    options: Any
+
+
 class PasskeyDto(BaseModel):
     backup_eligible: bool
     backup_state: bool
@@ -417,6 +506,7 @@ class PasswordResetStartRequest(BaseModel):
     anti_abuse: AntiAbusePayloadDto | None = None
     email: str
     locale: str | None = None
+    return_to: str | None = None
 
 
 class PasswordResetStartResponse(BaseModel):
@@ -520,9 +610,13 @@ class SessionsListResponse(BaseModel):
 
 class TelegramAuthResponse(BaseModel):
     created: bool
+    mfa_challenge: str | None = None
+    mfa_expires_in_secs: conint(ge=0) | None = None
+    mfa_methods: list[str] | None = None
+    mfa_required: bool | None = None
     redirect_to: str | None = None
-    session_id: UUID
-    user: ProfileResponse
+    session_id: UUID | None = None
+    user: ProfileResponse | None = None
 
 
 class TelegramLoginWidgetRequest(BaseModel):
@@ -548,9 +642,13 @@ class TelegramOtpStartRequest(BaseModel):
         None,
         description="Optional registered bot ID (defaults to `default_widget_bot_id` or first enabled bot).",
     )
-    telegram_user_id: int = Field(
-        ...,
+    telegram_user_id: int | None = Field(
+        None,
         description="Numeric Telegram user/chat ID (the user must have previously sent `/start` to the bot).",
+    )
+    telegram_username: str | None = Field(
+        None,
+        description="Optional Telegram `@username` (resolved against known/linked Telegram accounts when numeric ID is omitted).",
     )
 
 
@@ -624,6 +722,25 @@ class UpdateAdminTelegramBotRequest(BaseModel):
     enabled: bool | None = None
 
 
+class UpdateMfaPreferencesRequest(BaseModel):
+    email_otp_enabled: bool | None = None
+    require_mfa_after_passkey: bool | None = None
+    require_mfa_on_magic_link: bool | None = None
+    verification_code: str | None = Field(
+        None,
+        description="Optional TOTP code, backup code, or password required when disabling the last active 2FA factor.",
+    )
+    webauthn_enabled: bool | None = None
+
+
+class UpdateMfaPreferencesResponse(BaseModel):
+    backup_codes: list[str] | None = Field(
+        None,
+        description="Returned only once if initial backup codes were generated when enabling the first 2FA factor.",
+    )
+    mfa: MfaStatusResponse
+
+
 class UpdatePasskeyLabelRequest(BaseModel):
     label: str = Field(
         ..., description="New friendly label for the passkey (1..=64 printable characters)."
@@ -668,15 +785,23 @@ class AdminUserDetailResponse(BaseModel):
 
 class AuthCallbackResponse(BaseModel):
     created: bool
-    session_id: UUID
-    user: ProfileResponse
+    mfa_challenge: str | None = None
+    mfa_expires_in_secs: conint(ge=0) | None = None
+    mfa_methods: list[str] | None = None
+    mfa_required: bool | None = None
+    session_id: UUID | None = None
+    user: ProfileResponse | None = None
 
 
 class EmailAuthResponse(BaseModel):
     created: bool
+    mfa_challenge: str | None = None
+    mfa_expires_in_secs: conint(ge=0) | None = None
+    mfa_methods: list[str] | None = None
+    mfa_required: bool | None = None
     redirect_to: str | None = None
-    session_id: UUID
-    user: ProfileResponse
+    session_id: UUID | None = None
+    user: ProfileResponse | None = None
 
 
 class InternalTelegramMiniAppResponse(BaseModel):
@@ -687,15 +812,30 @@ class InternalTelegramMiniAppResponse(BaseModel):
     user: ProfileResponse
 
 
-class PasskeyAuthResponse(BaseModel):
+class MfaVerifyResponse(BaseModel):
+    amr: list[str]
     redirect_to: str | None = None
     session_id: UUID
     user: ProfileResponse
 
 
-class PasswordLoginResponse(BaseModel):
+class PasskeyAuthResponse(BaseModel):
+    mfa_challenge: str | None = None
+    mfa_expires_in_secs: conint(ge=0) | None = None
+    mfa_methods: list[str] | None = None
+    mfa_required: bool | None = None
     redirect_to: str | None = None
-    user: ProfileResponse
+    session_id: UUID | None = None
+    user: ProfileResponse | None = None
+
+
+class PasswordLoginResponse(BaseModel):
+    mfa_challenge: str | None = None
+    mfa_expires_in_secs: conint(ge=0) | None = None
+    mfa_methods: list[str] | None = None
+    mfa_required: bool | None = None
+    redirect_to: str | None = None
+    user: ProfileResponse | None = None
 
 
 class PasswordRegisterResponse(BaseModel):

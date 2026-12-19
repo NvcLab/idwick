@@ -3,7 +3,8 @@ use std::str::FromStr;
 use idwick_core::CoreError;
 use idwick_core::domain::{
     AuditLogEntry, OAuthClient, RefreshToken, Session, SigningKey, SigningKeyStatus, SmtpTlsMode,
-    StoredEmailSmtpConfig, TelegramBot, User, UserCredential, UserIdentity, UserRole,
+    StoredEmailSmtpConfig, TelegramBot, User, UserCredential, UserIdentity, UserMfaSettings,
+    UserRole,
 };
 use idwick_core::ids::{
     AuditLogId, ClientId, CredentialId, IdentityId, KeyId, RefreshTokenId, SessionId,
@@ -213,6 +214,7 @@ pub(crate) struct SessionRow {
     pub session_hash: String,
     pub user_agent: Option<String>,
     pub ip_address: Option<String>,
+    pub amr: Vec<String>,
     pub expires_at: OffsetDateTime,
     pub revoked_at: Option<OffsetDateTime>,
     pub created_at: OffsetDateTime,
@@ -226,6 +228,7 @@ impl From<SessionRow> for Session {
             session_hash: SecretString::from(row.session_hash),
             user_agent: row.user_agent,
             ip_address: row.ip_address,
+            amr: row.amr,
             expires_at: row.expires_at,
             revoked_at: row.revoked_at,
             created_at: row.created_at,
@@ -388,5 +391,32 @@ impl TryFrom<EmailSmtpConfigRow> for StoredEmailSmtpConfig {
             otp_enabled: row.otp_enabled,
             updated_at: row.updated_at,
         })
+    }
+}
+
+#[derive(FromRow)]
+pub(crate) struct UserMfaSettingsRow {
+    pub user_id: Uuid,
+    pub totp_enabled: bool,
+    pub email_otp_enabled: bool,
+    pub webauthn_enabled: bool,
+    pub require_mfa_on_magic_link: bool,
+    pub require_mfa_after_passkey: bool,
+    pub totp_last_step: Option<i64>,
+    pub updated_at: OffsetDateTime,
+}
+
+impl From<UserMfaSettingsRow> for UserMfaSettings {
+    fn from(row: UserMfaSettingsRow) -> Self {
+        Self {
+            user_id: UserId::from_uuid(row.user_id),
+            totp_enabled: row.totp_enabled,
+            email_otp_enabled: row.email_otp_enabled,
+            webauthn_enabled: row.webauthn_enabled,
+            require_mfa_on_magic_link: row.require_mfa_on_magic_link,
+            require_mfa_after_passkey: row.require_mfa_after_passkey,
+            totp_last_step: row.totp_last_step,
+            updated_at: row.updated_at,
+        }
     }
 }
