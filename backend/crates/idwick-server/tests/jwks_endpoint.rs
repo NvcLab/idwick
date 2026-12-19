@@ -117,8 +117,13 @@ async fn jwks_endpoint_serves_rfc7517_keys_with_cache_control_and_etag_304() {
     for key in keys {
         assert_eq!(key["use"], "sig");
         assert!(key["kid"].as_str().unwrap().starts_with("idw_"));
-        // Private key material `d` must NEVER be present.
-        assert!(key.get("d").is_none());
+        // Private key parameters must NEVER be exposed in JWKS.
+        for private_param in ["d", "p", "q", "dp", "dq", "qi"] {
+            assert!(
+                key.get(private_param).is_none(),
+                "JWKS must never expose private parameter `{private_param}`"
+            );
+        }
     }
     let ed_key = keys.iter().find(|k| k["alg"] == "EdDSA").unwrap();
     assert_eq!(ed_key["kty"], "OKP");

@@ -13,7 +13,7 @@ use idwick_core::events::{EventBus, NoopEventBus};
 use idwick_core::ports::{
     AuthPolicy, CacheStore, ClaimsEnricher, KeyCipher, NoopAuthPolicy, NoopClaimsEnricher, Storage,
 };
-use idwick_crypto::{AesGcmCipher, KekFormat, KeyManager, generate_master_key};
+use idwick_crypto::{AesGcmCipher, KekFormat, KeyManager, SigningAlgorithm, generate_master_key};
 use idwick_oidc::OidcService;
 use idwick_providers::DevMockProvider;
 use idwick_server::cli::{
@@ -94,6 +94,26 @@ enum KekOutputFormat {
     Base64,
 }
 
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum CliSigningAlgorithm {
+    /// Ed25519 / EdDSA (default).
+    Eddsa,
+    /// ECDSA P-256 / ES256.
+    Es256,
+    /// RSA-2048 / RS256.
+    Rs256,
+}
+
+impl From<CliSigningAlgorithm> for SigningAlgorithm {
+    fn from(value: CliSigningAlgorithm) -> Self {
+        match value {
+            CliSigningAlgorithm::Eddsa => Self::EdDsa,
+            CliSigningAlgorithm::Es256 => Self::Es256,
+            CliSigningAlgorithm::Rs256 => Self::Rs256,
+        }
+    }
+}
+
 #[derive(Debug, Subcommand)]
 enum KeysCommand {
     /// Generate a cryptographically random 256-bit MASTER_ENCRYPTION_KEY (KEK).
@@ -103,7 +123,11 @@ enum KeysCommand {
         format: KekOutputFormat,
     },
     /// Rotate the active OIDC signing key without downtime.
-    Rotate,
+    Rotate {
+        /// Signing algorithm to rotate (`eddsa`, `es256`, or `rs256`).
+        #[arg(long, value_enum, default_value_t = CliSigningAlgorithm::Eddsa)]
+        alg: CliSigningAlgorithm,
+    },
 }
 
 #[tokio::main]
@@ -123,8 +147,8 @@ async fn main() -> anyhow::Result<()> {
             action: KeysCommand::GenerateKek { format },
         } => run_keys_generate_kek(format),
         Command::Keys {
-            action: KeysCommand::Rotate,
-        } => run_keys_rotate(cli.config.as_deref()).await,
+            action: KeysCommand::Rotate { alg },
+        } => run_keys_rotate(cli.config.as_deref(), alg.into()).await,
         Command::Admin {
             action: AdminCommand::Promote { identifier },
         } => run_admin_role_change(cli.config.as_deref(), &identifier, UserRole::Admin).await,
@@ -223,7 +247,10 @@ async fn run_doctor(config_path: Option<&std::path::Path>) -> anyhow::Result<()>
     Ok(())
 }
 
-async fn run_keys_rotate(config_path: Option<&std::path::Path>) -> anyhow::Result<()> {
+async fn run_keys_rotate(
+    config_path: Option<&std::path::Path>,
+    algorithm: SigningAlgorithm,
+) -> anyhow::Result<()> {
     let config = AppConfig::load_for_keys_cli(config_path)?;
     let _sentry_guard = init_sentry(&config.observability);
     init_tracing(
@@ -258,12 +285,13 @@ async fn run_keys_rotate(config_path: Option<&std::path::Path>) -> anyhow::Resul
     let key_manager = KeyManager::new(pg_storage.clone(), cipher, clock, policy);
 
     let result = key_manager
-        .rotate()
+        .rotate_for(algorithm)
         .await
         .context("failed to rotate OIDC signing key")?;
 
     println!(
-        "Rotated OIDC signing key: active={}, previous_verify_only={}, retired_count={}",
+        "Rotated OIDC signing key ({}): active={}, previous_verify_only={}, retired_count={}",
+        algorithm.as_str(),
         result.new_active_kid,
         result
             .previous_active_kid
