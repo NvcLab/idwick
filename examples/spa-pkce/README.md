@@ -1,4 +1,4 @@
-# Browser SPA PKCE (`S256`) Example
+# Browser SPA PKCE (`S256`) example
 
 Zero-build vanilla HTML + ES module demonstrating the OAuth2 Authorization Code + PKCE (`S256`) flow against **idwick** using the browser Web Crypto API.
 
@@ -16,7 +16,7 @@ python3 -m http.server 5174 --bind 127.0.0.1
 
 Edit `CONFIG` at the top of [`app.js`](./app.js) if your `issuer` or `clientId` differs, then open `http://127.0.0.1:5174/`.
 
-## Thin SDK Alternative (`@idwick/sdk`)
+## Thin SDK alternative (`@idwick/sdk`)
 
 For Vite/TypeScript SPAs and Node/Edge apps, you can replace the manual Web Crypto PKCE boilerplate in `app.js` with [`@idwick/sdk`](../../sdks/typescript/README.md):
 

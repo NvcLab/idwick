@@ -1,7 +1,7 @@
-//! Clean, privacy-first HTML + plain-text transactional email templates (EN/RU).
+//! HTML and plain-text transactional email templates (EN/RU).
 //!
-//! Zero external images, fonts, stylesheets, or tracking pixels. All dynamic inputs are
-//! strictly HTML-escaped before interpolation.
+//! No external images, fonts, stylesheets, or tracking pixels. All dynamic inputs are
+//! HTML-escaped before interpolation.
 
 /// Supported email template locales.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

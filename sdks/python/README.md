@@ -1,10 +1,10 @@
 # `idwick` Python SDK
 
-Thin, OpenAPI 3.1–backed Python SDK for **[idwick](https://github.com/NvcLab/idwick)** with optional FastAPI integration (`idwick[fastapi]`).
+OpenAPI 3.1-backed Python SDK for **[idwick](https://github.com/NvcLab/idwick)** with optional FastAPI integration (`idwick[fastapi]`).
 
-- **Built on vetted libraries:** `httpx` (sync & async with strict timeouts), `Pydantic v2`, and `PyJWT[crypto]` (`cryptography` for `EdDSA`).
-- **Resilient JWKS caching:** Honors `ETag` (`If-None-Match` → `304`) and `Cache-Control: max-age`, with thread/async-safe locking and bounded unknown-`kid` refresh throttling.
-- **Ergonomic FastAPI auth:** `IdwickAuth` dependencies (`require_user()`, `require_admin()`, `require_scopes(...)`) returning a typed `IdwickUser` principal.
+- Built on `httpx` (sync and async with explicit timeouts), `Pydantic v2`, and `PyJWT[crypto]` (`cryptography` for `EdDSA`).
+- Caches JWKS using `ETag` (`If-None-Match` -> `304`) and `Cache-Control: max-age`, with thread/async locking and throttled unknown-`kid` refreshes.
+- Includes `IdwickAuth` FastAPI dependencies (`require_user()`, `require_admin()`, `require_scopes(...)`) returning a typed `IdwickUser`.
 
 ## Installation
 
@@ -16,9 +16,9 @@ uv add idwick
 uv add "idwick[fastapi]"
 ```
 
-## Quick Start
+## Quick start
 
-### 1. FastAPI Protected Endpoints (`idwick[fastapi]`)
+### 1. FastAPI protected endpoints (`idwick[fastapi]`)
 
 ```python
 from contextlib import asynccontextmanager
@@ -55,7 +55,7 @@ async def admin_stats(user: Annotated[IdwickUser, Depends(auth.require_admin())]
 
 > **Note on `require_admin()`:** `require_admin()` enforces `user.role == "admin"` from the verified JWT claims (returning `403 Forbidden` otherwise). By default, idwick emits `role` in `id_token` and `/oauth/userinfo`; to include `role` inside `access_token` JWTs, configure a `ClaimsEnricher` on your idwick server.
 
-### 2. Async & Sync Clients (`/internal/*` and JWT Verification)
+### 2. Async and sync clients (`/internal/*` and JWT verification)
 
 ```python
 from idwick import AsyncIdwickClient, IdwickClient

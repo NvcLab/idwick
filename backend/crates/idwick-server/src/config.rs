@@ -2499,7 +2499,7 @@ impl AppConfig {
 
         figment = figment.merge(Env::prefixed("IDWICK_").split("__"));
 
-        // Standard flat environment variable overrides for ergonomics in containers and PaaS.
+        // Standard flat environment variable overrides for containers and PaaS deployments.
         if let Some(database_url) = non_empty_env("DATABASE_URL") {
             figment = figment.merge(("database.url", database_url));
         }

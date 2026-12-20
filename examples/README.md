@@ -1,8 +1,8 @@
-# idwick Integration Examples
+# idwick integration examples
 
-Minimal, copy-pasteable integration examples for **idwick** (`v0.2+`).
+Minimal integration examples for **idwick** (`v0.2+`).
 
-| Example | Use Case | Flow / Endpoint |
+| Example | Use case | Flow / endpoint |
 | :--- | :--- | :--- |
 | [`fastapi-oidc/`](./fastapi-oidc/) | Python FastAPI backend web app & API | Raw OIDC + PKCE (`main.py`) and thin `idwick[fastapi]` SDK (`sdk_api.py`) |
 | [`spa-pkce/`](./spa-pkce/) | Browser Single-Page App | Zero-build Web Crypto PKCE (`app.js`) + `@idwick/sdk` thin SDK snippet |
@@ -10,7 +10,7 @@ Minimal, copy-pasteable integration examples for **idwick** (`v0.2+`).
 
 For official thin SDK packages (`@idwick/sdk` and `idwick[fastapi]`), see [`sdks/README.md`](../sdks/README.md).
 
-## Quick Local Sandbox
+## Local sandbox
 
 To test any example locally without setting up PostgreSQL or Valkey:
 

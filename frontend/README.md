@@ -1,32 +1,31 @@
-# React + TypeScript + Vite
+# idwick frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Optional React 19 + Vite TypeScript SPA for **idwick**. It is served by `idwick-server` when `SERVE_UI=true`.
 
-Currently, two official plugins are available:
+## Development
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+Run from `frontend/`:
 
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```bash
+npm ci
+npm run dev
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+The dev server listens on `:5173` and proxies `/api`, `/oauth`, `/.well-known`, and `/openapi.json` to `http://127.0.0.1:8080`.
+
+## Checks and build
+
+```bash
+npm run typecheck
+npm run lint
+npm run build
+```
+
+## Regenerating OpenAPI types
+
+Do not edit `src/api/schema.d.ts` by hand. Regenerate it from the backend OpenAPI spec:
+
+```bash
+cargo run --locked --manifest-path ../backend/Cargo.toml --bin idwick -- openapi > /tmp/idwick-openapi.json
+./node_modules/.bin/openapi-typescript /tmp/idwick-openapi.json -o src/api/schema.d.ts
+```

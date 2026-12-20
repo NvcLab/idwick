@@ -101,7 +101,7 @@ pub struct PublicJwk {
     pub e: Option<String>,
 }
 ```
-Existing stored `EdDSA` `public_jwk` JSONB rows deserialize seamlessly because `crv` and `x` are present and `y`/`n`/`e` default to `None`.
+Existing stored `EdDSA` `public_jwk` JSONB rows still deserialize without migration because `crv` and `x` are present and `y`/`n`/`e` default to `None`.
 
 #### Key Generation (`aws-lc-rs`, zero custom crypto)
 `generate_keypair(algorithm: SigningAlgorithm, kid: &KeyId) -> Result<(PublicJwk, SecretBox<[u8]>), CoreError>`:

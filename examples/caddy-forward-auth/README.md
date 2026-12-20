@@ -1,15 +1,15 @@
-# Caddy `forward_auth` Example
+# Caddy `forward_auth` example
 
-Protect any self-hosted web application behind **Caddy** using **idwick**'s `GET /api/v1/auth/forward` endpoint.
+Protect a self-hosted web application behind **Caddy** using **idwick**'s `GET /api/v1/auth/forward` endpoint.
 
-## How It Works
+## How it works
 
 1. Caddy strips any incoming `X-Idwick-*` headers from untrusted clients.
 2. Caddy calls `idwick:8080/api/v1/auth/forward?mode=redirect` with `X-Forwarded-Proto`, `X-Forwarded-Host`, and `X-Forwarded-Uri`.
 3. If the user has a valid `idwick_session` cookie (shared across subdomains or same origin), **idwick** returns `200 OK` with verified `X-Idwick-User-Id`, `X-Idwick-Username`, `X-Idwick-Email`, and `X-Idwick-Role` headers.
 4. If unauthenticated, **idwick** validates the target origin against `FORWARD_AUTH_ALLOWED_ORIGINS` (preventing open redirects) and returns `302 Found` to the login page.
 
-## Required idwick Environment Variables
+## Required idwick environment variables
 
 ```env
 OIDC_ISSUER=https://auth.example.com

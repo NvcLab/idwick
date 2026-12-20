@@ -2,14 +2,14 @@
 
 <!-- Describe what this PR changes and why. Link related issues (e.g. Closes #12). -->
 
-## Type of Change
+## Type of change
 
 - [ ] Bug fix
 - [ ] New feature
 - [ ] Security fix / hardening
 - [ ] Documentation / chore
 
-## Security Checklist
+## Security checklist
 
 - [ ] No custom cryptography introduced
 - [ ] No secrets, personal domains, or credentials committed
