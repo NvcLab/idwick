@@ -1,35 +1,33 @@
-# Security Policy
+# Security policy
 
-## Supported Versions
+## Supported versions
 
-**idwick** is currently in pre-release (`v0.x WIP`). Security fixes are applied exclusively to the latest `main` branch and the most recent `v0.x` release once published.
+**idwick** is in pre-release (`v0.x` WIP). Security fixes apply only to `main` and the latest published `v0.x` release.
 
 | Version | Supported |
 | :--- | :--- |
-| `main` / latest `v0.x` | :white_check_mark: |
-| Older snapshots | :x: |
+| `main` / latest `v0.x` | Yes |
+| Older snapshots | No |
 
-## Reporting a Vulnerability
+## Reporting a vulnerability
 
-**Please do NOT report security vulnerabilities through public GitHub issues, pull requests, or discussions.**
+Do not report security vulnerabilities through public GitHub issues, pull requests, or discussions.
 
-Instead, please report them privately using **GitHub Private Vulnerability Reporting**:
+Use **GitHub Private Vulnerability Reporting** instead:
 
-1. Go to the **Security** tab of this repository.
-2. Click **Advisories** → **Report a vulnerability**.
-3. Provide a clear description of the issue, affected endpoints/components, reproduction steps or proof of concept, and potential impact.
+1. Open the **Security** tab in this repository.
+2. Select **Advisories** -> **Report a vulnerability**.
+3. Describe the issue, affected endpoints or components, reproduction steps or a proof of concept, and the impact.
 
-### What to Expect
+### Response timeline
 
 - **Acknowledgment:** within 72 hours.
-- **Triage & Update:** we will confirm severity and provide an estimated remediation plan.
-- **Coordinated Disclosure:** we will work with you on a fix and credit you in the security advisory if you wish.
+- **Triage and update:** confirmation of severity and an estimated fix timeline.
+- **Coordinated disclosure:** we will work with you on a fix and credit you in the advisory if you want.
 
-## Security Invariants
+## Security invariants
 
-This project enforces strict security standards from day one:
-
-1. **No custom cryptography:** all OIDC/PKCE, JWT/JWKS, AEAD encryption, password hashing, WebAuthn, and constant-time HMAC operations use vetted open-source libraries.
-2. **Strict redirect and token validation:** exact `redirect_uri` matching (no wildcards/open redirects), mandatory PKCE `S256`, single-use authorization codes, and refresh-token reuse detection.
-3. **No silent account merging:** identities are matched strictly by `(provider, provider_user_id)` to prevent account takeover via unverified emails.
-4. **Encrypted signing keys at rest:** JWKS private keys are encrypted using an external KEK (`MASTER_ENCRYPTION_KEY`) and never logged.
+1. **No custom cryptography:** OIDC/PKCE, JWT/JWKS, AEAD encryption, password hashing, WebAuthn, and constant-time HMAC use vetted open-source libraries.
+2. **Exact redirect and token checks:** exact `redirect_uri` matching (no wildcards), mandatory PKCE `S256`, single-use authorization codes, and refresh-token reuse detection.
+3. **No silent account merging:** identities match only by `(provider, provider_user_id)` to prevent account takeover via unverified emails.
+4. **Encrypted signing keys at rest:** JWKS private keys are encrypted with an external KEK (`MASTER_ENCRYPTION_KEY`) and are never logged.

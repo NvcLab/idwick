@@ -784,7 +784,7 @@ async fn email_otp_2fa_and_webauthn_2fa_and_dual_link_recovery() {
             .contains("/login/magic-link?token=")
     );
 
-    // Clicking the Magic Link works seamlessly (and enforces Bob's active MFA!).
+    // Clicking the Magic Link succeeds and enforces Bob's active MFA.
     let magic_url = recovery_email
         .text_body
         .split_whitespace()

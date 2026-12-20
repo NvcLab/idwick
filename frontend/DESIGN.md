@@ -1,79 +1,78 @@
-# Design System: idwick — Precision Identity & Control Center
+# Design system: idwick
 
-## 1. Visual Theme & Atmosphere
+## 1. Visual direction
 
-**idwick** is a self-hosted, Rust-powered OpenID Connect (OIDC) Identity Provider and Account Portal. The interface embodies **Precision Infrastructure**: crisp, architectural, tactile, and immediately trustworthy — never noisy SaaS fluff, yet visibly alive through deliberate kinetic craft.
+**idwick** is a self-hosted OpenID Connect (OIDC) Identity Provider and account portal written in Rust. The UI favors clear hierarchy, high contrast, and restrained motion.
 
-- **Mood:** Confident, engineering-grade clarity with warm ember energy drawn directly from the idwick keyhole-flame mark.
-- **Density:** Daily App Balanced (`5/10`) on Auth & Account Portal screens; Structured Operational (`7/10`) inside the Admin Control Center tables and inspector drawers.
-- **Variance:** Asymmetric Split-Screen (`6/10`) on `/login` and `/consent` (ambient dot-matrix architectural canvas on one side, focused action panel on the other); disciplined Sidebar + Workspace on `/admin` and Sectioned Portal on `/profile`.
-- **Motion:** Fluid Spring Choreography (`7/10`) — tactile push states, smooth sliding active tab/nav indicators (`layoutId`), subtle staggered list/card reveals, animated radial-masked **Background Dots** matrix on authentication screens, and calm skeletal shimmer loaders. Every animation respects `prefers-reduced-motion` and uses GPU-composited `transform` and `opacity` only.
+- **Density:** balanced (`5/10`) on authentication and account screens; denser (`7/10`) in Admin tables and inspector drawers.
+- **Layout:** split-screen on `/login` and `/consent` (ambient dot-matrix panel on the left, action form on the right); collapsible sidebar + main workspace on `/admin`; vertical section rail on `/profile`.
+- **Motion:** spring-based active nav/tab indicators (`layoutId`), subtle list/card entrance transitions, radial-masked `BackgroundDots` on auth screens, and skeleton loaders. All animations respect `prefers-reduced-motion` and animate only `transform` and `opacity`.
 
-## 2. Color Palette & Roles
+## 2. Color palette and roles
 
-Designed for full Light and Dark mode parity, with zero pure black (`#000000`) and dynamic runtime override support when self-hosters configure a custom `primary_color` via `/api/v1/ui/config`.
+Both light and dark themes avoid pure black (`#000000`) and support runtime `primary_color` overrides from `/api/v1/ui/config`.
 
-### Dark Mode (Primary Infrastructure Showcase)
-- **Obsidian Slate** (`#09090B`) — Primary application canvas and deep backdrop (`--background`).
-- **Carbon Surface** (`#111114`) — Elevated cards, sidebar shell, modals, and inspector panels (`--card`, `--sidebar`).
-- **Graphite Well** (`#18181C`) — Inset code blocks, input wells, secondary pills, and hover fills (`--muted`, `--secondary`).
-- **Crisp Alabaster** (`#FAFAFA`) — Primary headings, values, and high-contrast foreground text (`--foreground`).
-- **Muted Pewter** (`#A1A1AA`) — Secondary labels, helper descriptions, timestamps, and metadata (`--muted-foreground`).
-- **Hairline Zinc** (`rgba(255, 255, 255, 0.09)`) — Crisp 1px structural dividers, card outlines, and table row borders (`--border`).
-- **Ember Flame** (`#F9631B` in Dark / `#EB550C` in Light) — Single signature brand accent for primary CTAs, active nav rail markers, focus rings, and subtle radial dot-field glow (`--primary`). Calibrated for AA+ contrast in both modes.
-- **Warm Amber** (`#F9B31C`) — Secondary brand highlight reserved strictly for the logo mark and warning badges (`--warning`).
-- **Emerald Signal** (`#10B981`) — Active sessions, verified states, healthy OIDC status badges (`--success`).
-- **Crimson Alert** (`#EF4444`) — Destructive actions (revoke sessions, delete client/bot, unlink identity) and RFC 9457 error banners (`--destructive`).
+### Dark mode
+- `#09090B` (`--background`): page background.
+- `#111114` (`--card`, `--sidebar`): cards, sidebar, modals, and inspector panels.
+- `#18181C` (`--muted`, `--secondary`): code blocks, input wells, secondary pills, hover fills.
+- `#FAFAFA` (`--foreground`): primary headings and body text.
+- `#A1A1AA` (`--muted-foreground`): secondary labels, helper text, timestamps, metadata.
+- `rgba(255, 255, 255, 0.09)` (`--border`): 1px dividers, card outlines, table row borders.
+- `#F9631B` (`--primary`): primary buttons, active nav markers, focus rings, dot-field accent (AA+ contrast).
+- `#F9B31C` (`--warning`): logo mark highlight and warning badges.
+- `#10B981` (`--success`): active sessions, verified states, healthy status badges.
+- `#EF4444` (`--destructive`): destructive actions (revoke sessions, delete client/bot, unlink identity) and RFC 9457 error alerts.
 
-### Light Mode (Crisp Architectural Daylight)
-- **Studio Alabaster** (`#FAFAFB`) — Primary application canvas (`--background`).
-- **Pure Ceramic** (`#FFFFFF`) — Elevated cards, dialogs, and active surfaces (`--card`).
-- **Mist Well** (`#F4F4F6`) — Sidebar backdrop, input wells, subtle table headers, and secondary surfaces (`--muted`, `--sidebar`).
-- **Charcoal Ink** (`#111114`) — Primary headings and body text (`--foreground`).
-- **Slate Ash** (`#63636E`) — Secondary text, captions, and metadata (`--muted-foreground`).
-- **Whisper Hairline** (`#E4E4E7`) — 1px structural borders and dividers (`--border`).
-- **Ember Orange** (`#EB550C`) — Primary interactive accent (`--primary`).
+### Light mode
+- `#FAFAFB` (`--background`): page background.
+- `#FFFFFF` (`--card`): cards, dialogs, and active surfaces.
+- `#F4F4F6` (`--muted`, `--sidebar`): sidebar background, input wells, table headers, secondary surfaces.
+- `#111114` (`--foreground`): primary headings and body text.
+- `#63636E` (`--muted-foreground`): secondary text, captions, metadata.
+- `#E4E4E7` (`--border`): 1px borders and dividers.
+- `#EB550C` (`--primary`): primary accent.
 
-## 3. Typography Rules
+## 3. Typography
 
-- **Display & UI Sans:** `Geist Variable` — Tight tracking (`-0.025em`) on page titles (`24px–28px`, SemiBold `600`), balanced wrapping (`text-wrap: balance`), crisp hierarchy driven by weight and contrast rather than oversized text.
-- **Body & Descriptions:** `Geist Variable` (`14px`, Regular `400`, line-height `1.55`, `text-wrap: pretty`, max line length `65ch`).
-- **Technical Monospace:** `Geist Mono Variable` — Mandatory for `client_id`, `user_id`, JWT headers/payloads, OIDC scopes, redirect URIs, IP addresses, KEK versions, timestamps, and all numeric counters/pagination (`font-variant-numeric: tabular-nums`).
-- **Banned:** `Inter`, generic system serif fonts, ALL-CAPS tracked eyebrows above every heading, and `LABEL // YEAR` conventions.
+- **UI sans:** `Geist Variable`. Tight tracking (`-0.025em`) on page titles (`24px–28px`, `600`), `text-wrap: balance`, hierarchy driven by weight and contrast.
+- **Body copy:** `Geist Variable` (`14px`, `400`, line-height `1.55`, `text-wrap: pretty`, max width `65ch`).
+- **Monospace:** `Geist Mono Variable` for `client_id`, `user_id`, JWT headers/payloads, OIDC scopes, redirect URIs, IP addresses, KEK versions, timestamps, and numeric counters (`font-variant-numeric: tabular-nums`).
+- **Disallowed:** `Inter`, generic serif fonts, all-caps tracked eyebrow labels above every heading, and `LABEL // YEAR` dividers.
 
-## 4. Component Stylings
+## 4. Component conventions
 
-- **Background Dots Canvas (Auth & Consent):** Inspired by MIT Kokonut UI Background Dots — an architectural dot-matrix grid rendered via pure CSS radial-gradient / lightweight SVG pattern with an elliptical radial fade mask (`mask-image: radial-gradient(...)`), gentle pointer-reactive or slow ambient ember illumination on the brand side, and crisp surface separation so the authentication card remains effortlessly legible.
-- **Buttons:** Subtly rounded (`8px` / `rounded-lg`), flat with hairline inner border on secondary/outline variants, zero neon outer glow. Tactile press feedback (`active:scale-[0.98]`), explicit transition properties (`transform, background-color, border-color, color`), minimum `40px–44px` touch targets on mobile.
-- **Cards & Surfaces:** Concentric border radii (`14px` outer card / `8px` inner inset controls with `12px–16px` padding). Whisper-subtle borders (`1px solid var(--border)`) plus soft layered shadow only on elevated modals/popovers.
-- **Navigation (Admin Sidebar & Profile Rail):** Collapsible left sidebar (`248px` expanded / `68px` icon rail on desktop; slide-over `Sheet` drawer on mobile `< 1024px`) with grouped sections (*Overview*, *Directory*, *Applications*, *Integrations*, *Security & Tools*) and a spring-animated active pill indicator (`layoutId`).
-- **Data Tables (`@tanstack/react-table`):** Unified `DataTable` component across Clients, Users, Audit Logs, and Telegram Bots with toolbar search (debounced 300ms), filter chips, sticky subtle headers, tabular numbers, clear empty states with action CTAs, skeletal loading rows, and full pagination footer (`Showing X–Y of Z • Page A of B`).
-- **Forms & Dialogs:** Label always above input, inline Zod validation errors rendered immediately beneath invalid fields, API errors (`ProblemAlert`) rendered **inside** open dialogs rather than behind backdrops. Destructive actions always gated by `AlertDialog` confirmation.
-- **Feedback:** Non-intrusive `Sonner` toast notifications at bottom-right for mutations (saved profile, copied snippet, rotated secret, revoked session) instead of top-of-page banners that scroll out of view.
-- **Loaders:** Dimension-matched skeletal shimmer (`Skeleton`) replacing every raw `"Loading..."` text string.
+- **Background dots (`/login`, `/consent`):** dot-matrix grid built with CSS radial-gradient or SVG pattern and an elliptical `mask-image: radial-gradient(...)`, with a subtle accent glow on the brand column so the form card stays legible.
+- **Buttons:** `8px` (`rounded-lg`) radius, flat fill with 1px inner border on secondary/outline variants, no outer glow. Press feedback (`active:scale-[0.98]`), explicit transition properties (`transform, background-color, border-color, color`), `40px–44px` minimum touch target on mobile.
+- **Cards and surfaces:** concentric radii (`14px` outer card, `8px` inner controls, `12px–16px` padding), `1px solid var(--border)` outlines, and soft shadows only on modals and popovers.
+- **Navigation:** collapsible left sidebar (`248px` expanded, `68px` icon rail on desktop; slide-over `Sheet` drawer below `1024px`) with grouped sections (*Overview*, *Directory*, *Applications*, *Integrations*, *Security & Tools*) and a `layoutId` active indicator.
+- **Data tables (`@tanstack/react-table`):** shared `DataTable` component for Clients, Users, Audit Logs, and Telegram Bots with debounced search (300ms), filter chips, sticky headers, tabular numbers, empty states with actions, skeleton rows, and pagination footer (`Showing X–Y of Z • Page A of B`).
+- **Forms and dialogs:** label above input, inline Zod validation errors under invalid fields, API errors (`ProblemAlert`) rendered inside open dialogs. Destructive actions require `AlertDialog` confirmation.
+- **Feedback:** `Sonner` toasts at bottom-right for mutations (saved profile, copied snippet, rotated secret, revoked session).
+- **Loaders:** dimension-matched `Skeleton` placeholders instead of raw `"Loading..."` strings.
 
-## 5. Layout Principles
+## 5. Layout rules
 
-- **Auth & Consent (`/login`, `/consent`):** `min-h-[100dvh]` 2-column asymmetric split on desktop (`lg:grid-cols-[1.1fr_1fr]`): left side features the animated **Background Dots** architectural canvas, idwick brand lockup, concise security posture pill (OIDC / PKCE S256 / Zero Telemetry), and live contextual status; right side houses the clean, high-contrast action panel with top-right theme/language controls. Collapses cleanly to a single column with subtle dot-matrix header backdrop on mobile.
-- **Account Portal (`/profile`):** Centered `max-w-5xl` container with a left vertical section rail (*Profile*, *Connected Accounts*, *Security & Sessions*) on desktop and horizontal scrollable pill tabs on mobile.
-- **Admin Control Center (`/admin/*`):** Full-viewport `min-h-[100dvh]` workspace with fixed collapsible left sidebar, compact `h-14` top header with breadcrumbs, quick command/navigation hints, user menu, theme dropdown (`System` / `Light` / `Dark`), language selector, and scrollable main canvas (`max-w-7xl`).
+- **Auth and consent (`/login`, `/consent`):** `min-h-[100dvh]` 2-column split on desktop (`lg:grid-cols-[1.1fr_1fr]`): left column shows `BackgroundDots`, brand lockup, and protocol summary pills; right column holds the form card with top-right theme and language controls. Collapses to one column on mobile.
+- **Account portal (`/profile`):** centered `max-w-5xl` container with a left vertical section rail (*Profile*, *Connected Accounts*, *Security & Sessions*) on desktop and horizontal scrollable tabs on mobile.
+- **Admin console (`/admin/*`):** `min-h-[100dvh]` layout with fixed collapsible left sidebar, `h-14` top header (breadcrumbs, command palette trigger, user menu, theme/language controls), and scrollable main area (`max-w-7xl`).
 
-## 6. Motion & Interaction
+## 6. Motion
 
-- **Engine:** `motion/react` wrapped in `<LazyMotion features={domAnimation}>` and `<MotionConfig reducedMotion="user">` (strict CSP compatible, minimal bundle size).
+- **Library:** `motion/react` via `<LazyMotion features={domAnimation}>` and `<MotionConfig reducedMotion="user">` (CSP-compatible).
 - **Primitives:**
-  - `PageTransition`: subtle `opacity: 0 → 1`, `y: 8 → 0` (`duration: 0.22`, ease-out).
-  - `StaggerList` / `StaggerItem`: crisp `35ms` stagger for provider buttons, overview cards, and session items.
-  - `ActiveIndicator`: spring-driven `layoutId` pill (`stiffness: 380, damping: 32`) on sidebar items and profile section tabs.
-  - `BackgroundDots`: slow GPU-composited ambient radial pulse + optional subtle pointer spotlight on desktop, frozen cleanly under `prefers-reduced-motion`.
-- **Discipline:** Never use `transition: all` or `will-change: all`. Animate only `transform` and `opacity`.
+  - `PageTransition`: `opacity: 0 -> 1`, `y: 8 -> 0` (`duration: 0.22`, ease-out).
+  - `StaggerList` / `StaggerItem`: `35ms` stagger for provider buttons, overview cards, and session rows.
+  - `ActiveIndicator`: spring `layoutId` pill (`stiffness: 380, damping: 32`) on sidebar items and profile tabs.
+  - `BackgroundDots`: slow GPU-composited ambient pulse and optional pointer spotlight on desktop; disabled under `prefers-reduced-motion`.
+- **Constraint:** do not use `transition: all` or `will-change: all`; animate only `transform` and `opacity`.
 
-## 7. Anti-Patterns (Banned)
+## 7. Disallowed patterns
 
-- No emojis anywhere in UI chrome or labels.
-- No `Inter` font or generic serif fonts.
-- No pure black (`#000000`) backgrounds.
-- No AI purple/indigo neon gradients or outer-glow buttons.
-- No fabricated metrics, fake uptime percentages (`99.99%`), or invented statistics on Overview cards — display only real live counts/metadata from idwick APIs.
-- No unlocalized hardcoded English strings in JSX.
-- No `localStorage` storage of tokens or secrets (strict `HttpOnly` cookie + `X-CSRF-Token` invariant).
+- No emojis in UI chrome or labels.
+- No `Inter` or generic serif fonts.
+- No `#000000` backgrounds.
+- No purple/indigo gradients or glowing buttons.
+- No fake metrics or uptime numbers (`99.99%`) on Overview cards; show only live API data.
+- No hardcoded English strings in JSX outside `i18n` locales.
+- No tokens or secrets in `localStorage` (use `HttpOnly` cookies and `X-CSRF-Token`).

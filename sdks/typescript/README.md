@@ -1,10 +1,10 @@
 # `@idwick/sdk`
 
-Thin, OpenAPI 3.1–backed TypeScript SDK for **[idwick](https://github.com/NvcLab/idwick)** — compatible with Node 20+, Bun, Deno, Edge runtimes, and modern browsers.
+OpenAPI 3.1-backed TypeScript SDK for **[idwick](https://github.com/NvcLab/idwick)** targeting Node 20+, Bun, Deno, Edge runtimes, and browsers.
 
-- **Minimal runtime footprint:** Only one runtime dependency (`jose`); uses standard Web `fetch` and `crypto.subtle`.
-- **Strict JWT/JWKS verification:** `EdDSA` allowlist, `iss`/`aud`/`exp`/`token_use` checks, `Cache-Control` + `ETag` (`304`) JWKS caching, and bounded unknown-`kid` refresh throttling.
-- **OIDC PKCE `S256` + internal helpers:** PKCE pair generation, `state`/`nonce` helpers, Discovery, code exchange, `POST /internal/users/batch`, and `POST /internal/auth/telegram-miniapp`.
+- One runtime dependency (`jose`); uses standard Web `fetch` and `crypto.subtle`.
+- Verifies JWTs against an explicit `EdDSA` allowlist with `iss`, `aud`, `exp`, and `token_use` checks, `Cache-Control` + `ETag` (`304`) JWKS caching, and throttled unknown-`kid` refreshes.
+- Includes PKCE `S256` generation, `state`/`nonce` helpers, Discovery, code exchange, `POST /internal/users/batch`, and `POST /internal/auth/telegram-miniapp`.
 
 ## Installation
 
@@ -12,9 +12,9 @@ Thin, OpenAPI 3.1–backed TypeScript SDK for **[idwick](https://github.com/NvcL
 npm install @idwick/sdk
 ```
 
-## Quick Start
+## Quick start
 
-### 1. Verify an Access Token (API / Backend)
+### 1. Verify an access token (API / backend)
 
 ```ts
 import { IdwickClient } from '@idwick/sdk'
@@ -67,7 +67,7 @@ const tokens = await exchangeAuthorizationCode({
 })
 ```
 
-### 3. Discovery, Auth Providers (Passkeys) & Internal Service Helpers
+### 3. Discovery, auth providers (Passkeys), and internal helpers
 
 ```ts
 // Inspect runtime UI config and enabled login methods (including Passkeys)

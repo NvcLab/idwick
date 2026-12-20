@@ -1,4 +1,4 @@
-# FastAPI OIDC + PKCE (`S256`) Example
+# FastAPI OIDC + PKCE (`S256`) example
 
 Minimal Python FastAPI application authenticating users via **idwick** using OIDC Discovery, Authorization Code Flow with PKCE (`S256`), and `EdDSA` (`Ed25519`) JWKS ID token verification.
 
@@ -25,7 +25,7 @@ uvicorn main:app --host 127.0.0.1 --port 8000
 
 Then open `http://127.0.0.1:8000` in your browser.
 
-## Thin SDK Alternative (`idwick[fastapi]`)
+## Thin SDK alternative (`idwick[fastapi]`)
 
 If you are protecting a FastAPI API with Bearer JWTs (instead of handling raw OIDC callbacks manually), use [`sdk_api.py`](./sdk_api.py) with the official [`idwick[fastapi]`](../../sdks/python/README.md) SDK:
 

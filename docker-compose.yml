@@ -1,6 +1,6 @@
-# Recommended security-first self-hosted stack for idwick.
-# PostgreSQL 18 and Valkey 9 are isolated inside an `internal: true` network
-# with zero host port exposure.
+# Default isolated self-hosted stack for idwick.
+# PostgreSQL 18 and Valkey 9 run on an `internal: true` network
+# with no host ports exposed.
 
 services:
   idwick:

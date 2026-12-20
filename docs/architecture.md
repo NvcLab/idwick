@@ -1,10 +1,10 @@
-# Architecture Blueprint
+# Architecture blueprint
 
-**idwick** uses a **modular Hexagonal (Ports & Adapters)** architecture structured as a lean **Rust Cargo Workspace** with an optional **React + Vite SPA** frontend.
+**idwick** uses a hexagonal (ports and adapters) architecture in a Rust Cargo workspace, with an optional React + Vite SPA frontend.
 
 ---
 
-## 1. Repository & Workspace Structure
+## 1. Repository and workspace layout
 
 ```text
 idwick/
@@ -56,63 +56,48 @@ idwick/
 │       ├── pages/                    # /login, /consent, /profile, /admin
 │       └── ...
 │
-├── docs/                             # Progressive-disclosure documentation (read on demand)
-│   ├── architecture.md               # This blueprint
-│   └── roadmap.md                    # Incremental release roadmap (v0.1 -> v1.0 -> v2.0+)
+├── docs/                             # Documentation (read on demand)
+│   ├── architecture.md               # This document
+│   └── roadmap.md                    # Release roadmap (v0.1 -> v1.0 -> v2.0+)
 │
 ├── docker-compose.yml                # Default isolated stack (idwick + dedicated postgres:18-alpine + valkey:9-alpine)
 ├── docker-compose.external.yml       # Optional override for external PostgreSQL 16+ / Valkey/Redis
-└── Dockerfile                        # Multi-stage hardened distroless image (non-root, read-only, zero Node.js runtime)
+└── Dockerfile                        # Multi-stage distroless image (non-root, read-only, no Node.js runtime)
 ```
 
 ---
 
-## 2. Nine Core Architectural Rules (Anti-Legacy Invariants)
+## 2. Core architectural rules
 
-1. **Explicit Transaction Boundary (`Unit of Work` / `Tx`):**
-   - Storage exposes a transactional context (`Storage::begin()`) so multi-table mutations (e.g., creating `users` + `user_identities` + `audit_logs`, or rotating `refresh_tokens` + revoking `family_id`) execute atomically in a single SQL transaction.
-2. **Strict Newtype IDs & `secrecy` Everywhere:**
-   - Use zero-cost Newtypes (`UserId(Uuid)`, `SessionId(Uuid)`, `ClientId(String)`, `KeyId(String)`) instead of raw `Uuid`/`String`.
-   - Wrap all secrets, tokens, KEKs, client secrets, and bot tokens in `secrecy::SecretString` / `SecretBox` so `Debug`/`Display` always prints `[REDACTED]` and memory is zeroized on drop.
-3. **In-Process Domain Event Bus (`DomainEvent`):**
-   - Core services publish typed events (`UserCreated`, `LoginSucceeded`, `RefreshTokenReused`, `SessionRevoked`, `ClientUpdated`).
-   - Side effects (`AuditSubscriber`, `MetricsSubscriber`, future `BackChannelLogoutSubscriber`) subscribe independently without coupling into OIDC/provider logic.
-4. **Strict Layer Separation (`DB Row` ≠ `Domain Model` ≠ `HTTP DTO v1`):**
-   - Never expose `sqlx::FromRow` structs directly in HTTP responses. Map database rows to domain models inside `idwick-storage`, and serialize explicit versioned DTOs (`routes::v1::dto`) in `idwick-server`.
-5. **Contract Test Suites for All Ports:**
-   - Every core port (`CacheStore`, `Storage`, `KeyCipher`, `IdentityProvider`) has a shared contract test suite run against both `memory` adapters and real `PostgreSQL`/`Valkey` containers in CI.
-6. **Cargo Feature Flags & Extension Hooks (`ClaimsEnricher`, `AuthPolicy`):**
-   - Providers (`provider-google`, `provider-telegram`, `provider-webauthn`, `provider-password`) and integrations (`obs-sentry`, `obs-otlp`, `bundled-ui`) are gated behind Cargo features (enabled by default in standard releases) to prevent accidental cross-module coupling.
-   - `idwick-core` exposes `ClaimsEnricher` and `AuthPolicy` extension traits (wired to `Noop` defaults in `v0.1`) so per-client RBAC claims, Adaptive MFA, Organizations, or future CEL/Lua/Wasm policies plug in without refactoring `idwick-oidc`.
-7. **Injectable `Clock` Trait:**
-   - Never call `Utc::now()` directly inside domain logic. Inject `Clock` (`SystemClock` in production, `FakeClock` in tests) so all token expiration, JWKS rotation, and rate-limit tests are deterministic and instantaneous.
-8. **OpenAPI-First Contract & Standardized Error Format:**
-   - `utoipa` generates OpenAPI 3.1 (`/openapi.json`, `/docs`), and the frontend generates its TypeScript client types automatically (`openapi-typescript`).
-   - `/oauth/*` returns standard OAuth2 errors (`{"error", "error_description"}`).
-   - `/api/v1/*` returns **RFC 9457 Problem Details** (`application/problem+json`) with stable machine-readable error `code` values for UI localization.
-9. **Versioned Key Encryption (`kek_version`) & Graceful Shutdown:**
-   - Encrypted private keys in `signing_keys` store `kek_version` (`SMALLINT`) to enable zero-downtime rotation of `MASTER_ENCRYPTION_KEY`.
-   - `idwick-server` handles `SIGTERM`/`SIGINT` with graceful HTTP draining and clean pool shutdown for zero-downtime rolling deploys.
+1. **Explicit transaction boundary (`UnitOfWork` / `Tx`).** Storage exposes `Storage::begin()` so multi-table writes (such as creating `users`, `user_identities`, and `audit_logs`, or rotating `refresh_tokens` and revoking `family_id`) run in one SQL transaction.
+2. **Newtype IDs and `secrecy` for secrets.** Use zero-cost Newtypes (`UserId(Uuid)`, `SessionId(Uuid)`, `ClientId(String)`, `KeyId(String)`) instead of raw `Uuid` or `String`. Wrap secrets, tokens, KEKs, client secrets, and bot tokens in `secrecy::SecretString` or `SecretBox` so `Debug` and `Display` print `[REDACTED]` and memory is zeroized on drop.
+3. **In-process domain event bus (`DomainEvent`).** Core services publish typed events (`UserCreated`, `LoginSucceeded`, `RefreshTokenReused`, `SessionRevoked`, `ClientUpdated`). Subscribers (`AuditSubscriber`, `MetricsSubscriber`, future `BackChannelLogoutSubscriber`) handle side effects without coupling into OIDC or provider code.
+4. **Layer separation (`DB Row` != `Domain Model` != `HTTP DTO v1`).** Do not return `sqlx::FromRow` structs from HTTP handlers. Map rows to domain types in `idwick-storage` and serialize versioned DTOs (`routes::v1::dto`) in `idwick-server`.
+5. **Shared contract tests for ports.** Each core port (`CacheStore`, `Storage`, `KeyCipher`, `IdentityProvider`) has a contract test suite that runs against both `memory` adapters and real PostgreSQL/Valkey containers in CI.
+6. **Cargo feature flags and extension hooks (`ClaimsEnricher`, `AuthPolicy`).** Providers (`provider-google`, `provider-telegram`, `provider-webauthn`, `provider-password`) and integrations (`obs-sentry`, `obs-otlp`, `bundled-ui`) sit behind Cargo features (enabled by default in standard builds) to keep module boundaries clear. `idwick-core` defines `ClaimsEnricher` and `AuthPolicy` traits (wired to `Noop` defaults in `v0.1`) so per-client RBAC claims, Adaptive MFA, Organizations, or CEL/Lua/Wasm policies can plug in without changing `idwick-oidc`.
+7. **Injectable `Clock` trait.** Do not call `Utc::now()` in domain logic. Inject `Clock` (`SystemClock` in production, `FakeClock` in tests) so token expiration, JWKS rotation, and rate-limit tests are deterministic.
+8. **OpenAPI contract and error format.** `utoipa` generates OpenAPI 3.1 (`/openapi.json`, `/docs`), and the frontend generates TypeScript types via `openapi-typescript`. `/oauth/*` returns standard OAuth2 errors (`{"error", "error_description"}`). `/api/v1/*` returns RFC 9457 Problem Details (`application/problem+json`) with stable error `code` values for UI localization.
+9. **Versioned key encryption (`kek_version`) and graceful shutdown.** Encrypted private keys in `signing_keys` store `kek_version` (`SMALLINT`) for zero-downtime `MASTER_ENCRYPTION_KEY` rotation. `idwick-server` handles `SIGTERM` and `SIGINT` by draining HTTP connections and closing pools cleanly.
 
 ---
 
-## 3. Storage, Cache & Deployment Defaults
+## 3. Storage, cache, and deployment defaults
 
-- **Recommended Default (Security-First):** `docker-compose.yml` runs **dedicated, isolated** `postgres:18-alpine` and `valkey/valkey:9-alpine` (`--save "" --appendonly no`) inside an `internal: true` Docker network with no host port exposure.
-- **External Infrastructure Support:** Setting `DATABASE_URL` and `VALKEY_URL` allows connecting to existing **PostgreSQL 16+** (UUIDv7 generated in Rust via `uuid::Uuid::now_v7()`) and any **RESP-compatible** cache (Valkey 8/9, Redis 7/8, Dragonfly, Garnet).
-- **Zero Phone-Home Telemetry:** `idwick` makes no outbound telemetry calls. Operational visibility is provided via internal `Prometheus /metrics` (no PII labels), `audit_logs`, structured JSON logs, and optional Sentry/GlitchTip integration with secret scrubbing.
+- **Default Compose stack:** `docker-compose.yml` runs dedicated `postgres:18-alpine` and `valkey/valkey:9-alpine` (`--save "" --appendonly no`) inside an `internal: true` Docker network with no host ports exposed.
+- **External infrastructure:** Set `DATABASE_URL` and `VALKEY_URL` to connect to existing PostgreSQL 16+ (UUIDv7 generated in Rust via `uuid::Uuid::now_v7()`) and any RESP-compatible cache (Valkey 8/9, Redis 7/8, Dragonfly, Garnet).
+- **No telemetry:** `idwick` sends no outbound telemetry. Observability comes from internal Prometheus `/metrics` (no PII labels), `audit_logs`, JSON logs, and optional Sentry/GlitchTip reporting with secret scrubbing.
 
 ---
 
-## 4. System Design & Operational Invariants
+## 4. Operational invariants
 
-- **Trusted Reverse Proxy & Client IP Extraction:** Configure explicit `TRUSTED_PROXIES` (CIDR list) and `CLIENT_IP_HEADER` (e.g. `X-Forwarded-For` / `CF-Connecting-IP`). Never trust forwarded IP headers from untrusted peers (prevents rate-limit bypass and proxy-IP lockout).
-- **Concurrency & Atomic State Transitions:**
-  - Consume OAuth `auth_code` in Valkey via a single atomic **`GETDEL`** (never `GET` + `DEL`).
-  - Rotate `refresh_tokens` via atomic `UPDATE ... WHERE id = $1 AND used_at IS NULL RETURNING *` inside a transaction.
-  - Guard startup migrations, initial `signing_key` bootstrap, and `oauth_clients` sync with **`pg_advisory_lock`**, backed by a partial unique index `UNIQUE (algorithm) WHERE status = 'active'` (safe for concurrent rolling deploys).
-- **Storage Growth & Retention:** Index `expires_at` / `created_at` on `sessions`, `refresh_tokens`, and `audit_logs`; run a periodic background cleanup task for expired sessions/tokens and configurable `AUDIT_RETENTION_DAYS`. Enforce `CHECK (octet_length(preferences::text) <= 4096)` on `users.preferences`.
-- **Caching & Degraded Resilience:** Cache public JWKS in-process (`Arc<RwLock<...>>`, invalidated on rotation) to prevent database stampedes on `/.well-known/jwks.json`. Fall back to local in-memory rate limiting (`governor` via `HybridRateLimiter`) if Valkey is temporarily unavailable.
-- **External HTTP Timeouts:** Share a single configured `reqwest::Client` with strict timeouts (`connect: 3s`, `request: 10s`) and cache upstream OIDC Discovery/JWKS (e.g. Google) instead of fetching per login.
-- **Event Durability Split:** Persist `audit_logs` synchronously inside the same `UnitOfWork` SQL transaction as the auth action. Keep `DomainEvent` in-process for metrics/observability, and use a PostgreSQL **Outbox** table (`v0.6`) with retry/backoff for outbound Webhooks and Back-Channel Logout.
-- **Backpressure & Limits:** Enforce explicit Axum request body size limits (`DefaultBodyLimit::max(64 KiB)`) and bounded `sqlx` pool settings (`max_connections`, configurable `connect_timeout_secs`, default `5s`).
+- **Trusted reverse proxy and client IP extraction:** Configure `TRUSTED_PROXIES` (CIDR list) and `CLIENT_IP_HEADER` (e.g. `X-Forwarded-For` or `CF-Connecting-IP`). Forwarded IP headers from untrusted peers are ignored to prevent rate-limit bypass and proxy-IP lockout.
+- **Atomic state transitions:**
+  - Consume OAuth `auth_code` in Valkey with a single `GETDEL` (never `GET` then `DEL`).
+  - Rotate `refresh_tokens` with `UPDATE ... WHERE id = $1 AND used_at IS NULL RETURNING *` inside a transaction.
+  - Guard startup migrations, initial `signing_key` bootstrap, and `oauth_clients` sync with `pg_advisory_lock`, backed by a partial unique index `UNIQUE (algorithm) WHERE status = 'active'`.
+- **Storage retention:** Index `expires_at` and `created_at` on `sessions`, `refresh_tokens`, and `audit_logs`. A background task deletes expired sessions/tokens and old audit entries per `AUDIT_RETENTION_DAYS`. `users.preferences` has `CHECK (octet_length(preferences::text) <= 4096)`.
+- **Caching and fallback:** Public JWKS is cached in-process (`Arc<RwLock<...>>`, invalidated on rotation) to avoid database load on `/.well-known/jwks.json`. If Valkey is unreachable, `HybridRateLimiter` falls back to local in-memory `governor` limits.
+- **External HTTP timeouts:** A shared `reqwest::Client` enforces `connect: 3s` and `request: 10s` timeouts and caches upstream OIDC Discovery/JWKS (e.g. Google) across logins.
+- **Event durability:** `audit_logs` are written synchronously inside the same `UnitOfWork` transaction as the auth action. `DomainEvent` stays in-process for metrics and tracing; outbound Webhooks and Back-Channel Logout use a PostgreSQL Outbox table (`v0.6`) with retry and backoff.
+- **Backpressure and limits:** Axum enforces `DefaultBodyLimit::max(64 KiB)`, and `sqlx` uses bounded pool settings (`max_connections`, configurable `connect_timeout_secs`, default `5s`).
