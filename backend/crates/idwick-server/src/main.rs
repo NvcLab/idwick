@@ -22,7 +22,7 @@ use idwick_server::cli::{
 use idwick_server::config::AppConfig;
 use idwick_server::http::rate_limit::HybridRateLimiter;
 use idwick_server::observability::{
-    Metrics, MetricsEventBus, build_metrics_router, init_sentry, init_tracing,
+    Metrics, MetricsEventBus, build_metrics_router, init_otlp, init_sentry, init_tracing,
 };
 use idwick_server::state::AppState;
 use idwick_server::{build_router, shutdown_signal};
@@ -257,6 +257,7 @@ async fn run_keys_rotate(
         &config.observability.log_level,
         &config.observability.log_format,
         _sentry_guard.is_some(),
+        None,
     )?;
     if _sentry_guard.is_some() {
         tracing::info!("Sentry / GlitchTip error reporting enabled (strict PII scrubber active)");
@@ -353,13 +354,21 @@ async fn run_server(
         AppConfig::load(config_path)?
     };
     let _sentry_guard = init_sentry(&config.observability);
+    let mut otlp_guard = init_otlp(&config.observability)?;
     init_tracing(
         &config.observability.log_level,
         &config.observability.log_format,
         _sentry_guard.is_some(),
+        otlp_guard.as_ref(),
     )?;
     if _sentry_guard.is_some() {
         tracing::info!("Sentry / GlitchTip error reporting enabled (strict PII scrubber active)");
+    }
+    if otlp_guard.is_some() {
+        tracing::info!(
+            service_name = %config.observability.otel_service_name,
+            "OpenTelemetry OTLP trace export enabled"
+        );
     }
 
     let cipher: Arc<dyn KeyCipher> = if dev_mode
@@ -605,6 +614,9 @@ async fn run_server(
             .is_err()
     {
         tracing::warn!("timed out waiting for postgres pool shutdown");
+    }
+    if let Some(ref mut guard) = otlp_guard {
+        guard.shutdown();
     }
     tracing::info!("idwick shutdown complete");
 
