@@ -29,6 +29,7 @@ use crate::http::session::{
     extract_cookie, resolve_authenticated_session, validate_return_to, verify_csrf,
 };
 use crate::routes::oidc::OptionalPeerIp;
+use crate::routes::v1::cached_public_json_response;
 use crate::routes::v1::dto::{
     AuthCallbackResponse, LogoutResponse, ProfileResponse, ProviderInfoDto, ProvidersListResponse,
 };
@@ -147,10 +148,11 @@ fn redirect_with_no_store(location: &str) -> Result<Response, ApiProblem> {
     tag = "Auth",
     responses(
         (status = 200, description = "Enabled identity providers", body = ProvidersListResponse),
+        (status = 304, description = "Not Modified (ETag matched)"),
         (status = 429, description = "Rate limit exceeded", body = ApiProblem, content_type = "application/problem+json"),
     )
 )]
-pub async fn list_providers(State(state): State<AppState>) -> Json<ProvidersListResponse> {
+pub async fn list_providers(State(state): State<AppState>, request_headers: HeaderMap) -> Response {
     let providers = state
         .providers
         .list()
@@ -158,10 +160,11 @@ pub async fn list_providers(State(state): State<AppState>) -> Json<ProvidersList
         .map(|p| ProviderInfoDto::from_provider(p.id(), p.display_name(), p.kind()))
         .collect();
     let passkeys_enabled = state.runtime_config.load().webauthn.enabled;
-    Json(ProvidersListResponse {
+    let payload = ProvidersListResponse {
         providers,
         passkeys_enabled,
-    })
+    };
+    cached_public_json_response(&request_headers, &payload)
 }
 
 pub(crate) async fn start_provider_auth_tx(

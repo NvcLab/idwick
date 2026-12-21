@@ -50,7 +50,7 @@ pub async fn jwks(State(state): State<AppState>, request_headers: HeaderMap) -> 
 }
 
 /// Evaluates HTTP `If-None-Match` using RFC 9110 §13.1.2 weak comparison semantics.
-fn if_none_match_matches(header_value: &str, current_etag: &str) -> bool {
+pub(crate) fn if_none_match_matches(header_value: &str, current_etag: &str) -> bool {
     let current_opaque = strip_weak_prefix(current_etag.trim());
     header_value.split(',').map(str::trim).any(|candidate| {
         if candidate == "*" {

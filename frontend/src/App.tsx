@@ -12,6 +12,7 @@ import { ConsentPage } from '@/features/consent/ConsentPage'
 import { DeviceVerifyPage } from '@/features/device/DeviceVerifyPage'
 import { ProfilePage } from '@/features/profile/ProfilePage'
 import { BrandingProvider } from '@/lib/branding'
+import { prefetchPublicBootstrap } from '@/lib/bootstrap-queries'
 
 const AdminRoutes = lazy(() =>
   import('@/features/admin/AdminRoutes').then((m) => ({ default: m.AdminRoutes })),
@@ -34,6 +35,10 @@ const queryClient = new QueryClient({
     },
   },
 })
+
+if (typeof window !== 'undefined') {
+  prefetchPublicBootstrap(queryClient, window.location.pathname)
+}
 
 function ScrollToTopOnRouteChange() {
   const { pathname } = useLocation()

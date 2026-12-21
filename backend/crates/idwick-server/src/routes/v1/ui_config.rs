@@ -1,7 +1,9 @@
-use axum::Json;
 use axum::extract::State;
+use axum::http::HeaderMap;
+use axum::response::Response;
 
 use crate::http::problem::ApiProblem;
+use crate::routes::v1::cached_public_json_response;
 use crate::routes::v1::dto::{
     AntiAbuseUiConfigDto, LanguageOptionDto, TelegramUiConfigDto, UiConfigResponse,
 };
@@ -17,10 +19,11 @@ use crate::state::AppState;
     tag = "UI",
     responses(
         (status = 200, description = "Public branding and UI runtime configuration", body = UiConfigResponse),
+        (status = 304, description = "Not Modified (ETag matched)"),
         (status = 429, description = "Rate limit exceeded", body = ApiProblem, content_type = "application/problem+json"),
     )
 )]
-pub async fn get_ui_config(State(state): State<AppState>) -> Json<UiConfigResponse> {
+pub async fn get_ui_config(State(state): State<AppState>, request_headers: HeaderMap) -> Response {
     let runtime = state.runtime_config.load();
 
     let telegram = if runtime.telegram.enabled {
@@ -52,7 +55,7 @@ pub async fn get_ui_config(State(state): State<AppState>) -> Json<UiConfigRespon
 
     let email_caps = resolve_email_capabilities(&state).await;
 
-    Json(UiConfigResponse {
+    let payload = UiConfigResponse {
         brand_name: runtime.branding.name.clone(),
         logo_url: runtime.branding.logo_url.clone(),
         primary_color: runtime.branding.primary_color.clone(),
@@ -74,5 +77,7 @@ pub async fn get_ui_config(State(state): State<AppState>) -> Json<UiConfigRespon
             site_key: runtime.anti_abuse.site_key.clone(),
         },
         telegram,
-    })
+    };
+
+    cached_public_json_response(&request_headers, &payload)
 }
