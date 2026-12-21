@@ -45,7 +45,13 @@ provider-webauthn = ["idwick-providers/provider-webauthn"]
 provider-password = ["idwick-providers/provider-password"]
 email-smtp = ["idwick-providers/email-smtp"]
 obs-sentry = ["dep:sentry"]
-obs-otlp = []
+obs-otlp = [
+    "dep:opentelemetry",
+    "dep:opentelemetry_sdk",
+    "dep:opentelemetry-otlp",
+    "dep:opentelemetry-http",
+    "dep:tracing-opentelemetry",
+]
 bundled-ui = []
 
 [dependencies]
@@ -64,6 +70,11 @@ idwick-providers = { workspace = true, default-features = false }
 idwick-storage.workspace = true
 ipnet.workspace = true
 prometheus-client.workspace = true
+opentelemetry = { workspace = true, optional = true }
+opentelemetry_sdk = { workspace = true, optional = true }
+opentelemetry-otlp = { workspace = true, optional = true }
+opentelemetry-http = { workspace = true, optional = true }
+tracing-opentelemetry = { workspace = true, optional = true }
 reqwest.workspace = true
 sentry = { workspace = true, optional = true }
 serde.workspace = true
