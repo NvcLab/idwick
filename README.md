@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="https://idwick.nvclab.com"><img src="https://img.shields.io/badge/website-idwick.nvclab.com-EB550C.svg" alt="Website" /></a>
-  <a href="docs/roadmap.md"><img src="https://img.shields.io/badge/release-v0.5.0%20WIP-orange.svg" alt="Release: v0.5.0 WIP" /></a>
+  <a href="docs/roadmap.md"><img src="https://img.shields.io/badge/release-v0.6.0%20WIP-orange.svg" alt="Release: v0.6.0 WIP" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MPL_2.0-brightgreen.svg" alt="License: MPL 2.0" /></a>
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/backend-Rust%20%28Axum%29-000000.svg?logo=rust" alt="Rust (Axum)" /></a>
 </p>
@@ -16,8 +16,8 @@
 Use it as a headless API behind your own frontend (`SERVE_UI=false`), serve the built-in React UI from the same binary (`SERVE_UI=true`), or put it in front of homelab and internal apps with Caddy, Nginx, or Traefik `forward_auth`.
 
 > [!WARNING]
-> ### Status: `v0.5.0` (`v0.x` work in progress)
-> **idwick** is under active development and is not ready for production use. `v0.5.0` adds SMTP `EmailSender` (env and Admin UI), Magic Links, Email OTP, optional Email + Password (`Argon2id` + HIBP k-Anonymity), anti-abuse checks (Turnstile, hCaptcha, SHA-256 PoW, and disposable-email filtering), and 2FA (TOTP, Email OTP, WebAuthn second factor, and single-use backup codes). M2M Client Credentials, RBAC/Custom Claims, Back-Channel Logout, and HMAC Webhooks are scheduled for `v0.6`.
+> ### Status: `v0.6.0` (`v0.x` work in progress)
+> **idwick** is under active development and is not ready for production use. `v0.6.0` adds M2M Client Credentials, `/oauth/introspect` (RFC 7662), Device Authorization Grant (RFC 8628), `ES256`/`RS256` signing alongside `EdDSA`, per-client RBAC roles, Custom Claims, audited Impersonation, a PostgreSQL Outbox for OIDC Back-Channel Logout / HMAC-SHA256 Webhooks / Syslog audit export, optional OpenTelemetry (`OTLP`) export, the `idwick-sdk` Rust crate, and a redesigned SPA shell with precompressed Brotli/gzip assets. Account governance (invite-only, ban/suspend, step-up auth, GDPR export/delete) is scheduled for `v0.7`.
 
 ---
 
@@ -68,7 +68,7 @@ docker compose exec idwick idwick keys rotate
 
 - Prometheus `/metrics` listens on a separate internal interface (`127.0.0.1:9090`), disabled by default (`METRICS_ENABLED=true`). Labels exclude PII and have bounded cardinality.
 - Sentry / GlitchTip reporting is off when `SENTRY_DSN` is unset (no outbound requests). When enabled, a `before_send` scrubber strips cookies, `Authorization` headers, query strings, KEKs, JWTs, and PII.
-- Thin SDKs: [`@idwick/sdk`](sdks/typescript/README.md) (TypeScript/JS on npm) and [`idwick[fastapi]`](sdks/python/README.md) (Python/FastAPI on PyPI). See [`sdks/README.md`](sdks/README.md).
+- Thin SDKs: [`@idwick/sdk`](sdks/typescript/README.md) (TypeScript/JS on npm), [`idwick[fastapi]`](sdks/python/README.md) (Python/FastAPI on PyPI), and [`idwick-sdk`](sdks/rust/README.md) (Rust/Axum on crates.io). See [`sdks/README.md`](sdks/README.md).
 - Examples: [`examples/`](examples/README.md) contains runnable setups for FastAPI OIDC + PKCE / SDK, a browser SPA using PKCE (`S256`), and Caddy `forward_auth`.
 - Signed GHCR images are published to `ghcr.io/nvclab/idwick` (`linux/amd64` and `linux/arm64`) with SPDX SBOM and SLSA build provenance attestations (`gh attestation verify oci://ghcr.io/nvclab/idwick:<tag> --owner NvcLab`).
 
@@ -85,8 +85,8 @@ See [`docs/roadmap.md`](docs/roadmap.md) for the full milestone breakdown and [G
 | `v0.3` | Multi-bot Telegram Mini App / Widget / OTP, explicit account linking, GitHub/Discord/Apple/custom OIDC, Python & TS SDKs | Released (`v0.3.0`) |
 | `v0.4` | Passkeys / WebAuthn (`webauthn-rs`), Conditional UI passwordless sign-in | Released (`v0.4.0`) |
 | `v0.5` | Optional Email + Password (`Argon2id` + HIBP), Magic Links, Email OTP, anti-abuse, 2FA (TOTP / Email OTP / WebAuthn / Backup Codes) | Released (`v0.5.0`) |
-| `v0.6` | M2M Client Credentials, `/oauth/introspect`, Device Flow, RBAC/Custom Claims, Back-Channel Logout, HMAC Webhooks, OTLP | Next |
-| `v0.7` | Invite-only / domain allowlist, user suspend/ban, OIDC step-up auth, new-device alerts, `/profile` activity feed, GDPR export/delete | Planned |
+| `v0.6` | M2M Client Credentials, `/oauth/introspect`, Device Flow, RBAC/Custom Claims, Back-Channel Logout, HMAC Webhooks, OTLP, Rust SDK | Released (`v0.6.0`) |
+| `v0.7` | Invite-only / domain allowlist, user suspend/ban, OIDC step-up auth, new-device alerts, `/profile` activity feed, GDPR export/delete | Next |
 | `v0.8` | One-click Admin OIDC presets (Grafana, Forgejo, Immich, Nextcloud), single-file SQLite WAL mode, `keys rotate-kek`, offline GeoIP | Planned |
 | `v0.9` | Pushed Authorization Requests (`PAR`, RFC 9126), user Personal Access Tokens (PATs), MCP OAuth 2.1 + Dynamic Client Registration | Planned |
 | `v1.0` | Production dogfooding, full docs, RAM/RPS benchmarks, stable release | Planned |

@@ -1,6 +1,6 @@
 # idwick roadmap
 
-> **Status:** `v0.5.0` released (`v0.x` WIP). Milestones toward `v1.0.0`.
+> **Status:** `v0.6.0` released (`v0.x` WIP). Milestones toward `v1.0.0`.
 > Scope may adjust during dogfooding while keeping the core small (~18 MB RSS) and auditable.
 
 ---
@@ -41,14 +41,14 @@
 - [x] Anti-abuse checks (Cloudflare Turnstile, hCaptcha, SHA-256 PoW, optional disposable-email blocking).
 - [x] 2FA: TOTP (encrypted with `kek_version`), Email OTP, WebAuthn second factor, and single-use backup codes with `amr` claim propagation.
 
-## `v0.6` — Advanced OIDC, RBAC, webhooks, and observability (next)
+## `v0.6` — Advanced OIDC, RBAC, webhooks, and observability (released as `v0.6.0`)
 
-- Client Credentials flow (M2M), `/oauth/introspect` (RFC 7662), Device Authorization Grant (RFC 8628), and `ES256`/`RS256` signing alongside `EdDSA`.
-- Custom claims (`ClaimsEnricher`), per-client RBAC roles (`user_client_roles`), and audited impersonation (short TTL + mandatory `audit_logs` entry).
-- PostgreSQL Outbox for OIDC Back-Channel Logout, HMAC-SHA256 webhooks with retries, and `audit_logs` export (Webhook / Syslog).
-- Optional OpenTelemetry (`OTLP`) export and Rust SDK crate (`idwick-sdk`).
+- [x] Client Credentials flow (M2M), `/oauth/introspect` (RFC 7662), Device Authorization Grant (RFC 8628), and `ES256`/`RS256` signing alongside `EdDSA`.
+- [x] Custom claims (`ClaimsEnricher`), per-client RBAC roles (`user_client_roles`), and audited impersonation (configurable consent mode + short TTL + mandatory `audit_logs` entry).
+- [x] PostgreSQL Outbox for OIDC Back-Channel Logout, HMAC-SHA256 webhooks with retries, and `audit_logs` export (Webhook / Syslog).
+- [x] Optional OpenTelemetry (`OTLP`) export, Rust SDK crate (`idwick-sdk`), unified `/admin` & `/profile` SPA shell, route code-splitting, and Brotli/gzip precompressed static assets.
 
-## `v0.7` — Account governance, security alerts, and privacy
+## `v0.7` — Account governance, security alerts, and privacy (next)
 
 - **Registration policies and moderation:** invite-only sign-up (single-use invite codes in `/admin`), email domain allowlist, and user suspend/ban (reason, optional TTL, immediate revocation of sessions and refresh-token families).
 - **Step-up authentication:** OIDC `acr_values` and `max_age` enforcement requiring fresh Passkey/2FA confirmation before sensitive actions.
