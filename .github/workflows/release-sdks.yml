@@ -1,4 +1,4 @@
-name: Release SDKs (npm & PyPI)
+name: Release SDKs (npm, PyPI & crates.io)
 
 on:
   push:
@@ -6,6 +6,7 @@ on:
       - "v*"
       - "sdk-ts-v*"
       - "sdk-py-v*"
+      - "sdk-rs-v*"
   pull_request:
     paths:
       - "sdks/**"
@@ -87,6 +88,31 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  package-rust:
+    name: Package Rust SDK (idwick-sdk)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache Cargo dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: sdks/rust/idwick-sdk
+
+      - name: Verify and dry-run package idwick-sdk
+        working-directory: sdks/rust/idwick-sdk
+        run: |
+          cargo fmt -- --check
+          cargo clippy --all-targets --all-features --locked -- -D warnings
+          cargo test --all-features --locked
+          cargo publish --dry-run --locked
+
   publish-npm:
     name: Publish @idwick/sdk to npm
     needs: package-typescript
@@ -109,9 +135,7 @@ jobs:
           name: idwick-sdk-typescript
           path: /tmp/ts-dist
 
-      - name: Publish pre-built tarball to npm (Trusted Publishing OIDC)
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - name: Publish pre-built tarball to npm (OIDC Trusted Publishing)
         run: |
           set -euo pipefail
           tarball=$(ls /tmp/ts-dist/*.tgz | head -n 1)
@@ -142,8 +166,67 @@ jobs:
           name: idwick-sdk-python
           path: dist
 
+      - name: Verify tag matches wheel version (when using sdk-py-v* tag)
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF_NAME}" == sdk-py-v* ]]; then
+            wheel=$(ls dist/idwick-*.whl | head -n 1)
+            version=$(basename "$wheel" | sed -E 's/^idwick-([^-]+)-.*\.whl$/\1/')
+            if [[ "${GITHUB_REF_NAME#sdk-py-v}" != "$version" ]]; then
+              echo "ERROR: tag ${GITHUB_REF_NAME} does not match wheel version ${version}"
+              exit 1
+            fi
+          fi
+
       - name: Publish to PyPI (OIDC Trusted Publishing)
         uses: pypa/gh-action-pypi-publish@release/v1
         with:
           packages-dir: dist
           skip-existing: true
+
+  publish-crates:
+    name: Publish idwick-sdk to crates.io
+    needs: package-rust
+    if: github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/sdk-rs-v'))
+    runs-on: ubuntu-latest
+    environment: crates-io
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Check version and whether already published on crates.io
+        id: meta
+        working-directory: sdks/rust/idwick-sdk
+        run: |
+          set -euo pipefail
+          version=$(sed -nE 's/^version = "([^"]+)"/\1/p' Cargo.toml | head -n 1)
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+          if [[ "${GITHUB_REF_NAME}" == sdk-rs-v* && "${GITHUB_REF_NAME#sdk-rs-v}" != "$version" ]]; then
+            echo "ERROR: tag ${GITHUB_REF_NAME} does not match Cargo.toml version ${version}"
+            exit 1
+          fi
+          status=$(curl -s -o /dev/null -w "%{http_code}" -A "idwick-release-ci (https://github.com/NvcLab/idwick)" "https://crates.io/api/v1/crates/idwick-sdk/${version}")
+          if [[ "$status" == "200" ]]; then
+            echo "idwick-sdk@${version} is already published on crates.io; skipping."
+            echo "skip=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "skip=false" >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Authenticate with crates.io (OIDC Trusted Publishing)
+        if: steps.meta.outputs.skip != 'true'
+        id: auth
+        uses: rust-lang/crates-io-auth-action@v1
+
+      - name: Publish idwick-sdk to crates.io
+        if: steps.meta.outputs.skip != 'true'
+        working-directory: sdks/rust/idwick-sdk
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: cargo publish --locked
