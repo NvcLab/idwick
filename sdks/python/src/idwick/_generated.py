@@ -53,6 +53,32 @@ class AdminEmailSmtpConfigResponse(BaseModel):
     username: str | None = None
 
 
+class AdminOutboxCountsDto(BaseModel):
+    dead_letter: conint(ge=0)
+    delivered: conint(ge=0)
+    pending: conint(ge=0)
+    processing: conint(ge=0)
+
+
+class AdminOutboxEventDto(BaseModel):
+    attempts: conint(ge=0)
+    created_at: AwareDatetime
+    delivered_at: AwareDatetime | None = None
+    id: UUID
+    last_error: str | None = None
+    max_attempts: conint(ge=0)
+    next_attempt_at: AwareDatetime
+    payload: Any
+    status: str
+    topic: str
+
+
+class AdminOutboxListResponse(BaseModel):
+    counts: AdminOutboxCountsDto
+    events: list[AdminOutboxEventDto]
+    total: conint(ge=0)
+
+
 class AdminRevokeUserSessionsResponse(BaseModel):
     revoked_count: conint(ge=0)
     user_id: UUID
@@ -88,6 +114,21 @@ class AdminUsersListResponse(BaseModel):
     offset: conint(ge=0)
     total: conint(ge=0)
     users: list[AdminUserSummaryDto]
+
+
+class AdminWebhookEndpointDto(BaseModel):
+    created_at: AwareDatetime
+    enabled: bool
+    events: list[str]
+    id: UUID
+    kek_version: int
+    updated_at: AwareDatetime
+    url: str
+
+
+class AdminWebhooksListResponse(BaseModel):
+    supported_events: list[str]
+    webhooks: list[AdminWebhookEndpointDto]
 
 
 class AntiAbusePayloadDto(BaseModel):
@@ -190,6 +231,20 @@ class CreateAdminTelegramBotRequest(BaseModel):
     enabled: bool | None = None
 
 
+class CreateAdminWebhookRequest(BaseModel):
+    enabled: bool | None = None
+    events: list[str]
+    url: str
+
+
+class CreateAdminWebhookResponse(BaseModel):
+    signing_secret: str = Field(
+        ...,
+        description="One-time plaintext HMAC-SHA256 signing secret. Never returned again after creation.",
+    )
+    webhook: AdminWebhookEndpointDto
+
+
 class CreateImpersonationRequestBody(BaseModel):
     duration_minutes: conint(ge=0) | None = None
     reason: str
@@ -280,6 +335,11 @@ class DeleteAdminEmailSmtpResponse(BaseModel):
 class DeleteAdminTelegramBotResponse(BaseModel):
     bot_id: str
     deleted: bool
+
+
+class DeleteAdminWebhookResponse(BaseModel):
+    deleted: bool
+    id: UUID
 
 
 class DeletePasskeyResponse(BaseModel):
@@ -780,6 +840,14 @@ class RotateClientSecretResponse(BaseModel):
     rotated_at: AwareDatetime
 
 
+class RotateWebhookSecretResponse(BaseModel):
+    signing_secret: str = Field(
+        ...,
+        description="One-time plaintext HMAC-SHA256 signing secret. Never returned again after rotation.",
+    )
+    webhook: AdminWebhookEndpointDto
+
+
 class SessionDto(BaseModel):
     amr: list[str]
     browser: str | None = None
@@ -874,6 +942,11 @@ class TestAdminEmailSmtpResponse(BaseModel):
     to: str
 
 
+class TestAdminWebhookResponse(BaseModel):
+    enqueued: bool
+    outbox_event_id: UUID
+
+
 class UiConfigResponse(BaseModel):
     anti_abuse: AntiAbuseUiConfigDto
     brand_name: str
@@ -906,6 +979,12 @@ class UpdateAdminTelegramBotRequest(BaseModel):
     bot_token: str | None = None
     bot_username: str | None = None
     enabled: bool | None = None
+
+
+class UpdateAdminWebhookRequest(BaseModel):
+    enabled: bool | None = None
+    events: list[str] | None = None
+    url: str | None = None
 
 
 class UpdateMfaPreferencesRequest(BaseModel):
@@ -1091,6 +1170,7 @@ class PasswordRegisterResponse(BaseModel):
 class UpdateAdminClientRequest(BaseModel):
     allowed_grants: list[str] | None = None
     allowed_scopes: list[str] | None = None
+    backchannel_logout_session_required: bool | None = None
     backchannel_logout_uri: str | None = None
     custom_claims_config: CustomClaimsConfigDto | None = None
     name: str | None = None
@@ -1102,6 +1182,7 @@ class UpdateAdminClientRequest(BaseModel):
 class AdminClientDto(BaseModel):
     allowed_grants: list[str]
     allowed_scopes: list[str]
+    backchannel_logout_session_required: bool
     backchannel_logout_uri: str | None = None
     client_id: str
     created_at: AwareDatetime
@@ -1122,6 +1203,7 @@ class AdminClientsListResponse(BaseModel):
 class CreateAdminClientRequest(BaseModel):
     allowed_grants: list[str] | None = None
     allowed_scopes: list[str] | None = None
+    backchannel_logout_session_required: bool | None = None
     backchannel_logout_uri: str | None = None
     client_id: str
     custom_claims_config: CustomClaimsConfigDto | None = None
