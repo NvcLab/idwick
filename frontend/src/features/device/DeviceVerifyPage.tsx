@@ -122,8 +122,9 @@ function DeviceVerifyContent({ profile }: { profile: ProfileResponse }) {
     <AuthSplitShell
       showcaseTitle={t('device.showcaseTitle')}
       showcaseSubtitle={t('device.showcaseSubtitle', { brand: config.brand_name })}
+      framed={false}
     >
-      <Card className="rounded-2xl border bg-card shadow-sm">
+      <Card className="rounded-xl border border-border/90 bg-card/95 backdrop-blur-sm shadow-sm dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_24px_60px_-24px_rgba(0,0,0,0.85)]">
         <CardHeader className="flex flex-col gap-1.5">
           <div className="flex items-center gap-2.5">
             <div className="flex size-8 items-center justify-center rounded-lg bg-primary/12 text-primary ring-1 ring-primary/20">

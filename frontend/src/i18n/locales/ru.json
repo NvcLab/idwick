@@ -33,13 +33,19 @@
     },
     "language": "Язык"
   },
+  "nav": {
+    "workspaceAccount": "Аккаунт",
+    "workspaceAdmin": "Админ",
+    "switchWorkspace": "Переключить раздел"
+  },
   "authShell": {
     "headline": "Единый вход для вашей инфраструктуры.",
     "subtitle": "Self-hosted OpenID Connect провайдер на Rust. Без телеметрии.",
     "pillOidc": "OIDC 1.0 + PKCE S256",
     "pillCrypto": "EdDSA JWKS",
     "pillPrivacy": "Zero Telemetry",
-    "footerNote": "Защищено idwick"
+    "footerNote": "Защищено idwick",
+    "protocolMeta": "OIDC 1.0 • PKCE S256"
   },
   "errorBoundary": {
     "title": "Что-то пошло не так",

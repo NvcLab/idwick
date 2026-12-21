@@ -1,115 +1,94 @@
 import type { ReactNode } from 'react'
-import { Lock, ShieldCheck, Sparkles } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { BackgroundDots } from '@/components/branding/BackgroundDots'
 import { BrandMark } from '@/components/branding/BrandMark'
 import { ThemeLangMenu } from '@/components/layout/ThemeLangMenu'
-import { FadeIn, StaggerGroup, StaggerItem } from '@/components/motion/MotionPrimitives'
+import { FadeIn } from '@/components/motion/MotionPrimitives'
 import { useBranding } from '@/lib/branding-context'
 
 interface AuthSplitShellProps {
   children: ReactNode
   showcaseTitle?: string
   showcaseSubtitle?: string
+  framed?: boolean
 }
 
 export function AuthSplitShell({
   children,
-  showcaseTitle,
-  showcaseSubtitle,
+  framed = true,
 }: AuthSplitShellProps) {
   const { t } = useTranslation()
   const { config } = useBranding()
 
-  const headline = showcaseTitle ?? t('authShell.headline')
-  const subtitle = showcaseSubtitle ?? t('authShell.subtitle', { brand: config.brand_name })
-
-  const posturePills = [
-    { icon: ShieldCheck, label: t('authShell.pillOidc') },
-    { icon: Lock, label: t('authShell.pillCrypto') },
-    { icon: Sparkles, label: t('authShell.pillPrivacy') },
-  ]
-
   return (
-    <div className="min-h-[100dvh] grid grid-cols-1 lg:grid-cols-[1.08fr_1fr] bg-background">
-      {/* Left Architectural Showcase with Interactive Background Dots (Desktop) */}
-      <BackgroundDots className="hidden lg:block border-r bg-muted/25 dark:bg-card/40">
-        <div className="flex h-full flex-col justify-between p-10 xl:p-14">
-          <FadeIn y={-6}>
-            <BrandMark size="md" badge="OIDC" />
-          </FadeIn>
+    <div className="relative flex min-h-[100dvh] min-w-0 flex-col bg-background overflow-x-clip">
+      {/* Subtle radial-masked 28px dot-grid texture */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 opacity-55 dark:opacity-40"
+        style={{
+          backgroundImage:
+            'radial-gradient(circle, color-mix(in oklab, var(--foreground) 16%, transparent) 1px, transparent 1px)',
+          backgroundSize: '28px 28px',
+          maskImage: 'radial-gradient(ellipse 72% 68% at 50% 42%, black 22%, transparent 100%)',
+          WebkitMaskImage:
+            'radial-gradient(ellipse 72% 68% at 50% 42%, black 22%, transparent 100%)',
+        }}
+      />
 
-          <div className="max-w-lg py-12">
-            <FadeIn delay={0.05} y={12}>
-              <h2 className="text-3xl xl:text-4xl font-semibold tracking-tight text-foreground text-balance leading-[1.15]">
-                {headline}
-              </h2>
-            </FadeIn>
-            <FadeIn delay={0.12} y={12}>
-              <p className="mt-4 text-sm xl:text-base text-muted-foreground text-pretty leading-relaxed max-w-[50ch]">
-                {subtitle}
-              </p>
-            </FadeIn>
+      {/* Warm top-center radial ambient glow */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute left-1/2 -top-28 -translate-x-1/2 h-[380px] w-[min(680px,96vw)] rounded-full bg-primary/[0.08] dark:bg-primary/[0.09] blur-3xl"
+      />
 
-            <StaggerGroup
-              stagger={0.06}
-              className="mt-8 flex flex-wrap items-center gap-2.5"
-            >
-              {posturePills.map(({ icon: Icon, label }) => (
-                <StaggerItem key={label}>
-                  <div className="inline-flex items-center gap-2 rounded-lg border bg-card/80 px-3 py-1.5 text-xs font-mono text-muted-foreground backdrop-blur-sm shadow-2xs">
-                    <Icon className="size-3.5 text-primary shrink-0" aria-hidden="true" />
-                    <span>{label}</span>
-                  </div>
-                </StaggerItem>
-              ))}
-            </StaggerGroup>
-          </div>
+      {/* Soft warm secondary halo gently illuminating the centerpiece card */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 h-[420px] w-[min(560px,90vw)] rounded-full blur-3xl opacity-55 dark:opacity-70"
+        style={{
+          background:
+            'radial-gradient(ellipse at center, color-mix(in oklab, var(--primary) 9%, transparent) 0%, color-mix(in oklab, var(--primary) 3%, transparent) 45%, transparent 74%)',
+        }}
+      />
 
-          <FadeIn delay={0.18} y={6}>
-            <div className="flex items-center justify-between gap-4 border-t border-border/60 pt-5 text-xs text-muted-foreground">
-              <span className="font-mono truncate" translate="no">
-                {config.issuer}
-              </span>
-              <span className="shrink-0 text-muted-foreground/80">
-                {t('authShell.footerNote')}
-              </span>
-            </div>
-          </FadeIn>
+      {/* Minimal Top Utility Bar */}
+      <header className="relative z-10 flex items-center justify-between gap-2 px-4 py-3.5 sm:px-8 sm:py-4">
+        <div className="min-w-0">
+          <BrandMark size="sm" />
         </div>
-      </BackgroundDots>
+        <ThemeLangMenu />
+      </header>
 
-      {/* Right Focused Action Column (with subtle Background Dots on mobile header) */}
-      <div className="relative flex min-h-[100dvh] min-w-0 flex-col bg-background overflow-x-clip">
-        {/* Subtle mobile dot backdrop behind top area */}
-        <BackgroundDots
-          interactive={false}
-          className="pointer-events-none absolute inset-x-0 top-0 h-56 lg:hidden opacity-75"
-        />
+      {/* Focused Centered Precision Card */}
+      <main
+        id="main-content"
+        className="relative z-10 flex flex-1 flex-col items-center justify-center px-4 py-4 sm:px-6 sm:py-6"
+      >
+        <FadeIn className="w-full max-w-[432px] min-w-0" y={8}>
+          {framed ? (
+            <div className="relative overflow-hidden rounded-2xl border border-border/90 bg-card/95 backdrop-blur-md p-5 sm:p-8 shadow-[0_14px_42px_-18px_rgba(15,23,42,0.14),0_1px_3px_rgba(15,23,42,0.06)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_28px_72px_-24px_rgba(0,0,0,0.88)]">
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-6 top-0 h-px bg-gradient-to-r from-transparent via-foreground/15 dark:via-white/15 to-transparent"
+              />
+              {children}
+            </div>
+          ) : (
+            children
+          )}
+        </FadeIn>
+      </main>
 
-        <header className="relative z-10 flex items-center justify-between gap-2 px-4 py-3.5 sm:px-8 sm:py-4">
-          <div className="lg:hidden min-w-0">
-            <BrandMark size="sm" />
-          </div>
-          <div className="hidden lg:block" />
-          <ThemeLangMenu />
-        </header>
-
-        <main
-          id="main-content"
-          className="relative z-10 flex flex-1 flex-col items-center justify-center px-4 pb-8 pt-2 sm:px-8 sm:pb-10"
-        >
-          <FadeIn className="w-full max-w-[420px] min-w-0" y={10}>
-            {children}
-          </FadeIn>
-        </main>
-
-        <footer className="relative z-10 px-4 pb-5 text-center text-xs text-muted-foreground/80 lg:hidden">
-          <span className="block font-mono break-all" translate="no">
-            {config.issuer}
+      {/* Minimal Protocol Status Footer */}
+      <footer className="relative z-10 px-4 pb-5 pt-2 text-center">
+        <p className="font-mono text-[11px] text-muted-foreground/75 break-all">
+          <span>{t('authShell.protocolMeta')}</span>
+          <span className="mx-1.5" aria-hidden="true">
+            •
           </span>
-        </footer>
-      </div>
+          <span translate="no">{config.issuer}</span>
+        </p>
+      </footer>
     </div>
   )
 }
