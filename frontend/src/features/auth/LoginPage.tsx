@@ -395,8 +395,8 @@ export function LoginPage() {
           ) : view === 'register' ? (
             <div className="flex flex-col gap-4 min-w-0">
               <div className="flex flex-col items-center gap-1.5 text-center">
-                <div className="mb-0.5 flex size-10 items-center justify-center rounded-xl bg-primary/10 text-primary ring-1 ring-primary/20">
-                  <Lock className="size-4" aria-hidden="true" />
+                <div className="mb-1 flex size-11 items-center justify-center rounded-xl border border-primary/20 bg-primary/10 text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]">
+                  <Lock className="size-5" aria-hidden="true" />
                 </div>
                 <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-balance">
                   {t('login.createAccount')}
@@ -483,7 +483,7 @@ export function LoginPage() {
                   <Button
                     type="submit"
                     size="lg"
-                    className="w-full h-11 sm:h-10 mt-1"
+                    className="w-full h-11 sm:h-10 mt-1 font-medium shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]"
                     disabled={registerMutation.isPending}
                   >
                     {registerMutation.isPending ? (
@@ -506,8 +506,8 @@ export function LoginPage() {
           ) : view === 'forgot' ? (
             <div className="flex flex-col gap-4 min-w-0">
               <div className="flex flex-col items-center gap-1.5 text-center">
-                <div className="mb-0.5 flex size-10 items-center justify-center rounded-xl bg-primary/10 text-primary ring-1 ring-primary/20">
-                  <Lock className="size-4" aria-hidden="true" />
+                <div className="mb-1 flex size-11 items-center justify-center rounded-xl border border-primary/20 bg-primary/10 text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]">
+                  <Lock className="size-5" aria-hidden="true" />
                 </div>
                 <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-balance">
                   {t('login.password.forgotPassword')}
@@ -554,7 +554,7 @@ export function LoginPage() {
                   <Button
                     type="submit"
                     size="lg"
-                    className="w-full h-11 sm:h-10 mt-1"
+                    className="w-full h-11 sm:h-10 mt-1 font-medium shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]"
                     disabled={resetMutation.isPending}
                   >
                     {resetMutation.isPending ? (
@@ -578,8 +578,8 @@ export function LoginPage() {
             /* Focused Zero-Scroll Primary Sign-In View */
             <>
               <div className="flex flex-col items-center gap-1.5 text-center min-w-0">
-                <div className="mb-0.5 flex size-10 items-center justify-center rounded-xl bg-primary/10 text-primary ring-1 ring-primary/20">
-                  <Lock className="size-4" aria-hidden="true" />
+                <div className="mb-1 flex size-11 items-center justify-center rounded-xl border border-primary/20 bg-primary/10 text-primary shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]">
+                  <ShieldCheck className="size-5" aria-hidden="true" />
                 </div>
                 <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-balance">
                   {t('login.title', { brand: config.brand_name })}
@@ -661,7 +661,7 @@ export function LoginPage() {
                     <Button
                       type="submit"
                       size="lg"
-                      className="relative w-full h-11 sm:h-10 mt-0.5 font-medium"
+                      className="relative w-full h-11 sm:h-10 mt-0.5 font-medium shadow-[inset_0_1px_0_rgba(255,255,255,0.18)]"
                       disabled={loginMutation.isPending}
                     >
                       {loginMutation.isPending ? (
@@ -692,7 +692,7 @@ export function LoginPage() {
                     type="button"
                     variant="outline"
                     size="lg"
-                    className="relative w-full h-11 sm:h-10 border-border bg-secondary/50 hover:bg-secondary text-foreground font-medium"
+                    className="relative w-full h-11 sm:h-10 border-border/90 bg-secondary/50 hover:bg-secondary hover:border-foreground/20 text-foreground font-medium active:scale-[0.99] transition-[background-color,border-color,transform] duration-150"
                     disabled={passkeyMutation.isPending}
                     onClick={() => {
                       setFormError(null)
@@ -747,7 +747,7 @@ export function LoginPage() {
                           href={href}
                           onClick={() => setLastLoginMethod(provider.id)}
                           className={cn(
-                            'relative flex h-11 sm:h-10 items-center justify-center gap-2 rounded-lg border border-border bg-secondary/35 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary hover:border-foreground/20 active:scale-[0.985]',
+                            'relative flex h-11 sm:h-10 items-center justify-center gap-2 rounded-lg border border-border/90 bg-secondary/35 px-2.5 text-xs font-medium text-foreground transition-[background-color,border-color,transform] duration-150 hover:bg-secondary hover:border-foreground/20 active:scale-[0.985]',
                             isLast && 'border-primary/45 ring-1 ring-primary/20',
                           )}
                         >
@@ -767,7 +767,7 @@ export function LoginPage() {
                         type="button"
                         onClick={() => setTelegramModalOpen(true)}
                         className={cn(
-                          'relative flex h-11 sm:h-10 items-center justify-center gap-2 rounded-lg border border-border bg-secondary/35 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary hover:border-foreground/20 active:scale-[0.985] cursor-pointer',
+                          'relative flex h-11 sm:h-10 items-center justify-center gap-2 rounded-lg border border-border/90 bg-secondary/35 px-2.5 text-xs font-medium text-foreground transition-[background-color,border-color,transform] duration-150 hover:bg-secondary hover:border-foreground/20 active:scale-[0.985] cursor-pointer',
                           lastMethod === 'telegram' && 'border-primary/45 ring-1 ring-primary/20',
                         )}
                       >

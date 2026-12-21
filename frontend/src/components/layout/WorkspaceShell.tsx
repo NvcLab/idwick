@@ -2,13 +2,13 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { AnimatePresence } from 'motion/react'
 import * as m from 'motion/react-m'
 import {
+  ArrowLeft,
   ChevronRight,
   LogOut,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
   ShieldCheck,
-  User as UserIcon,
   type LucideIcon,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -132,90 +132,12 @@ export function WorkspaceShell({
 
   const isAdmin = profile.role === 'admin'
   const displayName = profile.display_name || profile.username || profile.email || t('common.user')
-  const secondaryIdentity = profile.email ?? (profile.username ? `@${profile.username}` : null)
+  const handleText = profile.username ? `@${profile.username}` : profile.email ?? null
   const initials = displayName.slice(0, 2).toUpperCase()
   const avatarSrc = safeHttpsUrl(profile.avatar_url)
   const sidebarToggleLabel = collapsed
     ? t('admin.nav.expandSidebar')
     : t('admin.nav.collapseSidebar')
-
-  const renderModeSwitcher = (isCompact: boolean, onItemClick?: () => void) => {
-    if (!isAdmin) return null
-
-    if (isCompact) {
-      const targetMode: WorkspaceMode = mode === 'admin' ? 'account' : 'admin'
-      const targetHref = targetMode === 'admin' ? '/admin' : '/profile'
-      const targetLabel =
-        targetMode === 'admin' ? t('nav.workspaceAdmin') : t('nav.workspaceAccount')
-      const TargetIcon = targetMode === 'admin' ? ShieldCheck : UserIcon
-
-      return (
-        <div className="border-b border-sidebar-border px-2.5 py-2.5 flex justify-center shrink-0">
-          <Tooltip>
-            <TooltipTrigger
-              render={
-                <Link
-                  to={targetHref}
-                  onClick={onItemClick}
-                  aria-label={`${t('nav.switchWorkspace')}: ${targetLabel}`}
-                  className="flex size-9 items-center justify-center rounded-lg border border-border/70 bg-muted/45 text-muted-foreground hover:bg-sidebar-accent hover:text-primary transition-colors"
-                >
-                  <TargetIcon className="size-4 shrink-0" aria-hidden="true" />
-                </Link>
-              }
-            />
-            <TooltipContent side="right">
-              {t('nav.switchWorkspace')}: {targetLabel}
-            </TooltipContent>
-          </Tooltip>
-        </div>
-      )
-    }
-
-    return (
-      <div className="border-b border-sidebar-border px-2.5 py-2.5 shrink-0">
-        <nav
-          aria-label={t('nav.switchWorkspace')}
-          className="grid grid-cols-2 gap-1 rounded-lg border border-border/60 bg-muted/45 p-1"
-        >
-          <Link
-            to="/profile"
-            onClick={onItemClick}
-            aria-current={mode === 'account' ? 'true' : undefined}
-            className={cn(
-              'flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition-[color,background-color,box-shadow] duration-150',
-              mode === 'account'
-                ? 'bg-card text-foreground shadow-2xs ring-1 ring-border/70'
-                : 'text-muted-foreground hover:text-foreground',
-            )}
-          >
-            <UserIcon
-              className={cn('size-3.5 shrink-0', mode === 'account' && 'text-primary')}
-              aria-hidden="true"
-            />
-            <span className="truncate">{t('nav.workspaceAccount')}</span>
-          </Link>
-          <Link
-            to="/admin"
-            onClick={onItemClick}
-            aria-current={mode === 'admin' ? 'true' : undefined}
-            className={cn(
-              'flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition-[color,background-color,box-shadow] duration-150',
-              mode === 'admin'
-                ? 'bg-card text-foreground shadow-2xs ring-1 ring-border/70'
-                : 'text-muted-foreground hover:text-foreground',
-            )}
-          >
-            <ShieldCheck
-              className={cn('size-3.5 shrink-0', mode === 'admin' && 'text-primary')}
-              aria-hidden="true"
-            />
-            <span className="truncate">{t('nav.workspaceAdmin')}</span>
-          </Link>
-        </nav>
-      </div>
-    )
-  }
 
   const renderNavContent = (isCompact: boolean, onItemClick?: () => void) => (
     <div className="flex h-full flex-col overflow-hidden">
@@ -228,12 +150,55 @@ export function WorkspaceShell({
         )}
       >
         <Link to={homeHref} onClick={onItemClick} className="min-w-0">
-          <BrandMark size="sm" showName={!isCompact} />
+          <BrandMark
+            size="sm"
+            showName={!isCompact}
+            badge={mode === 'admin' && !isCompact ? 'Admin' : undefined}
+          />
         </Link>
       </div>
 
-      {/* Unified Mode Switcher (Admin users only) */}
-      {renderModeSwitcher(isCompact, onItemClick)}
+      {/* Compact User Identity Card (shared across Profile and Admin) */}
+      <div
+        className={cn(
+          'border-b border-sidebar-border p-2.5 shrink-0',
+          isCompact && 'flex justify-center',
+        )}
+      >
+        <div
+          className={cn(
+            'flex items-center gap-2.5 rounded-lg bg-muted/45 p-2 min-w-0',
+            isCompact && 'justify-center p-1.5',
+          )}
+        >
+          <Avatar className="size-8 shrink-0 ring-1 ring-border">
+            {avatarSrc ? <AvatarImage src={avatarSrc} alt={displayName} /> : null}
+            <AvatarFallback className="text-xs font-medium">{initials}</AvatarFallback>
+          </Avatar>
+          {!isCompact ? (
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <p className="truncate text-xs font-semibold text-foreground">{displayName}</p>
+                <Badge
+                  variant={isAdmin ? 'default' : 'secondary'}
+                  className={cn(
+                    'px-1.5 py-0 text-[10px] leading-4 shrink-0',
+                    isAdmin &&
+                      'bg-primary/14 text-primary border border-primary/25 hover:bg-primary/14',
+                  )}
+                >
+                  {t(`admin.users.role.${profile.role}`, { defaultValue: profile.role })}
+                </Badge>
+              </div>
+              {handleText ? (
+                <p className="truncate text-[11px] text-muted-foreground font-mono" translate="no">
+                  {handleText}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      </div>
 
       {/* Unified Grouped Navigation */}
       <nav
@@ -326,77 +291,96 @@ export function WorkspaceShell({
         ))}
       </nav>
 
-      {/* Unified Bottom Pinned User Identity Card */}
-      <div className="border-t border-sidebar-border p-2.5 shrink-0">
-        <div
-          className={cn(
-            'flex items-center gap-2.5 rounded-lg border border-border/50 bg-muted/45 p-2 min-w-0',
-            isCompact && 'flex-col justify-center gap-1.5 p-1.5',
-          )}
-        >
-          <Avatar className="size-7 shrink-0 ring-1 ring-border">
-            {avatarSrc ? <AvatarImage src={avatarSrc} alt={displayName} /> : null}
-            <AvatarFallback className="text-[11px] font-medium">{initials}</AvatarFallback>
-          </Avatar>
-          {!isCompact ? (
-            <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-1.5 min-w-0">
-                <p className="truncate text-xs font-semibold text-foreground">{displayName}</p>
-                <Badge
-                  variant={isAdmin ? 'default' : 'secondary'}
-                  className={cn(
-                    'px-1.5 py-0 text-[10px] leading-4 shrink-0',
-                    isAdmin &&
-                      'bg-primary/14 text-primary border border-primary/25 hover:bg-primary/14',
-                  )}
-                >
-                  {t(`admin.users.role.${profile.role}`, { defaultValue: profile.role })}
-                </Badge>
-              </div>
-              {secondaryIdentity ? (
-                <p
-                  className="truncate text-[11px] text-muted-foreground font-mono"
-                  translate="no"
-                >
-                  {secondaryIdentity}
-                </p>
-              ) : null}
-            </div>
-          ) : null}
-          {isCompact ? (
+      {/* Unified Sidebar Footer: Workspace Switch + Full-Width Sign Out */}
+      <div className="border-t border-sidebar-border p-2.5 space-y-1.5 shrink-0">
+        {mode === 'account' && isAdmin ? (
+          isCompact ? (
             <Tooltip>
               <TooltipTrigger
                 render={
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="icon-xs"
-                    disabled={logoutMutation.isPending}
-                    onClick={() => logoutMutation.mutate()}
-                    aria-label={t('common.signOut')}
-                    className="shrink-0 text-muted-foreground hover:text-destructive"
+                  <Link
+                    to="/admin"
+                    onClick={onItemClick}
+                    aria-label={t('common.admin')}
+                    className="flex items-center justify-center rounded-lg py-2 text-xs font-medium text-muted-foreground hover:bg-sidebar-accent hover:text-foreground transition-colors"
                   >
-                    <LogOut className="size-3.5" aria-hidden="true" />
-                  </Button>
+                    <ShieldCheck className="size-4 shrink-0 text-primary" aria-hidden="true" />
+                  </Link>
                 }
               />
-              <TooltipContent side="right">{t('common.signOut')}</TooltipContent>
+              <TooltipContent side="right">{t('common.admin')}</TooltipContent>
             </Tooltip>
           ) : (
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-xs"
-              disabled={logoutMutation.isPending}
-              onClick={() => logoutMutation.mutate()}
-              aria-label={t('common.signOut')}
-              title={t('common.signOut')}
-              className="shrink-0 text-muted-foreground hover:text-destructive"
+            <Link
+              to="/admin"
+              onClick={onItemClick}
+              className="flex items-center gap-2.5 rounded-lg px-2.5 min-h-[40px] lg:min-h-0 py-2 text-xs font-medium text-muted-foreground hover:bg-sidebar-accent hover:text-foreground transition-colors"
             >
-              <LogOut className="size-3.5" aria-hidden="true" />
-            </Button>
-          )}
-        </div>
+              <ShieldCheck className="size-4 shrink-0 text-primary" aria-hidden="true" />
+              <span className="truncate">{t('common.admin')}</span>
+            </Link>
+          )
+        ) : mode === 'admin' ? (
+          isCompact ? (
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Link
+                    to="/profile"
+                    onClick={onItemClick}
+                    aria-label={t('admin.backToProfile')}
+                    className="flex items-center justify-center rounded-lg py-2 text-xs font-medium text-muted-foreground hover:bg-sidebar-accent hover:text-foreground transition-colors"
+                  >
+                    <ArrowLeft className="size-4 shrink-0" aria-hidden="true" />
+                  </Link>
+                }
+              />
+              <TooltipContent side="right">{t('admin.backToProfile')}</TooltipContent>
+            </Tooltip>
+          ) : (
+            <Link
+              to="/profile"
+              onClick={onItemClick}
+              className="flex items-center gap-2.5 rounded-lg px-2.5 min-h-[40px] lg:min-h-0 py-2 text-xs font-medium text-muted-foreground hover:bg-sidebar-accent hover:text-foreground transition-colors"
+            >
+              <ArrowLeft className="size-4 shrink-0" aria-hidden="true" />
+              <span className="truncate">{t('admin.backToProfile')}</span>
+            </Link>
+          )
+        ) : null}
+
+        {isCompact ? (
+          <Tooltip>
+            <TooltipTrigger
+              render={
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  disabled={logoutMutation.isPending}
+                  onClick={() => logoutMutation.mutate()}
+                  aria-label={t('common.signOut')}
+                  className="w-full justify-center px-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                >
+                  <LogOut className="size-4" aria-hidden="true" />
+                </Button>
+              }
+            />
+            <TooltipContent side="right">{t('common.signOut')}</TooltipContent>
+          </Tooltip>
+        ) : (
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={logoutMutation.isPending}
+            onClick={() => logoutMutation.mutate()}
+            className="w-full justify-start gap-2.5 px-2.5 min-h-[40px] lg:min-h-0 text-xs font-medium text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+          >
+            <LogOut className="size-4 shrink-0" aria-hidden="true" />
+            <span className="truncate">{t('common.signOut')}</span>
+          </Button>
+        )}
       </div>
     </div>
   )

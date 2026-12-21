@@ -21,27 +21,33 @@ export function AuthSplitShell({
 
   return (
     <div className="relative flex min-h-[100dvh] min-w-0 flex-col bg-background overflow-x-clip">
-      {/* Subtle 32px dot-grid texture */}
+      {/* Subtle radial-masked 28px dot-grid texture */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 opacity-60 dark:opacity-45"
+        className="pointer-events-none absolute inset-0 opacity-55 dark:opacity-40"
         style={{
           backgroundImage:
-            'radial-gradient(circle, color-mix(in oklab, var(--foreground) 18%, transparent) 1px, transparent 1px)',
-          backgroundSize: '32px 32px',
-          maskImage: 'radial-gradient(ellipse 75% 70% at 50% 45%, black 25%, transparent 100%)',
+            'radial-gradient(circle, color-mix(in oklab, var(--foreground) 16%, transparent) 1px, transparent 1px)',
+          backgroundSize: '28px 28px',
+          maskImage: 'radial-gradient(ellipse 72% 68% at 50% 42%, black 22%, transparent 100%)',
           WebkitMaskImage:
-            'radial-gradient(ellipse 75% 70% at 50% 45%, black 25%, transparent 100%)',
+            'radial-gradient(ellipse 72% 68% at 50% 42%, black 22%, transparent 100%)',
         }}
       />
 
-      {/* Soft centered ambient ember glow behind card */}
+      {/* Warm top-center radial ambient glow */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 h-[420px] w-[min(640px,92vw)] rounded-full blur-3xl opacity-45 dark:opacity-65"
+        className="pointer-events-none absolute left-1/2 -top-28 -translate-x-1/2 h-[380px] w-[min(680px,96vw)] rounded-full bg-primary/[0.08] dark:bg-primary/[0.09] blur-3xl"
+      />
+
+      {/* Soft warm secondary halo gently illuminating the centerpiece card */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 h-[420px] w-[min(560px,90vw)] rounded-full blur-3xl opacity-55 dark:opacity-70"
         style={{
           background:
-            'radial-gradient(ellipse at center, color-mix(in oklab, var(--primary) 10%, transparent) 0%, transparent 70%)',
+            'radial-gradient(ellipse at center, color-mix(in oklab, var(--primary) 9%, transparent) 0%, color-mix(in oklab, var(--primary) 3%, transparent) 45%, transparent 74%)',
         }}
       />
 
@@ -58,9 +64,13 @@ export function AuthSplitShell({
         id="main-content"
         className="relative z-10 flex flex-1 flex-col items-center justify-center px-4 py-4 sm:px-6 sm:py-6"
       >
-        <FadeIn className="w-full max-w-[420px] min-w-0" y={8}>
+        <FadeIn className="w-full max-w-[432px] min-w-0" y={8}>
           {framed ? (
-            <div className="rounded-xl border border-border/90 bg-card/95 backdrop-blur-sm p-5 sm:p-7 shadow-sm dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_24px_60px_-24px_rgba(0,0,0,0.85)]">
+            <div className="relative overflow-hidden rounded-2xl border border-border/90 bg-card/95 backdrop-blur-md p-5 sm:p-8 shadow-[0_14px_42px_-18px_rgba(15,23,42,0.14),0_1px_3px_rgba(15,23,42,0.06)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_28px_72px_-24px_rgba(0,0,0,0.88)]">
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-6 top-0 h-px bg-gradient-to-r from-transparent via-foreground/15 dark:via-white/15 to-transparent"
+              />
               {children}
             </div>
           ) : (
