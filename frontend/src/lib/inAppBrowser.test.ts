@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
-import { detectInAppBrowser, isWebAuthnSupported } from './inAppBrowser.ts'
+import {
+  detectInAppBrowser,
+  hasTelegramWebViewBridge,
+  isWebAuthnSupported,
+} from './inAppBrowser.ts'
 
 describe('detectInAppBrowser', () => {
   it('returns false for empty or whitespace User-Agents', () => {
@@ -174,6 +178,21 @@ describe('detectInAppBrowser', () => {
         assert.deepEqual(result, { isInApp: false, app: null, label: null })
       })
     }
+  })
+})
+
+describe('hasTelegramWebViewBridge', () => {
+  it('detects native Telegram WebView JS bridge globals', () => {
+    assert.equal(hasTelegramWebViewBridge({ TelegramWebviewProxy: { postEvent() {} } }), true)
+    assert.equal(hasTelegramWebViewBridge({ TelegramWebview: {} }), true)
+    assert.equal(hasTelegramWebViewBridge({ TelegramWebviewProxyProto: {} }), true)
+  })
+
+  it('returns false when no Telegram WebView bridge is present', () => {
+    assert.equal(hasTelegramWebViewBridge(undefined), false)
+    assert.equal(hasTelegramWebViewBridge(null), false)
+    assert.equal(hasTelegramWebViewBridge({}), false)
+    assert.equal(hasTelegramWebViewBridge({ Telegram: {} }), false)
   })
 })
 
