@@ -1,0 +1,177 @@
+name: Cleanup GHCR Package Versions
+
+on:
+  schedule:
+    - cron: "0 4 * * 0"
+  workflow_dispatch:
+    inputs:
+      latest_source_tag:
+        description: "Optional release tag (e.g. v0.6.0) to alias as :latest before cleanup"
+        required: false
+        default: ""
+      min_age_hours:
+        description: "Minimum age in hours for deleting orphaned untagged manifests (default 24)"
+        required: false
+        default: "24"
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: ghcr-cleanup
+  cancel-in-progress: false
+
+env:
+  ORG: NvcLab
+  PACKAGE: idwick
+  IMAGE_NAME: ghcr.io/nvclab/idwick
+
+jobs:
+  cleanup:
+    name: Prune legacy sha/attestation tags & orphaned manifests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Set up Docker Buildx
+        if: ${{ inputs.latest_source_tag != '' }}
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GitHub Container Registry
+        if: ${{ inputs.latest_source_tag != '' }}
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Alias :latest to ${{ inputs.latest_source_tag }}
+        if: ${{ inputs.latest_source_tag != '' }}
+        env:
+          SOURCE_TAG: ${{ inputs.latest_source_tag }}
+        run: |
+          docker buildx imagetools create \
+            -t "${IMAGE_NAME}:latest" \
+            "${IMAGE_NAME}:${SOURCE_TAG}"
+
+      - name: Prune sha-*, sha256-*, and orphaned untagged GHCR versions
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          MIN_AGE_HOURS: ${{ inputs.min_age_hours || '24' }}
+        run: |
+          python3 - <<'PY'
+          import datetime
+          import json
+          import os
+          import re
+          import urllib.error
+          import urllib.request
+
+          org = os.environ["ORG"]
+          pkg = os.environ["PACKAGE"]
+          token = os.environ["GH_TOKEN"]
+          min_age_hours = int(os.environ.get("MIN_AGE_HOURS", "24"))
+          cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=min_age_hours)
+
+          gh_headers = {
+              "Authorization": f"Bearer {token}",
+              "Accept": "application/vnd.github+json",
+              "X-GitHub-Api-Version": "2022-11-28",
+          }
+
+          def gh_request(method, url):
+              req = urllib.request.Request(url, method=method, headers=gh_headers)
+              with urllib.request.urlopen(req) as resp:
+                  body = resp.read().decode("utf-8")
+                  return json.loads(body) if body else None
+
+          def list_all_versions():
+              versions = []
+              page = 1
+              while True:
+                  url = f"https://api.github.com/orgs/{org}/packages/container/{pkg}/versions?per_page=100&page={page}"
+                  batch = gh_request("GET", url)
+                  if not batch:
+                      break
+                  versions.extend(batch)
+                  if len(batch) < 100:
+                      break
+                  page += 1
+              return versions
+
+          def delete_version(vid, reason):
+              url = f"https://api.github.com/orgs/{org}/packages/container/{pkg}/versions/{vid}"
+              try:
+                  gh_request("DELETE", url)
+                  print(f"Deleted version {vid}: {reason}")
+                  return True
+              except urllib.error.HTTPError as e:
+                  print(f"Failed to delete {vid} ({reason}): HTTP {e.code}")
+                  return False
+
+          def get_ghcr_token():
+              url = f"https://ghcr.io/token?scope=repository:{org.lower()}/{pkg.lower()}:pull"
+              with urllib.request.urlopen(url) as resp:
+                  return json.loads(resp.read().decode("utf-8"))["token"]
+
+          def get_manifest_children(ghcr_token, tag):
+              url = f"https://ghcr.io/v2/{org.lower()}/{pkg.lower()}/manifests/{tag}"
+              req = urllib.request.Request(
+                  url,
+                  headers={
+                      "Authorization": f"Bearer {ghcr_token}",
+                      "Accept": ", ".join([
+                          "application/vnd.oci.image.index.v1+json",
+                          "application/vnd.docker.distribution.manifest.list.v2+json",
+                          "application/vnd.oci.image.manifest.v1+json",
+                          "application/vnd.docker.distribution.manifest.v2+json",
+                      ]),
+                  },
+              )
+              try:
+                  with urllib.request.urlopen(req) as resp:
+                      data = json.loads(resp.read().decode("utf-8"))
+              except urllib.error.HTTPError as e:
+                  print(f"Warning: could not fetch manifest for tag {tag}: HTTP {e.code}")
+                  return set()
+              return {m["digest"] for m in data.get("manifests", []) if "digest" in m}
+
+          legacy_re = re.compile(r"^(sha-[0-9a-f]+|sha256-[0-9a-f]+(\.att|\.sbom|\.sig)?)$")
+
+          versions = list_all_versions()
+          print(f"Total package versions found: {len(versions)}")
+
+          # Pass 1: delete legacy sha-* / sha256-* tagged versions that carry no other tags
+          deleted_ids = set()
+          kept_tags = []
+          for v in versions:
+              tags = v.get("metadata", {}).get("container", {}).get("tags", [])
+              if tags and all(legacy_re.match(t) for t in tags):
+                  if delete_version(v["id"], f"legacy tags {tags}"):
+                      deleted_ids.add(v["id"])
+              elif tags:
+                  kept_tags.extend(tags)
+
+          # Pass 2: collect all child digests referenced by kept tags so multi-arch images stay intact
+          ghcr_token = get_ghcr_token()
+          referenced_digests = set()
+          for tag in sorted(set(kept_tags)):
+              children = get_manifest_children(ghcr_token, tag)
+              referenced_digests.update(children)
+          print(f"Kept tags ({len(set(kept_tags))}): {sorted(set(kept_tags))}")
+          print(f"Referenced child digests to preserve: {len(referenced_digests)}")
+
+          # Pass 3: delete orphaned untagged versions older than cutoff
+          for v in versions:
+              if v["id"] in deleted_ids:
+                  continue
+              tags = v.get("metadata", {}).get("container", {}).get("tags", [])
+              if tags:
+                  continue
+              digest = v.get("name", "")
+              if digest in referenced_digests:
+                  continue
+              updated = datetime.datetime.fromisoformat(v["updated_at"].replace("Z", "+00:00"))
+              if updated > cutoff:
+                  continue
+              delete_version(v["id"], f"orphaned untagged {digest[:19]} (updated {v['updated_at']})")
+          PY
