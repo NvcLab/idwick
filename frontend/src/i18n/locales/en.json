@@ -41,6 +41,13 @@
     "pillPrivacy": "Zero Telemetry",
     "footerNote": "Secured by idwick"
   },
+  "errorBoundary": {
+    "title": "Something went wrong",
+    "description": "An unexpected error occurred while rendering this page. Reloading usually resolves the issue.",
+    "chunkTitle": "Application updated",
+    "chunkDescription": "A newer version of this application was deployed. Reload the page to continue.",
+    "reload": "Reload page"
+  },
   "errors": {
     "unknown_error": "An unexpected error occurred.",
     "unauthenticated": "Please sign in to continue.",
