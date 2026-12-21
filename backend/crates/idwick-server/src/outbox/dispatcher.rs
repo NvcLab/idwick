@@ -1,0 +1,508 @@
+//! Bounded background outbox dispatcher using `SELECT ... FOR UPDATE SKIP LOCKED`,
+//! exponential backoff with jitter, dead-letter transitions, and SSRF-safe delivery.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use arc_swap::ArcSwap;
+use idwick_core::CoreError;
+use idwick_core::clock::Clock;
+use idwick_core::domain::{
+    AuditLogEntry, OUTBOX_TOPIC_AUDIT_EXPORT, OUTBOX_TOPIC_BACKCHANNEL_LOGOUT,
+    OUTBOX_TOPIC_WEBHOOK, OutboxEvent, SigningAlgorithm,
+};
+use idwick_core::ids::{ClientId, UserId, WebhookEndpointId};
+use idwick_core::ports::Storage;
+use idwick_core::secrets::{ExposeSecret, SecretString};
+use idwick_crypto::{KeyManager, hmac_sha256};
+use idwick_oidc::{build_logout_token_claims, sign_logout_token};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
+use tokio::time::MissedTickBehavior;
+use uuid::Uuid;
+
+use crate::config::{AuditExportSink, OutboundConfig, RuntimeConfig};
+use crate::observability::Metrics;
+use crate::observability::metrics::OutboxDeliveryStatusLabel;
+use crate::outbox::ssrf::{build_ssrf_safe_http_client, resolve_and_validate_outbound_url};
+use crate::outbox::syslog::{format_rfc5424_syslog, send_rfc5424_syslog};
+
+/// Outcome summary of a single `OutboxDispatcher::process_batch` execution.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct DispatchBatchReport {
+    pub claimed: usize,
+    pub delivered: usize,
+    pub retried: usize,
+    pub dead_lettered: usize,
+}
+
+#[derive(Debug, Deserialize)]
+struct BackchannelLogoutPayload {
+    client_id: String,
+    user_id: Uuid,
+    sid: Option<Uuid>,
+    backchannel_logout_uri: String,
+    #[serde(default)]
+    signing_algorithm: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct WebhookDeliveryPayload {
+    endpoint_id: Uuid,
+    event: String,
+    data: Value,
+    #[serde(default)]
+    occurred_at: Option<String>,
+}
+
+/// Computes `v1=<hex-hmac-sha256(timestamp.body)>` using `aws-lc-rs`.
+#[must_use]
+pub fn compute_webhook_signature(secret: &SecretString, timestamp: &str, body: &str) -> String {
+    let mut signed_input = String::with_capacity(timestamp.len() + 1 + body.len());
+    signed_input.push_str(timestamp);
+    signed_input.push('.');
+    signed_input.push_str(body);
+    let mac = hmac_sha256(secret.expose_secret().as_bytes(), signed_input.as_bytes());
+    format!("v1={}", hex::encode(mac))
+}
+
+/// Computes exponential backoff delay with deterministic bounded jitter (`0..=20%` of base delay)
+/// derived from the event ID and attempt count so retries spread across replicas while remaining
+/// deterministic in tests.
+#[must_use]
+pub fn compute_backoff_delay(cfg: &OutboundConfig, event_id: Uuid, attempt: u32) -> time::Duration {
+    let base = cfg.outbox_base_backoff_secs.max(1);
+    let max_secs = cfg.outbox_max_backoff_secs.max(base);
+    let exp_shift = attempt.saturating_sub(1).min(20);
+    let raw_secs = base
+        .saturating_mul(1_u64.checked_shl(exp_shift).unwrap_or(u64::MAX))
+        .min(max_secs);
+
+    // Deterministic jitter in [0, raw_secs / 5] derived from event UUID bytes and attempt.
+    let bytes = event_id.as_bytes();
+    let seed = u64::from(bytes[14])
+        .wrapping_shl(8)
+        .wrapping_add(u64::from(bytes[15]))
+        .wrapping_add(u64::from(attempt));
+    let jitter_cap = (raw_secs / 5).max(1);
+    let jitter = if raw_secs >= 5 { seed % jitter_cap } else { 0 };
+    let total = raw_secs.saturating_add(jitter).min(max_secs);
+    time::Duration::seconds(i64::try_from(total).unwrap_or(3600))
+}
+
+/// Bounded transactional outbox dispatcher.
+#[derive(Clone)]
+pub struct OutboxDispatcher {
+    storage: Arc<dyn Storage>,
+    clock: Arc<dyn Clock>,
+    key_manager: Arc<KeyManager>,
+    runtime_config: Arc<ArcSwap<RuntimeConfig>>,
+    metrics: Arc<Metrics>,
+}
+
+impl OutboxDispatcher {
+    #[must_use]
+    pub fn new(
+        storage: Arc<dyn Storage>,
+        clock: Arc<dyn Clock>,
+        key_manager: Arc<KeyManager>,
+        runtime_config: Arc<ArcSwap<RuntimeConfig>>,
+        metrics: Arc<Metrics>,
+    ) -> Self {
+        Self {
+            storage,
+            clock,
+            key_manager,
+            runtime_config,
+            metrics,
+        }
+    }
+
+    /// Claims up to `outbound.outbox_batch_size` due events via `SELECT ... FOR UPDATE SKIP LOCKED`
+    /// and delivers each one outside the database transaction.
+    pub async fn process_batch(&self) -> Result<DispatchBatchReport, CoreError> {
+        let runtime = self.runtime_config.load();
+        let now = self.clock.now();
+        let batch_size = runtime.outbound.outbox_batch_size.clamp(1, 200);
+
+        let claimed = {
+            let mut tx = self.storage.begin().await?;
+            let items = tx.claim_due_outbox_events(now, batch_size).await?;
+            tx.commit().await?;
+            items
+        };
+
+        let mut report = DispatchBatchReport {
+            claimed: claimed.len(),
+            ..Default::default()
+        };
+
+        for event in claimed {
+            let delivery_result = self.deliver_event(&event, &runtime).await;
+            let finish_now = self.clock.now();
+
+            match delivery_result {
+                Ok(()) => {
+                    let mut tx = self.storage.begin().await?;
+                    tx.mark_outbox_delivered(event.id, finish_now).await?;
+                    tx.commit().await?;
+                    self.metrics
+                        .record_outbox_delivery(&event.topic, OutboxDeliveryStatusLabel::Delivered);
+                    report.delivered += 1;
+                }
+                Err(err_msg) => {
+                    let next_attempts = event.attempts.saturating_add(1);
+                    let dead_letter = next_attempts >= event.max_attempts.max(1);
+                    let delay =
+                        compute_backoff_delay(&runtime.outbound, event.id.as_uuid(), next_attempts);
+                    let next_attempt_at = finish_now + delay;
+
+                    let mut tx = self.storage.begin().await?;
+                    tx.mark_outbox_failed(
+                        event.id,
+                        next_attempts,
+                        next_attempt_at,
+                        dead_letter,
+                        &err_msg,
+                    )
+                    .await?;
+                    tx.commit().await?;
+
+                    if dead_letter {
+                        self.metrics.record_outbox_delivery(
+                            &event.topic,
+                            OutboxDeliveryStatusLabel::DeadLetter,
+                        );
+                        tracing::warn!(
+                            outbox_id = %event.id,
+                            topic = %event.topic,
+                            attempts = next_attempts,
+                            "outbox event moved to dead_letter"
+                        );
+                        report.dead_lettered += 1;
+                    } else {
+                        self.metrics
+                            .record_outbox_delivery(&event.topic, OutboxDeliveryStatusLabel::Retry);
+                        tracing::debug!(
+                            outbox_id = %event.id,
+                            topic = %event.topic,
+                            attempts = next_attempts,
+                            "outbox event scheduled for retry"
+                        );
+                        report.retried += 1;
+                    }
+                }
+            }
+        }
+
+        // Update queue depth gauge.
+        if let Ok(mut tx) = self.storage.begin().await {
+            if let Ok(counts) = tx.count_outbox_by_status().await {
+                self.metrics.set_outbox_queue_depth(counts.pending);
+            }
+            let _ = tx.commit().await;
+        }
+
+        Ok(report)
+    }
+
+    async fn deliver_event(
+        &self,
+        event: &OutboxEvent,
+        runtime: &RuntimeConfig,
+    ) -> Result<(), String> {
+        match event.topic.as_str() {
+            OUTBOX_TOPIC_BACKCHANNEL_LOGOUT => {
+                self.deliver_backchannel_logout(event, runtime).await
+            }
+            OUTBOX_TOPIC_WEBHOOK => self.deliver_webhook(event, runtime).await,
+            OUTBOX_TOPIC_AUDIT_EXPORT => self.deliver_audit_export(event, runtime).await,
+            other => Err(format!("unknown outbox topic '{other}'")),
+        }
+    }
+
+    async fn deliver_backchannel_logout(
+        &self,
+        event: &OutboxEvent,
+        runtime: &RuntimeConfig,
+    ) -> Result<(), String> {
+        let payload: BackchannelLogoutPayload = serde_json::from_value(event.payload.clone())
+            .map_err(|_| "malformed backchannel logout outbox payload".to_owned())?;
+
+        let client_id = ClientId::new(&payload.client_id)
+            .map_err(|_| "invalid client_id in backchannel logout payload".to_owned())?;
+        let algorithm = payload
+            .signing_algorithm
+            .as_deref()
+            .and_then(|s| s.parse::<SigningAlgorithm>().ok())
+            .unwrap_or(SigningAlgorithm::EdDsa);
+
+        let now = self.clock.now();
+        let claims = build_logout_token_claims(
+            &runtime.oidc.issuer,
+            UserId::from_uuid(payload.user_id),
+            &client_id,
+            payload.sid.map(|s| s.to_string()),
+            now,
+        );
+        let logout_token = sign_logout_token(&self.key_manager, algorithm, &claims)
+            .await
+            .map_err(|err| format!("failed to sign logout_token: {err}"))?;
+
+        let (url, addrs) = resolve_and_validate_outbound_url(
+            &payload.backchannel_logout_uri,
+            runtime.outbound.allow_private_ips,
+        )
+        .await
+        .map_err(|err| err.to_string())?;
+
+        let client = build_ssrf_safe_http_client(
+            &url,
+            &addrs,
+            Duration::from_secs(runtime.outbound.connect_timeout_secs.max(1)),
+            Duration::from_secs(runtime.outbound.request_timeout_secs.max(1)),
+        )
+        .map_err(|err| err.to_string())?;
+
+        let response = client
+            .post(url)
+            .form(&[("logout_token", logout_token.as_str())])
+            .send()
+            .await
+            .map_err(|err| format!("back-channel logout HTTP request failed: {err}"))?;
+
+        let status = response.status();
+        if status.is_success() {
+            Ok(())
+        } else if status.is_redirection() {
+            Err(format!(
+                "back-channel logout endpoint returned redirect HTTP {} (redirects are forbidden)",
+                status.as_u16()
+            ))
+        } else {
+            Err(format!(
+                "back-channel logout endpoint returned HTTP {}",
+                status.as_u16()
+            ))
+        }
+    }
+
+    async fn deliver_webhook(
+        &self,
+        event: &OutboxEvent,
+        runtime: &RuntimeConfig,
+    ) -> Result<(), String> {
+        let payload: WebhookDeliveryPayload = serde_json::from_value(event.payload.clone())
+            .map_err(|_| "malformed webhook outbox payload".to_owned())?;
+
+        let endpoint_id = WebhookEndpointId::from_uuid(payload.endpoint_id);
+        let endpoint = {
+            let mut tx = self
+                .storage
+                .begin()
+                .await
+                .map_err(|err| format!("storage error loading webhook endpoint: {err}"))?;
+            let found = tx
+                .find_webhook_endpoint(endpoint_id)
+                .await
+                .map_err(|err| format!("storage error finding webhook endpoint: {err}"))?;
+            tx.commit()
+                .await
+                .map_err(|err| format!("storage commit error: {err}"))?;
+            found
+        };
+
+        let Some(endpoint) = endpoint else {
+            // Endpoint was deleted; treat delivery as complete so it does not loop forever.
+            return Ok(());
+        };
+        if !endpoint.enabled {
+            return Ok(());
+        }
+
+        let secret_bytes = self
+            .key_manager
+            .cipher()
+            .decrypt(endpoint.kek_version, &endpoint.signing_secret_encrypted)
+            .map_err(|_| "failed to decrypt webhook signing secret".to_owned())?;
+        let secret_str = String::from_utf8(secret_bytes.expose_secret().to_vec())
+            .map_err(|_| "decrypted webhook signing secret is not valid UTF-8".to_owned())?;
+        let secret = SecretString::from(secret_str);
+
+        let now = self.clock.now();
+        let timestamp = now.unix_timestamp().to_string();
+        let occurred_at = payload.occurred_at.unwrap_or_else(|| {
+            now.format(&time::format_description::well_known::Rfc3339)
+                .unwrap_or_default()
+        });
+        let body = serde_json::to_string(&json!({
+            "id": event.id.as_uuid(),
+            "event": payload.event,
+            "timestamp": occurred_at,
+            "data": payload.data,
+        }))
+        .map_err(|_| "failed to serialize webhook body".to_owned())?;
+
+        let signature = compute_webhook_signature(&secret, &timestamp, &body);
+
+        let (url, addrs) =
+            resolve_and_validate_outbound_url(&endpoint.url, runtime.outbound.allow_private_ips)
+                .await
+                .map_err(|err| err.to_string())?;
+
+        let client = build_ssrf_safe_http_client(
+            &url,
+            &addrs,
+            Duration::from_secs(runtime.outbound.connect_timeout_secs.max(1)),
+            Duration::from_secs(runtime.outbound.request_timeout_secs.max(1)),
+        )
+        .map_err(|err| err.to_string())?;
+
+        let response = client
+            .post(url)
+            .header("Content-Type", "application/json")
+            .header("X-Idwick-Event", &payload.event)
+            .header("X-Idwick-Delivery", event.id.to_string())
+            .header("X-Idwick-Timestamp", &timestamp)
+            .header("X-Idwick-Signature", &signature)
+            .body(body)
+            .send()
+            .await
+            .map_err(|err| format!("webhook HTTP delivery failed: {err}"))?;
+
+        let status = response.status();
+        if status.is_success() {
+            Ok(())
+        } else if status.is_redirection() {
+            Err(format!(
+                "webhook endpoint returned redirect HTTP {} (redirects are forbidden)",
+                status.as_u16()
+            ))
+        } else {
+            Err(format!(
+                "webhook endpoint returned HTTP {}",
+                status.as_u16()
+            ))
+        }
+    }
+
+    async fn deliver_audit_export(
+        &self,
+        event: &OutboxEvent,
+        runtime: &RuntimeConfig,
+    ) -> Result<(), String> {
+        if !runtime.audit_export.enabled {
+            return Ok(());
+        }
+
+        let entry: AuditLogEntry = serde_json::from_value(event.payload.clone())
+            .map_err(|_| "malformed audit.export outbox payload".to_owned())?;
+
+        match runtime.audit_export.sink {
+            AuditExportSink::Webhook => {
+                let target_url = runtime.audit_export.webhook.url.trim();
+                if target_url.is_empty() {
+                    return Err("audit_export.webhook.url is not configured".to_owned());
+                }
+                let (url, addrs) = resolve_and_validate_outbound_url(
+                    target_url,
+                    runtime.outbound.allow_private_ips,
+                )
+                .await
+                .map_err(|err| err.to_string())?;
+
+                let client = build_ssrf_safe_http_client(
+                    &url,
+                    &addrs,
+                    Duration::from_secs(runtime.outbound.connect_timeout_secs.max(1)),
+                    Duration::from_secs(runtime.outbound.request_timeout_secs.max(1)),
+                )
+                .map_err(|err| err.to_string())?;
+
+                let now = self.clock.now();
+                let timestamp = now.unix_timestamp().to_string();
+                let body = serde_json::to_string(&entry)
+                    .map_err(|_| "failed to serialize audit log export body".to_owned())?;
+
+                let mut req = client
+                    .post(url)
+                    .header("Content-Type", "application/json")
+                    .header("X-Idwick-Event", "audit.log")
+                    .header("X-Idwick-Delivery", event.id.to_string())
+                    .header("X-Idwick-Timestamp", &timestamp);
+
+                if !runtime
+                    .audit_export
+                    .webhook
+                    .signing_secret
+                    .expose_secret()
+                    .is_empty()
+                {
+                    let sig = compute_webhook_signature(
+                        &runtime.audit_export.webhook.signing_secret,
+                        &timestamp,
+                        &body,
+                    );
+                    req = req.header("X-Idwick-Signature", sig);
+                }
+
+                let response = req
+                    .body(body)
+                    .send()
+                    .await
+                    .map_err(|err| format!("audit export webhook request failed: {err}"))?;
+
+                let status = response.status();
+                if status.is_success() {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "audit export webhook returned HTTP {}",
+                        status.as_u16()
+                    ))
+                }
+            }
+            AuditExportSink::Syslog => {
+                let message = format_rfc5424_syslog(&entry, &runtime.audit_export.syslog);
+                send_rfc5424_syslog(
+                    &message,
+                    &runtime.audit_export.syslog,
+                    runtime.outbound.allow_private_ips,
+                    Duration::from_secs(runtime.outbound.request_timeout_secs.max(1)),
+                )
+                .await
+                .map_err(|err| err.to_string())
+            }
+        }
+    }
+}
+
+/// Spawns the bounded background outbox dispatcher loop. Exits cleanly when `shutdown` becomes `true`.
+pub fn spawn_outbox_dispatcher_task(
+    dispatcher: OutboxDispatcher,
+    poll_interval: Duration,
+    mut shutdown: watch::Receiver<bool>,
+) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(poll_interval.max(Duration::from_millis(100)));
+        ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
+
+        loop {
+            tokio::select! {
+                _ = ticker.tick() => {
+                    if let Err(err) = dispatcher.process_batch().await {
+                        tracing::warn!(error = %err, "outbox dispatcher batch failed");
+                    }
+                }
+                changed = shutdown.changed() => {
+                    if changed.is_err() || *shutdown.borrow() {
+                        tracing::debug!("outbox dispatcher received shutdown signal");
+                        break;
+                    }
+                }
+            }
+        }
+    })
+}

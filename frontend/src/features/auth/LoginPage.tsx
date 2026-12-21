@@ -25,10 +25,16 @@ import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
 import { AlreadySignedInCard } from '@/features/auth/AlreadySignedInCard'
 import { AntiAbuseWidget } from '@/features/auth/AntiAbuseWidget'
+import { InAppBrowserBanner } from '@/features/auth/InAppBrowserBanner'
 import { MfaVerifyStep } from '@/features/auth/MfaVerifyStep'
 import { TelegramAuthSection } from '@/features/auth/TelegramAuthSection'
 import { PROFILE_QUERY_KEY, useOptionalProfile } from '@/hooks/useProfile'
+import { authProvidersQueryOptions } from '@/lib/bootstrap-queries'
 import { useBranding } from '@/lib/branding-context'
+import {
+  getCurrentInAppBrowser,
+  isWebAuthnSupported as hasPublicKeyCredential,
+} from '@/lib/inAppBrowser'
 import { getLastLoginMethod, setLastLoginMethod } from '@/lib/last-login'
 import { solvePowChallenge } from '@/lib/pow'
 import { safeReturnTo } from '@/lib/security'
@@ -71,19 +77,12 @@ export function LoginPage() {
   const [telegramModalOpen, setTelegramModalOpen] = useState(false)
   const [pendingMfa, setPendingMfa] = useState<PendingMfaState | null>(null)
   const [lastMethod] = useState<string | null>(() => getLastLoginMethod())
+  const [inAppBrowser] = useState(() => getCurrentInAppBrowser())
+  const [inAppBannerDismissed, setInAppBannerDismissed] = useState(false)
   const conditionalStartedRef = useRef(false)
   const urlMfaLoadedRef = useRef(false)
 
-  const providersQuery = useQuery({
-    queryKey: ['auth-providers'],
-    queryFn: async () => {
-      const res = await api.GET('/api/v1/auth/providers')
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
-      }
-      return res.data.providers
-    },
-  })
+  const providersQuery = useQuery(authProvidersQueryOptions)
 
   const profileQuery = useOptionalProfile()
 
@@ -148,7 +147,10 @@ export function LoginPage() {
       ((config.telegram.widget_bot_username && !config.telegram.oidc_enabled) ||
         config.telegram.otp_enabled),
   )
-  const hasPasskeys = isPasskeysEnabled(config) && isWebAuthnSupported()
+  const passkeysConfigured = isPasskeysEnabled(config)
+  const webAuthnAvailable = hasPublicKeyCredential() && isWebAuthnSupported()
+  const hasPasskeys = passkeysConfigured && webAuthnAvailable
+  const showUnavailablePasskey = passkeysConfigured && !webAuthnAvailable && inAppBrowser.isInApp
   const hasPassword = Boolean(config.password_enabled)
   const registrationEnabled = Boolean(config.password_registration_enabled)
   const antiAbuseProvider = config.anti_abuse?.provider ?? 'none'
@@ -342,7 +344,7 @@ export function LoginPage() {
 
   const oauthProviders = providersQuery.data ?? []
   const socialCount = oauthProviders.length + (hasTelegram ? 1 : 0)
-  const showOrDivider = hasPassword && (hasPasskeys || socialCount > 0)
+  const showOrDivider = hasPassword && (hasPasskeys || showUnavailablePasskey || socialCount > 0)
 
   const handleSignInSubmit = (e: FormEvent) => {
     e.preventDefault()
@@ -380,6 +382,13 @@ export function LoginPage() {
         ) : null}
 
         <div className="flex flex-col gap-4 min-w-0 max-sm:rounded-2xl max-sm:border max-sm:bg-card max-sm:p-5 max-sm:shadow-xs">
+          {inAppBrowser.isInApp && !inAppBannerDismissed ? (
+            <InAppBrowserBanner
+              detection={inAppBrowser}
+              onDismiss={() => setInAppBannerDismissed(true)}
+            />
+          ) : null}
+
           {view === 'mfa' && pendingMfa ? (
             <MfaVerifyStep
               challenge={pendingMfa.challenge}
@@ -705,6 +714,26 @@ export function LoginPage() {
                       </span>
                     ) : null}
                   </Button>
+                ) : showUnavailablePasskey ? (
+                  <div className="flex flex-col gap-1.5 min-w-0">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="lg"
+                      className="relative w-full h-10 bg-muted/40 text-muted-foreground"
+                      disabled
+                      aria-describedby="passkey-webview-hint"
+                    >
+                      <Fingerprint className="size-4 shrink-0" aria-hidden="true" />
+                      <span className="truncate">{t('login.passkeySignIn')}</span>
+                    </Button>
+                    <p
+                      id="passkey-webview-hint"
+                      className="text-center text-[11px] leading-snug text-muted-foreground text-pretty"
+                    >
+                      {t('login.inAppBrowser.passkeyUnavailable')}
+                    </p>
+                  </div>
                 ) : null}
 
                 {providersQuery.isLoading ? (
@@ -772,7 +801,7 @@ export function LoginPage() {
                       </button>
                     ) : null}
                   </div>
-                ) : !hasPassword && !hasPasskeys ? (
+                ) : !hasPassword && !hasPasskeys && !showUnavailablePasskey ? (
                   <p className="rounded-lg border border-dashed bg-muted/20 px-4 py-6 text-center text-sm text-muted-foreground">
                     {t('login.noProviders')}
                   </p>

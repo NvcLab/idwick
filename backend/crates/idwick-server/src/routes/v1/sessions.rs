@@ -7,6 +7,7 @@ use axum::response::{IntoResponse, Response};
 use idwick_core::domain::AuditLogEntry;
 use idwick_core::events::DomainEvent;
 use idwick_core::ids::{AuditLogId, SessionId};
+use idwick_oidc::enqueue_backchannel_logout_outbox_events;
 use serde_json::json;
 use uuid::Uuid;
 
@@ -15,6 +16,7 @@ use crate::http::problem::ApiProblem;
 use crate::http::session::{
     AuthenticatedSession, clear_csrf_cookie, clear_session_cookie, verify_csrf,
 };
+use crate::outbox::{enqueue_audit_export_if_enabled, enqueue_webhook_event};
 use crate::routes::oidc::OptionalPeerIp;
 use crate::routes::v1::dto::{
     RevokeOtherSessionsResponse, RevokeSessionResponse, SessionDto, SessionsListResponse,
@@ -152,7 +154,27 @@ pub async fn revoke_session(
         ));
     }
 
-    tx.insert_audit_log(&AuditLogEntry {
+    let revoked_client_sessions = tx
+        .revoke_client_sessions_for_sso_session(target_id, now)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+    enqueue_backchannel_logout_outbox_events(tx.as_mut(), &revoked_client_sessions, now)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+    enqueue_webhook_event(
+        tx.as_mut(),
+        "session.revoked",
+        json!({
+            "session_id": target_id.as_uuid(),
+            "user_id": auth.user.id.as_uuid(),
+            "source": "user.sessions",
+        }),
+        now,
+    )
+    .await
+    .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    let audit = AuditLogEntry {
         id: AuditLogId::new_at(now),
         user_id: Some(auth.user.id),
         event_type: "session.revoked".to_owned(),
@@ -163,9 +185,13 @@ pub async fn revoke_session(
             "revoked_by_session_id": auth.session.id.as_uuid(),
         }),
         created_at: now,
-    })
-    .await
-    .map_err(|err| ApiProblem::from_core_error(&err))?;
+    };
+    tx.insert_audit_log(&audit)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+    enqueue_audit_export_if_enabled(tx.as_mut(), &runtime.audit_export, &audit, now)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
 
     tx.commit()
         .await
@@ -251,7 +277,30 @@ pub async fn revoke_other_sessions(
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
 
-    tx.insert_audit_log(&AuditLogEntry {
+    let revoked_client_sessions = tx
+        .revoke_other_client_sessions_for_user(auth.user.id, auth.session.id, now)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+    enqueue_backchannel_logout_outbox_events(tx.as_mut(), &revoked_client_sessions, now)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+    if revoked_count > 0 {
+        enqueue_webhook_event(
+            tx.as_mut(),
+            "session.revoked",
+            json!({
+                "user_id": auth.user.id.as_uuid(),
+                "kept_session_id": auth.session.id.as_uuid(),
+                "revoked_count": revoked_count,
+                "source": "user.sessions_others",
+            }),
+            now,
+        )
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+    }
+
+    let audit = AuditLogEntry {
         id: AuditLogId::new_at(now),
         user_id: Some(auth.user.id),
         event_type: "session.revoked_others".to_owned(),
@@ -262,9 +311,13 @@ pub async fn revoke_other_sessions(
             "revoked_count": revoked_count,
         }),
         created_at: now,
-    })
-    .await
-    .map_err(|err| ApiProblem::from_core_error(&err))?;
+    };
+    tx.insert_audit_log(&audit)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+    enqueue_audit_export_if_enabled(tx.as_mut(), &runtime.audit_export, &audit, now)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
 
     tx.commit()
         .await

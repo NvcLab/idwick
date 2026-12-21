@@ -41,6 +41,13 @@
     "pillPrivacy": "Zero Telemetry",
     "footerNote": "Защищено idwick"
   },
+  "errorBoundary": {
+    "title": "Что-то пошло не так",
+    "description": "При отображении страницы произошла непредвиденная ошибка. Обычно помогает перезагрузка страницы.",
+    "chunkTitle": "Приложение обновлено",
+    "chunkDescription": "Вышла новая версия приложения. Перезагрузите страницу, чтобы продолжить.",
+    "reload": "Перезагрузить страницу"
+  },
   "errors": {
     "unknown_error": "Произошла непредвиденная ошибка.",
     "unauthenticated": "Войдите в систему, чтобы продолжить.",
@@ -118,6 +125,17 @@
     "passkeyConfirmOnDevice": "Подтвердите на устройстве…",
     "passkeyAutofillPlaceholder": "Имя пользователя (для автозаполнения Passkey)",
     "orDivider": "или",
+    "inAppBrowser": {
+      "title": "Открыто во встроенном браузере",
+      "titleWithApp": "Открыто во встроенном браузере {{app}}",
+      "description": "Passkey и часть способов входа могут не работать во встроенном браузере приложения.",
+      "instructions": "Откройте меню (⋮) или «Поделиться» и выберите «Открыть в браузере», либо скопируйте ссылку в Chrome или Safari.",
+      "copyLink": "Скопировать ссылку",
+      "copied": "Ссылка скопирована",
+      "copyFailed": "Скопируйте адрес из строки браузера.",
+      "dismiss": "Скрыть предупреждение о встроенном браузере",
+      "passkeyUnavailable": "Passkey недоступен в этом встроенном браузере. Откройте страницу в системном браузере."
+    },
     "mfa": {
       "title": "Двухфакторная проверка",
       "subtitle": "Подтвердите вход с помощью второго фактора.",
@@ -462,7 +480,8 @@
       "users": "Пользователи",
       "audit": "Журнал аудита",
       "telegramBots": "Telegram-боты",
-      "emailSmtp": "Почта / SMTP"
+      "emailSmtp": "Почта / SMTP",
+      "webhooks": "Вебхуки и Outbox"
     },
     "email": {
       "title": "Настройки почты и SMTP",
@@ -543,6 +562,7 @@
       "postLogoutRedirectUris": "Post-Logout Redirect URIs (по одному на строку)",
       "allowedScopes": "Разрешённые scopes (через пробел или запятую)",
       "backchannelLogoutUri": "Back-Channel Logout URI (опционально)",
+      "backchannelLogoutSessionRequired": "Требовать идентификатор сессии (sid) в Back-Channel Logout токенах",
       "rotateSecret": "Ротировать секрет",
       "snippets": "Сниппеты интеграции",
       "snippetsTitle": "Сниппеты интеграции",
@@ -680,6 +700,53 @@
       "jwtExpired": "Истёк",
       "jwtHeader": "Header",
       "jwtPayload": "Payload"
+    },
+    "webhooks": {
+      "title": "Вебхуки и Outbox",
+      "subtitle": "Управление вебхуками с подписью HMAC-SHA256 и мониторинг транзакционной очереди доставки.",
+      "createButton": "Добавить вебхук",
+      "tabEndpoints": "Эндпоинты вебхуков",
+      "tabOutbox": "Очередь Outbox",
+      "endpointsCardTitle": "Настроенные эндпоинты",
+      "endpointsCardSubtitle": "Доставки подписываются заголовком X-Idwick-Signature (v1=HMAC-SHA256) и защищены от SSRF.",
+      "emptyTitle": "Вебхуки ещё не настроены",
+      "emptyDescription": "Добавьте HTTPS-эндпоинт для получения подписанных уведомлений о событиях пользователей, сессий, MFA, клиентов и ролей.",
+      "colUrl": "URL эндпоинта",
+      "colEvents": "События",
+      "colStatus": "Статус",
+      "colUpdated": "Обновлено",
+      "colTopic": "Топик",
+      "colAttempts": "Попытки",
+      "colLastError": "Последняя ошибка",
+      "colCreated": "Создано",
+      "testButton": "Отправить тест",
+      "rotateSecretButton": "Ротировать секрет",
+      "retryButton": "Повторить",
+      "outboxCardTitle": "Транзакционная очередь Outbox",
+      "outboxCardSubtitle": "Очередь гарантированной фоновой доставки для Back-Channel Logout, вебхуков и экспорта аудита.",
+      "outboxEmpty": "Нет событий Outbox, соответствующих выбранному фильтру.",
+      "filterAll": "Все статусы",
+      "statusPending": "В ожидании",
+      "statusProcessing": "В обработке",
+      "statusDelivered": "Доставлено",
+      "statusDeadLetter": "Dead Letter",
+      "createTitle": "Новый вебхук",
+      "editTitle": "Редактировать вебхук",
+      "formDescription": "Укажите HTTPS URL. Приватные, loopback и link-local IP-адреса заблокированы по умолчанию.",
+      "enabledLabel": "Активен",
+      "enabledHint": "Отключённые эндпоинты не будут получать новые события.",
+      "secretDialogTitle": "Секрет подписи вебхука",
+      "secretDialogDescription": "Скопируйте и сохраните этот HMAC-SHA256 секрет сейчас. Повторно он показан не будет.",
+      "rotateConfirmTitle": "Ротировать секрет подписи?",
+      "rotateConfirmDescription": "Будет немедленно сгенерирован новый HMAC-SHA256 секрет. Получателям потребуется обновить его.",
+      "deleteConfirmTitle": "Удалить вебхук?",
+      "deleteConfirmDescription": "Эндпоинт будет удалён и перестанет получать уведомления.",
+      "createdToast": "Вебхук создан.",
+      "updatedToast": "Вебхук обновлён.",
+      "rotatedToast": "Секрет подписи обновлён.",
+      "deletedToast": "Вебхук удалён.",
+      "testEnqueuedToast": "Тестовая доставка поставлена в очередь.",
+      "outboxRetriedToast": "Событие поставлено в очередь на повторную отправку."
     }
   },
   "impersonation": {

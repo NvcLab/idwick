@@ -163,6 +163,39 @@ struct DependencyHealthLabels {
     dependency: DependencyLabel,
 }
 
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, EncodeLabelValue)]
+pub enum OutboxTopicLabel {
+    BackchannelLogout,
+    Webhook,
+    AuditExport,
+    Other,
+}
+
+impl OutboxTopicLabel {
+    #[must_use]
+    pub fn from_topic(topic: &str) -> Self {
+        match topic {
+            idwick_core::domain::OUTBOX_TOPIC_BACKCHANNEL_LOGOUT => Self::BackchannelLogout,
+            idwick_core::domain::OUTBOX_TOPIC_WEBHOOK => Self::Webhook,
+            idwick_core::domain::OUTBOX_TOPIC_AUDIT_EXPORT => Self::AuditExport,
+            _ => Self::Other,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, EncodeLabelValue)]
+pub enum OutboxDeliveryStatusLabel {
+    Delivered,
+    Retry,
+    DeadLetter,
+}
+
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
+struct OutboxDeliveryLabels {
+    topic: OutboxTopicLabel,
+    status: OutboxDeliveryStatusLabel,
+}
+
 /// Isolated Prometheus metrics registry and typed instruments for an `idwick-server` instance.
 pub struct Metrics {
     registry: Registry,
@@ -175,6 +208,8 @@ pub struct Metrics {
     jwks_cache_hits: Counter,
     jwks_reloads: Counter,
     dependency_healthy: Family<DependencyHealthLabels, Gauge>,
+    outbox_deliveries: Family<OutboxDeliveryLabels, Counter>,
+    outbox_queue_depth: Gauge,
     last_jwks_hits: AtomicU64,
     last_jwks_reloads: AtomicU64,
 }
@@ -256,6 +291,20 @@ impl Metrics {
             dependency_healthy.clone(),
         );
 
+        let outbox_deliveries = Family::<OutboxDeliveryLabels, Counter>::default();
+        registry.register(
+            "idwick_outbox_deliveries",
+            "Total transactional outbox delivery attempts by topic and outcome (zero PII)",
+            outbox_deliveries.clone(),
+        );
+
+        let outbox_queue_depth = Gauge::default();
+        registry.register(
+            "idwick_outbox_queue_depth",
+            "Current number of pending events in the transactional outbox queue",
+            outbox_queue_depth.clone(),
+        );
+
         Self {
             registry,
             http_requests,
@@ -267,6 +316,8 @@ impl Metrics {
             jwks_cache_hits,
             jwks_reloads,
             dependency_healthy,
+            outbox_deliveries,
+            outbox_queue_depth,
             last_jwks_hits: AtomicU64::new(0),
             last_jwks_reloads: AtomicU64::new(0),
         }
@@ -308,6 +359,20 @@ impl Metrics {
                 outcome,
             })
             .inc();
+    }
+
+    pub fn record_outbox_delivery(&self, topic: &str, status: OutboxDeliveryStatusLabel) {
+        self.outbox_deliveries
+            .get_or_create(&OutboxDeliveryLabels {
+                topic: OutboxTopicLabel::from_topic(topic),
+                status,
+            })
+            .inc();
+    }
+
+    pub fn set_outbox_queue_depth(&self, pending_count: u64) {
+        let val = i64::try_from(pending_count).unwrap_or(i64::MAX);
+        self.outbox_queue_depth.set(val);
     }
 
     pub fn record_refresh_token_reuse(&self) {

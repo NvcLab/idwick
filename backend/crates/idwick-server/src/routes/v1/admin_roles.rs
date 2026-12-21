@@ -15,6 +15,7 @@ use uuid::Uuid;
 use crate::http::client_ip::extract_client_ip;
 use crate::http::problem::ApiProblem;
 use crate::http::session::{AdminSession, verify_csrf};
+use crate::outbox::enqueue_webhook_event;
 use crate::routes::oidc::OptionalPeerIp;
 use crate::routes::v1::dto::{
     AdminClientRolesResponse, AdminUserRolesResponse, ClientRoleAssignmentOverviewDto,
@@ -222,6 +223,21 @@ pub async fn grant_user_role(
     .await
     .map_err(|err| ApiProblem::from_core_error(&err))?;
 
+    enqueue_webhook_event(
+        tx.as_mut(),
+        "role.changed",
+        json!({
+            "user_id": raw_user_id,
+            "client_id": client_id.as_str(),
+            "role": role,
+            "action": "granted",
+            "actor_user_id": admin.user.id.as_uuid(),
+        }),
+        now,
+    )
+    .await
+    .map_err(|err| ApiProblem::from_core_error(&err))?;
+
     tx.commit()
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
@@ -297,6 +313,21 @@ pub async fn revoke_user_role(
         }),
         created_at: now,
     })
+    .await
+    .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    enqueue_webhook_event(
+        tx.as_mut(),
+        "role.changed",
+        json!({
+            "user_id": raw_user_id,
+            "client_id": client_id.as_str(),
+            "role": role,
+            "action": "revoked",
+            "actor_user_id": admin.user.id.as_uuid(),
+        }),
+        now,
+    )
     .await
     .map_err(|err| ApiProblem::from_core_error(&err))?;
 

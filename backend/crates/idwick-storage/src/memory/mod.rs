@@ -7,20 +7,22 @@ use async_trait::async_trait;
 use idwick_core::CoreError;
 use idwick_core::clock::{Clock, SystemClock};
 use idwick_core::domain::{
-    AuditLogEntry, ClientRoleAssignment, OAuthClient, RefreshToken, RetentionCleanupReport,
-    Session, SigningKey, SigningKeyStatus, StoredEmailSmtpConfig, TelegramBot, User,
-    UserCredential, UserIdentity, UserMfaBackupCode, UserMfaSettings, UserRole,
+    AuditLogEntry, ClientRoleAssignment, MAX_OUTBOX_ERROR_LEN, OAuthClient, OidcClientSession,
+    OutboxEvent, OutboxStatus, OutboxStatusCounts, RefreshToken, RetentionCleanupReport, Session,
+    SigningKey, SigningKeyStatus, StoredEmailSmtpConfig, TelegramBot, User, UserCredential,
+    UserIdentity, UserMfaBackupCode, UserMfaSettings, UserRole, WebhookEndpoint,
     validate_client_role, validate_custom_claims_config, validate_user_preferences,
 };
 use idwick_core::ids::{
-    AuditLogId, ClientId, CredentialId, IdentityId, KeyId, MfaBackupCodeId, RefreshTokenId,
-    SessionId, TelegramBotId, TokenFamilyId, UserId,
+    AuditLogId, ClientId, ClientSessionId, CredentialId, IdentityId, KeyId, MfaBackupCodeId,
+    OutboxEventId, RefreshTokenId, SessionId, TelegramBotId, TokenFamilyId, UserId,
+    WebhookEndpointId,
 };
 use idwick_core::ports::{
     AuditLogFilter, AuditLogRepo, CacheStore, CredentialRepo, EmailSmtpConfigRepo, IdentityRepo,
-    MfaRepo, OAuthClientRepo, Paginated, RateLimitOutcome, RefreshTokenRepo, SessionRepo,
-    SigningKeyRepo, Storage, TelegramBotRepo, UnitOfWork, UserClientRoleRepo, UserListFilter,
-    UserRepo,
+    MfaRepo, OAuthClientRepo, OidcClientSessionRepo, OutboxListFilter, OutboxRepo, Paginated,
+    RateLimitOutcome, RefreshTokenRepo, SessionRepo, SigningKeyRepo, Storage, TelegramBotRepo,
+    UnitOfWork, UserClientRoleRepo, UserListFilter, UserRepo, WebhookEndpointRepo,
 };
 use idwick_core::secrets::ExposeSecret;
 use time::OffsetDateTime;
@@ -41,6 +43,9 @@ struct MemoryDb {
     mfa_settings: HashMap<UserId, UserMfaSettings>,
     mfa_backup_codes: HashMap<MfaBackupCodeId, UserMfaBackupCode>,
     user_client_roles: HashMap<(UserId, ClientId, String), ClientRoleAssignment>,
+    oidc_client_sessions: HashMap<ClientSessionId, OidcClientSession>,
+    outbox_events: HashMap<OutboxEventId, OutboxEvent>,
+    webhook_endpoints: HashMap<WebhookEndpointId, WebhookEndpoint>,
 }
 
 /// Transactional in-memory `Storage` adapter for fast, Docker-free unit and contract tests.
@@ -1291,6 +1296,368 @@ impl UserClientRoleRepo for MemoryUnitOfWork {
     }
 }
 
+fn truncate_outbox_error_mem(raw: &str) -> String {
+    if raw.len() <= MAX_OUTBOX_ERROR_LEN {
+        return raw.to_owned();
+    }
+    let mut end = MAX_OUTBOX_ERROR_LEN;
+    while end > 0 && !raw.is_char_boundary(end) {
+        end -= 1;
+    }
+    raw[..end].to_owned()
+}
+
+#[async_trait]
+impl OidcClientSessionRepo for MemoryUnitOfWork {
+    async fn create_client_session(
+        &mut self,
+        session: &OidcClientSession,
+    ) -> Result<OidcClientSession, CoreError> {
+        if !self.staging.sessions.contains_key(&session.session_id) {
+            return Err(CoreError::InvalidInput(
+                "oidc_client_sessions_session_id_fkey violated".into(),
+            ));
+        }
+        if !self.staging.users.contains_key(&session.user_id) {
+            return Err(CoreError::InvalidInput(
+                "oidc_client_sessions_user_id_fkey violated".into(),
+            ));
+        }
+        if !self.staging.oauth_clients.contains_key(&session.client_id) {
+            return Err(CoreError::InvalidInput(
+                "oidc_client_sessions_client_id_fkey violated".into(),
+            ));
+        }
+        if self.staging.oidc_client_sessions.contains_key(&session.sid) {
+            return Err(CoreError::Conflict(
+                "oidc_client_sessions_pkey violated".into(),
+            ));
+        }
+        self.staging
+            .oidc_client_sessions
+            .insert(session.sid, session.clone());
+        Ok(session.clone())
+    }
+
+    async fn list_active_client_sessions_for_sso_session(
+        &mut self,
+        session_id: SessionId,
+    ) -> Result<Vec<OidcClientSession>, CoreError> {
+        let mut items: Vec<OidcClientSession> = self
+            .staging
+            .oidc_client_sessions
+            .values()
+            .filter(|s| s.session_id == session_id && s.revoked_at.is_none())
+            .cloned()
+            .collect();
+        items.sort_by_key(|s| (s.created_at, s.sid));
+        Ok(items)
+    }
+
+    async fn list_active_client_sessions_for_user(
+        &mut self,
+        user_id: UserId,
+    ) -> Result<Vec<OidcClientSession>, CoreError> {
+        let mut items: Vec<OidcClientSession> = self
+            .staging
+            .oidc_client_sessions
+            .values()
+            .filter(|s| s.user_id == user_id && s.revoked_at.is_none())
+            .cloned()
+            .collect();
+        items.sort_by_key(|s| (s.created_at, s.sid));
+        Ok(items)
+    }
+
+    async fn revoke_client_sessions_for_sso_session(
+        &mut self,
+        session_id: SessionId,
+        revoked_at: OffsetDateTime,
+    ) -> Result<Vec<OidcClientSession>, CoreError> {
+        let mut revoked = Vec::new();
+        for cs in self.staging.oidc_client_sessions.values_mut() {
+            if cs.session_id == session_id && cs.revoked_at.is_none() {
+                cs.revoked_at = Some(revoked_at);
+                revoked.push(cs.clone());
+            }
+        }
+        revoked.sort_by_key(|s| (s.created_at, s.sid));
+        Ok(revoked)
+    }
+
+    async fn revoke_client_sessions_for_user(
+        &mut self,
+        user_id: UserId,
+        revoked_at: OffsetDateTime,
+    ) -> Result<Vec<OidcClientSession>, CoreError> {
+        let mut revoked = Vec::new();
+        for cs in self.staging.oidc_client_sessions.values_mut() {
+            if cs.user_id == user_id && cs.revoked_at.is_none() {
+                cs.revoked_at = Some(revoked_at);
+                revoked.push(cs.clone());
+            }
+        }
+        revoked.sort_by_key(|s| (s.created_at, s.sid));
+        Ok(revoked)
+    }
+
+    async fn revoke_other_client_sessions_for_user(
+        &mut self,
+        user_id: UserId,
+        keep_session_id: SessionId,
+        revoked_at: OffsetDateTime,
+    ) -> Result<Vec<OidcClientSession>, CoreError> {
+        let mut revoked = Vec::new();
+        for cs in self.staging.oidc_client_sessions.values_mut() {
+            if cs.user_id == user_id && cs.session_id != keep_session_id && cs.revoked_at.is_none()
+            {
+                cs.revoked_at = Some(revoked_at);
+                revoked.push(cs.clone());
+            }
+        }
+        revoked.sort_by_key(|s| (s.created_at, s.sid));
+        Ok(revoked)
+    }
+}
+
+#[async_trait]
+impl OutboxRepo for MemoryUnitOfWork {
+    async fn enqueue_outbox_event(
+        &mut self,
+        event: &OutboxEvent,
+    ) -> Result<OutboxEvent, CoreError> {
+        if event.topic.is_empty() || event.topic.len() > 128 {
+            return Err(CoreError::InvalidInput(
+                "outbox topic must be 1..=128 characters".into(),
+            ));
+        }
+        if self.staging.outbox_events.contains_key(&event.id) {
+            return Err(CoreError::Conflict("outbox_events_pkey violated".into()));
+        }
+        let mut stored = event.clone();
+        stored.max_attempts = stored.max_attempts.max(1);
+        stored.last_error = stored.last_error.as_deref().map(truncate_outbox_error_mem);
+        self.staging.outbox_events.insert(stored.id, stored.clone());
+        Ok(stored)
+    }
+
+    async fn claim_due_outbox_events(
+        &mut self,
+        now: OffsetDateTime,
+        limit: u32,
+    ) -> Result<Vec<OutboxEvent>, CoreError> {
+        let max_items = usize::try_from(limit.clamp(1, 500)).unwrap_or(100);
+        let mut due_ids: Vec<(OffsetDateTime, OffsetDateTime, OutboxEventId)> = self
+            .staging
+            .outbox_events
+            .values()
+            .filter(|e| e.status == OutboxStatus::Pending && e.next_attempt_at <= now)
+            .map(|e| (e.next_attempt_at, e.created_at, e.id))
+            .collect();
+        due_ids.sort();
+        due_ids.truncate(max_items);
+
+        let mut claimed = Vec::with_capacity(due_ids.len());
+        for (_, _, id) in due_ids {
+            if let Some(ev) = self.staging.outbox_events.get_mut(&id) {
+                ev.status = OutboxStatus::Processing;
+                claimed.push(ev.clone());
+            }
+        }
+        Ok(claimed)
+    }
+
+    async fn mark_outbox_delivered(
+        &mut self,
+        id: OutboxEventId,
+        delivered_at: OffsetDateTime,
+    ) -> Result<bool, CoreError> {
+        if let Some(ev) = self.staging.outbox_events.get_mut(&id) {
+            ev.status = OutboxStatus::Delivered;
+            ev.delivered_at = Some(delivered_at);
+            ev.last_error = None;
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    async fn mark_outbox_failed(
+        &mut self,
+        id: OutboxEventId,
+        attempts: u32,
+        next_attempt_at: OffsetDateTime,
+        dead_letter: bool,
+        last_error: &str,
+    ) -> Result<bool, CoreError> {
+        if let Some(ev) = self.staging.outbox_events.get_mut(&id) {
+            ev.status = if dead_letter {
+                OutboxStatus::DeadLetter
+            } else {
+                OutboxStatus::Pending
+            };
+            ev.attempts = attempts;
+            ev.next_attempt_at = next_attempt_at;
+            ev.last_error = Some(truncate_outbox_error_mem(last_error));
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    async fn retry_outbox_event(
+        &mut self,
+        id: OutboxEventId,
+        now: OffsetDateTime,
+    ) -> Result<Option<OutboxEvent>, CoreError> {
+        if let Some(ev) = self.staging.outbox_events.get_mut(&id)
+            && matches!(
+                ev.status,
+                OutboxStatus::DeadLetter | OutboxStatus::Pending | OutboxStatus::Processing
+            )
+        {
+            ev.status = OutboxStatus::Pending;
+            ev.attempts = 0;
+            ev.next_attempt_at = now;
+            ev.last_error = None;
+            ev.delivered_at = None;
+            return Ok(Some(ev.clone()));
+        }
+        Ok(None)
+    }
+
+    async fn find_outbox_event(
+        &mut self,
+        id: OutboxEventId,
+    ) -> Result<Option<OutboxEvent>, CoreError> {
+        Ok(self.staging.outbox_events.get(&id).cloned())
+    }
+
+    async fn list_outbox_events(
+        &mut self,
+        filter: &OutboxListFilter,
+    ) -> Result<Paginated<OutboxEvent>, CoreError> {
+        let mut items: Vec<OutboxEvent> = self
+            .staging
+            .outbox_events
+            .values()
+            .filter(|e| filter.status.is_none_or(|s| e.status == s))
+            .filter(|e| filter.topic.as_deref().is_none_or(|t| e.topic == t))
+            .cloned()
+            .collect();
+        items.sort_by_key(|e| std::cmp::Reverse((e.created_at, e.id)));
+        let total = u64::try_from(items.len()).unwrap_or(u64::MAX);
+        if i64::try_from(filter.offset).is_err() {
+            return Err(CoreError::InvalidInput("offset out of range".into()));
+        }
+        let offset = usize::try_from(filter.offset).unwrap_or(usize::MAX);
+        let limit = usize::try_from(filter.limit.clamp(1, 200)).unwrap_or(50);
+        let page = items.into_iter().skip(offset).take(limit).collect();
+        Ok(Paginated { items: page, total })
+    }
+
+    async fn count_outbox_by_status(&mut self) -> Result<OutboxStatusCounts, CoreError> {
+        let mut counts = OutboxStatusCounts::default();
+        for ev in self.staging.outbox_events.values() {
+            match ev.status {
+                OutboxStatus::Pending => counts.pending = counts.pending.saturating_add(1),
+                OutboxStatus::Processing => counts.processing = counts.processing.saturating_add(1),
+                OutboxStatus::Delivered => counts.delivered = counts.delivered.saturating_add(1),
+                OutboxStatus::DeadLetter => {
+                    counts.dead_letter = counts.dead_letter.saturating_add(1)
+                }
+            }
+        }
+        Ok(counts)
+    }
+}
+
+#[async_trait]
+impl WebhookEndpointRepo for MemoryUnitOfWork {
+    async fn create_webhook_endpoint(
+        &mut self,
+        endpoint: &WebhookEndpoint,
+    ) -> Result<WebhookEndpoint, CoreError> {
+        if endpoint.kek_version <= 0 {
+            return Err(CoreError::InvalidInput(
+                "webhook_endpoints_kek_version_check violated".into(),
+            ));
+        }
+        if self.staging.webhook_endpoints.contains_key(&endpoint.id) {
+            return Err(CoreError::Conflict(
+                "webhook_endpoints_pkey violated".into(),
+            ));
+        }
+        self.staging
+            .webhook_endpoints
+            .insert(endpoint.id, endpoint.clone());
+        Ok(endpoint.clone())
+    }
+
+    async fn find_webhook_endpoint(
+        &mut self,
+        id: WebhookEndpointId,
+    ) -> Result<Option<WebhookEndpoint>, CoreError> {
+        Ok(self.staging.webhook_endpoints.get(&id).cloned())
+    }
+
+    async fn find_webhook_endpoint_for_update(
+        &mut self,
+        id: WebhookEndpointId,
+    ) -> Result<Option<WebhookEndpoint>, CoreError> {
+        Ok(self.staging.webhook_endpoints.get(&id).cloned())
+    }
+
+    async fn list_webhook_endpoints(&mut self) -> Result<Vec<WebhookEndpoint>, CoreError> {
+        let mut items: Vec<WebhookEndpoint> =
+            self.staging.webhook_endpoints.values().cloned().collect();
+        items.sort_by_key(|e| std::cmp::Reverse((e.created_at, e.id)));
+        Ok(items)
+    }
+
+    async fn list_enabled_webhooks_for_event(
+        &mut self,
+        event_type: &str,
+    ) -> Result<Vec<WebhookEndpoint>, CoreError> {
+        let mut items: Vec<WebhookEndpoint> = self
+            .staging
+            .webhook_endpoints
+            .values()
+            .filter(|e| e.enabled && e.events.iter().any(|ev| ev == event_type))
+            .cloned()
+            .collect();
+        items.sort_by_key(|e| (e.created_at, e.id));
+        Ok(items)
+    }
+
+    async fn update_webhook_endpoint(
+        &mut self,
+        endpoint: &WebhookEndpoint,
+    ) -> Result<WebhookEndpoint, CoreError> {
+        if endpoint.kek_version <= 0 {
+            return Err(CoreError::InvalidInput(
+                "webhook_endpoints_kek_version_check violated".into(),
+            ));
+        }
+        let Some(existing) = self.staging.webhook_endpoints.get(&endpoint.id) else {
+            return Err(CoreError::NotFound(format!(
+                "webhook endpoint {}",
+                endpoint.id
+            )));
+        };
+        let updated = WebhookEndpoint {
+            created_at: existing.created_at,
+            ..endpoint.clone()
+        };
+        self.staging
+            .webhook_endpoints
+            .insert(updated.id, updated.clone());
+        Ok(updated)
+    }
+
+    async fn delete_webhook_endpoint(&mut self, id: WebhookEndpointId) -> Result<bool, CoreError> {
+        Ok(self.staging.webhook_endpoints.remove(&id).is_some())
+    }
+}
+
 #[async_trait]
 impl UnitOfWork for MemoryUnitOfWork {
     async fn commit(mut self: Box<Self>) -> Result<(), CoreError> {
@@ -1386,10 +1753,20 @@ impl Storage for MemoryStorage {
         db.audit_logs.retain(|_, l| l.created_at >= audit_cutoff);
         let expired_audit_logs = u64::try_from(logs_before - db.audit_logs.len()).unwrap_or(0);
 
+        let outbox_before = db.outbox_events.len();
+        db.outbox_events.retain(|_, ev| match ev.status {
+            OutboxStatus::Delivered => ev.delivered_at.is_none_or(|d| d >= audit_cutoff),
+            OutboxStatus::DeadLetter => ev.created_at >= audit_cutoff,
+            OutboxStatus::Pending | OutboxStatus::Processing => true,
+        });
+        let expired_outbox_events =
+            u64::try_from(outbox_before - db.outbox_events.len()).unwrap_or(0);
+
         Ok(RetentionCleanupReport {
             expired_sessions,
             expired_refresh_tokens,
             expired_audit_logs,
+            expired_outbox_events,
         })
     }
 

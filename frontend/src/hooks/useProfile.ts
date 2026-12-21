@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router'
 import { api, normalizeApiError, type ProfileResponse } from '@/api/client'
+import { AUTH_PROVIDERS_QUERY_KEY, UI_CONFIG_QUERY_KEY } from '@/lib/bootstrap-queries'
 
 export const PROFILE_QUERY_KEY = ['profile'] as const
 
@@ -44,7 +45,9 @@ export function useLogout() {
     },
     onSuccess: () => {
       queryClient.removeQueries({
-        predicate: (query) => query.queryKey[0] !== 'ui-config',
+        predicate: (query) =>
+          query.queryKey[0] !== UI_CONFIG_QUERY_KEY[0] &&
+          query.queryKey[0] !== AUTH_PROVIDERS_QUERY_KEY[0],
       })
       void navigate('/login', { replace: true })
     },

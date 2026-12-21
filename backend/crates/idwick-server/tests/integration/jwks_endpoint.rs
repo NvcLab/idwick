@@ -286,6 +286,9 @@ fn config_fails_fast_when_master_encryption_key_missing_or_invalid() {
             sentry_dsn: None,
             sentry_environment: None,
             sentry_traces_sample_rate: 0.0,
+            otlp_endpoint: None,
+            otel_service_name: "idwick".into(),
+            otel_traces_sampler_arg: 1.0,
         },
         providers: Default::default(),
         webauthn: Default::default(),
@@ -295,6 +298,8 @@ fn config_fails_fast_when_master_encryption_key_missing_or_invalid() {
         internal: Default::default(),
         branding: Default::default(),
         impersonation: Default::default(),
+        outbound: Default::default(),
+        audit_export: Default::default(),
         oauth_clients: Vec::new(),
         dev_mode: false,
     };

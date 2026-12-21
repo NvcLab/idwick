@@ -154,6 +154,7 @@ async fn setup_env(mode: ImpersonationMode, allow_admin_target: bool) -> TestEnv
         signing_algorithm: SigningAlgorithm::EdDsa,
         is_public: true,
         backchannel_logout_uri: None,
+        backchannel_logout_session_required: false,
         custom_claims_config: None,
         created_at: now,
         updated_at: now,

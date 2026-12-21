@@ -16,6 +16,7 @@ mod jwks_endpoint;
 mod mfa_security;
 mod observability;
 mod oidc_security;
+mod outbox_webhooks_security;
 #[cfg(feature = "provider-password")]
 mod password_security;
 mod providers_and_linking;

@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
-import { api, normalizeApiError, setCsrfCookieName } from '@/api/client'
+import { setCsrfCookieName } from '@/api/client'
+import { uiConfigQueryOptions } from '@/lib/bootstrap-queries'
 import {
   BrandingContext,
   DEFAULT_UI_CONFIG,
@@ -74,19 +75,7 @@ function contrastingForeground(hex: string): string {
 
 export function BrandingProvider({ children }: { children: ReactNode }) {
   const { i18n } = useTranslation()
-  const { data, isLoading } = useQuery({
-    queryKey: ['ui-config'],
-    queryFn: async ({ signal }) => {
-      const res = await api.GET('/api/v1/ui/config', { signal })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
-      }
-      setCsrfCookieName(res.data.csrf_cookie_name)
-      return res.data
-    },
-    staleTime: 5 * 60 * 1000,
-    retry: 1,
-  })
+  const { data, isLoading } = useQuery(uiConfigQueryOptions)
 
   const config = data ?? DEFAULT_UI_CONFIG
   const [userTheme, setUserTheme] = useState<ThemeMode | null>(() => readStoredTheme())

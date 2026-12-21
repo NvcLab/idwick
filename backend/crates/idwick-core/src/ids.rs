@@ -93,6 +93,21 @@ define_uuid_v7_id!(
     MfaBackupCodeId
 );
 
+define_uuid_v7_id!(
+    /// Strongly typed OIDC client session identifier (`sid`) backed by UUIDv7.
+    ClientSessionId
+);
+
+define_uuid_v7_id!(
+    /// Strongly typed transactional outbox event identifier backed by UUIDv7.
+    OutboxEventId
+);
+
+define_uuid_v7_id!(
+    /// Strongly typed webhook endpoint identifier backed by UUIDv7.
+    WebhookEndpointId
+);
+
 /// Strongly typed OAuth2/OIDC client identifier.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]

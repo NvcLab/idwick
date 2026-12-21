@@ -8,6 +8,7 @@
     "build": "tsc -b && vite build",
     "typecheck": "tsc --noEmit",
     "lint": "oxlint",
+    "test": "node --test src/lib/inAppBrowser.test.ts",
     "preview": "vite preview",
     "api:generate": "openapi-typescript ../openapi.json -o src/api/schema.d.ts"
   },

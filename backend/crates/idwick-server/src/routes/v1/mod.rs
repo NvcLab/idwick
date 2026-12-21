@@ -2,6 +2,7 @@ pub mod admin;
 pub mod admin_email;
 pub mod admin_roles;
 pub mod admin_telegram;
+pub mod admin_webhooks;
 pub mod auth;
 pub mod consent;
 pub mod device;
@@ -20,32 +21,90 @@ pub mod webauthn;
 use std::net::SocketAddr;
 
 use axum::Router;
+use axum::body::Body;
 use axum::extract::{ConnectInfo, Request, State};
-use axum::http::HeaderValue;
-use axum::http::header::{CACHE_CONTROL, PRAGMA};
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH, PRAGMA};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post};
+use idwick_crypto::sha256_hex;
+use serde::Serialize;
 
 use crate::http::client_ip::extract_client_ip;
 use crate::http::problem::ApiProblem;
 use crate::http::rate_limit::RateLimitBucket;
+use crate::routes::jwks::if_none_match_matches;
 use crate::state::AppState;
 
-/// Enforces `RateLimitBucket::Auth` BEFORE any handler extractors (including `AuthenticatedSession`)
-/// touch PostgreSQL, and stamps `Cache-Control: no-store` / `Pragma: no-cache` on all `/api/v1/*` responses.
-async fn v1_guard_middleware(State(state): State<AppState>, req: Request, next: Next) -> Response {
+/// Cache policy for strictly public, non-user-specific bootstrap endpoints
+/// (`GET /api/v1/ui/config` and `GET /api/v1/auth/providers`).
+pub(crate) const PUBLIC_BOOTSTRAP_CACHE_CONTROL: &str =
+    "public, max-age=60, stale-while-revalidate=300";
+
+/// Serializes a public, secret-free JSON payload with a deterministic SHA-256 strong `ETag`,
+/// conditional `If-None-Match` (`304 Not Modified`) handling, and `PUBLIC_BOOTSTRAP_CACHE_CONTROL`.
+///
+/// SECURITY: Must ONLY be used by public, non-user-specific endpoints (`/api/v1/ui/config`
+/// and `/api/v1/auth/providers`). Never use for authenticated or user-specific responses.
+pub(crate) fn cached_public_json_response<T: Serialize>(
+    request_headers: &HeaderMap,
+    payload: &T,
+) -> Response {
+    let serialized = match serde_json::to_string(payload) {
+        Ok(json) => json,
+        Err(err) => {
+            tracing::error!(error = %err, "failed to serialize public bootstrap response");
+            return ApiProblem::internal("failed to serialize response").into_response();
+        }
+    };
+
+    let etag = format!("\"{}\"", sha256_hex(&serialized));
+    let Ok(etag_header) = HeaderValue::from_str(&etag) else {
+        tracing::error!("computed public bootstrap ETag is not a valid HTTP header value");
+        return ApiProblem::internal("failed to compute response etag").into_response();
+    };
+    let cache_control = HeaderValue::from_static(PUBLIC_BOOTSTRAP_CACHE_CONTROL);
+
+    if request_headers
+        .get_all(IF_NONE_MATCH)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .any(|raw| if_none_match_matches(raw, &etag))
+    {
+        let mut response = Response::new(Body::empty());
+        *response.status_mut() = StatusCode::NOT_MODIFIED;
+        response.headers_mut().insert(ETAG, etag_header);
+        response.headers_mut().insert(CACHE_CONTROL, cache_control);
+        return response;
+    }
+
+    let mut response = Response::new(Body::from(serialized));
+    *response.status_mut() = StatusCode::OK;
+    response
+        .headers_mut()
+        .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    response.headers_mut().insert(ETAG, etag_header);
+    response.headers_mut().insert(CACHE_CONTROL, cache_control);
+    response
+}
+
+fn extract_v1_client_ip(state: &AppState, req: &Request) -> std::net::IpAddr {
     let peer_ip = req
         .extensions()
         .get::<ConnectInfo<SocketAddr>>()
         .map(|ci| ci.0.ip());
     let runtime = state.runtime_config.load();
-    let client_ip = extract_client_ip(
+    extract_client_ip(
         peer_ip,
         req.headers(),
         &runtime.trusted_proxies,
         &runtime.client_ip_header,
-    );
+    )
+}
+
+async fn enforce_v1_rate_limit(state: &AppState, client_ip: std::net::IpAddr) -> Option<Response> {
+    let runtime = state.runtime_config.load();
     let outcome = state
         .rate_limiter
         .check(
@@ -57,7 +116,43 @@ async fn v1_guard_middleware(State(state): State<AppState>, req: Request, next: 
         )
         .await;
     if !outcome.allowed {
-        return ApiProblem::too_many_requests(outcome.reset_after_secs).into_response();
+        return Some(ApiProblem::too_many_requests(outcome.reset_after_secs).into_response());
+    }
+    None
+}
+
+/// Enforces `RateLimitBucket::Auth` for strictly public, cacheable bootstrap endpoints
+/// (`/api/v1/ui/config` and `/api/v1/auth/providers`) while preserving their `ETag` and
+/// `Cache-Control: public, ...` headers on `200`/`304` responses. Non-success responses
+/// are stamped `no-store`.
+async fn v1_public_bootstrap_middleware(
+    State(state): State<AppState>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let client_ip = extract_v1_client_ip(&state, &req);
+    if let Some(rejected) = enforce_v1_rate_limit(&state, client_ip).await {
+        return rejected;
+    }
+
+    let mut response = next.run(req).await;
+    if response.status() != StatusCode::OK && response.status() != StatusCode::NOT_MODIFIED {
+        response
+            .headers_mut()
+            .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+        response
+            .headers_mut()
+            .insert(PRAGMA, HeaderValue::from_static("no-cache"));
+    }
+    response
+}
+
+/// Enforces `RateLimitBucket::Auth` BEFORE any handler extractors (including `AuthenticatedSession`)
+/// touch PostgreSQL, and stamps `Cache-Control: no-store` / `Pragma: no-cache` on all `/api/v1/*` responses.
+async fn v1_guard_middleware(State(state): State<AppState>, req: Request, next: Next) -> Response {
+    let client_ip = extract_v1_client_ip(&state, &req);
+    if let Some(rejected) = enforce_v1_rate_limit(&state, client_ip).await {
+        return rejected;
     }
 
     let mut response = next.run(req).await;
@@ -70,10 +165,19 @@ async fn v1_guard_middleware(State(state): State<AppState>, req: Request, next: 
     response
 }
 
-/// Assembles all headless `/api/v1/*` routes with pre-auth rate limiting and no-store cache headers.
+/// Assembles all headless `/api/v1/*` routes with pre-auth rate limiting and no-store cache headers
+/// (except the two strictly public, secret-free bootstrap endpoints which emit strong ETags and
+/// `Cache-Control: public, max-age=60, stale-while-revalidate=300`).
 pub fn router(state: AppState) -> Router<AppState> {
-    Router::new()
+    let public_bootstrap = Router::new()
         .route("/api/v1/ui/config", get(ui_config::get_ui_config))
+        .route("/api/v1/auth/providers", get(auth::list_providers))
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            v1_public_bootstrap_middleware,
+        ));
+
+    let guarded = Router::new()
         .route(
             "/api/v1/oidc/consent/{challenge}",
             get(consent::get_consent).post(consent::submit_consent),
@@ -82,7 +186,6 @@ pub fn router(state: AppState) -> Router<AppState> {
             "/api/v1/oidc/device",
             get(device::get_device_verification).post(device::submit_device_decision),
         )
-        .route("/api/v1/auth/providers", get(auth::list_providers))
         .route(
             "/api/v1/auth/telegram/widget",
             post(telegram::telegram_widget_login),
@@ -319,6 +422,34 @@ pub fn router(state: AppState) -> Router<AppState> {
             "/api/v1/admin/impersonation/start",
             post(impersonation::start_direct_impersonation),
         )
+        .route(
+            "/api/v1/admin/webhooks",
+            get(admin_webhooks::list_webhooks).post(admin_webhooks::create_webhook),
+        )
+        .route(
+            "/api/v1/admin/webhooks/{id}",
+            get(admin_webhooks::get_webhook)
+                .patch(admin_webhooks::update_webhook)
+                .delete(admin_webhooks::delete_webhook),
+        )
+        .route(
+            "/api/v1/admin/webhooks/{id}/rotate-secret",
+            post(admin_webhooks::rotate_webhook_secret),
+        )
+        .route(
+            "/api/v1/admin/webhooks/{id}/test",
+            post(admin_webhooks::test_webhook),
+        )
+        .route(
+            "/api/v1/admin/outbox",
+            get(admin_webhooks::list_outbox_events),
+        )
+        .route(
+            "/api/v1/admin/outbox/{id}/retry",
+            post(admin_webhooks::retry_outbox_event),
+        )
         .route("/api/v1/admin/audit-logs", get(admin::list_audit_logs))
-        .layer(middleware::from_fn_with_state(state, v1_guard_middleware))
+        .layer(middleware::from_fn_with_state(state, v1_guard_middleware));
+
+    public_bootstrap.merge(guarded)
 }

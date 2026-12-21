@@ -248,6 +248,7 @@ impl Storage for PostgresStorage {
                 .bind(client.signing_algorithm.as_str())
                 .bind(client.is_public)
                 .bind(&client.backchannel_logout_uri)
+                .bind(client.backchannel_logout_session_required)
                 .bind(client.custom_claims_config.as_ref().map(sqlx::types::Json))
                 .bind(client.created_at)
                 .bind(client.updated_at)
@@ -409,10 +410,40 @@ impl Storage for PostgresStorage {
             }
         }
 
+        let mut expired_outbox_events = 0_u64;
+        for _ in 0..RETENTION_MAX_BATCHES_PER_PASS {
+            let deleted = sqlx::query(
+                r#"
+                DELETE FROM outbox_events
+                WHERE ctid = ANY (
+                    ARRAY(
+                        SELECT ctid FROM outbox_events
+                        WHERE (status = 'delivered' AND delivered_at < $1)
+                           OR (status = 'dead_letter' AND created_at < $1)
+                        ORDER BY created_at
+                        LIMIT $2
+                        FOR UPDATE SKIP LOCKED
+                    )
+                )
+                "#,
+            )
+            .bind(audit_cutoff)
+            .bind(RETENTION_DELETE_BATCH_SIZE)
+            .execute(&self.pool)
+            .await
+            .map_err(|err| map_sqlx_error(&err, "cleanup expired outbox_events"))?
+            .rows_affected();
+            expired_outbox_events = expired_outbox_events.saturating_add(deleted);
+            if deleted < batch_limit {
+                break;
+            }
+        }
+
         Ok(RetentionCleanupReport {
             expired_sessions,
             expired_refresh_tokens,
             expired_audit_logs,
+            expired_outbox_events,
         })
     }
 
