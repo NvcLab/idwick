@@ -1,0 +1,326 @@
+//! Typed OIDC, JWT, and internal idwick API models.
+
+use std::fmt;
+
+use secrecy::SecretString;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use uuid::Uuid;
+
+/// RFC 8414 / OpenID Connect Discovery 1.0 metadata document.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiscoveryDocument {
+    pub issuer: String,
+    pub authorization_endpoint: String,
+    pub token_endpoint: String,
+    pub userinfo_endpoint: String,
+    pub jwks_uri: String,
+    #[serde(default)]
+    pub revocation_endpoint: Option<String>,
+    #[serde(default)]
+    pub introspection_endpoint: Option<String>,
+    #[serde(default)]
+    pub device_authorization_endpoint: Option<String>,
+    #[serde(default)]
+    pub end_session_endpoint: Option<String>,
+    #[serde(default)]
+    pub id_token_signing_alg_values_supported: Vec<String>,
+    #[serde(default)]
+    pub scopes_supported: Vec<String>,
+    #[serde(default)]
+    pub grant_types_supported: Vec<String>,
+    #[serde(default)]
+    pub code_challenge_methods_supported: Vec<String>,
+}
+
+/// JWT `aud` claim supporting both single string and array of strings per RFC 7519 §4.1.3.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Audience {
+    Single(String),
+    Multiple(Vec<String>),
+}
+
+impl Audience {
+    /// Returns `true` if `expected` is present in the audience claim.
+    #[must_use]
+    pub fn contains(&self, expected: &str) -> bool {
+        match self {
+            Self::Single(s) => s == expected,
+            Self::Multiple(list) => list.iter().any(|s| s == expected),
+        }
+    }
+}
+
+/// RFC 8693 §4.1 actor claim identifying the acting administrator during impersonation.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActorClaim {
+    pub sub: String,
+}
+
+/// Verified JWT claims extracted from an idwick access token or ID token.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IdwickClaims {
+    pub iss: String,
+    pub sub: String,
+    pub aud: Audience,
+    pub exp: u64,
+    pub iat: u64,
+    #[serde(default)]
+    pub nbf: Option<u64>,
+    #[serde(default)]
+    pub jti: Option<String>,
+    #[serde(default)]
+    pub sid: Option<String>,
+    #[serde(default)]
+    pub scope: Option<String>,
+    #[serde(default)]
+    pub token_use: Option<String>,
+    #[serde(default)]
+    pub role: Option<String>,
+    #[serde(default)]
+    pub roles: Vec<String>,
+    #[serde(default)]
+    pub act: Option<ActorClaim>,
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub email_verified: Option<bool>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub preferred_username: Option<String>,
+    #[serde(default)]
+    pub picture: Option<String>,
+    #[serde(default)]
+    pub locale: Option<String>,
+    #[serde(default)]
+    pub zoneinfo: Option<String>,
+    #[serde(default)]
+    pub nonce: Option<String>,
+    #[serde(default)]
+    pub auth_time: Option<u64>,
+    #[serde(default)]
+    pub at_hash: Option<String>,
+    /// Any additional custom claims configured via idwick Custom Claims or ClaimsEnricher.
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl IdwickClaims {
+    /// Iterates over space-delimited OAuth2 scopes from the `scope` claim.
+    pub fn scopes(&self) -> impl Iterator<Item = &str> {
+        self.scope
+            .as_deref()
+            .unwrap_or("")
+            .split(' ')
+            .filter(|s| !s.is_empty())
+    }
+
+    /// Returns `true` if the token carries the given OAuth2 scope.
+    #[must_use]
+    pub fn has_scope(&self, scope: &str) -> bool {
+        self.scopes().any(|s| s == scope)
+    }
+
+    /// Returns `true` if `role` is present in `roles` or matches the top-level `role` claim.
+    #[must_use]
+    pub fn has_role(&self, role: &str) -> bool {
+        self.role.as_deref() == Some(role) || self.roles.iter().any(|r| r == role)
+    }
+
+    /// Returns `true` if the token carries the `"admin"` role.
+    #[must_use]
+    pub fn is_admin(&self) -> bool {
+        self.has_role("admin")
+    }
+
+    /// Returns `true` if this token was issued under an active admin impersonation session.
+    #[must_use]
+    pub fn is_impersonated(&self) -> bool {
+        self.act.is_some()
+    }
+}
+
+/// Standardized OAuth2 / OIDC `/oauth/token` response payload.
+#[derive(Clone, Deserialize)]
+pub struct TokenResponse {
+    pub access_token: SecretString,
+    pub token_type: String,
+    pub expires_in: u64,
+    #[serde(default)]
+    pub refresh_token: Option<SecretString>,
+    #[serde(default)]
+    pub id_token: Option<SecretString>,
+    #[serde(default)]
+    pub scope: Option<String>,
+}
+
+impl fmt::Debug for TokenResponse {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TokenResponse")
+            .field("access_token", &"[REDACTED]")
+            .field("token_type", &self.token_type)
+            .field("expires_in", &self.expires_in)
+            .field(
+                "refresh_token",
+                &self.refresh_token.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("id_token", &self.id_token.as_ref().map(|_| "[REDACTED]"))
+            .field("scope", &self.scope)
+            .finish()
+    }
+}
+
+/// Parameters for exchanging an authorization code at `POST /oauth/token`.
+#[derive(Clone)]
+pub struct TokenExchangeRequest {
+    pub code: String,
+    pub redirect_uri: String,
+    pub code_verifier: Option<SecretString>,
+}
+
+impl fmt::Debug for TokenExchangeRequest {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TokenExchangeRequest")
+            .field("code", &"[REDACTED]")
+            .field("redirect_uri", &self.redirect_uri)
+            .field(
+                "code_verifier",
+                &self.code_verifier.as_ref().map(|_| "[REDACTED]"),
+            )
+            .finish()
+    }
+}
+
+/// Standard OpenID Connect `GET /oauth/userinfo` response.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UserInfoResponse {
+    pub sub: String,
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub email_verified: Option<bool>,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub preferred_username: Option<String>,
+    #[serde(default)]
+    pub picture: Option<String>,
+    #[serde(default)]
+    pub locale: Option<String>,
+    #[serde(default)]
+    pub zoneinfo: Option<String>,
+    #[serde(default)]
+    pub role: Option<String>,
+    #[serde(default)]
+    pub roles: Vec<String>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// RFC 7662 §2.2 `POST /oauth/introspect` response.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct IntrospectResponse {
+    pub active: bool,
+    #[serde(default)]
+    pub scope: Option<String>,
+    #[serde(default)]
+    pub client_id: Option<String>,
+    #[serde(default)]
+    pub token_type: Option<String>,
+    #[serde(default)]
+    pub exp: Option<u64>,
+    #[serde(default)]
+    pub iat: Option<u64>,
+    #[serde(default)]
+    pub nbf: Option<u64>,
+    #[serde(default)]
+    pub sub: Option<String>,
+    #[serde(default)]
+    pub aud: Option<Audience>,
+    #[serde(default)]
+    pub iss: Option<String>,
+    #[serde(default)]
+    pub jti: Option<String>,
+    #[serde(default)]
+    pub act: Option<ActorClaim>,
+}
+
+/// Minimal public profile returned by `POST /internal/users/batch`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InternalPublicUser {
+    pub id: Uuid,
+    #[serde(default)]
+    pub username: Option<String>,
+    #[serde(default)]
+    pub display_name: Option<String>,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+}
+
+/// Response body for `POST /internal/users/batch`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct InternalUsersBatchResponse {
+    pub users: Vec<InternalPublicUser>,
+}
+
+/// Linked external identity summary included inside `UserProfile`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LinkedIdentity {
+    pub id: Uuid,
+    pub provider: String,
+    pub provider_user_id: String,
+    pub linked_at: String,
+}
+
+/// User profile DTO returned inside `InternalTelegramMiniAppResponse`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UserProfile {
+    pub id: Uuid,
+    #[serde(default)]
+    pub username: Option<String>,
+    #[serde(default)]
+    pub display_name: Option<String>,
+    #[serde(default)]
+    pub avatar_url: Option<String>,
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub email_verified: bool,
+    #[serde(default)]
+    pub has_password: bool,
+    pub role: String,
+    #[serde(default)]
+    pub locale: Option<String>,
+    #[serde(default)]
+    pub zoneinfo: Option<String>,
+    #[serde(default)]
+    pub preferences: Value,
+    #[serde(default)]
+    pub identities: Vec<LinkedIdentity>,
+    pub created_at: String,
+    pub updated_at: String,
+}
+
+/// Response body for `POST /internal/auth/telegram-miniapp`.
+#[derive(Clone, Deserialize)]
+pub struct InternalTelegramMiniAppResponse {
+    pub user: UserProfile,
+    pub session_id: Uuid,
+    pub session_token: SecretString,
+    pub session_expires_at: String,
+    pub created: bool,
+}
+
+impl fmt::Debug for InternalTelegramMiniAppResponse {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("InternalTelegramMiniAppResponse")
+            .field("user", &self.user)
+            .field("session_id", &self.session_id)
+            .field("session_token", &"[REDACTED]")
+            .field("session_expires_at", &self.session_expires_at)
+            .field("created", &self.created)
+            .finish()
+    }
+}

@@ -25,7 +25,9 @@ use idwick_server::build_router;
 use idwick_server::config::{MetricsConfig, ObservabilityConfig, RateLimitConfig, RuntimeConfig};
 use idwick_server::http::rate_limit::HybridRateLimiter;
 use idwick_server::observability::{
-    Metrics, MetricsEventBus, REDACTED, build_metrics_router, init_sentry, scrub_text,
+    Metrics, MetricsEventBus, REDACTED, build_metrics_router, init_otlp, init_sentry,
+    is_sensitive_header_name, sanitize_uri_path, scrub_query_string, scrub_span_attribute,
+    scrub_text,
 };
 use idwick_server::state::AppState;
 use idwick_storage::{MemoryCache, MemoryStorage};
@@ -384,6 +386,9 @@ fn sentry_is_disabled_by_default_when_dsn_unset_or_blank() {
         sentry_dsn: None,
         sentry_environment: None,
         sentry_traces_sample_rate: 0.0,
+        otlp_endpoint: None,
+        otel_service_name: "idwick".to_owned(),
+        otel_traces_sampler_arg: 1.0,
     };
     assert!(init_sentry(&disabled).is_none());
 
@@ -392,6 +397,112 @@ fn sentry_is_disabled_by_default_when_dsn_unset_or_blank() {
         ..disabled
     };
     assert!(init_sentry(&blank).is_none());
+}
+
+#[test]
+fn otlp_is_disabled_by_default_when_endpoint_unset_or_blank() {
+    let disabled = ObservabilityConfig {
+        log_level: "info".to_owned(),
+        log_format: "json".to_owned(),
+        metrics: MetricsConfig::default(),
+        sentry_dsn: None,
+        sentry_environment: None,
+        sentry_traces_sample_rate: 0.0,
+        otlp_endpoint: None,
+        otel_service_name: "idwick".to_owned(),
+        otel_traces_sampler_arg: 1.0,
+    };
+    assert!(
+        init_otlp(&disabled)
+            .expect("unset OTLP endpoint must succeed as no-op")
+            .is_none()
+    );
+
+    let blank = ObservabilityConfig {
+        otlp_endpoint: Some("   ".to_owned()),
+        ..disabled
+    };
+    assert!(
+        init_otlp(&blank)
+            .expect("blank OTLP endpoint must succeed as no-op")
+            .is_none()
+    );
+}
+
+#[test]
+fn otlp_span_scrubbing_strips_sensitive_headers_query_params_and_pii() {
+    // Sensitive HTTP headers must be classified as sensitive.
+    for header in [
+        "Authorization",
+        "authorization",
+        "Cookie",
+        "set-cookie",
+        "X-Api-Key",
+        "X-Csrf-Token",
+    ] {
+        assert!(
+            is_sensitive_header_name(header),
+            "header `{header}` must be treated as sensitive"
+        );
+    }
+    assert!(!is_sensitive_header_name("User-Agent"));
+    assert!(!is_sensitive_header_name("traceparent"));
+
+    // URI path sanitizer strips query strings completely.
+    let uri: axum::http::Uri =
+        "/oauth/callback?code=secret_code_123&state=secret_state_456&client_secret=super_secret&token=tok_789"
+            .parse()
+            .unwrap();
+    let sanitized_path = sanitize_uri_path(&uri);
+    assert_eq!(sanitized_path, "/oauth/callback");
+    for secret in [
+        "secret_code_123",
+        "secret_state_456",
+        "super_secret",
+        "tok_789",
+    ] {
+        assert!(!sanitized_path.contains(secret));
+    }
+
+    // Query string scrubber redacts sensitive keys while preserving non-sensitive ones.
+    let scrubbed_query = scrub_query_string(
+        "response_type=code&code=secret_code_123&token=tok_789&state=st_456&client_secret=cs_999&otp=123456&email=alice@example.org",
+    );
+    assert!(scrubbed_query.contains("response_type=code"));
+    for secret in [
+        "secret_code_123",
+        "tok_789",
+        "st_456",
+        "cs_999",
+        "123456",
+        "alice@example.org",
+    ] {
+        assert!(
+            !scrubbed_query.contains(secret),
+            "sensitive query value `{secret}` leaked in `{scrubbed_query}`"
+        );
+    }
+
+    // Span attribute scrubber redacts sensitive keys and scrubs values.
+    assert_eq!(
+        scrub_span_attribute("http.request.header.authorization", "Bearer secret-jwt"),
+        REDACTED
+    );
+    assert_eq!(
+        scrub_span_attribute("http.request.header.cookie", "idwick_session=raw-cookie"),
+        REDACTED
+    );
+    assert_eq!(scrub_span_attribute("user.email", SENTINEL_EMAIL), REDACTED);
+    assert_eq!(scrub_span_attribute("auth.otp_code", "654321"), REDACTED);
+    assert_eq!(scrub_span_attribute("crypto.kek", TEST_KEK_HEX), REDACTED);
+    assert_eq!(scrub_span_attribute("auth.password", "hunter2"), REDACTED);
+    let scrubbed_note = scrub_span_attribute(
+        "diagnostic.note",
+        &format!("contact {SENTINEL_EMAIL} with Bearer tok_live_123"),
+    );
+    assert!(!scrubbed_note.contains(SENTINEL_EMAIL));
+    assert!(!scrubbed_note.contains("tok_live_123"));
+    assert!(scrubbed_note.contains(REDACTED));
 }
 
 #[test]

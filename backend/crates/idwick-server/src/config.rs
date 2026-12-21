@@ -2119,6 +2119,14 @@ impl Default for MetricsConfig {
     }
 }
 
+fn default_otel_service_name() -> String {
+    "idwick".to_owned()
+}
+
+const fn default_otel_traces_sampler_arg() -> f64 {
+    1.0
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct ObservabilityConfig {
     pub log_level: String,
@@ -2131,6 +2139,12 @@ pub struct ObservabilityConfig {
     pub sentry_environment: Option<String>,
     #[serde(default)]
     pub sentry_traces_sample_rate: f32,
+    #[serde(default)]
+    pub otlp_endpoint: Option<String>,
+    #[serde(default = "default_otel_service_name")]
+    pub otel_service_name: String,
+    #[serde(default = "default_otel_traces_sampler_arg")]
+    pub otel_traces_sampler_arg: f64,
 }
 
 /// Declarative OAuth2/OIDC client entry synced idempotently to PostgreSQL at startup.
@@ -2331,6 +2345,9 @@ struct DefaultObservabilityConfig {
     sentry_dsn: Option<String>,
     sentry_environment: Option<String>,
     sentry_traces_sample_rate: f32,
+    otlp_endpoint: Option<String>,
+    otel_service_name: String,
+    otel_traces_sampler_arg: f64,
 }
 
 #[derive(Serialize)]
@@ -2422,6 +2439,9 @@ impl Default for DefaultConfig {
                 sentry_dsn: None,
                 sentry_environment: None,
                 sentry_traces_sample_rate: 0.0,
+                otlp_endpoint: None,
+                otel_service_name: default_otel_service_name(),
+                otel_traces_sampler_arg: default_otel_traces_sampler_arg(),
             },
             branding: BrandingConfig::default(),
             oauth_clients: Vec::new(),
@@ -2590,6 +2610,18 @@ impl AppConfig {
                 format!("invalid SENTRY_TRACES_SAMPLE_RATE value: '{sentry_sample_rate}'")
             })?;
             figment = figment.merge(("observability.sentry_traces_sample_rate", parsed));
+        }
+        if let Some(otlp_endpoint) = non_empty_env("OTEL_EXPORTER_OTLP_ENDPOINT") {
+            figment = figment.merge(("observability.otlp_endpoint", otlp_endpoint));
+        }
+        if let Some(otel_service_name) = non_empty_env("OTEL_SERVICE_NAME") {
+            figment = figment.merge(("observability.otel_service_name", otel_service_name));
+        }
+        if let Some(otel_sampler_arg) = non_empty_env("OTEL_TRACES_SAMPLER_ARG") {
+            let parsed = otel_sampler_arg.parse::<f64>().with_context(|| {
+                format!("invalid OTEL_TRACES_SAMPLER_ARG value: '{otel_sampler_arg}'")
+            })?;
+            figment = figment.merge(("observability.otel_traces_sampler_arg", parsed));
         }
         if let Some(audit_retention_days) = non_empty_env("AUDIT_RETENTION_DAYS") {
             let parsed = audit_retention_days.parse::<u32>().with_context(|| {
@@ -2986,6 +3018,31 @@ impl AppConfig {
             anyhow::bail!(
                 "observability.sentry_traces_sample_rate (or SENTRY_TRACES_SAMPLE_RATE) must be between 0.0 and 1.0"
             );
+        }
+        if !(0.0..=1.0).contains(&self.observability.otel_traces_sampler_arg)
+            || self.observability.otel_traces_sampler_arg.is_nan()
+        {
+            anyhow::bail!(
+                "observability.otel_traces_sampler_arg (or OTEL_TRACES_SAMPLER_ARG) must be between 0.0 and 1.0"
+            );
+        }
+        if let Some(endpoint) = self
+            .observability
+            .otlp_endpoint
+            .as_deref()
+            .map(str::trim)
+            .filter(|ep| !ep.is_empty())
+        {
+            let parsed = url::Url::parse(endpoint).with_context(|| {
+                format!(
+                    "observability.otlp_endpoint (or OTEL_EXPORTER_OTLP_ENDPOINT) is not a valid URL: '{endpoint}'"
+                )
+            })?;
+            if !matches!(parsed.scheme(), "http" | "https") {
+                anyhow::bail!(
+                    "observability.otlp_endpoint (or OTEL_EXPORTER_OTLP_ENDPOINT) must use http:// or https://"
+                );
+            }
         }
         if self.providers.google.enabled {
             #[cfg(not(feature = "provider-google"))]

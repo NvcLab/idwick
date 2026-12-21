@@ -48,13 +48,19 @@ pub fn build_router(state: AppState) -> Router {
             observability::http_metrics_middleware,
         ))
         .layer(
-            // Log only method + path (NEVER query string, which may carry `id_token_hint`, `code`, or `state`).
+            // Log only method + sanitized path (NEVER query string, cookies, or Authorization).
+            // Propagate incoming W3C `traceparent` / `tracestate` context when OTLP is active.
             TraceLayer::new_for_http().make_span_with(|request: &Request<_>| {
-                tracing::info_span!(
+                let path = observability::sanitize_uri_path(request.uri());
+                let span = tracing::info_span!(
                     "http_request",
                     method = %request.method(),
-                    path = %request.uri().path(),
-                )
+                    path = %path,
+                    "http.request.method" = %request.method(),
+                    "url.path" = %path,
+                );
+                observability::attach_parent_trace_context(&span, request.headers());
+                span
             }),
         )
         .layer(PropagateRequestIdLayer::new(x_request_id.clone()))

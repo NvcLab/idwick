@@ -105,6 +105,11 @@ observability:
   sentry_dsn: null
   sentry_environment: null
   sentry_traces_sample_rate: 0.0
+  # Optional OpenTelemetry (OTLP/HTTP) trace export (disabled by default; zero outbound traffic when null).
+  # Overridden by OTEL_EXPORTER_OTLP_ENDPOINT, OTEL_SERVICE_NAME, and OTEL_TRACES_SAMPLER_ARG.
+  otlp_endpoint: null
+  otel_service_name: "idwick"
+  otel_traces_sampler_arg: 1.0
 
 # Pluggable identity providers (disabled by default until configured).
 providers:
