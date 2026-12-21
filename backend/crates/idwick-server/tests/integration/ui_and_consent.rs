@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -10,7 +8,6 @@ use axum::body::Body;
 use axum::http::header::{CONTENT_SECURITY_POLICY, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS};
 use axum::http::header::{CONTENT_TYPE, COOKIE, LOCATION, ORIGIN};
 use axum::http::{Method, Request, StatusCode};
-use http_body_util::BodyExt;
 use idwick_core::clock::{Clock, FakeClock};
 use idwick_core::domain::{OAuthClient, Session, User, UserRole};
 use idwick_core::events::RecordingEventBus;
@@ -28,12 +25,13 @@ use idwick_server::config::{BrandingConfig, LanguageOption, RuntimeConfig, valid
 use idwick_server::http::rate_limit::HybridRateLimiter;
 use idwick_server::state::AppState;
 use idwick_storage::{MemoryCache, MemoryStorage};
-use serde_json::{Value, json};
+use serde_json::json;
 use time::{Duration, OffsetDateTime};
 use tower::ServiceExt;
 use url::Url;
 
-const TEST_ISSUER: &str = "https://auth.example.com";
+use crate::common::{TEST_ISSUER, read_json};
+
 const CSRF_TOKEN: &str = "test-csrf-token-consent-9876543210";
 
 struct TestHarness {
@@ -171,11 +169,6 @@ async fn seed_public_client(harness: &TestHarness) {
     let mut tx = harness.storage.begin().await.unwrap();
     tx.upsert_oauth_client(&client).await.unwrap();
     tx.commit().await.unwrap();
-}
-
-async fn read_json(resp: axum::response::Response) -> Value {
-    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-    serde_json::from_slice(&bytes).unwrap()
 }
 
 #[tokio::test]

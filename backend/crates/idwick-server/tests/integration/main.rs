@@ -1,0 +1,27 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)]
+
+#[allow(dead_code)]
+mod common;
+
+mod admin_api;
+#[cfg(feature = "provider-google")]
+mod auth_profile_sessions;
+mod cli_commands;
+mod device_flow_security;
+mod email_security;
+mod forward_auth_and_internal;
+mod health_endpoints;
+mod jwks_endpoint;
+#[cfg(all(feature = "provider-password", feature = "provider-webauthn"))]
+mod mfa_security;
+mod observability;
+mod oidc_security;
+#[cfg(feature = "provider-password")]
+mod password_security;
+mod providers_and_linking;
+mod rbac_impersonation_security;
+#[cfg(feature = "provider-telegram")]
+mod telegram_security;
+mod ui_and_consent;
+#[cfg(feature = "provider-webauthn")]
+mod webauthn_security;

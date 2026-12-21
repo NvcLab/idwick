@@ -5,8 +5,6 @@
     feature = "provider-apple",
     feature = "provider-oidc"
 ))]
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -23,7 +21,6 @@ use axum::routing::{get, post};
 use axum::{Form, Json, Router};
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
-use http_body_util::BodyExt;
 use idwick_core::clock::{Clock, FakeClock};
 use idwick_core::domain::UserCredential;
 use idwick_core::events::RecordingEventBus;
@@ -52,7 +49,7 @@ use tokio::net::TcpListener;
 use tower::ServiceExt;
 use url::Url;
 
-const TEST_ISSUER: &str = "https://auth.example.com";
+use crate::common::{TEST_ISSUER, read_json};
 
 fn fixed_clock() -> Arc<FakeClock> {
     Arc::new(FakeClock::new(
@@ -115,11 +112,6 @@ fn extract_set_cookie_value(headers: &HeaderMap, name: &str) -> Option<String> {
         }
     }
     None
-}
-
-async fn read_json(resp: axum::response::Response) -> Value {
-    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-    serde_json::from_slice(&bytes).unwrap()
 }
 
 // =============================================================================

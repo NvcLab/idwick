@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use std::sync::Arc;
 
 use arc_swap::ArcSwap;
@@ -29,7 +27,8 @@ use serde_json::{Value, json};
 use time::{Duration, OffsetDateTime};
 use tower::ServiceExt;
 
-const TEST_ISSUER: &str = "https://auth.example.com";
+use crate::common::TEST_ISSUER;
+
 const CSRF_TOKEN: &str = "test-csrf-token-admin-1234567890";
 
 struct TestHarness {

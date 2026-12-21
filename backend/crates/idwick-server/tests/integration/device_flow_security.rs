@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use std::io;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
@@ -13,7 +11,6 @@ use axum::http::header::{
 use axum::http::{Method, Request, StatusCode};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
-use http_body_util::BodyExt;
 use idwick_core::clock::{Clock, FakeClock};
 use idwick_core::domain::{
     GRANT_AUTHORIZATION_CODE, GRANT_CLIENT_CREDENTIALS, GRANT_DEVICE_CODE, GRANT_REFRESH_TOKEN,
@@ -34,15 +31,14 @@ use idwick_server::config::{AppConfig, RateLimitConfig, RuntimeConfig};
 use idwick_server::http::rate_limit::HybridRateLimiter;
 use idwick_server::state::AppState;
 use idwick_storage::{MemoryCache, MemoryStorage};
-use serde_json::{Value, json};
+use serde_json::json;
 use time::{Duration, OffsetDateTime};
 use tower::ServiceExt;
 use tracing::instrument::WithSubscriber;
 use tracing_subscriber::fmt::MakeWriter;
-use url::form_urlencoded;
 
-const TEST_KEK_HEX: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-const TEST_ISSUER: &str = "https://auth.example.com";
+use crate::common::{TEST_ISSUER, TEST_KEK_HEX, form_request, read_json};
+
 const DEVICE_CLIENT_ID: &str = "cli-device";
 const OTHER_DEVICE_CLIENT_ID: &str = "tv-device";
 const OTHER_DEVICE_CLIENT_SECRET: &str = "tv-device-secret-2026";
@@ -206,25 +202,8 @@ async fn make_harness(runtime_cfg: RuntimeConfig) -> TestHarness {
     }
 }
 
-fn form_request(uri: &str, pairs: &[(&str, &str)]) -> Request<Body> {
-    let encoded: String = form_urlencoded::Serializer::new(String::new())
-        .extend_pairs(pairs.iter().copied())
-        .finish();
-    Request::builder()
-        .method(Method::POST)
-        .uri(uri)
-        .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
-        .body(Body::from(encoded))
-        .unwrap()
-}
-
 fn auth_cookie_header() -> String {
     format!("idwick_session={SESSION_TOKEN}; idwick_csrf={CSRF_TOKEN}")
-}
-
-async fn read_json(resp: axum::response::Response) -> Value {
-    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-    serde_json::from_slice(&bytes).unwrap()
 }
 
 #[derive(Clone, Default)]

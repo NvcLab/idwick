@@ -1,21 +1,17 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use std::collections::BTreeMap;
-use std::io;
 use std::net::SocketAddr;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use arc_swap::ArcSwap;
 use async_trait::async_trait;
 use axum::body::Body;
 use axum::extract::ConnectInfo;
 use axum::http::header::{
-    AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, COOKIE, LOCATION, PRAGMA, RETRY_AFTER, SET_COOKIE,
+    AUTHORIZATION, CACHE_CONTROL, COOKIE, LOCATION, PRAGMA, RETRY_AFTER, SET_COOKIE,
 };
 use axum::http::{Method, Request, StatusCode};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
-use http_body_util::BodyExt;
 use idwick_core::CoreError;
 use idwick_core::clock::{Clock, FakeClock};
 use idwick_core::domain::{OAuthClient, Session, User, UserRole};
@@ -42,11 +38,10 @@ use time::{Duration, OffsetDateTime};
 use tokio::task::JoinSet;
 use tower::ServiceExt;
 use tracing::instrument::WithSubscriber;
-use tracing_subscriber::fmt::MakeWriter;
 use url::Url;
 
-const TEST_KEK_HEX: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
-const TEST_ISSUER: &str = "https://auth.example.com";
+use crate::common::{LogBuffer, TEST_ISSUER, TEST_KEK_HEX, form_request, read_json};
+
 const PUBLIC_CLIENT_ID: &str = "spa-app";
 const CONF_CLIENT_ID: &str = "web-backend";
 const CONF_CLIENT_SECRET: &str = "super-secret-confidential-client-key-2026";
@@ -224,18 +219,6 @@ async fn make_harness() -> TestHarness {
     .await
 }
 
-fn form_request(uri: &str, form_pairs: &[(&str, &str)]) -> Request<Body> {
-    let encoded = url::form_urlencoded::Serializer::new(String::new())
-        .extend_pairs(form_pairs.iter().copied())
-        .finish();
-    Request::builder()
-        .method(Method::POST)
-        .uri(uri)
-        .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
-        .body(Body::from(encoded))
-        .unwrap()
-}
-
 fn authorize_uri(
     client_id: &str,
     redirect_uri: &str,
@@ -263,11 +246,6 @@ fn authorize_uri(
         ser.append_pair("code_challenge_method", ccm);
     }
     format!("/oauth/authorize?{}", ser.finish())
-}
-
-async fn read_json(resp: axum::response::Response) -> Value {
-    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-    serde_json::from_slice(&bytes).unwrap()
 }
 
 fn extract_query_param(location: &str, key: &str) -> Option<String> {
@@ -1048,30 +1026,6 @@ async fn claims_enricher_and_auth_policy_hooks_are_enforced() {
         extract_query_param(loc, "error").as_deref(),
         Some("access_denied")
     );
-}
-
-#[derive(Clone, Default)]
-struct LogBuffer(Arc<Mutex<Vec<u8>>>);
-
-struct LogBufferWriter(Arc<Mutex<Vec<u8>>>);
-
-impl io::Write for LogBufferWriter {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(buf);
-        Ok(buf.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-impl<'a> MakeWriter<'a> for LogBuffer {
-    type Writer = LogBufferWriter;
-
-    fn make_writer(&'a self) -> Self::Writer {
-        LogBufferWriter(Arc::clone(&self.0))
-    }
 }
 
 #[tokio::test]

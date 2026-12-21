@@ -1,6 +1,3 @@
-#![cfg(all(feature = "provider-password", feature = "provider-webauthn"))]
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use std::sync::Arc;
 
 use arc_swap::ArcSwap;
@@ -19,7 +16,7 @@ use idwick_core::ids::{ClientId, CredentialId, SessionId, UserId};
 use idwick_core::ports::{AuditLogFilter, Storage};
 use idwick_core::secrets::{ExposeSecret, SecretBox, SecretString};
 use idwick_crypto::{
-    AesGcmCipher, Argon2Params, KekFormat, KeyManager, KeyRotationPolicy, SigningAlgorithm,
+    AesGcmCipher, KekFormat, KeyManager, KeyRotationPolicy, SigningAlgorithm,
     compute_pkce_s256_challenge, generate_dummy_password_hash, generate_master_key,
     generate_totp_code_at, hash_password_sync, sha256_hex,
 };
@@ -41,16 +38,9 @@ use url::Url;
 use webauthn_authenticator_rs::AuthenticatorBackend;
 use webauthn_authenticator_rs::softpasskey::SoftPasskey;
 
-const TEST_ISSUER: &str = "https://auth.example.com";
-const TEST_PASSWORD: &str = "Correct-Horse-Battery-Staple-99!";
+use crate::common::{TEST_ISSUER, fast_argon2};
 
-fn fast_argon2() -> Argon2Params {
-    Argon2Params {
-        memory_kib: 1024,
-        iterations: 1,
-        parallelism: 1,
-    }
-}
+const TEST_PASSWORD: &str = "Correct-Horse-Battery-Staple-99!";
 
 struct MfaTestHarness {
     app: Router,
