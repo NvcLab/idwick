@@ -118,6 +118,17 @@
     "passkeyConfirmOnDevice": "Confirm on your device…",
     "passkeyAutofillPlaceholder": "Username (optional, for passkey autofill)",
     "orDivider": "or",
+    "inAppBrowser": {
+      "title": "Opened in an in-app browser",
+      "titleWithApp": "Opened in {{app}} in-app browser",
+      "description": "Passkeys and some sign-in providers may not work inside embedded browsers.",
+      "instructions": "Tap the menu (⋮) or Share icon and choose \"Open in Browser\", or copy this link into Chrome or Safari.",
+      "copyLink": "Copy link",
+      "copied": "Link copied",
+      "copyFailed": "Copy the URL from the address bar.",
+      "dismiss": "Dismiss in-app browser notice",
+      "passkeyUnavailable": "Passkeys are unavailable in this in-app browser. Open this page in your system browser to use a Passkey."
+    },
     "mfa": {
       "title": "Two-factor verification",
       "subtitle": "Confirm your identity to finish signing in.",
