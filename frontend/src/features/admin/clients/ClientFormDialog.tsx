@@ -49,6 +49,7 @@ const clientFormSchema = z
     post_logout_redirect_uris: z.string().optional(),
     allowed_scopes: z.string().trim().min(1, 'scopesRequired'),
     backchannel_logout_uri: z.string().optional(),
+    backchannel_logout_session_required: z.boolean(),
   })
   .superRefine((data, ctx) => {
     if (
@@ -96,6 +97,7 @@ export function ClientFormDialog({
       post_logout_redirect_uris: '',
       allowed_scopes: 'openid profile email',
       backchannel_logout_uri: '',
+      backchannel_logout_session_required: false,
     },
   })
 
@@ -122,6 +124,7 @@ export function ClientFormDialog({
         post_logout_redirect_uris: editingClient.post_logout_redirect_uris.join('\n'),
         allowed_scopes: editingClient.allowed_scopes.join(' '),
         backchannel_logout_uri: editingClient.backchannel_logout_uri ?? '',
+        backchannel_logout_session_required: editingClient.backchannel_logout_session_required,
       })
     } else {
       form.reset({
@@ -134,6 +137,7 @@ export function ClientFormDialog({
         post_logout_redirect_uris: '',
         allowed_scopes: 'openid profile email',
         backchannel_logout_uri: '',
+        backchannel_logout_session_required: false,
       })
     }
   }, [open, editingClient, form])
@@ -413,6 +417,18 @@ export function ClientFormDialog({
               placeholder="https://app.example.com/oidc/backchannel-logout"
               {...form.register('backchannel_logout_uri')}
             />
+          </div>
+
+          <div className="flex items-center gap-2">
+            <input
+              id="backchannel_logout_session_required"
+              type="checkbox"
+              className="h-4 w-4 rounded border-input accent-primary"
+              {...form.register('backchannel_logout_session_required')}
+            />
+            <Label htmlFor="backchannel_logout_session_required" className="text-xs font-normal">
+              {t('admin.clients.backchannelLogoutSessionRequired')}
+            </Label>
           </div>
 
           <DialogFooter>

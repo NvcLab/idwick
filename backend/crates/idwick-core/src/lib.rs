@@ -14,7 +14,7 @@ pub use clock::{Clock, FakeClock, SystemClock};
 pub use errors::CoreError;
 pub use events::{DomainEvent, EventBus, EventSubscriber, NoopEventBus, RecordingEventBus};
 pub use ids::{
-    AuditLogId, ClientId, CredentialId, IdentityId, KeyId, RefreshTokenId, SessionId,
-    TelegramBotId, TokenFamilyId, UserId,
+    AuditLogId, ClientId, ClientSessionId, CredentialId, IdentityId, KeyId, OutboxEventId,
+    RefreshTokenId, SessionId, TelegramBotId, TokenFamilyId, UserId, WebhookEndpointId,
 };
 pub use secrets::{ExposeSecret, SecretBox, SecretString};

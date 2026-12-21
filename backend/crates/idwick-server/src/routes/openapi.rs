@@ -7,8 +7,8 @@ use utoipa::{Modify, OpenApi};
 use crate::http::problem::ApiProblem;
 use crate::routes::internal;
 use crate::routes::v1::{
-    admin, admin_email, admin_roles, admin_telegram, auth, consent, device, dto, email, forward,
-    impersonation, mfa, password, profile, sessions, telegram, ui_config, webauthn,
+    admin, admin_email, admin_roles, admin_telegram, admin_webhooks, auth, consent, device, dto,
+    email, forward, impersonation, mfa, password, profile, sessions, telegram, ui_config, webauthn,
 };
 
 struct SecurityAddon;
@@ -121,6 +121,15 @@ impl Modify for SecurityAddon {
         admin_email::upsert_admin_email_smtp,
         admin_email::delete_admin_email_smtp,
         admin_email::test_admin_email_smtp,
+        admin_webhooks::list_webhooks,
+        admin_webhooks::get_webhook,
+        admin_webhooks::create_webhook,
+        admin_webhooks::update_webhook,
+        admin_webhooks::rotate_webhook_secret,
+        admin_webhooks::delete_webhook,
+        admin_webhooks::test_webhook,
+        admin_webhooks::list_outbox_events,
+        admin_webhooks::retry_outbox_event,
         admin_roles::list_user_roles,
         admin_roles::grant_user_role,
         admin_roles::revoke_user_role,
@@ -281,6 +290,17 @@ impl Modify for SecurityAddon {
             dto::GenerateSupportCodeRequest,
             dto::GenerateSupportCodeResponse,
             dto::ImpersonationRevokedResponse,
+            admin_webhooks::AdminWebhookEndpointDto,
+            admin_webhooks::AdminWebhooksListResponse,
+            admin_webhooks::CreateAdminWebhookRequest,
+            admin_webhooks::CreateAdminWebhookResponse,
+            admin_webhooks::UpdateAdminWebhookRequest,
+            admin_webhooks::RotateWebhookSecretResponse,
+            admin_webhooks::DeleteAdminWebhookResponse,
+            admin_webhooks::TestAdminWebhookResponse,
+            admin_webhooks::AdminOutboxEventDto,
+            admin_webhooks::AdminOutboxCountsDto,
+            admin_webhooks::AdminOutboxListResponse,
         )
     ),
     tags(

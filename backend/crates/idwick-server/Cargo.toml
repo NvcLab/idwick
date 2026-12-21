@@ -57,6 +57,7 @@ base64.workspace = true
 clap.workspace = true
 figment.workspace = true
 governor.workspace = true
+hex.workspace = true
 idwick-core.workspace = true
 idwick-crypto.workspace = true
 idwick-oidc.workspace = true
@@ -65,12 +66,15 @@ idwick-storage.workspace = true
 ipnet.workspace = true
 prometheus-client.workspace = true
 reqwest.workspace = true
+rustls.workspace = true
+rustls-pki-types.workspace = true
 sentry = { workspace = true, optional = true }
 serde.workspace = true
 serde-saphyr.workspace = true
 serde_json.workspace = true
 time.workspace = true
 tokio.workspace = true
+tokio-rustls.workspace = true
 tower.workspace = true
 tower-http.workspace = true
 tracing.workspace = true
@@ -79,6 +83,7 @@ url.workspace = true
 utoipa.workspace = true
 utoipa-scalar.workspace = true
 uuid.workspace = true
+webpki-roots.workspace = true
 
 [dev-dependencies]
 aws-lc-rs.workspace = true

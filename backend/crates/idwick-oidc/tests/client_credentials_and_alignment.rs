@@ -92,6 +92,7 @@ impl TestHarness {
             signing_algorithm,
             is_public,
             backchannel_logout_uri: None,
+            backchannel_logout_session_required: false,
             custom_claims_config: None,
             created_at: now,
             updated_at: now,

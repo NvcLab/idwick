@@ -2,13 +2,14 @@ use std::str::FromStr;
 
 use idwick_core::CoreError;
 use idwick_core::domain::{
-    AuditLogEntry, ClientRoleAssignment, CustomClaimsConfig, OAuthClient, RefreshToken, Session,
-    SigningAlgorithm, SigningKey, SigningKeyStatus, SmtpTlsMode, StoredEmailSmtpConfig,
-    TelegramBot, User, UserCredential, UserIdentity, UserMfaSettings, UserRole,
+    AuditLogEntry, ClientRoleAssignment, CustomClaimsConfig, OAuthClient, OidcClientSession,
+    OutboxEvent, OutboxStatus, RefreshToken, Session, SigningAlgorithm, SigningKey,
+    SigningKeyStatus, SmtpTlsMode, StoredEmailSmtpConfig, TelegramBot, User, UserCredential,
+    UserIdentity, UserMfaSettings, UserRole, WebhookEndpoint,
 };
 use idwick_core::ids::{
-    AuditLogId, ClientId, CredentialId, IdentityId, KeyId, RefreshTokenId, SessionId,
-    TelegramBotId, TokenFamilyId, UserId,
+    AuditLogId, ClientId, ClientSessionId, CredentialId, IdentityId, KeyId, OutboxEventId,
+    RefreshTokenId, SessionId, TelegramBotId, TokenFamilyId, UserId, WebhookEndpointId,
 };
 use idwick_core::secrets::{SecretBox, SecretString};
 use serde_json::Value;
@@ -186,6 +187,7 @@ pub(crate) struct OAuthClientRow {
     pub signing_algorithm: String,
     pub is_public: bool,
     pub backchannel_logout_uri: Option<String>,
+    pub backchannel_logout_session_required: bool,
     pub custom_claims_config: Option<Json<CustomClaimsConfig>>,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
@@ -206,6 +208,7 @@ impl TryFrom<OAuthClientRow> for OAuthClient {
             signing_algorithm: row.signing_algorithm.parse::<SigningAlgorithm>()?,
             is_public: row.is_public,
             backchannel_logout_uri: row.backchannel_logout_uri,
+            backchannel_logout_session_required: row.backchannel_logout_session_required,
             custom_claims_config: row.custom_claims_config.map(|j| j.0),
             created_at: row.created_at,
             updated_at: row.updated_at,
@@ -451,6 +454,95 @@ impl From<UserMfaSettingsRow> for UserMfaSettings {
             require_mfa_on_magic_link: row.require_mfa_on_magic_link,
             require_mfa_after_passkey: row.require_mfa_after_passkey,
             totp_last_step: row.totp_last_step,
+            updated_at: row.updated_at,
+        }
+    }
+}
+
+#[derive(FromRow)]
+pub(crate) struct OidcClientSessionRow {
+    pub sid: Uuid,
+    pub session_id: Uuid,
+    pub user_id: Uuid,
+    pub client_id: String,
+    pub created_at: OffsetDateTime,
+    pub revoked_at: Option<OffsetDateTime>,
+}
+
+impl TryFrom<OidcClientSessionRow> for OidcClientSession {
+    type Error = CoreError;
+
+    fn try_from(row: OidcClientSessionRow) -> Result<Self, Self::Error> {
+        Ok(Self {
+            sid: ClientSessionId::from_uuid(row.sid),
+            session_id: SessionId::from_uuid(row.session_id),
+            user_id: UserId::from_uuid(row.user_id),
+            client_id: ClientId::new(row.client_id)?,
+            created_at: row.created_at,
+            revoked_at: row.revoked_at,
+        })
+    }
+}
+
+#[derive(FromRow)]
+pub(crate) struct OutboxEventRow {
+    pub id: Uuid,
+    pub topic: String,
+    pub payload: Json<Value>,
+    pub status: String,
+    pub attempts: i32,
+    pub max_attempts: i32,
+    pub next_attempt_at: OffsetDateTime,
+    pub last_error: Option<String>,
+    pub created_at: OffsetDateTime,
+    pub delivered_at: Option<OffsetDateTime>,
+}
+
+impl TryFrom<OutboxEventRow> for OutboxEvent {
+    type Error = CoreError;
+
+    fn try_from(row: OutboxEventRow) -> Result<Self, Self::Error> {
+        let attempts = u32::try_from(row.attempts)
+            .map_err(|_| CoreError::Storage("negative outbox attempts in database".into()))?;
+        let max_attempts = u32::try_from(row.max_attempts)
+            .map_err(|_| CoreError::Storage("invalid outbox max_attempts in database".into()))?;
+        Ok(Self {
+            id: OutboxEventId::from_uuid(row.id),
+            topic: row.topic,
+            payload: row.payload.0,
+            status: OutboxStatus::from_str(&row.status)?,
+            attempts,
+            max_attempts,
+            next_attempt_at: row.next_attempt_at,
+            last_error: row.last_error,
+            created_at: row.created_at,
+            delivered_at: row.delivered_at,
+        })
+    }
+}
+
+#[derive(FromRow)]
+pub(crate) struct WebhookEndpointRow {
+    pub id: Uuid,
+    pub url: String,
+    pub events: Vec<String>,
+    pub signing_secret_encrypted: Vec<u8>,
+    pub kek_version: i16,
+    pub enabled: bool,
+    pub created_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
+}
+
+impl From<WebhookEndpointRow> for WebhookEndpoint {
+    fn from(row: WebhookEndpointRow) -> Self {
+        Self {
+            id: WebhookEndpointId::from_uuid(row.id),
+            url: row.url,
+            events: row.events,
+            signing_secret_encrypted: row.signing_secret_encrypted,
+            kek_version: row.kek_version,
+            enabled: row.enabled,
+            created_at: row.created_at,
             updated_at: row.updated_at,
         }
     }

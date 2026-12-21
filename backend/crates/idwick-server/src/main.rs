@@ -24,6 +24,7 @@ use idwick_server::http::rate_limit::HybridRateLimiter;
 use idwick_server::observability::{
     Metrics, MetricsEventBus, build_metrics_router, init_sentry, init_tracing,
 };
+use idwick_server::outbox::{OutboxDispatcher, spawn_outbox_dispatcher_task};
 use idwick_server::state::AppState;
 use idwick_server::{build_router, shutdown_signal};
 use idwick_storage::{
@@ -506,6 +507,20 @@ async fn run_server(
         config.retention_cleanup_interval(),
         worker_shutdown_rx.clone(),
     );
+    let outbox_dispatcher = OutboxDispatcher::new(
+        Arc::clone(&storage),
+        Arc::clone(&clock),
+        Arc::clone(&key_manager),
+        Arc::clone(&runtime_config),
+        Arc::clone(&metrics),
+    );
+    let outbox_poll_interval =
+        Duration::from_millis(config.outbound.outbox_poll_interval_ms.max(100));
+    let mut outbox_handle = spawn_outbox_dispatcher_task(
+        outbox_dispatcher,
+        outbox_poll_interval,
+        worker_shutdown_rx.clone(),
+    );
 
     let state = AppState {
         storage,
@@ -591,6 +606,13 @@ async fn run_server(
     {
         tracing::warn!("timed out waiting for key retirement worker shutdown; aborting task");
         key_retirement_handle.abort();
+    }
+    if tokio::time::timeout(shutdown_timeout, &mut outbox_handle)
+        .await
+        .is_err()
+    {
+        tracing::warn!("timed out waiting for outbox dispatcher shutdown; aborting task");
+        outbox_handle.abort();
     }
     if let Some(valkey_cache) = valkey_shutdown_handle
         && tokio::time::timeout(shutdown_timeout, valkey_cache.quit())

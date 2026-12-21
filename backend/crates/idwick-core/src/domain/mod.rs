@@ -13,8 +13,9 @@ use time::OffsetDateTime;
 
 use crate::CoreError;
 use crate::ids::{
-    AuditLogId, ClientId, CredentialId, IdentityId, KeyId, MfaBackupCodeId, RefreshTokenId,
-    SessionId, TelegramBotId, TokenFamilyId, UserId,
+    AuditLogId, ClientId, ClientSessionId, CredentialId, IdentityId, KeyId, MfaBackupCodeId,
+    OutboxEventId, RefreshTokenId, SessionId, TelegramBotId, TokenFamilyId, UserId,
+    WebhookEndpointId,
 };
 use crate::secrets::{ExposeSecret, SecretBox, SecretString};
 
@@ -646,6 +647,8 @@ pub const RESERVED_JWT_CLAIMS: &[&str] = &[
     "azp",
     "client_id",
     "act",
+    "sid",
+    "events",
 ];
 
 /// Validates a per-client RBAC role name against `^[a-z0-9][a-z0-9_.:-]{0,63}$`.
@@ -861,6 +864,7 @@ pub struct OAuthClient {
     pub signing_algorithm: SigningAlgorithm,
     pub is_public: bool,
     pub backchannel_logout_uri: Option<String>,
+    pub backchannel_logout_session_required: bool,
     pub custom_claims_config: Option<CustomClaimsConfig>,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
@@ -1113,6 +1117,7 @@ pub struct RetentionCleanupReport {
     pub expired_sessions: u64,
     pub expired_refresh_tokens: u64,
     pub expired_audit_logs: u64,
+    pub expired_outbox_events: u64,
 }
 
 /// Maximum allowed byte length for an email address (RFC 5321).
@@ -1242,6 +1247,167 @@ impl fmt::Debug for StoredEmailSmtpConfig {
             .field("timeout_secs", &self.timeout_secs)
             .field("magic_link_enabled", &self.magic_link_enabled)
             .field("otp_enabled", &self.otp_enabled)
+            .field("updated_at", &self.updated_at)
+            .finish()
+    }
+}
+
+/// Outbox topic for OIDC Back-Channel Logout 1.0 `logout_token` deliveries.
+pub const OUTBOX_TOPIC_BACKCHANNEL_LOGOUT: &str = "oidc.backchannel_logout";
+/// Outbox topic for signed HMAC-SHA256 webhook deliveries.
+pub const OUTBOX_TOPIC_WEBHOOK: &str = "webhook.delivery";
+/// Outbox topic for optional audit log exports (Webhook / RFC 5424 Syslog).
+pub const OUTBOX_TOPIC_AUDIT_EXPORT: &str = "audit.export";
+
+/// Default maximum delivery attempts before an outbox event moves to `dead_letter`.
+pub const DEFAULT_OUTBOX_MAX_ATTEMPTS: u32 = 8;
+/// Maximum byte length stored in `outbox_events.last_error`.
+pub const MAX_OUTBOX_ERROR_LEN: usize = 1024;
+/// Maximum allowed URL length for `webhook_endpoints.url`.
+pub const MAX_WEBHOOK_URL_LEN: usize = 2048;
+
+/// Supported webhook event types that administrators may subscribe to.
+pub const SUPPORTED_WEBHOOK_EVENTS: &[&str] = &[
+    "user.created",
+    "user.updated",
+    "user.deleted",
+    "login.succeeded",
+    "session.revoked",
+    "mfa.changed",
+    "client.updated",
+    "role.changed",
+];
+
+/// Validates and deduplicates a webhook subscription's event list against `SUPPORTED_WEBHOOK_EVENTS`.
+pub fn validate_webhook_events(events: &[String]) -> Result<Vec<String>, CoreError> {
+    if events.is_empty() {
+        return Err(CoreError::InvalidInput(
+            "webhook must subscribe to at least one supported event".into(),
+        ));
+    }
+    let mut normalized = Vec::with_capacity(events.len());
+    for raw in events {
+        let ev = raw.trim();
+        if !SUPPORTED_WEBHOOK_EVENTS.contains(&ev) {
+            return Err(CoreError::InvalidInput(format!(
+                "unsupported webhook event '{ev}'; supported events: {}",
+                SUPPORTED_WEBHOOK_EVENTS.join(", ")
+            )));
+        }
+        if !normalized.iter().any(|existing: &String| existing == ev) {
+            normalized.push(ev.to_owned());
+        }
+    }
+    Ok(normalized)
+}
+
+/// Delivery lifecycle state of a transactional outbox event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OutboxStatus {
+    Pending,
+    Processing,
+    Delivered,
+    DeadLetter,
+}
+
+impl OutboxStatus {
+    #[must_use]
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Processing => "processing",
+            Self::Delivered => "delivered",
+            Self::DeadLetter => "dead_letter",
+        }
+    }
+}
+
+impl fmt::Display for OutboxStatus {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for OutboxStatus {
+    type Err = CoreError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "pending" => Ok(Self::Pending),
+            "processing" => Ok(Self::Processing),
+            "delivered" => Ok(Self::Delivered),
+            "dead_letter" => Ok(Self::DeadLetter),
+            other => Err(CoreError::InvalidInput(format!(
+                "invalid outbox status '{other}'"
+            ))),
+        }
+    }
+}
+
+/// Transactional outbox event persisted atomically alongside auth/admin mutations.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutboxEvent {
+    pub id: OutboxEventId,
+    pub topic: String,
+    pub payload: Value,
+    pub status: OutboxStatus,
+    pub attempts: u32,
+    pub max_attempts: u32,
+    #[serde(with = "time::serde::rfc3339")]
+    pub next_attempt_at: OffsetDateTime,
+    pub last_error: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub delivered_at: Option<OffsetDateTime>,
+}
+
+/// Aggregated counts of outbox events grouped by status.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OutboxStatusCounts {
+    pub pending: u64,
+    pub processing: u64,
+    pub delivered: u64,
+    pub dead_letter: u64,
+}
+
+/// Tracked OIDC Relying Party session (`sid`) linked to an idwick SSO session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct OidcClientSession {
+    pub sid: ClientSessionId,
+    pub session_id: SessionId,
+    pub user_id: UserId,
+    pub client_id: ClientId,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub revoked_at: Option<OffsetDateTime>,
+}
+
+/// Registered outbound webhook endpoint with an AES-256-GCM KEK-encrypted signing secret.
+#[derive(Clone, PartialEq, Eq)]
+pub struct WebhookEndpoint {
+    pub id: WebhookEndpointId,
+    pub url: String,
+    pub events: Vec<String>,
+    pub signing_secret_encrypted: Vec<u8>,
+    pub kek_version: i16,
+    pub enabled: bool,
+    pub created_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
+}
+
+impl fmt::Debug for WebhookEndpoint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("WebhookEndpoint")
+            .field("id", &self.id)
+            .field("url", &self.url)
+            .field("events", &self.events)
+            .field("signing_secret_encrypted", &"[REDACTED]")
+            .field("kek_version", &self.kek_version)
+            .field("enabled", &self.enabled)
+            .field("created_at", &self.created_at)
             .field("updated_at", &self.updated_at)
             .finish()
     }

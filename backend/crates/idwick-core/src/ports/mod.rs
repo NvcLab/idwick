@@ -7,13 +7,14 @@ use time::OffsetDateTime;
 
 use crate::CoreError;
 use crate::domain::{
-    AuditLogEntry, ClientRoleAssignment, OAuthClient, RefreshToken, RetentionCleanupReport,
-    Session, SigningKey, SigningKeyStatus, StoredEmailSmtpConfig, TelegramBot, User,
-    UserCredential, UserIdentity, UserMfaBackupCode, UserMfaSettings, UserRole,
+    AuditLogEntry, ClientRoleAssignment, OAuthClient, OidcClientSession, OutboxEvent, OutboxStatus,
+    OutboxStatusCounts, RefreshToken, RetentionCleanupReport, Session, SigningKey,
+    SigningKeyStatus, StoredEmailSmtpConfig, TelegramBot, User, UserCredential, UserIdentity,
+    UserMfaBackupCode, UserMfaSettings, UserRole, WebhookEndpoint,
 };
 use crate::ids::{
-    ClientId, CredentialId, IdentityId, KeyId, RefreshTokenId, SessionId, TelegramBotId,
-    TokenFamilyId, UserId,
+    ClientId, CredentialId, IdentityId, KeyId, OutboxEventId, RefreshTokenId, SessionId,
+    TelegramBotId, TokenFamilyId, UserId, WebhookEndpointId,
 };
 use crate::secrets::{SecretBox, SecretString};
 
@@ -346,6 +347,121 @@ pub trait UserClientRoleRepo: Send {
     ) -> Result<Vec<ClientRoleAssignment>, CoreError>;
 }
 
+/// Filter and pagination parameters for listing outbox events.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct OutboxListFilter {
+    pub status: Option<OutboxStatus>,
+    pub topic: Option<String>,
+    pub limit: u32,
+    pub offset: u64,
+}
+
+/// Transactional repository for `oidc_client_sessions` (OIDC Back-Channel Logout `sid` tracking).
+#[async_trait]
+pub trait OidcClientSessionRepo: Send {
+    async fn create_client_session(
+        &mut self,
+        session: &OidcClientSession,
+    ) -> Result<OidcClientSession, CoreError>;
+    async fn list_active_client_sessions_for_sso_session(
+        &mut self,
+        session_id: SessionId,
+    ) -> Result<Vec<OidcClientSession>, CoreError>;
+    async fn list_active_client_sessions_for_user(
+        &mut self,
+        user_id: UserId,
+    ) -> Result<Vec<OidcClientSession>, CoreError>;
+    /// Marks all active client sessions linked to `session_id` as revoked and returns them.
+    async fn revoke_client_sessions_for_sso_session(
+        &mut self,
+        session_id: SessionId,
+        revoked_at: OffsetDateTime,
+    ) -> Result<Vec<OidcClientSession>, CoreError>;
+    /// Marks all active client sessions owned by `user_id` as revoked and returns them.
+    async fn revoke_client_sessions_for_user(
+        &mut self,
+        user_id: UserId,
+        revoked_at: OffsetDateTime,
+    ) -> Result<Vec<OidcClientSession>, CoreError>;
+    /// Marks all active client sessions owned by `user_id` except those linked to `keep_session_id`
+    /// as revoked and returns them.
+    async fn revoke_other_client_sessions_for_user(
+        &mut self,
+        user_id: UserId,
+        keep_session_id: SessionId,
+        revoked_at: OffsetDateTime,
+    ) -> Result<Vec<OidcClientSession>, CoreError>;
+}
+
+/// Transactional repository for `outbox_events` (`SKIP LOCKED` delivery queue).
+#[async_trait]
+pub trait OutboxRepo: Send {
+    async fn enqueue_outbox_event(&mut self, event: &OutboxEvent)
+    -> Result<OutboxEvent, CoreError>;
+    /// Atomically claims up to `limit` due pending outbox events (`next_attempt_at <= now`)
+    /// using `SELECT ... FOR UPDATE SKIP LOCKED` and transitions them to `processing`.
+    async fn claim_due_outbox_events(
+        &mut self,
+        now: OffsetDateTime,
+        limit: u32,
+    ) -> Result<Vec<OutboxEvent>, CoreError>;
+    async fn mark_outbox_delivered(
+        &mut self,
+        id: OutboxEventId,
+        delivered_at: OffsetDateTime,
+    ) -> Result<bool, CoreError>;
+    async fn mark_outbox_failed(
+        &mut self,
+        id: OutboxEventId,
+        attempts: u32,
+        next_attempt_at: OffsetDateTime,
+        dead_letter: bool,
+        last_error: &str,
+    ) -> Result<bool, CoreError>;
+    /// Resets a failed/dead-letter outbox event back to `pending` for immediate retry.
+    async fn retry_outbox_event(
+        &mut self,
+        id: OutboxEventId,
+        now: OffsetDateTime,
+    ) -> Result<Option<OutboxEvent>, CoreError>;
+    async fn find_outbox_event(
+        &mut self,
+        id: OutboxEventId,
+    ) -> Result<Option<OutboxEvent>, CoreError>;
+    async fn list_outbox_events(
+        &mut self,
+        filter: &OutboxListFilter,
+    ) -> Result<Paginated<OutboxEvent>, CoreError>;
+    async fn count_outbox_by_status(&mut self) -> Result<OutboxStatusCounts, CoreError>;
+}
+
+/// Transactional repository for `webhook_endpoints`.
+#[async_trait]
+pub trait WebhookEndpointRepo: Send {
+    async fn create_webhook_endpoint(
+        &mut self,
+        endpoint: &WebhookEndpoint,
+    ) -> Result<WebhookEndpoint, CoreError>;
+    async fn find_webhook_endpoint(
+        &mut self,
+        id: WebhookEndpointId,
+    ) -> Result<Option<WebhookEndpoint>, CoreError>;
+    async fn find_webhook_endpoint_for_update(
+        &mut self,
+        id: WebhookEndpointId,
+    ) -> Result<Option<WebhookEndpoint>, CoreError>;
+    async fn list_webhook_endpoints(&mut self) -> Result<Vec<WebhookEndpoint>, CoreError>;
+    async fn list_enabled_webhooks_for_event(
+        &mut self,
+        event_type: &str,
+    ) -> Result<Vec<WebhookEndpoint>, CoreError>;
+    async fn update_webhook_endpoint(
+        &mut self,
+        endpoint: &WebhookEndpoint,
+    ) -> Result<WebhookEndpoint, CoreError>;
+    async fn delete_webhook_endpoint(&mut self, id: WebhookEndpointId) -> Result<bool, CoreError>;
+}
+
 /// Transactional unit of work ensuring multi-table mutations commit atomically.
 #[async_trait]
 pub trait UnitOfWork:
@@ -361,6 +477,9 @@ pub trait UnitOfWork:
     + EmailSmtpConfigRepo
     + MfaRepo
     + UserClientRoleRepo
+    + OidcClientSessionRepo
+    + OutboxRepo
+    + WebhookEndpointRepo
     + Send
 {
     async fn commit(self: Box<Self>) -> Result<(), CoreError>;

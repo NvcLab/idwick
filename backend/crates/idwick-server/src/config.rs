@@ -101,6 +101,10 @@ pub struct AppConfig {
     #[serde(default)]
     pub impersonation: ImpersonationServerConfig,
     #[serde(default)]
+    pub outbound: OutboundConfig,
+    #[serde(default)]
+    pub audit_export: AuditExportConfig,
+    #[serde(default)]
     pub oauth_clients: Vec<DeclarativeOAuthClientConfig>,
     #[serde(skip)]
     pub dev_mode: bool,
@@ -908,6 +912,170 @@ pub struct RuntimeConfig {
     pub password: PasswordRuntimeConfig,
     pub anti_abuse: AntiAbuseRuntimeConfig,
     pub impersonation: ImpersonationRuntimeConfig,
+    pub outbound: OutboundConfig,
+    pub audit_export: AuditExportConfig,
+}
+
+fn default_outbound_connect_timeout_secs() -> u64 {
+    3
+}
+fn default_outbound_request_timeout_secs() -> u64 {
+    10
+}
+fn default_outbox_poll_interval_ms() -> u64 {
+    1000
+}
+fn default_outbox_batch_size() -> u32 {
+    25
+}
+fn default_outbox_max_attempts() -> u32 {
+    8
+}
+fn default_outbox_base_backoff_secs() -> u64 {
+    5
+}
+fn default_outbox_max_backoff_secs() -> u64 {
+    3600
+}
+
+/// Outbound HTTP & transactional outbox dispatcher configuration (SSRF guard, timeouts, backoff).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OutboundConfig {
+    /// Allow outbound webhook / back-channel logout / audit export requests to private, loopback,
+    /// or link-local IP addresses (and `http://` scheme). Disabled by default (`false`).
+    #[serde(default)]
+    pub allow_private_ips: bool,
+    #[serde(default = "default_outbound_connect_timeout_secs")]
+    pub connect_timeout_secs: u64,
+    #[serde(default = "default_outbound_request_timeout_secs")]
+    pub request_timeout_secs: u64,
+    #[serde(default = "default_outbox_poll_interval_ms")]
+    pub outbox_poll_interval_ms: u64,
+    #[serde(default = "default_outbox_batch_size")]
+    pub outbox_batch_size: u32,
+    #[serde(default = "default_outbox_max_attempts")]
+    pub outbox_max_attempts: u32,
+    #[serde(default = "default_outbox_base_backoff_secs")]
+    pub outbox_base_backoff_secs: u64,
+    #[serde(default = "default_outbox_max_backoff_secs")]
+    pub outbox_max_backoff_secs: u64,
+}
+
+impl Default for OutboundConfig {
+    fn default() -> Self {
+        Self {
+            allow_private_ips: false,
+            connect_timeout_secs: default_outbound_connect_timeout_secs(),
+            request_timeout_secs: default_outbound_request_timeout_secs(),
+            outbox_poll_interval_ms: default_outbox_poll_interval_ms(),
+            outbox_batch_size: default_outbox_batch_size(),
+            outbox_max_attempts: default_outbox_max_attempts(),
+            outbox_base_backoff_secs: default_outbox_base_backoff_secs(),
+            outbox_max_backoff_secs: default_outbox_max_backoff_secs(),
+        }
+    }
+}
+
+/// Target sink type for optional `audit_logs` export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuditExportSink {
+    #[default]
+    Webhook,
+    Syslog,
+}
+
+/// Transport protocol for RFC 5424 Syslog audit log export.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SyslogTransport {
+    #[default]
+    Udp,
+    Tcp,
+    Tls,
+}
+
+fn default_syslog_port() -> u16 {
+    514
+}
+fn default_syslog_app_name() -> String {
+    "idwick".to_owned()
+}
+fn default_syslog_facility() -> u8 {
+    // 10 = security/authorization messages (authpriv)
+    10
+}
+fn default_syslog_severity() -> u8 {
+    // 6 = Informational
+    6
+}
+
+/// Signed webhook sink configuration for optional `audit_logs` export.
+#[derive(Clone, Default, Deserialize)]
+pub struct AuditExportWebhookConfig {
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub signing_secret: SecretString,
+}
+
+impl std::fmt::Debug for AuditExportWebhookConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AuditExportWebhookConfig")
+            .field("url", &self.url)
+            .field("signing_secret", &"[REDACTED]")
+            .finish()
+    }
+}
+
+/// RFC 5424 Syslog sink configuration for optional `audit_logs` export.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AuditExportSyslogConfig {
+    #[serde(default)]
+    pub transport: SyslogTransport,
+    #[serde(default)]
+    pub host: String,
+    #[serde(default = "default_syslog_port")]
+    pub port: u16,
+    #[serde(default = "default_syslog_app_name")]
+    pub app_name: String,
+    #[serde(default)]
+    pub hostname: Option<String>,
+    #[serde(default = "default_syslog_facility")]
+    pub facility: u8,
+    #[serde(default = "default_syslog_severity")]
+    pub severity: u8,
+    #[serde(default)]
+    pub tls_server_name: Option<String>,
+}
+
+impl Default for AuditExportSyslogConfig {
+    fn default() -> Self {
+        Self {
+            transport: SyslogTransport::Udp,
+            host: String::new(),
+            port: default_syslog_port(),
+            app_name: default_syslog_app_name(),
+            hostname: None,
+            facility: default_syslog_facility(),
+            severity: default_syslog_severity(),
+            tls_server_name: None,
+        }
+    }
+}
+
+/// Optional config-driven export of `audit_logs` via signed Webhook or RFC 5424 Syslog.
+/// Disabled by default (zero outbound traffic unless explicitly configured).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct AuditExportConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub sink: AuditExportSink,
+    #[serde(default)]
+    pub webhook: AuditExportWebhookConfig,
+    #[serde(default)]
+    pub syslog: AuditExportSyslogConfig,
 }
 
 /// Configurable audited admin impersonation mode (`impersonation.mode` / `IMPERSONATION_MODE`).
@@ -1579,6 +1747,8 @@ impl RuntimeConfig {
             password: PasswordRuntimeConfig::default(),
             anti_abuse: AntiAbuseRuntimeConfig::default(),
             impersonation: ImpersonationRuntimeConfig::default(),
+            outbound: OutboundConfig::default(),
+            audit_export: AuditExportConfig::default(),
         })
     }
 }
@@ -2159,6 +2329,8 @@ pub struct DeclarativeOAuthClientConfig {
     #[serde(default)]
     pub backchannel_logout_uri: Option<String>,
     #[serde(default)]
+    pub backchannel_logout_session_required: bool,
+    #[serde(default)]
     pub custom_claims_config: Option<idwick_core::domain::CustomClaimsConfig>,
 }
 
@@ -2301,6 +2473,7 @@ impl DeclarativeOAuthClientConfig {
             signing_algorithm,
             is_public: self.is_public,
             backchannel_logout_uri: self.backchannel_logout_uri.clone(),
+            backchannel_logout_session_required: self.backchannel_logout_session_required,
             custom_claims_config: self.custom_claims_config.clone(),
             created_at: now,
             updated_at: now,
@@ -2596,6 +2769,38 @@ impl AppConfig {
                 format!("invalid AUDIT_RETENTION_DAYS value: '{audit_retention_days}'")
             })?;
             figment = figment.merge(("retention.audit_retention_days", parsed));
+        }
+        if let Some(allow_priv) = non_empty_env("OUTBOUND_ALLOW_PRIVATE_IPS") {
+            let parsed = parse_bool_env("OUTBOUND_ALLOW_PRIVATE_IPS", &allow_priv)?;
+            figment = figment.merge(("outbound.allow_private_ips", parsed));
+        }
+        if let Some(audit_export_enabled) = non_empty_env("AUDIT_EXPORT_ENABLED") {
+            let parsed = parse_bool_env("AUDIT_EXPORT_ENABLED", &audit_export_enabled)?;
+            figment = figment.merge(("audit_export.enabled", parsed));
+        }
+        if let Some(sink) = non_empty_env("AUDIT_EXPORT_SINK") {
+            figment = figment.merge(("audit_export.sink", sink));
+        }
+        if let Some(url) = non_empty_env("AUDIT_EXPORT_WEBHOOK_URL") {
+            figment = figment.merge(("audit_export.webhook.url", url));
+        }
+        if let Some(secret) = non_empty_env("AUDIT_EXPORT_WEBHOOK_SECRET") {
+            figment = figment.merge(("audit_export.webhook.signing_secret", secret));
+        }
+        if let Some(transport) = non_empty_env("AUDIT_EXPORT_SYSLOG_TRANSPORT") {
+            figment = figment.merge(("audit_export.syslog.transport", transport));
+        }
+        if let Some(host) = non_empty_env("AUDIT_EXPORT_SYSLOG_HOST") {
+            figment = figment.merge(("audit_export.syslog.host", host));
+        }
+        if let Some(port) = non_empty_env("AUDIT_EXPORT_SYSLOG_PORT") {
+            let parsed = port
+                .parse::<u16>()
+                .with_context(|| format!("invalid AUDIT_EXPORT_SYSLOG_PORT value: '{port}'"))?;
+            figment = figment.merge(("audit_export.syslog.port", parsed));
+        }
+        if let Some(app_name) = non_empty_env("AUDIT_EXPORT_SYSLOG_APP_NAME") {
+            figment = figment.merge(("audit_export.syslog.app_name", app_name));
         }
         if let Some(issuer) = non_empty_env("OIDC_ISSUER") {
             figment = figment.merge(("oidc.issuer", issuer));
@@ -3391,6 +3596,8 @@ impl AppConfig {
             password: password_runtime,
             anti_abuse: anti_abuse_runtime,
             impersonation: impersonation_runtime,
+            outbound: self.outbound.clone(),
+            audit_export: self.audit_export.clone(),
         })
     }
 
@@ -3769,6 +3976,7 @@ mod tests {
             signing_algorithm: None,
             is_public: true,
             backchannel_logout_uri: None,
+            backchannel_logout_session_required: false,
             custom_claims_config: None,
         };
         let domain = valid_public.to_domain(OffsetDateTime::UNIX_EPOCH).unwrap();
@@ -3819,6 +4027,7 @@ mod tests {
             signing_algorithm: Some("RS256".into()),
             is_public: false,
             backchannel_logout_uri: None,
+            backchannel_logout_session_required: false,
             custom_claims_config: None,
         };
         let domain = valid_m2m.to_domain(OffsetDateTime::UNIX_EPOCH).unwrap();

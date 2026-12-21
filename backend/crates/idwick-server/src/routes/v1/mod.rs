@@ -2,6 +2,7 @@ pub mod admin;
 pub mod admin_email;
 pub mod admin_roles;
 pub mod admin_telegram;
+pub mod admin_webhooks;
 pub mod auth;
 pub mod consent;
 pub mod device;
@@ -318,6 +319,32 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(
             "/api/v1/admin/impersonation/start",
             post(impersonation::start_direct_impersonation),
+        )
+        .route(
+            "/api/v1/admin/webhooks",
+            get(admin_webhooks::list_webhooks).post(admin_webhooks::create_webhook),
+        )
+        .route(
+            "/api/v1/admin/webhooks/{id}",
+            get(admin_webhooks::get_webhook)
+                .patch(admin_webhooks::update_webhook)
+                .delete(admin_webhooks::delete_webhook),
+        )
+        .route(
+            "/api/v1/admin/webhooks/{id}/rotate-secret",
+            post(admin_webhooks::rotate_webhook_secret),
+        )
+        .route(
+            "/api/v1/admin/webhooks/{id}/test",
+            post(admin_webhooks::test_webhook),
+        )
+        .route(
+            "/api/v1/admin/outbox",
+            get(admin_webhooks::list_outbox_events),
+        )
+        .route(
+            "/api/v1/admin/outbox/{id}/retry",
+            post(admin_webhooks::retry_outbox_event),
         )
         .route("/api/v1/admin/audit-logs", get(admin::list_audit_logs))
         .layer(middleware::from_fn_with_state(state, v1_guard_middleware))
