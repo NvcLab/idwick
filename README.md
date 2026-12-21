@@ -6,12 +6,15 @@
 
 <p align="center">
   <a href="https://idwick.nvclab.com"><img src="https://img.shields.io/badge/website-idwick.nvclab.com-EB550C.svg" alt="Website" /></a>
+  <a href="https://id.nvclab.com"><img src="https://img.shields.io/badge/live%20demo-id.nvclab.com-10B981.svg" alt="Live Demo" /></a>
   <a href="docs/roadmap.md"><img src="https://img.shields.io/badge/release-v0.6.0%20WIP-orange.svg" alt="Release: v0.6.0 WIP" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MPL_2.0-brightgreen.svg" alt="License: MPL 2.0" /></a>
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/backend-Rust%20%28Axum%29-000000.svg?logo=rust" alt="Rust (Axum)" /></a>
 </p>
 
 **idwick** is a self-hosted **OpenID Connect (OIDC) Identity Provider** and user account portal written in **Rust**. It runs in ~18 MB RSS (~3–6 MB container working set), needs no Node.js runtime in production, and sends no telemetry.
+
+- **Live demo:** [id.nvclab.com](https://id.nvclab.com) (running the latest build in production)
 
 Use it as a headless API behind your own frontend (`SERVE_UI=false`), serve the built-in React UI from the same binary (`SERVE_UI=true`), or put it in front of homelab and internal apps with Caddy, Nginx, or Traefik `forward_auth`.
 

@@ -86,10 +86,41 @@ export function detectInAppBrowser(userAgent: string): InAppBrowserDetection {
   return NOT_IN_APP
 }
 
+const TELEGRAM_WEBVIEW_RESULT: InAppBrowserDetection = {
+  isInApp: true,
+  app: 'telegram',
+  label: 'Telegram',
+}
+
 /**
- * Convenience wrapper reading `navigator.userAgent` safely in browser runtimes.
+ * Checks for native JS bridge globals injected exclusively by Telegram's
+ * embedded WebView on Android and iOS (even when the User-Agent mimics
+ * standard Chrome or Safari).
+ */
+export function hasTelegramWebViewBridge(
+  runtimeWindow: Record<string, unknown> | null | undefined,
+): boolean {
+  if (!runtimeWindow) {
+    return false
+  }
+  return (
+    typeof runtimeWindow.TelegramWebviewProxy !== 'undefined' ||
+    typeof runtimeWindow.TelegramWebview !== 'undefined' ||
+    typeof runtimeWindow.TelegramWebviewProxyProto !== 'undefined'
+  )
+}
+
+/**
+ * Convenience wrapper reading Telegram's WebView JS bridge and
+ * `navigator.userAgent` safely in browser runtimes.
  */
 export function getCurrentInAppBrowser(): InAppBrowserDetection {
+  if (
+    typeof window !== 'undefined' &&
+    hasTelegramWebViewBridge(window as unknown as Record<string, unknown>)
+  ) {
+    return TELEGRAM_WEBVIEW_RESULT
+  }
   if (typeof navigator === 'undefined') {
     return NOT_IN_APP
   }
