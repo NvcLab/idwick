@@ -7,7 +7,10 @@ use arc_swap::ArcSwap;
 use axum::Router;
 use axum::body::Body;
 #[cfg(feature = "bundled-ui")]
-use axum::http::header::{CONTENT_SECURITY_POLICY, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS};
+use axum::http::header::{
+    ACCEPT_ENCODING, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_SECURITY_POLICY, ETAG, IF_NONE_MATCH,
+    VARY, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS,
+};
 use axum::http::header::{CONTENT_TYPE, COOKIE, LOCATION, ORIGIN};
 use axum::http::{Method, Request, StatusCode};
 use http_body_util::BodyExt;
@@ -336,6 +339,266 @@ async fn serve_ui_true_serves_spa_routes_with_strict_csp_and_blocks_traversal() 
         .await
         .unwrap();
     assert_eq!(missing_api.status(), StatusCode::NOT_FOUND);
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[cfg(feature = "bundled-ui")]
+#[tokio::test]
+async fn precompressed_spa_assets_negotiate_encoding_and_support_etag_304() {
+    let temp_dir =
+        std::env::temp_dir().join(format!("idwick-ui-precomp-test-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(temp_dir.join("assets")).unwrap();
+
+    let html_plain = b"<!doctype html><html><body><div id=\"root\"></div></body></html>";
+    let html_br = b"fake-brotli-index-html-payload";
+    let html_gz = b"fake-gzip-index-html-payload";
+    std::fs::write(temp_dir.join("index.html"), html_plain).unwrap();
+    std::fs::write(temp_dir.join("index.html.br"), html_br).unwrap();
+    std::fs::write(temp_dir.join("index.html.gz"), html_gz).unwrap();
+
+    let js_plain = b"console.log('idwick-bundle');";
+    let js_br = b"fake-brotli-js-payload";
+    let js_gz = b"fake-gzip-js-payload";
+    std::fs::write(temp_dir.join("assets/app-abc123.js"), js_plain).unwrap();
+    std::fs::write(temp_dir.join("assets/app-abc123.js.br"), js_br).unwrap();
+    std::fs::write(temp_dir.join("assets/app-abc123.js.gz"), js_gz).unwrap();
+
+    let svg_plain = b"<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>";
+    let svg_gz = b"fake-gzip-svg-payload";
+    std::fs::write(temp_dir.join("logo.svg"), svg_plain).unwrap();
+    std::fs::write(temp_dir.join("logo.svg.gz"), svg_gz).unwrap();
+
+    let harness = setup_harness(true, Some(temp_dir.clone()), None).await;
+
+    // 1. Accept-Encoding: br serves .br sidecar with Content-Encoding: br, Vary, ETag, and strict headers
+    let br_resp = harness
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/assets/app-abc123.js")
+                .header(ACCEPT_ENCODING, "gzip, deflate, br")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(br_resp.status(), StatusCode::OK);
+    assert_eq!(br_resp.headers().get(CONTENT_ENCODING).unwrap(), "br");
+    assert_eq!(br_resp.headers().get(VARY).unwrap(), "Accept-Encoding");
+    assert_eq!(
+        br_resp.headers().get(CONTENT_TYPE).unwrap(),
+        "text/javascript; charset=utf-8"
+    );
+    assert_eq!(
+        br_resp.headers().get(CACHE_CONTROL).unwrap(),
+        "public, max-age=31536000, immutable"
+    );
+    assert_eq!(br_resp.headers().get(X_FRAME_OPTIONS).unwrap(), "DENY");
+    assert_eq!(
+        br_resp.headers().get(X_CONTENT_TYPE_OPTIONS).unwrap(),
+        "nosniff"
+    );
+    let br_etag = br_resp
+        .headers()
+        .get(ETAG)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    assert!(br_etag.ends_with("-br\""), "unexpected br ETag: {br_etag}");
+    let br_body = br_resp.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(br_body.as_ref(), js_br);
+
+    // 2. Accept-Encoding: gzip (or br;q=0, gzip) serves .gz sidecar
+    let gz_resp = harness
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/assets/app-abc123.js")
+                .header(ACCEPT_ENCODING, "br;q=0, gzip;q=1.0")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(gz_resp.status(), StatusCode::OK);
+    assert_eq!(gz_resp.headers().get(CONTENT_ENCODING).unwrap(), "gzip");
+    assert_eq!(gz_resp.headers().get(VARY).unwrap(), "Accept-Encoding");
+    let gz_etag = gz_resp
+        .headers()
+        .get(ETAG)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    assert!(gz_etag.ends_with("-gz\""), "unexpected gz ETag: {gz_etag}");
+    assert_ne!(br_etag, gz_etag);
+    let gz_body = gz_resp.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(gz_body.as_ref(), js_gz);
+
+    // 3. No Accept-Encoding serves uncompressed asset with Vary: Accept-Encoding and distinct ETag
+    let plain_resp = harness
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/assets/app-abc123.js")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(plain_resp.status(), StatusCode::OK);
+    assert!(plain_resp.headers().get(CONTENT_ENCODING).is_none());
+    assert_eq!(plain_resp.headers().get(VARY).unwrap(), "Accept-Encoding");
+    let plain_etag = plain_resp
+        .headers()
+        .get(ETAG)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    assert_ne!(plain_etag, br_etag);
+    assert_ne!(plain_etag, gz_etag);
+    let plain_body = plain_resp.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(plain_body.as_ref(), js_plain);
+
+    // 4. Fallback to .gz when client accepts br+gzip and only .gz sidecar exists
+    let svg_resp = harness
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/logo.svg")
+                .header(ACCEPT_ENCODING, "br, gzip")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(svg_resp.status(), StatusCode::OK);
+    assert_eq!(svg_resp.headers().get(CONTENT_ENCODING).unwrap(), "gzip");
+    assert_eq!(
+        svg_resp.headers().get(CONTENT_TYPE).unwrap(),
+        "image/svg+xml"
+    );
+    assert_eq!(
+        svg_resp.headers().get(CACHE_CONTROL).unwrap(),
+        "public, max-age=3600"
+    );
+    let svg_body = svg_resp.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(svg_body.as_ref(), svg_gz);
+
+    // 5. SPA index.html negotiation + If-None-Match -> 304 Not Modified
+    let index_resp = harness
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/login")
+                .header(ACCEPT_ENCODING, "br")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(index_resp.status(), StatusCode::OK);
+    assert_eq!(index_resp.headers().get(CONTENT_ENCODING).unwrap(), "br");
+    assert_eq!(index_resp.headers().get(VARY).unwrap(), "Accept-Encoding");
+    assert_eq!(index_resp.headers().get(CACHE_CONTROL).unwrap(), "no-cache");
+    assert_eq!(
+        index_resp.headers().get(CONTENT_TYPE).unwrap(),
+        "text/html; charset=utf-8"
+    );
+    let index_br_etag = index_resp
+        .headers()
+        .get(ETAG)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let index_body = index_resp.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(index_body.as_ref(), html_br);
+
+    let not_modified = harness
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/login")
+                .header(ACCEPT_ENCODING, "br")
+                .header(IF_NONE_MATCH, &index_br_etag)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(not_modified.status(), StatusCode::NOT_MODIFIED);
+    assert_eq!(not_modified.headers().get(ETAG).unwrap(), &index_br_etag);
+    assert_eq!(not_modified.headers().get(VARY).unwrap(), "Accept-Encoding");
+    assert_eq!(not_modified.headers().get(CONTENT_ENCODING).unwrap(), "br");
+    assert_eq!(
+        not_modified.headers().get(CACHE_CONTROL).unwrap(),
+        "no-cache"
+    );
+    assert!(
+        not_modified
+            .headers()
+            .get(CONTENT_SECURITY_POLICY)
+            .is_some()
+    );
+    let nm_body = not_modified.into_body().collect().await.unwrap().to_bytes();
+    assert!(nm_body.is_empty());
+
+    // 6. Mismatched encoding ETag does not falsely return 304
+    let different_encoding = harness
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/login")
+                .header(ACCEPT_ENCODING, "gzip")
+                .header(IF_NONE_MATCH, &index_br_etag)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(different_encoding.status(), StatusCode::OK);
+    assert_eq!(
+        different_encoding.headers().get(CONTENT_ENCODING).unwrap(),
+        "gzip"
+    );
+    let diff_body = different_encoding
+        .into_body()
+        .collect()
+        .await
+        .unwrap()
+        .to_bytes();
+    assert_eq!(diff_body.as_ref(), html_gz);
+
+    // 7. Direct requests for .br and .gz sidecars are blocked (404)
+    for direct_sidecar in ["/assets/app-abc123.js.br", "/assets/app-abc123.js.gz"] {
+        let resp = harness
+            .app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(direct_sidecar)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::NOT_FOUND,
+            "direct sidecar request {direct_sidecar} must return 404"
+        );
+    }
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
