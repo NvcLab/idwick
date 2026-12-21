@@ -216,6 +216,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/outbox": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists transactional outbox events with status/topic filtering and aggregated status counts. */
+        get: operations["list_outbox_events"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/outbox/{id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Resets a dead-letter or pending outbox event for immediate retry. */
+        post: operations["retry_outbox_event"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/telegram-bots": {
         parameters: {
             query?: never;
@@ -351,6 +385,80 @@ export interface paths {
         post?: never;
         /** Revokes a per-client RBAC role from a user transactionally with an audit log entry (admin only). */
         delete: operations["revoke_user_role"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/webhooks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Lists all configured webhook endpoints (metadata only, never exposes signing secrets). */
+        get: operations["list_webhooks"];
+        put?: never;
+        /**
+         * Registers a new HMAC-SHA256 webhook endpoint, encrypting its signing secret at rest with the
+         *     active KEK and returning the plaintext secret once.
+         */
+        post: operations["create_webhook"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/webhooks/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Retrieves metadata for a single webhook endpoint (never exposes signing secret). */
+        get: operations["get_webhook"];
+        put?: never;
+        post?: never;
+        /** Deletes a webhook endpoint. */
+        delete: operations["delete_webhook"];
+        options?: never;
+        head?: never;
+        /** Updates a webhook endpoint's URL, subscribed events, or enabled flag. */
+        patch: operations["update_webhook"];
+        trace?: never;
+    };
+    "/api/v1/admin/webhooks/{id}/rotate-secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rotates a webhook endpoint's HMAC-SHA256 signing secret and returns the new secret once. */
+        post: operations["rotate_webhook_secret"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/webhooks/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Enqueues a signed test delivery (`webhook.test`) for a registered webhook endpoint. */
+        post: operations["test_webhook"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1395,6 +1503,7 @@ export interface components {
         AdminClientDto: {
             allowed_grants: string[];
             allowed_scopes: string[];
+            backchannel_logout_session_required: boolean;
             backchannel_logout_uri?: string | null;
             client_id: string;
             /** Format: date-time */
@@ -1441,6 +1550,43 @@ export interface components {
             /** Format: date-time */
             updated_at?: string | null;
             username?: string | null;
+        };
+        /** @description Outbox status counts summary. */
+        AdminOutboxCountsDto: {
+            /** Format: int64 */
+            dead_letter: number;
+            /** Format: int64 */
+            delivered: number;
+            /** Format: int64 */
+            pending: number;
+            /** Format: int64 */
+            processing: number;
+        };
+        /** @description Outbox event representation returned by `GET /api/v1/admin/outbox`. */
+        AdminOutboxEventDto: {
+            /** Format: int32 */
+            attempts: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            delivered_at?: string | null;
+            /** Format: uuid */
+            id: string;
+            last_error?: string | null;
+            /** Format: int32 */
+            max_attempts: number;
+            /** Format: date-time */
+            next_attempt_at: string;
+            payload: unknown;
+            status: string;
+            topic: string;
+        };
+        /** @description Response for `GET /api/v1/admin/outbox`. */
+        AdminOutboxListResponse: {
+            counts: components["schemas"]["AdminOutboxCountsDto"];
+            events: components["schemas"]["AdminOutboxEventDto"][];
+            /** Format: int64 */
+            total: number;
         };
         /** @description Response body for `POST /api/v1/admin/users/{id}/revoke-sessions`. */
         AdminRevokeUserSessionsResponse: {
@@ -1519,6 +1665,25 @@ export interface components {
             /** Format: int64 */
             total: number;
             users: components["schemas"]["AdminUserSummaryDto"][];
+        };
+        /** @description Metadata for a registered webhook endpoint (never exposes `signing_secret`). */
+        AdminWebhookEndpointDto: {
+            /** Format: date-time */
+            created_at: string;
+            enabled: boolean;
+            events: string[];
+            /** Format: uuid */
+            id: string;
+            /** Format: int32 */
+            kek_version: number;
+            /** Format: date-time */
+            updated_at: string;
+            url: string;
+        };
+        /** @description Response for `GET /api/v1/admin/webhooks`. */
+        AdminWebhooksListResponse: {
+            supported_events: string[];
+            webhooks: components["schemas"]["AdminWebhookEndpointDto"][];
         };
         /** @description Optional anti-abuse verification proof attached to public auth requests. */
         AntiAbusePayloadDto: {
@@ -1637,6 +1802,7 @@ export interface components {
         CreateAdminClientRequest: {
             allowed_grants?: string[] | null;
             allowed_scopes?: string[];
+            backchannel_logout_session_required?: boolean;
             backchannel_logout_uri?: string | null;
             client_id: string;
             custom_claims_config?: null | components["schemas"]["CustomClaimsConfigDto"];
@@ -1658,6 +1824,18 @@ export interface components {
             bot_token: string;
             bot_username: string;
             enabled?: boolean | null;
+        };
+        /** @description Request body for `POST /api/v1/admin/webhooks`. */
+        CreateAdminWebhookRequest: {
+            enabled?: boolean;
+            events: string[];
+            url: string;
+        };
+        /** @description Response for `POST /api/v1/admin/webhooks` (includes one-time plaintext `signing_secret`). */
+        CreateAdminWebhookResponse: {
+            /** @description One-time plaintext HMAC-SHA256 signing secret. Never returned again after creation. */
+            signing_secret: string;
+            webhook: components["schemas"]["AdminWebhookEndpointDto"];
         };
         /** @description Request body for `POST /api/v1/admin/impersonation/requests` (`admin_request` mode). */
         CreateImpersonationRequestBody: {
@@ -1729,6 +1907,12 @@ export interface components {
         DeleteAdminTelegramBotResponse: {
             bot_id: string;
             deleted: boolean;
+        };
+        /** @description Response for `DELETE /api/v1/admin/webhooks/{id}`. */
+        DeleteAdminWebhookResponse: {
+            deleted: boolean;
+            /** Format: uuid */
+            id: string;
         };
         /** @description Response body for `DELETE /api/v1/profile/passkeys/{id}`. */
         DeletePasskeyResponse: {
@@ -2308,6 +2492,12 @@ export interface components {
             /** Format: date-time */
             rotated_at: string;
         };
+        /** @description Response for `POST /api/v1/admin/webhooks/{id}/rotate-secret`. */
+        RotateWebhookSecretResponse: {
+            /** @description One-time plaintext HMAC-SHA256 signing secret. Never returned again after rotation. */
+            signing_secret: string;
+            webhook: components["schemas"]["AdminWebhookEndpointDto"];
+        };
         /** @description Active SSO session representation (never exposes `session_hash`). */
         SessionDto: {
             amr: string[];
@@ -2402,6 +2592,12 @@ export interface components {
             sent: boolean;
             to: string;
         };
+        /** @description Response for `POST /api/v1/admin/webhooks/{id}/test`. */
+        TestAdminWebhookResponse: {
+            enqueued: boolean;
+            /** Format: uuid */
+            outbox_event_id: string;
+        };
         /** @description Public branding and runtime metadata returned by `GET /api/v1/ui/config`. */
         UiConfigResponse: {
             anti_abuse: components["schemas"]["AntiAbuseUiConfigDto"];
@@ -2433,6 +2629,7 @@ export interface components {
         UpdateAdminClientRequest: {
             allowed_grants?: string[] | null;
             allowed_scopes?: string[] | null;
+            backchannel_logout_session_required?: boolean | null;
             backchannel_logout_uri?: string | null;
             custom_claims_config?: null | components["schemas"]["CustomClaimsConfigDto"];
             name?: string | null;
@@ -2445,6 +2642,12 @@ export interface components {
             bot_token?: string | null;
             bot_username?: string | null;
             enabled?: boolean | null;
+        };
+        /** @description Request body for `PATCH /api/v1/admin/webhooks/{id}`. */
+        UpdateAdminWebhookRequest: {
+            enabled?: boolean | null;
+            events?: string[] | null;
+            url?: string | null;
         };
         /** @description Request body for `PATCH /api/v1/profile/mfa/preferences`. */
         UpdateMfaPreferencesRequest: {
@@ -3448,6 +3651,117 @@ export interface operations {
             };
         };
     };
+    list_outbox_events: {
+        parameters: {
+            query?: {
+                status?: string;
+                topic?: string;
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Paginated outbox events and status counts */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminOutboxListResponse"];
+                };
+            };
+            /** @description Invalid query parameter */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Admin privileges required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    retry_outbox_event: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Outbox event UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Outbox event re-queued for retry */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminOutboxEventDto"];
+                };
+            };
+            /** @description Invalid outbox UUID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Admin privileges or valid CSRF token required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Outbox event not found or already delivered */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
     list_telegram_bots: {
         parameters: {
             query?: never;
@@ -4151,6 +4465,394 @@ export interface operations {
                 };
             };
             /** @description Role assignment not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    list_webhooks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Registered webhook endpoints */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminWebhooksListResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Admin privileges required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    create_webhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateAdminWebhookRequest"];
+            };
+        };
+        responses: {
+            /** @description Webhook endpoint created (one-time signing secret returned) */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreateAdminWebhookResponse"];
+                };
+            };
+            /** @description Invalid URL, SSRF violation, or unsupported event */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Admin privileges or valid CSRF token required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    get_webhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Webhook endpoint UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Webhook endpoint metadata */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminWebhookEndpointDto"];
+                };
+            };
+            /** @description Invalid webhook UUID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Admin privileges required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Webhook endpoint not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    delete_webhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Webhook endpoint UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Webhook endpoint deleted */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteAdminWebhookResponse"];
+                };
+            };
+            /** @description Invalid webhook UUID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Admin privileges or valid CSRF token required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Webhook endpoint not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    update_webhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Webhook endpoint UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateAdminWebhookRequest"];
+            };
+        };
+        responses: {
+            /** @description Webhook endpoint updated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AdminWebhookEndpointDto"];
+                };
+            };
+            /** @description Invalid input or SSRF violation */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Admin privileges or valid CSRF token required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Webhook endpoint not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    rotate_webhook_secret: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Webhook endpoint UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Webhook signing secret rotated */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RotateWebhookSecretResponse"];
+                };
+            };
+            /** @description Invalid webhook UUID */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Admin privileges or valid CSRF token required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Webhook endpoint not found */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+        };
+    };
+    test_webhook: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Webhook endpoint UUID */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Test webhook delivery enqueued */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TestAdminWebhookResponse"];
+                };
+            };
+            /** @description Invalid webhook UUID or disabled endpoint */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Admin privileges or valid CSRF token required */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ApiProblem"];
+                };
+            };
+            /** @description Webhook endpoint not found */
             404: {
                 headers: {
                     [name: string]: unknown;

@@ -2084,12 +2084,15 @@ dependencies = [
  "opentelemetry_sdk",
  "prometheus-client",
  "reqwest 0.12.28",
+ "rustls",
+ "rustls-pki-types",
  "sentry",
  "serde",
  "serde-saphyr",
  "serde_json",
  "time",
  "tokio",
+ "tokio-rustls",
  "tower",
  "tower-http 0.7.1",
  "tracing",
@@ -2100,6 +2103,7 @@ dependencies = [
  "utoipa-scalar",
  "uuid",
  "webauthn-authenticator-rs",
+ "webpki-roots 1.0.12",
 ]
 
 [[package]]

@@ -124,6 +124,7 @@ async fn build_test_state() -> (AppState, UserId) {
         signing_algorithm: idwick_core::domain::SigningAlgorithm::EdDsa,
         is_public: true,
         backchannel_logout_uri: None,
+        backchannel_logout_session_required: false,
         custom_claims_config: None,
         created_at: now,
         updated_at: now,

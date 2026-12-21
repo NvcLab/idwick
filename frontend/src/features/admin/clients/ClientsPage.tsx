@@ -96,6 +96,7 @@ export function ClientsPage() {
           post_logout_redirect_uris: parseLines(values.post_logout_redirect_uris),
           allowed_scopes: parseScopes(values.allowed_scopes),
           backchannel_logout_uri: values.backchannel_logout_uri?.trim() || null,
+          backchannel_logout_session_required: values.backchannel_logout_session_required,
         },
       })
       if (res.error || !res.data) {
@@ -127,6 +128,7 @@ export function ClientsPage() {
           post_logout_redirect_uris: parseLines(values.post_logout_redirect_uris),
           allowed_scopes: parseScopes(values.allowed_scopes),
           backchannel_logout_uri: values.backchannel_logout_uri?.trim() || null,
+          backchannel_logout_session_required: values.backchannel_logout_session_required,
         },
       })
       if (res.error || !res.data) {

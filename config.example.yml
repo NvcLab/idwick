@@ -262,8 +262,44 @@ impersonation:
   max_code_attempts: 5
   allow_admin_target: false
 
+# Outbound HTTP SSRF protection & PostgreSQL Outbox dispatcher settings
+# (used for OIDC Back-Channel Logout, signed HMAC-SHA256 Webhooks, and Audit Export).
+outbound:
+  # Enforce https:// and block loopback/private/link-local/metadata IPs by default.
+  # Set true only for internal/local lab targets (overridden by OUTBOUND_ALLOW_PRIVATE_IPS).
+  allow_private_ips: false
+  connect_timeout_secs: 3
+  request_timeout_secs: 10
+  outbox_poll_interval_ms: 1000
+  outbox_batch_size: 25
+  outbox_max_attempts: 8
+  outbox_base_backoff_secs: 5
+  outbox_max_backoff_secs: 3600
+
+# Optional config-driven export of audit_logs (disabled by default; zero outbound traffic).
+# Supported sinks: "webhook" (HMAC-SHA256 signed JSON) | "syslog" (RFC 5424 over udp/tcp/tls).
+audit_export:
+  enabled: false
+  sink: "webhook"
+  webhook:
+    url: ""
+    # Prefer passing via AUDIT_EXPORT_WEBHOOK_SECRET environment variable.
+    signing_secret: ""
+  syslog:
+    # Supported transports: "udp" | "tcp" | "tls"
+    transport: "udp"
+    host: ""
+    port: 514
+    app_name: "idwick"
+    hostname: null
+    facility: 10
+    severity: 6
+    tls_server_name: null
+
 # Optional declarative OAuth2/OIDC clients synced idempotently under pg_advisory_lock at startup.
 # Each entry supports optional:
 #   allowed_grants: ["authorization_code", "refresh_token"] # also "client_credentials" (confidential only), "urn:ietf:params:oauth:grant-type:device_code"
 #   signing_algorithm: "EdDSA"                              # "EdDSA" | "ES256" | "RS256"
+#   backchannel_logout_uri: "https://app.example.com/oidc/backchannel-logout"
+#   backchannel_logout_session_required: false
 oauth_clients: []

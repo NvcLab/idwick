@@ -69,6 +69,8 @@ pub struct IdTokenClaims {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub amr: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub sid: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub nonce: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub at_hash: Option<String>,
@@ -172,6 +174,7 @@ pub fn build_id_token_claims(
     ttl: Duration,
     auth_time: Option<OffsetDateTime>,
     amr: Option<Vec<String>>,
+    sid: Option<String>,
     nonce: Option<String>,
     access_token: &str,
     signing_algorithm: SigningAlgorithm,
@@ -213,6 +216,7 @@ pub fn build_id_token_claims(
         iat: now.unix_timestamp(),
         auth_time: auth_time.map(OffsetDateTime::unix_timestamp),
         amr,
+        sid,
         nonce,
         at_hash: Some(compute_at_hash(access_token, signing_algorithm)),
         preferred_username: if has_profile {
@@ -329,4 +333,72 @@ pub async fn verify_id_token_hint(
     }
 
     Ok(decoded.claims.claims)
+}
+
+/// OIDC Back-Channel Logout 1.0 event identifier URI.
+pub const BACKCHANNEL_LOGOUT_EVENT_KEY: &str = "http://schemas.openid.net/event/backchannel-logout";
+/// Default short TTL for signed OIDC Back-Channel Logout tokens (2 minutes).
+pub const LOGOUT_TOKEN_TTL_SECS: i64 = 120;
+
+/// Claims embedded in an OIDC Back-Channel Logout 1.0 `logout_token` JWT.
+///
+/// Strictly conforms to OpenID Connect Back-Channel Logout 1.0 §2.4:
+/// - Contains `iss`, `sub`, `aud`, `iat`, `exp`, `jti`, optional `sid`, and
+///   `events: {"http://schemas.openid.net/event/backchannel-logout": {}}`.
+/// - Strictly omits `nonce` (the field does not exist on this struct).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LogoutTokenClaims {
+    pub iss: String,
+    pub sub: String,
+    pub aud: String,
+    pub iat: i64,
+    pub exp: i64,
+    pub jti: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sid: Option<String>,
+    pub events: BTreeMap<String, Value>,
+}
+
+/// Builds an OIDC Back-Channel Logout 1.0 `LogoutTokenClaims` payload (strictly without `nonce`).
+#[must_use]
+pub fn build_logout_token_claims(
+    issuer: &str,
+    user_id: UserId,
+    client_id: &ClientId,
+    sid: Option<String>,
+    now: OffsetDateTime,
+) -> LogoutTokenClaims {
+    let iat = now.unix_timestamp();
+    let exp = iat.saturating_add(LOGOUT_TOKEN_TTL_SECS);
+    let secs = u64::try_from(now.unix_timestamp()).unwrap_or(0);
+    let jti = Uuid::new_v7(Timestamp::from_unix(NoContext, secs, now.nanosecond())).to_string();
+
+    let mut events = BTreeMap::new();
+    events.insert(
+        BACKCHANNEL_LOGOUT_EVENT_KEY.to_owned(),
+        Value::Object(serde_json::Map::new()),
+    );
+
+    LogoutTokenClaims {
+        iss: issuer.to_owned(),
+        sub: user_id.to_string(),
+        aud: client_id.as_str().to_owned(),
+        iat,
+        exp,
+        jti,
+        sid,
+        events,
+    }
+}
+
+/// Signs an OIDC Back-Channel Logout 1.0 `logout_token` with `typ: "logout+jwt"`.
+pub async fn sign_logout_token(
+    key_manager: &KeyManager,
+    algorithm: SigningAlgorithm,
+    claims: &LogoutTokenClaims,
+) -> Result<String, OidcError> {
+    key_manager
+        .sign_jwt_for_with_typ(algorithm, claims, Some("logout+jwt"))
+        .await
+        .map_err(OidcError::from)
 }

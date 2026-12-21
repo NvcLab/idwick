@@ -18,7 +18,7 @@ use tokio::sync::Mutex;
 use uuid::{NoContext, Timestamp, Uuid};
 
 use crate::jwk::{JwkSet, PublicJwk, SigningAlgorithm, compute_jwks_etag, generate_keypair};
-use crate::jwt::{decode_jwt_header, sign_jwt, verify_jwt_with_decoded_header};
+use crate::jwt::{decode_jwt_header, sign_jwt, sign_jwt_with_typ, verify_jwt_with_decoded_header};
 
 /// Minimum cooldown between forced JWKS DB reloads triggered by unknown `kid`s,
 /// preventing unauthenticated PostgreSQL pool exhaustion DoS.
@@ -365,6 +365,17 @@ impl KeyManager {
         algorithm: SigningAlgorithm,
         claims: &T,
     ) -> Result<String, CoreError> {
+        self.sign_jwt_for_with_typ(algorithm, claims, None).await
+    }
+
+    /// Signs `claims` with the currently `active` signing key for `algorithm` and an optional
+    /// explicit JOSE `typ` header (e.g. `Some("logout+jwt")`).
+    pub async fn sign_jwt_for_with_typ<T: Serialize>(
+        &self,
+        algorithm: SigningAlgorithm,
+        claims: &T,
+        typ: Option<&str>,
+    ) -> Result<String, CoreError> {
         let active = self.get_active_signing_key(algorithm).await?;
 
         // Ensure the local JWKS cache already publishes `kid` before issuing the token.
@@ -378,7 +389,17 @@ impl KeyManager {
                 .await?;
         }
 
-        sign_jwt(&active.kid, active.algorithm, &active.private_pkcs8, claims)
+        if typ.is_some() {
+            sign_jwt_with_typ(
+                &active.kid,
+                active.algorithm,
+                &active.private_pkcs8,
+                claims,
+                typ,
+            )
+        } else {
+            sign_jwt(&active.kid, active.algorithm, &active.private_pkcs8, claims)
+        }
     }
 
     /// Verifies a JWT against `active` or `verify_only` keys in the JWKS cache.

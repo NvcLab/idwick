@@ -15,7 +15,7 @@ use idwick_core::ids::{AuditLogId, ClientId, UserId};
 use idwick_core::ports::{AuditLogFilter, UserListFilter};
 use idwick_core::secrets::ExposeSecret;
 use idwick_crypto::{generate_opaque_token, hash_client_secret};
-use idwick_oidc::validate_redirect_uri_syntax;
+use idwick_oidc::{enqueue_backchannel_logout_outbox_events, validate_redirect_uri_syntax};
 use serde::Deserialize;
 use serde_json::json;
 use time::OffsetDateTime;
@@ -26,6 +26,7 @@ use uuid::Uuid;
 use crate::http::client_ip::extract_client_ip;
 use crate::http::problem::ApiProblem;
 use crate::http::session::{AdminSession, verify_csrf};
+use crate::outbox::{enqueue_audit_export_if_enabled, enqueue_webhook_event};
 use crate::routes::oidc::OptionalPeerIp;
 use crate::routes::v1::dto::{
     AdminClientDto, AdminClientsListResponse, AdminRevokeUserSessionsResponse, AdminSessionDto,
@@ -399,6 +400,7 @@ pub async fn create_client(
         signing_algorithm,
         is_public: req.is_public,
         backchannel_logout_uri,
+        backchannel_logout_session_required: req.backchannel_logout_session_required,
         custom_claims_config,
         created_at: now,
         updated_at: now,
@@ -532,6 +534,9 @@ pub async fn update_client(
         client.backchannel_logout_uri =
             validate_optional_uri(bcl_opt.as_deref(), "backchannel_logout_uri")?;
     }
+    if let Some(bcl_session_req) = req.backchannel_logout_session_required {
+        client.backchannel_logout_session_required = bcl_session_req;
+    }
     if let Some(claims_opt) = req.custom_claims_config {
         let converted = claims_opt.map(idwick_core::domain::CustomClaimsConfig::from);
         if let Some(ref cfg) = converted {
@@ -547,7 +552,20 @@ pub async fn update_client(
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
 
-    tx.insert_audit_log(&AuditLogEntry {
+    enqueue_webhook_event(
+        tx.as_mut(),
+        "client.updated",
+        json!({
+            "client_id": stored.client_id.as_str(),
+            "action": "updated",
+            "actor_user_id": admin.user.id.as_uuid(),
+        }),
+        now,
+    )
+    .await
+    .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    let audit = AuditLogEntry {
         id: AuditLogId::new_at(now),
         user_id: Some(admin.user.id),
         event_type: "admin.client_updated".to_owned(),
@@ -557,9 +575,14 @@ pub async fn update_client(
             "client_id": stored.client_id.as_str(),
         }),
         created_at: now,
-    })
-    .await
-    .map_err(|err| ApiProblem::from_core_error(&err))?;
+    };
+    tx.insert_audit_log(&audit)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+    let runtime = state.runtime_config.load();
+    enqueue_audit_export_if_enabled(tx.as_mut(), &runtime.audit_export, &audit, now)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
 
     tx.commit()
         .await
@@ -981,6 +1004,20 @@ pub async fn update_user_role(
     .await
     .map_err(|err| ApiProblem::from_core_error(&err))?;
 
+    enqueue_webhook_event(
+        tx.as_mut(),
+        "role.changed",
+        json!({
+            "user_id": updated.id.as_uuid(),
+            "old_role": old_role.as_str(),
+            "new_role": new_role.as_str(),
+            "actor_user_id": admin.user.id.as_uuid(),
+        }),
+        now,
+    )
+    .await
+    .map_err(|err| ApiProblem::from_core_error(&err))?;
+
     tx.commit()
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
@@ -1037,7 +1074,28 @@ pub async fn revoke_user_sessions(
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
 
-    tx.insert_audit_log(&AuditLogEntry {
+    let revoked_client_sessions = tx
+        .revoke_client_sessions_for_user(target_id, now)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+    enqueue_backchannel_logout_outbox_events(tx.as_mut(), &revoked_client_sessions, now)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+    enqueue_webhook_event(
+        tx.as_mut(),
+        "session.revoked",
+        json!({
+            "user_id": target_id.as_uuid(),
+            "revoked_count": revoked_count,
+            "actor_user_id": admin.user.id.as_uuid(),
+            "source": "admin.revoke_sessions",
+        }),
+        now,
+    )
+    .await
+    .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    let audit = AuditLogEntry {
         id: AuditLogId::new_at(now),
         user_id: Some(admin.user.id),
         event_type: "admin.user_sessions_revoked".to_owned(),
@@ -1048,9 +1106,14 @@ pub async fn revoke_user_sessions(
             "revoked_count": revoked_count,
         }),
         created_at: now,
-    })
-    .await
-    .map_err(|err| ApiProblem::from_core_error(&err))?;
+    };
+    tx.insert_audit_log(&audit)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+    let runtime = state.runtime_config.load();
+    enqueue_audit_export_if_enabled(tx.as_mut(), &runtime.audit_export, &audit, now)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
 
     tx.commit()
         .await

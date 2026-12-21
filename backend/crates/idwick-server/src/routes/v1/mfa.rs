@@ -610,6 +610,21 @@ pub async fn update_mfa_preferences(
     .await
     .map_err(|err| ApiProblem::from_core_error(&err))?;
 
+    crate::outbox::enqueue_webhook_event(
+        tx.as_mut(),
+        "mfa.changed",
+        json!({
+            "user_id": auth.user.id.as_uuid(),
+            "action": "preferences_updated",
+            "totp_enabled": saved.totp_enabled,
+            "email_otp_enabled": saved.email_otp_enabled,
+            "webauthn_enabled": saved.webauthn_enabled,
+        }),
+        now,
+    )
+    .await
+    .map_err(|err| ApiProblem::from_core_error(&err))?;
+
     tx.commit()
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
@@ -870,6 +885,18 @@ pub async fn totp_enroll_confirm(
     .await
     .map_err(|err| ApiProblem::from_core_error(&err))?;
 
+    crate::outbox::enqueue_webhook_event(
+        tx.as_mut(),
+        "mfa.changed",
+        json!({
+            "user_id": auth.user.id.as_uuid(),
+            "action": "totp_enabled",
+        }),
+        now,
+    )
+    .await
+    .map_err(|err| ApiProblem::from_core_error(&err))?;
+
     let all_creds = tx
         .list_credentials_for_user(auth.user.id)
         .await
@@ -1040,6 +1067,18 @@ pub async fn disable_totp(
         metadata: json!({}),
         created_at: now,
     })
+    .await
+    .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    crate::outbox::enqueue_webhook_event(
+        tx.as_mut(),
+        "mfa.changed",
+        json!({
+            "user_id": auth.user.id.as_uuid(),
+            "action": "totp_disabled",
+        }),
+        now,
+    )
     .await
     .map_err(|err| ApiProblem::from_core_error(&err))?;
 

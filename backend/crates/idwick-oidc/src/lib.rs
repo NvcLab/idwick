@@ -28,9 +28,13 @@ pub use service::{
     ClientCredentialsGrantRequest, ConsentChallengeInfo, ConsentDecision, DiscoveryDocument,
     IntrospectCaller, IntrospectRequest, IntrospectResponse, LogoutOutcome, LogoutRequest,
     OidcService, RefreshTokenGrantRequest, RequestContext, RevokeRequest, TokenResponse,
-    UserInfoResponse,
+    UserInfoResponse, enqueue_backchannel_logout_outbox_events,
 };
-pub use tokens::{AccessTokenClaims, ActorClaim, IdTokenClaims, filter_safe_extra_claims};
+pub use tokens::{
+    AccessTokenClaims, ActorClaim, BACKCHANNEL_LOGOUT_EVENT_KEY, IdTokenClaims,
+    LOGOUT_TOKEN_TTL_SECS, LogoutTokenClaims, build_logout_token_claims, filter_safe_extra_claims,
+    sign_logout_token,
+};
 pub use validation::{
     append_query_params, match_exact_redirect_uri, parse_and_validate_scopes,
     validate_redirect_uri_syntax,

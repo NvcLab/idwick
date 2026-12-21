@@ -16,6 +16,7 @@ import {
   Search,
   User as UserIcon,
   Users,
+  Webhook,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Link, useLocation } from 'react-router'
@@ -95,6 +96,13 @@ const ADMIN_NAV_ITEMS: readonly AdminNavItem[] = [
     group: 'integrations',
   },
   {
+    id: 'webhooks',
+    to: '/admin/webhooks',
+    labelKey: 'admin.tabs.webhooks',
+    icon: Webhook,
+    group: 'integrations',
+  },
+  {
     id: 'audit',
     to: '/admin/audit',
     labelKey: 'admin.tabs.audit',
@@ -124,6 +132,7 @@ function getActiveNavId(pathname: string): string {
   if (pathname.startsWith('/admin/audit')) return 'audit'
   if (pathname.startsWith('/admin/telegram-bots')) return 'telegram-bots'
   if (pathname.startsWith('/admin/email')) return 'email'
+  if (pathname.startsWith('/admin/webhooks')) return 'webhooks'
   if (pathname.startsWith('/admin/tester')) return 'tester'
   return 'overview'
 }

@@ -49,11 +49,13 @@ pub fn spawn_retention_cleanup_task(
                             if report.expired_sessions > 0
                                 || report.expired_refresh_tokens > 0
                                 || report.expired_audit_logs > 0
+                                || report.expired_outbox_events > 0
                             {
                                 tracing::info!(
                                     expired_sessions = report.expired_sessions,
                                     expired_refresh_tokens = report.expired_refresh_tokens,
                                     expired_audit_logs = report.expired_audit_logs,
+                                    expired_outbox_events = report.expired_outbox_events,
                                     "retention cleanup purged expired records"
                                 );
                             } else {
