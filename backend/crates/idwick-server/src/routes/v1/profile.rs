@@ -329,6 +329,18 @@ pub async fn patch_profile(
     .await
     .map_err(|err| ApiProblem::from_core_error(&err))?;
 
+    crate::outbox::enqueue_webhook_event(
+        tx.as_mut(),
+        "user.updated",
+        json!({
+            "user_id": saved.id.as_uuid(),
+            "fields": changed_fields,
+        }),
+        now,
+    )
+    .await
+    .map_err(|err| ApiProblem::from_core_error(&err))?;
+
     let identities = tx
         .list_identities_for_user(saved.id)
         .await

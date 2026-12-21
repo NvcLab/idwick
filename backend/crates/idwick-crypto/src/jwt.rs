@@ -88,8 +88,23 @@ pub fn sign_jwt<T: Serialize>(
     private_key_pkcs8: &SecretBox<[u8]>,
     claims: &T,
 ) -> Result<String, CoreError> {
+    sign_jwt_with_typ(kid, algorithm, private_key_pkcs8, claims, None)
+}
+
+/// Signs `claims` into a compact JWS with an optional explicit `typ` JOSE header
+/// (e.g. `"logout+jwt"` for OIDC Back-Channel Logout 1.0 tokens).
+pub fn sign_jwt_with_typ<T: Serialize>(
+    kid: &KeyId,
+    algorithm: SigningAlgorithm,
+    private_key_pkcs8: &SecretBox<[u8]>,
+    claims: &T,
+    typ: Option<&str>,
+) -> Result<String, CoreError> {
     let mut header = Header::new(jwt_algorithm(algorithm));
     header.kid = Some(kid.as_str().to_owned());
+    if let Some(typ) = typ {
+        header.typ = Some(typ.to_owned());
+    }
 
     let encoding_key = match algorithm {
         SigningAlgorithm::EdDsa => EncodingKey::from_ed_der(private_key_pkcs8.expose_secret()),

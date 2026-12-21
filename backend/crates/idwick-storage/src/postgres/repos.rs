@@ -1,38 +1,41 @@
 use async_trait::async_trait;
 use idwick_core::CoreError;
 use idwick_core::domain::{
-    AuditLogEntry, ClientRoleAssignment, OAuthClient, RefreshToken, Session, SigningKey,
+    AuditLogEntry, ClientRoleAssignment, MAX_OUTBOX_ERROR_LEN, OAuthClient, OidcClientSession,
+    OutboxEvent, OutboxStatus, OutboxStatusCounts, RefreshToken, Session, SigningKey,
     SigningKeyStatus, StoredEmailSmtpConfig, TelegramBot, User, UserCredential, UserIdentity,
-    UserMfaBackupCode, UserMfaSettings, validate_client_role, validate_custom_claims_config,
-    validate_user_preferences,
+    UserMfaBackupCode, UserMfaSettings, WebhookEndpoint, validate_client_role,
+    validate_custom_claims_config, validate_user_preferences,
 };
 use idwick_core::ids::{
-    ClientId, CredentialId, IdentityId, KeyId, RefreshTokenId, SessionId, TelegramBotId,
-    TokenFamilyId, UserId,
+    ClientId, CredentialId, IdentityId, KeyId, OutboxEventId, RefreshTokenId, SessionId,
+    TelegramBotId, TokenFamilyId, UserId, WebhookEndpointId,
 };
 use idwick_core::ports::{
     AuditLogFilter, AuditLogRepo, CredentialRepo, EmailSmtpConfigRepo, IdentityRepo, MfaRepo,
-    OAuthClientRepo, Paginated, RefreshTokenRepo, SessionRepo, SigningKeyRepo, TelegramBotRepo,
-    UserClientRoleRepo, UserListFilter, UserRepo,
+    OAuthClientRepo, OidcClientSessionRepo, OutboxListFilter, OutboxRepo, Paginated,
+    RefreshTokenRepo, SessionRepo, SigningKeyRepo, TelegramBotRepo, UserClientRoleRepo,
+    UserListFilter, UserRepo, WebhookEndpointRepo,
 };
 use idwick_core::secrets::ExposeSecret;
 use sqlx::types::Json;
 use time::OffsetDateTime;
 
 use crate::postgres::rows::{
-    AuditLogRow, EmailSmtpConfigRow, OAuthClientRow, RefreshTokenRow, SessionRow, SigningKeyRow,
-    TelegramBotRow, UserClientRoleRow, UserCredentialRow, UserIdentityRow, UserMfaSettingsRow,
-    UserRow, map_sqlx_error,
+    AuditLogRow, EmailSmtpConfigRow, OAuthClientRow, OidcClientSessionRow, OutboxEventRow,
+    RefreshTokenRow, SessionRow, SigningKeyRow, TelegramBotRow, UserClientRoleRow,
+    UserCredentialRow, UserIdentityRow, UserMfaSettingsRow, UserRow, WebhookEndpointRow,
+    map_sqlx_error,
 };
 use crate::postgres::{ADMIN_ROLE_ADVISORY_LOCK_KEY, PostgresUnitOfWork};
 
 pub(crate) const UPSERT_OAUTH_CLIENT_SQL: &str = r#"
 INSERT INTO oauth_clients (
     client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris, allowed_scopes,
-    allowed_grants, signing_algorithm, is_public, backchannel_logout_uri, custom_claims_config,
-    created_at, updated_at
+    allowed_grants, signing_algorithm, is_public, backchannel_logout_uri,
+    backchannel_logout_session_required, custom_claims_config, created_at, updated_at
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
 ON CONFLICT (client_id) DO UPDATE SET
     name = EXCLUDED.name,
     client_secret_hash = EXCLUDED.client_secret_hash,
@@ -43,12 +46,13 @@ ON CONFLICT (client_id) DO UPDATE SET
     signing_algorithm = EXCLUDED.signing_algorithm,
     is_public = EXCLUDED.is_public,
     backchannel_logout_uri = EXCLUDED.backchannel_logout_uri,
+    backchannel_logout_session_required = EXCLUDED.backchannel_logout_session_required,
     custom_claims_config = EXCLUDED.custom_claims_config,
     updated_at = EXCLUDED.updated_at
 RETURNING
     client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris, allowed_scopes,
-    allowed_grants, signing_algorithm, is_public, backchannel_logout_uri, custom_claims_config,
-    created_at, updated_at
+    allowed_grants, signing_algorithm, is_public, backchannel_logout_uri,
+    backchannel_logout_session_required, custom_claims_config, created_at, updated_at
 "#;
 
 fn escape_like_pattern(input: &str) -> String {
@@ -629,13 +633,15 @@ impl OAuthClientRepo for PostgresUnitOfWork {
             INSERT INTO oauth_clients (
                 client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris,
                 allowed_scopes, allowed_grants, signing_algorithm, is_public,
-                backchannel_logout_uri, custom_claims_config, created_at, updated_at
+                backchannel_logout_uri, backchannel_logout_session_required, custom_claims_config,
+                created_at, updated_at
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
             RETURNING
                 client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris,
                 allowed_scopes, allowed_grants, signing_algorithm, is_public,
-                backchannel_logout_uri, custom_claims_config, created_at, updated_at
+                backchannel_logout_uri, backchannel_logout_session_required, custom_claims_config,
+                created_at, updated_at
             "#,
         )
         .bind(client.client_id.as_str())
@@ -648,6 +654,7 @@ impl OAuthClientRepo for PostgresUnitOfWork {
         .bind(client.signing_algorithm.as_str())
         .bind(client.is_public)
         .bind(&client.backchannel_logout_uri)
+        .bind(client.backchannel_logout_session_required)
         .bind(client.custom_claims_config.as_ref().map(Json))
         .bind(client.created_at)
         .bind(client.updated_at)
@@ -681,6 +688,7 @@ impl OAuthClientRepo for PostgresUnitOfWork {
             .bind(client.signing_algorithm.as_str())
             .bind(client.is_public)
             .bind(&client.backchannel_logout_uri)
+            .bind(client.backchannel_logout_session_required)
             .bind(client.custom_claims_config.as_ref().map(Json))
             .bind(client.created_at)
             .bind(client.updated_at)
@@ -716,13 +724,15 @@ impl OAuthClientRepo for PostgresUnitOfWork {
                 signing_algorithm = $8,
                 is_public = $9,
                 backchannel_logout_uri = $10,
-                custom_claims_config = $11,
-                updated_at = $12
+                backchannel_logout_session_required = $11,
+                custom_claims_config = $12,
+                updated_at = $13
             WHERE client_id = $1
             RETURNING
                 client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris,
                 allowed_scopes, allowed_grants, signing_algorithm, is_public,
-                backchannel_logout_uri, custom_claims_config, created_at, updated_at
+                backchannel_logout_uri, backchannel_logout_session_required, custom_claims_config,
+                created_at, updated_at
             "#,
         )
         .bind(client.client_id.as_str())
@@ -735,6 +745,7 @@ impl OAuthClientRepo for PostgresUnitOfWork {
         .bind(client.signing_algorithm.as_str())
         .bind(client.is_public)
         .bind(&client.backchannel_logout_uri)
+        .bind(client.backchannel_logout_session_required)
         .bind(client.custom_claims_config.as_ref().map(Json))
         .bind(client.updated_at)
         .fetch_optional(self.conn())
@@ -754,7 +765,8 @@ impl OAuthClientRepo for PostgresUnitOfWork {
             SELECT
                 client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris,
                 allowed_scopes, allowed_grants, signing_algorithm, is_public,
-                backchannel_logout_uri, custom_claims_config, created_at, updated_at
+                backchannel_logout_uri, backchannel_logout_session_required, custom_claims_config,
+                created_at, updated_at
             FROM oauth_clients
             WHERE client_id = $1
             "#,
@@ -776,7 +788,8 @@ impl OAuthClientRepo for PostgresUnitOfWork {
             SELECT
                 client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris,
                 allowed_scopes, allowed_grants, signing_algorithm, is_public,
-                backchannel_logout_uri, custom_claims_config, created_at, updated_at
+                backchannel_logout_uri, backchannel_logout_session_required, custom_claims_config,
+                created_at, updated_at
             FROM oauth_clients
             WHERE client_id = $1
             FOR UPDATE
@@ -796,7 +809,8 @@ impl OAuthClientRepo for PostgresUnitOfWork {
             SELECT
                 client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris,
                 allowed_scopes, allowed_grants, signing_algorithm, is_public,
-                backchannel_logout_uri, custom_claims_config, created_at, updated_at
+                backchannel_logout_uri, backchannel_logout_session_required, custom_claims_config,
+                created_at, updated_at
             FROM oauth_clients
             ORDER BY client_id ASC
             "#,
@@ -1841,5 +1855,563 @@ impl UserClientRoleRepo for PostgresUnitOfWork {
         rows.into_iter()
             .map(ClientRoleAssignment::try_from)
             .collect()
+    }
+}
+
+fn truncate_outbox_error(raw: &str) -> String {
+    if raw.len() <= MAX_OUTBOX_ERROR_LEN {
+        return raw.to_owned();
+    }
+    let mut end = MAX_OUTBOX_ERROR_LEN;
+    while end > 0 && !raw.is_char_boundary(end) {
+        end -= 1;
+    }
+    raw[..end].to_owned()
+}
+
+#[async_trait]
+impl OidcClientSessionRepo for PostgresUnitOfWork {
+    async fn create_client_session(
+        &mut self,
+        session: &OidcClientSession,
+    ) -> Result<OidcClientSession, CoreError> {
+        let row = sqlx::query_as::<_, OidcClientSessionRow>(
+            r#"
+            INSERT INTO oidc_client_sessions (sid, session_id, user_id, client_id, created_at, revoked_at)
+            VALUES ($1, $2, $3, $4, $5, $6)
+            RETURNING sid, session_id, user_id, client_id, created_at, revoked_at
+            "#,
+        )
+        .bind(session.sid.as_uuid())
+        .bind(session.session_id.as_uuid())
+        .bind(session.user_id.as_uuid())
+        .bind(session.client_id.as_str())
+        .bind(session.created_at)
+        .bind(session.revoked_at)
+        .fetch_one(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "create_client_session"))?;
+
+        OidcClientSession::try_from(row)
+    }
+
+    async fn list_active_client_sessions_for_sso_session(
+        &mut self,
+        session_id: SessionId,
+    ) -> Result<Vec<OidcClientSession>, CoreError> {
+        let rows = sqlx::query_as::<_, OidcClientSessionRow>(
+            r#"
+            SELECT sid, session_id, user_id, client_id, created_at, revoked_at
+            FROM oidc_client_sessions
+            WHERE session_id = $1 AND revoked_at IS NULL
+            ORDER BY created_at ASC
+            "#,
+        )
+        .bind(session_id.as_uuid())
+        .fetch_all(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "list_active_client_sessions_for_sso_session"))?;
+
+        rows.into_iter().map(OidcClientSession::try_from).collect()
+    }
+
+    async fn list_active_client_sessions_for_user(
+        &mut self,
+        user_id: UserId,
+    ) -> Result<Vec<OidcClientSession>, CoreError> {
+        let rows = sqlx::query_as::<_, OidcClientSessionRow>(
+            r#"
+            SELECT sid, session_id, user_id, client_id, created_at, revoked_at
+            FROM oidc_client_sessions
+            WHERE user_id = $1 AND revoked_at IS NULL
+            ORDER BY created_at ASC
+            "#,
+        )
+        .bind(user_id.as_uuid())
+        .fetch_all(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "list_active_client_sessions_for_user"))?;
+
+        rows.into_iter().map(OidcClientSession::try_from).collect()
+    }
+
+    async fn revoke_client_sessions_for_sso_session(
+        &mut self,
+        session_id: SessionId,
+        revoked_at: OffsetDateTime,
+    ) -> Result<Vec<OidcClientSession>, CoreError> {
+        let rows = sqlx::query_as::<_, OidcClientSessionRow>(
+            r#"
+            UPDATE oidc_client_sessions
+            SET revoked_at = $2
+            WHERE session_id = $1 AND revoked_at IS NULL
+            RETURNING sid, session_id, user_id, client_id, created_at, revoked_at
+            "#,
+        )
+        .bind(session_id.as_uuid())
+        .bind(revoked_at)
+        .fetch_all(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "revoke_client_sessions_for_sso_session"))?;
+
+        rows.into_iter().map(OidcClientSession::try_from).collect()
+    }
+
+    async fn revoke_client_sessions_for_user(
+        &mut self,
+        user_id: UserId,
+        revoked_at: OffsetDateTime,
+    ) -> Result<Vec<OidcClientSession>, CoreError> {
+        let rows = sqlx::query_as::<_, OidcClientSessionRow>(
+            r#"
+            UPDATE oidc_client_sessions
+            SET revoked_at = $2
+            WHERE user_id = $1 AND revoked_at IS NULL
+            RETURNING sid, session_id, user_id, client_id, created_at, revoked_at
+            "#,
+        )
+        .bind(user_id.as_uuid())
+        .bind(revoked_at)
+        .fetch_all(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "revoke_client_sessions_for_user"))?;
+
+        rows.into_iter().map(OidcClientSession::try_from).collect()
+    }
+
+    async fn revoke_other_client_sessions_for_user(
+        &mut self,
+        user_id: UserId,
+        keep_session_id: SessionId,
+        revoked_at: OffsetDateTime,
+    ) -> Result<Vec<OidcClientSession>, CoreError> {
+        let rows = sqlx::query_as::<_, OidcClientSessionRow>(
+            r#"
+            UPDATE oidc_client_sessions
+            SET revoked_at = $3
+            WHERE user_id = $1 AND session_id <> $2 AND revoked_at IS NULL
+            RETURNING sid, session_id, user_id, client_id, created_at, revoked_at
+            "#,
+        )
+        .bind(user_id.as_uuid())
+        .bind(keep_session_id.as_uuid())
+        .bind(revoked_at)
+        .fetch_all(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "revoke_other_client_sessions_for_user"))?;
+
+        rows.into_iter().map(OidcClientSession::try_from).collect()
+    }
+}
+
+#[async_trait]
+impl OutboxRepo for PostgresUnitOfWork {
+    async fn enqueue_outbox_event(
+        &mut self,
+        event: &OutboxEvent,
+    ) -> Result<OutboxEvent, CoreError> {
+        let attempts = i32::try_from(event.attempts)
+            .map_err(|_| CoreError::InvalidInput("outbox attempts out of range".into()))?;
+        let max_attempts = i32::try_from(event.max_attempts.max(1))
+            .map_err(|_| CoreError::InvalidInput("outbox max_attempts out of range".into()))?;
+        let last_error = event.last_error.as_deref().map(truncate_outbox_error);
+
+        let row = sqlx::query_as::<_, OutboxEventRow>(
+            r#"
+            INSERT INTO outbox_events (
+                id, topic, payload, status, attempts, max_attempts,
+                next_attempt_at, last_error, created_at, delivered_at
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            RETURNING
+                id, topic, payload, status, attempts, max_attempts,
+                next_attempt_at, last_error, created_at, delivered_at
+            "#,
+        )
+        .bind(event.id.as_uuid())
+        .bind(&event.topic)
+        .bind(Json(&event.payload))
+        .bind(event.status.as_str())
+        .bind(attempts)
+        .bind(max_attempts)
+        .bind(event.next_attempt_at)
+        .bind(last_error)
+        .bind(event.created_at)
+        .bind(event.delivered_at)
+        .fetch_one(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "enqueue_outbox_event"))?;
+
+        OutboxEvent::try_from(row)
+    }
+
+    async fn claim_due_outbox_events(
+        &mut self,
+        now: OffsetDateTime,
+        limit: u32,
+    ) -> Result<Vec<OutboxEvent>, CoreError> {
+        let limit_i64 = i64::from(limit.clamp(1, 500));
+        let rows = sqlx::query_as::<_, OutboxEventRow>(
+            r#"
+            WITH claimed AS (
+                SELECT id
+                FROM outbox_events
+                WHERE status = 'pending' AND next_attempt_at <= $1
+                ORDER BY next_attempt_at ASC, created_at ASC
+                LIMIT $2
+                FOR UPDATE SKIP LOCKED
+            )
+            UPDATE outbox_events o
+            SET status = 'processing'
+            FROM claimed
+            WHERE o.id = claimed.id
+            RETURNING
+                o.id, o.topic, o.payload, o.status, o.attempts, o.max_attempts,
+                o.next_attempt_at, o.last_error, o.created_at, o.delivered_at
+            "#,
+        )
+        .bind(now)
+        .bind(limit_i64)
+        .fetch_all(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "claim_due_outbox_events"))?;
+
+        rows.into_iter().map(OutboxEvent::try_from).collect()
+    }
+
+    async fn mark_outbox_delivered(
+        &mut self,
+        id: OutboxEventId,
+        delivered_at: OffsetDateTime,
+    ) -> Result<bool, CoreError> {
+        let res = sqlx::query(
+            r#"
+            UPDATE outbox_events
+            SET status = 'delivered', delivered_at = $2, last_error = NULL
+            WHERE id = $1
+            "#,
+        )
+        .bind(id.as_uuid())
+        .bind(delivered_at)
+        .execute(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "mark_outbox_delivered"))?;
+
+        Ok(res.rows_affected() > 0)
+    }
+
+    async fn mark_outbox_failed(
+        &mut self,
+        id: OutboxEventId,
+        attempts: u32,
+        next_attempt_at: OffsetDateTime,
+        dead_letter: bool,
+        last_error: &str,
+    ) -> Result<bool, CoreError> {
+        let attempts_i32 = i32::try_from(attempts)
+            .map_err(|_| CoreError::InvalidInput("outbox attempts out of range".into()))?;
+        let status = if dead_letter {
+            OutboxStatus::DeadLetter.as_str()
+        } else {
+            OutboxStatus::Pending.as_str()
+        };
+        let sanitized_error = truncate_outbox_error(last_error);
+
+        let res = sqlx::query(
+            r#"
+            UPDATE outbox_events
+            SET status = $2, attempts = $3, next_attempt_at = $4, last_error = $5
+            WHERE id = $1
+            "#,
+        )
+        .bind(id.as_uuid())
+        .bind(status)
+        .bind(attempts_i32)
+        .bind(next_attempt_at)
+        .bind(sanitized_error)
+        .execute(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "mark_outbox_failed"))?;
+
+        Ok(res.rows_affected() > 0)
+    }
+
+    async fn retry_outbox_event(
+        &mut self,
+        id: OutboxEventId,
+        now: OffsetDateTime,
+    ) -> Result<Option<OutboxEvent>, CoreError> {
+        let row = sqlx::query_as::<_, OutboxEventRow>(
+            r#"
+            UPDATE outbox_events
+            SET status = 'pending', attempts = 0, next_attempt_at = $2, last_error = NULL, delivered_at = NULL
+            WHERE id = $1 AND status IN ('dead_letter', 'pending', 'processing')
+            RETURNING
+                id, topic, payload, status, attempts, max_attempts,
+                next_attempt_at, last_error, created_at, delivered_at
+            "#,
+        )
+        .bind(id.as_uuid())
+        .bind(now)
+        .fetch_optional(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "retry_outbox_event"))?;
+
+        row.map(OutboxEvent::try_from).transpose()
+    }
+
+    async fn find_outbox_event(
+        &mut self,
+        id: OutboxEventId,
+    ) -> Result<Option<OutboxEvent>, CoreError> {
+        let row = sqlx::query_as::<_, OutboxEventRow>(
+            r#"
+            SELECT
+                id, topic, payload, status, attempts, max_attempts,
+                next_attempt_at, last_error, created_at, delivered_at
+            FROM outbox_events
+            WHERE id = $1
+            "#,
+        )
+        .bind(id.as_uuid())
+        .fetch_optional(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "find_outbox_event"))?;
+
+        row.map(OutboxEvent::try_from).transpose()
+    }
+
+    async fn list_outbox_events(
+        &mut self,
+        filter: &OutboxListFilter,
+    ) -> Result<Paginated<OutboxEvent>, CoreError> {
+        let status_str = filter.status.map(|s| s.as_str().to_owned());
+        let topic_str = filter.topic.as_deref();
+        let limit_i64 = i64::from(filter.limit.clamp(1, 200));
+        let offset_i64 = i64::try_from(filter.offset).unwrap_or(i64::MAX);
+
+        let total: i64 = sqlx::query_scalar(
+            r#"
+            SELECT COUNT(*)
+            FROM outbox_events
+            WHERE ($1::TEXT IS NULL OR status = $1)
+              AND ($2::TEXT IS NULL OR topic = $2)
+            "#,
+        )
+        .bind(status_str.as_deref())
+        .bind(topic_str)
+        .fetch_one(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "count_outbox_events"))?;
+
+        let rows = sqlx::query_as::<_, OutboxEventRow>(
+            r#"
+            SELECT
+                id, topic, payload, status, attempts, max_attempts,
+                next_attempt_at, last_error, created_at, delivered_at
+            FROM outbox_events
+            WHERE ($1::TEXT IS NULL OR status = $1)
+              AND ($2::TEXT IS NULL OR topic = $2)
+            ORDER BY created_at DESC, id DESC
+            LIMIT $3 OFFSET $4
+            "#,
+        )
+        .bind(status_str.as_deref())
+        .bind(topic_str)
+        .bind(limit_i64)
+        .bind(offset_i64)
+        .fetch_all(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "list_outbox_events"))?;
+
+        let items = rows
+            .into_iter()
+            .map(OutboxEvent::try_from)
+            .collect::<Result<Vec<_>, _>>()?;
+
+        Ok(Paginated {
+            items,
+            total: u64::try_from(total).unwrap_or(0),
+        })
+    }
+
+    async fn count_outbox_by_status(&mut self) -> Result<OutboxStatusCounts, CoreError> {
+        let rows: Vec<(String, i64)> = sqlx::query_as(
+            r#"
+            SELECT status, COUNT(*)
+            FROM outbox_events
+            GROUP BY status
+            "#,
+        )
+        .fetch_all(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "count_outbox_by_status"))?;
+
+        let mut counts = OutboxStatusCounts::default();
+        for (status, count) in rows {
+            let val = u64::try_from(count).unwrap_or(0);
+            match status.as_str() {
+                "pending" => counts.pending = val,
+                "processing" => counts.processing = val,
+                "delivered" => counts.delivered = val,
+                "dead_letter" => counts.dead_letter = val,
+                _ => {}
+            }
+        }
+        Ok(counts)
+    }
+}
+
+#[async_trait]
+impl WebhookEndpointRepo for PostgresUnitOfWork {
+    async fn create_webhook_endpoint(
+        &mut self,
+        endpoint: &WebhookEndpoint,
+    ) -> Result<WebhookEndpoint, CoreError> {
+        let row = sqlx::query_as::<_, WebhookEndpointRow>(
+            r#"
+            INSERT INTO webhook_endpoints (
+                id, url, events, signing_secret_encrypted, kek_version, enabled, created_at, updated_at
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+            RETURNING
+                id, url, events, signing_secret_encrypted, kek_version, enabled, created_at, updated_at
+            "#,
+        )
+        .bind(endpoint.id.as_uuid())
+        .bind(&endpoint.url)
+        .bind(&endpoint.events)
+        .bind(&endpoint.signing_secret_encrypted)
+        .bind(endpoint.kek_version)
+        .bind(endpoint.enabled)
+        .bind(endpoint.created_at)
+        .bind(endpoint.updated_at)
+        .fetch_one(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "create_webhook_endpoint"))?;
+
+        Ok(WebhookEndpoint::from(row))
+    }
+
+    async fn find_webhook_endpoint(
+        &mut self,
+        id: WebhookEndpointId,
+    ) -> Result<Option<WebhookEndpoint>, CoreError> {
+        let row = sqlx::query_as::<_, WebhookEndpointRow>(
+            r#"
+            SELECT
+                id, url, events, signing_secret_encrypted, kek_version, enabled, created_at, updated_at
+            FROM webhook_endpoints
+            WHERE id = $1
+            "#,
+        )
+        .bind(id.as_uuid())
+        .fetch_optional(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "find_webhook_endpoint"))?;
+
+        Ok(row.map(WebhookEndpoint::from))
+    }
+
+    async fn find_webhook_endpoint_for_update(
+        &mut self,
+        id: WebhookEndpointId,
+    ) -> Result<Option<WebhookEndpoint>, CoreError> {
+        let row = sqlx::query_as::<_, WebhookEndpointRow>(
+            r#"
+            SELECT
+                id, url, events, signing_secret_encrypted, kek_version, enabled, created_at, updated_at
+            FROM webhook_endpoints
+            WHERE id = $1
+            FOR UPDATE
+            "#,
+        )
+        .bind(id.as_uuid())
+        .fetch_optional(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "find_webhook_endpoint_for_update"))?;
+
+        Ok(row.map(WebhookEndpoint::from))
+    }
+
+    async fn list_webhook_endpoints(&mut self) -> Result<Vec<WebhookEndpoint>, CoreError> {
+        let rows = sqlx::query_as::<_, WebhookEndpointRow>(
+            r#"
+            SELECT
+                id, url, events, signing_secret_encrypted, kek_version, enabled, created_at, updated_at
+            FROM webhook_endpoints
+            ORDER BY created_at DESC, id DESC
+            "#,
+        )
+        .fetch_all(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "list_webhook_endpoints"))?;
+
+        Ok(rows.into_iter().map(WebhookEndpoint::from).collect())
+    }
+
+    async fn list_enabled_webhooks_for_event(
+        &mut self,
+        event_type: &str,
+    ) -> Result<Vec<WebhookEndpoint>, CoreError> {
+        let rows = sqlx::query_as::<_, WebhookEndpointRow>(
+            r#"
+            SELECT
+                id, url, events, signing_secret_encrypted, kek_version, enabled, created_at, updated_at
+            FROM webhook_endpoints
+            WHERE enabled = TRUE AND $1 = ANY(events)
+            ORDER BY created_at ASC, id ASC
+            "#,
+        )
+        .bind(event_type)
+        .fetch_all(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "list_enabled_webhooks_for_event"))?;
+
+        Ok(rows.into_iter().map(WebhookEndpoint::from).collect())
+    }
+
+    async fn update_webhook_endpoint(
+        &mut self,
+        endpoint: &WebhookEndpoint,
+    ) -> Result<WebhookEndpoint, CoreError> {
+        let row = sqlx::query_as::<_, WebhookEndpointRow>(
+            r#"
+            UPDATE webhook_endpoints
+            SET
+                url = $2,
+                events = $3,
+                signing_secret_encrypted = $4,
+                kek_version = $5,
+                enabled = $6,
+                updated_at = $7
+            WHERE id = $1
+            RETURNING
+                id, url, events, signing_secret_encrypted, kek_version, enabled, created_at, updated_at
+            "#,
+        )
+        .bind(endpoint.id.as_uuid())
+        .bind(&endpoint.url)
+        .bind(&endpoint.events)
+        .bind(&endpoint.signing_secret_encrypted)
+        .bind(endpoint.kek_version)
+        .bind(endpoint.enabled)
+        .bind(endpoint.updated_at)
+        .fetch_optional(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "update_webhook_endpoint"))?
+        .ok_or_else(|| CoreError::NotFound(format!("webhook endpoint {}", endpoint.id)))?;
+
+        Ok(WebhookEndpoint::from(row))
+    }
+
+    async fn delete_webhook_endpoint(&mut self, id: WebhookEndpointId) -> Result<bool, CoreError> {
+        let res = sqlx::query("DELETE FROM webhook_endpoints WHERE id = $1")
+            .bind(id.as_uuid())
+            .execute(self.conn())
+            .await
+            .map_err(|err| map_sqlx_error(&err, "delete_webhook_endpoint"))?;
+
+        Ok(res.rows_affected() > 0)
     }
 }

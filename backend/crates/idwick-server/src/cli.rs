@@ -203,6 +203,7 @@ pub async fn seed_dev_sandbox(storage: &dyn Storage, clock: &dyn Clock) -> anyho
         signing_algorithm: idwick_core::domain::SigningAlgorithm::EdDsa,
         is_public: true,
         backchannel_logout_uri: None,
+        backchannel_logout_session_required: false,
         custom_claims_config: None,
         created_at: now,
         updated_at: now,

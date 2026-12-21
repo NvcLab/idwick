@@ -7,8 +7,13 @@ use arc_swap::ArcSwap;
 use axum::Router;
 use axum::body::Body;
 #[cfg(feature = "bundled-ui")]
-use axum::http::header::{CONTENT_SECURITY_POLICY, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS};
-use axum::http::header::{CONTENT_TYPE, COOKIE, LOCATION, ORIGIN};
+use axum::http::header::{
+    ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_SECURITY_POLICY, VARY, X_CONTENT_TYPE_OPTIONS,
+    X_FRAME_OPTIONS,
+};
+use axum::http::header::{
+    CACHE_CONTROL, CONTENT_TYPE, COOKIE, ETAG, IF_NONE_MATCH, LOCATION, ORIGIN, PRAGMA,
+};
 use axum::http::{Method, Request, StatusCode};
 use http_body_util::BodyExt;
 use idwick_core::clock::{Clock, FakeClock};
@@ -40,6 +45,7 @@ struct TestHarness {
     app: Router,
     storage: Arc<MemoryStorage>,
     clock: Arc<FakeClock>,
+    runtime_config: Arc<ArcSwap<RuntimeConfig>>,
 }
 
 async fn setup_harness(
@@ -81,6 +87,7 @@ async fn setup_harness(
         clock.clone(),
         events.clone(),
     ));
+    let runtime_config = Arc::new(ArcSwap::from_pointee(runtime_cfg));
     let state = AppState {
         storage: storage.clone(),
         cache,
@@ -89,7 +96,7 @@ async fn setup_harness(
         key_manager,
         oidc,
         providers: Arc::new(ProviderRegistry::new()),
-        runtime_config: Arc::new(ArcSwap::from_pointee(runtime_cfg)),
+        runtime_config: runtime_config.clone(),
         rate_limiter,
         metrics: Arc::new(idwick_server::observability::Metrics::new()),
     };
@@ -98,6 +105,7 @@ async fn setup_harness(
         app: build_router(state),
         storage,
         clock,
+        runtime_config,
     }
 }
 
@@ -164,6 +172,7 @@ async fn seed_public_client(harness: &TestHarness) {
         signing_algorithm: idwick_core::domain::SigningAlgorithm::EdDsa,
         is_public: true,
         backchannel_logout_uri: None,
+        backchannel_logout_session_required: false,
         custom_claims_config: None,
         created_at: now,
         updated_at: now,
@@ -336,6 +345,266 @@ async fn serve_ui_true_serves_spa_routes_with_strict_csp_and_blocks_traversal() 
         .await
         .unwrap();
     assert_eq!(missing_api.status(), StatusCode::NOT_FOUND);
+
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[cfg(feature = "bundled-ui")]
+#[tokio::test]
+async fn precompressed_spa_assets_negotiate_encoding_and_support_etag_304() {
+    let temp_dir =
+        std::env::temp_dir().join(format!("idwick-ui-precomp-test-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(temp_dir.join("assets")).unwrap();
+
+    let html_plain = b"<!doctype html><html><body><div id=\"root\"></div></body></html>";
+    let html_br = b"fake-brotli-index-html-payload";
+    let html_gz = b"fake-gzip-index-html-payload";
+    std::fs::write(temp_dir.join("index.html"), html_plain).unwrap();
+    std::fs::write(temp_dir.join("index.html.br"), html_br).unwrap();
+    std::fs::write(temp_dir.join("index.html.gz"), html_gz).unwrap();
+
+    let js_plain = b"console.log('idwick-bundle');";
+    let js_br = b"fake-brotli-js-payload";
+    let js_gz = b"fake-gzip-js-payload";
+    std::fs::write(temp_dir.join("assets/app-abc123.js"), js_plain).unwrap();
+    std::fs::write(temp_dir.join("assets/app-abc123.js.br"), js_br).unwrap();
+    std::fs::write(temp_dir.join("assets/app-abc123.js.gz"), js_gz).unwrap();
+
+    let svg_plain = b"<svg xmlns=\"http://www.w3.org/2000/svg\"></svg>";
+    let svg_gz = b"fake-gzip-svg-payload";
+    std::fs::write(temp_dir.join("logo.svg"), svg_plain).unwrap();
+    std::fs::write(temp_dir.join("logo.svg.gz"), svg_gz).unwrap();
+
+    let harness = setup_harness(true, Some(temp_dir.clone()), None).await;
+
+    // 1. Accept-Encoding: br serves .br sidecar with Content-Encoding: br, Vary, ETag, and strict headers
+    let br_resp = harness
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/assets/app-abc123.js")
+                .header(ACCEPT_ENCODING, "gzip, deflate, br")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(br_resp.status(), StatusCode::OK);
+    assert_eq!(br_resp.headers().get(CONTENT_ENCODING).unwrap(), "br");
+    assert_eq!(br_resp.headers().get(VARY).unwrap(), "Accept-Encoding");
+    assert_eq!(
+        br_resp.headers().get(CONTENT_TYPE).unwrap(),
+        "text/javascript; charset=utf-8"
+    );
+    assert_eq!(
+        br_resp.headers().get(CACHE_CONTROL).unwrap(),
+        "public, max-age=31536000, immutable"
+    );
+    assert_eq!(br_resp.headers().get(X_FRAME_OPTIONS).unwrap(), "DENY");
+    assert_eq!(
+        br_resp.headers().get(X_CONTENT_TYPE_OPTIONS).unwrap(),
+        "nosniff"
+    );
+    let br_etag = br_resp
+        .headers()
+        .get(ETAG)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    assert!(br_etag.ends_with("-br\""), "unexpected br ETag: {br_etag}");
+    let br_body = br_resp.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(br_body.as_ref(), js_br);
+
+    // 2. Accept-Encoding: gzip (or br;q=0, gzip) serves .gz sidecar
+    let gz_resp = harness
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/assets/app-abc123.js")
+                .header(ACCEPT_ENCODING, "br;q=0, gzip;q=1.0")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(gz_resp.status(), StatusCode::OK);
+    assert_eq!(gz_resp.headers().get(CONTENT_ENCODING).unwrap(), "gzip");
+    assert_eq!(gz_resp.headers().get(VARY).unwrap(), "Accept-Encoding");
+    let gz_etag = gz_resp
+        .headers()
+        .get(ETAG)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    assert!(gz_etag.ends_with("-gz\""), "unexpected gz ETag: {gz_etag}");
+    assert_ne!(br_etag, gz_etag);
+    let gz_body = gz_resp.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(gz_body.as_ref(), js_gz);
+
+    // 3. No Accept-Encoding serves uncompressed asset with Vary: Accept-Encoding and distinct ETag
+    let plain_resp = harness
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/assets/app-abc123.js")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(plain_resp.status(), StatusCode::OK);
+    assert!(plain_resp.headers().get(CONTENT_ENCODING).is_none());
+    assert_eq!(plain_resp.headers().get(VARY).unwrap(), "Accept-Encoding");
+    let plain_etag = plain_resp
+        .headers()
+        .get(ETAG)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    assert_ne!(plain_etag, br_etag);
+    assert_ne!(plain_etag, gz_etag);
+    let plain_body = plain_resp.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(plain_body.as_ref(), js_plain);
+
+    // 4. Fallback to .gz when client accepts br+gzip and only .gz sidecar exists
+    let svg_resp = harness
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/logo.svg")
+                .header(ACCEPT_ENCODING, "br, gzip")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(svg_resp.status(), StatusCode::OK);
+    assert_eq!(svg_resp.headers().get(CONTENT_ENCODING).unwrap(), "gzip");
+    assert_eq!(
+        svg_resp.headers().get(CONTENT_TYPE).unwrap(),
+        "image/svg+xml"
+    );
+    assert_eq!(
+        svg_resp.headers().get(CACHE_CONTROL).unwrap(),
+        "public, max-age=3600"
+    );
+    let svg_body = svg_resp.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(svg_body.as_ref(), svg_gz);
+
+    // 5. SPA index.html negotiation + If-None-Match -> 304 Not Modified
+    let index_resp = harness
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/login")
+                .header(ACCEPT_ENCODING, "br")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(index_resp.status(), StatusCode::OK);
+    assert_eq!(index_resp.headers().get(CONTENT_ENCODING).unwrap(), "br");
+    assert_eq!(index_resp.headers().get(VARY).unwrap(), "Accept-Encoding");
+    assert_eq!(index_resp.headers().get(CACHE_CONTROL).unwrap(), "no-cache");
+    assert_eq!(
+        index_resp.headers().get(CONTENT_TYPE).unwrap(),
+        "text/html; charset=utf-8"
+    );
+    let index_br_etag = index_resp
+        .headers()
+        .get(ETAG)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned();
+    let index_body = index_resp.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(index_body.as_ref(), html_br);
+
+    let not_modified = harness
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/login")
+                .header(ACCEPT_ENCODING, "br")
+                .header(IF_NONE_MATCH, &index_br_etag)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(not_modified.status(), StatusCode::NOT_MODIFIED);
+    assert_eq!(not_modified.headers().get(ETAG).unwrap(), &index_br_etag);
+    assert_eq!(not_modified.headers().get(VARY).unwrap(), "Accept-Encoding");
+    assert_eq!(not_modified.headers().get(CONTENT_ENCODING).unwrap(), "br");
+    assert_eq!(
+        not_modified.headers().get(CACHE_CONTROL).unwrap(),
+        "no-cache"
+    );
+    assert!(
+        not_modified
+            .headers()
+            .get(CONTENT_SECURITY_POLICY)
+            .is_some()
+    );
+    let nm_body = not_modified.into_body().collect().await.unwrap().to_bytes();
+    assert!(nm_body.is_empty());
+
+    // 6. Mismatched encoding ETag does not falsely return 304
+    let different_encoding = harness
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/login")
+                .header(ACCEPT_ENCODING, "gzip")
+                .header(IF_NONE_MATCH, &index_br_etag)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(different_encoding.status(), StatusCode::OK);
+    assert_eq!(
+        different_encoding.headers().get(CONTENT_ENCODING).unwrap(),
+        "gzip"
+    );
+    let diff_body = different_encoding
+        .into_body()
+        .collect()
+        .await
+        .unwrap()
+        .to_bytes();
+    assert_eq!(diff_body.as_ref(), html_gz);
+
+    // 7. Direct requests for .br and .gz sidecars are blocked (404)
+    for direct_sidecar in ["/assets/app-abc123.js.br", "/assets/app-abc123.js.gz"] {
+        let resp = harness
+            .app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(direct_sidecar)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::NOT_FOUND,
+            "direct sidecar request {direct_sidecar} must return 404"
+        );
+    }
 
     let _ = std::fs::remove_dir_all(&temp_dir);
 }
@@ -757,4 +1026,237 @@ async fn prompt_login_strips_login_token_from_return_to_preventing_loop() {
         return_params.get("prompt").map(String::as_str),
         Some("consent")
     );
+}
+
+#[tokio::test]
+async fn public_bootstrap_endpoints_emit_etag_cache_control_and_support_304() {
+    const EXPECTED_CACHE_CONTROL: &str = "public, max-age=60, stale-while-revalidate=300";
+    let harness = setup_harness(false, None, None).await;
+
+    // 1. GET /api/v1/ui/config returns strong ETag + public Cache-Control.
+    let ui_resp = harness
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/ui/config")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ui_resp.status(), StatusCode::OK);
+    assert_eq!(
+        ui_resp
+            .headers()
+            .get(CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok()),
+        Some(EXPECTED_CACHE_CONTROL)
+    );
+    assert!(ui_resp.headers().get(PRAGMA).is_none());
+    let ui_etag = ui_resp
+        .headers()
+        .get(ETAG)
+        .and_then(|v| v.to_str().ok())
+        .unwrap()
+        .to_owned();
+    assert!(
+        ui_etag.starts_with('"') && ui_etag.ends_with('"') && ui_etag.len() == 66,
+        "expected strong SHA-256 ETag, got {ui_etag}"
+    );
+    let ui_body = read_json(ui_resp).await;
+    assert_eq!(ui_body["brand_name"], "idwick");
+
+    // 2. Conditional GET /api/v1/ui/config with matching If-None-Match returns 304 Not Modified.
+    let ui_not_modified = harness
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/ui/config")
+                .header(IF_NONE_MATCH, &ui_etag)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ui_not_modified.status(), StatusCode::NOT_MODIFIED);
+    assert_eq!(
+        ui_not_modified
+            .headers()
+            .get(ETAG)
+            .and_then(|v| v.to_str().ok()),
+        Some(ui_etag.as_str())
+    );
+    assert_eq!(
+        ui_not_modified
+            .headers()
+            .get(CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok()),
+        Some(EXPECTED_CACHE_CONTROL)
+    );
+    let empty_bytes = ui_not_modified
+        .into_body()
+        .collect()
+        .await
+        .unwrap()
+        .to_bytes();
+    assert!(empty_bytes.is_empty());
+
+    // 3. Updating branding in RuntimeConfig immediately invalidates the ETag.
+    let mut updated_cfg = (**harness.runtime_config.load()).clone();
+    updated_cfg.branding.name = "Acme Identity".to_owned();
+    updated_cfg.branding.primary_color = "#10b981".to_owned();
+    harness.runtime_config.store(Arc::new(updated_cfg));
+
+    let ui_changed = harness
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/ui/config")
+                .header(IF_NONE_MATCH, &ui_etag)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ui_changed.status(), StatusCode::OK);
+    let new_ui_etag = ui_changed
+        .headers()
+        .get(ETAG)
+        .and_then(|v| v.to_str().ok())
+        .unwrap()
+        .to_owned();
+    assert_ne!(new_ui_etag, ui_etag);
+    let updated_ui_body = read_json(ui_changed).await;
+    assert_eq!(updated_ui_body["brand_name"], "Acme Identity");
+
+    // 4. GET /api/v1/auth/providers returns strong ETag + public Cache-Control and supports 304.
+    let providers_resp = harness
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/auth/providers")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(providers_resp.status(), StatusCode::OK);
+    assert_eq!(
+        providers_resp
+            .headers()
+            .get(CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok()),
+        Some(EXPECTED_CACHE_CONTROL)
+    );
+    assert!(providers_resp.headers().get(PRAGMA).is_none());
+    let providers_etag = providers_resp
+        .headers()
+        .get(ETAG)
+        .and_then(|v| v.to_str().ok())
+        .unwrap()
+        .to_owned();
+    assert!(
+        providers_etag.starts_with('"')
+            && providers_etag.ends_with('"')
+            && providers_etag.len() == 66,
+        "expected strong SHA-256 ETag, got {providers_etag}"
+    );
+
+    let providers_304 = harness
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/auth/providers")
+                .header(IF_NONE_MATCH, &providers_etag)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(providers_304.status(), StatusCode::NOT_MODIFIED);
+    assert_eq!(
+        providers_304
+            .headers()
+            .get(CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok()),
+        Some(EXPECTED_CACHE_CONTROL)
+    );
+
+    // Toggling passkeys in RuntimeConfig invalidates /api/v1/auth/providers ETag.
+    let mut webauthn_cfg = (**harness.runtime_config.load()).clone();
+    webauthn_cfg.webauthn.enabled = !webauthn_cfg.webauthn.enabled;
+    harness.runtime_config.store(Arc::new(webauthn_cfg));
+
+    let providers_changed = harness
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/auth/providers")
+                .header(IF_NONE_MATCH, &providers_etag)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(providers_changed.status(), StatusCode::OK);
+    let new_providers_etag = providers_changed
+        .headers()
+        .get(ETAG)
+        .and_then(|v| v.to_str().ok())
+        .unwrap()
+        .to_owned();
+    assert_ne!(new_providers_etag, providers_etag);
+}
+
+#[tokio::test]
+async fn authenticated_endpoints_never_emit_public_cache_control() {
+    let harness = setup_harness(false, None, None).await;
+    let _alice = seed_user_and_session(
+        &harness,
+        "alice",
+        "alice@example.com",
+        "alice-cache-security-token",
+    )
+    .await;
+
+    for path in ["/api/v1/profile", "/api/v1/sessions"] {
+        let resp = harness
+            .app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(path)
+                    .header(COOKIE, "idwick_session=alice-cache-security-token")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK, "expected 200 for {path}");
+        let cc = resp
+            .headers()
+            .get(CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert_eq!(cc, "no-store", "{path} must keep Cache-Control: no-store");
+        assert!(
+            !cc.contains("public"),
+            "{path} must NEVER return public caching"
+        );
+        assert_eq!(
+            resp.headers().get(PRAGMA).and_then(|v| v.to_str().ok()),
+            Some("no-cache"),
+            "{path} must keep Pragma: no-cache"
+        );
+        assert!(
+            resp.headers().get(ETAG).is_none(),
+            "{path} must not emit public bootstrap ETag"
+        );
+    }
 }

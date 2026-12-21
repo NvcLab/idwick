@@ -113,6 +113,7 @@ async fn seed_client(
         signing_algorithm: SigningAlgorithm::EdDsa,
         is_public: secret.is_none(),
         backchannel_logout_uri: None,
+        backchannel_logout_session_required: false,
         custom_claims_config,
         created_at: now,
         updated_at: now,

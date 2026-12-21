@@ -28,7 +28,9 @@ use crate::http::session::{
     build_session_cookie, clear_auth_tx_cookie_with_mode, clear_csrf_cookie, clear_session_cookie,
     extract_cookie, resolve_authenticated_session, validate_return_to, verify_csrf,
 };
+use crate::outbox::{enqueue_audit_export_if_enabled, enqueue_webhook_event};
 use crate::routes::oidc::OptionalPeerIp;
+use crate::routes::v1::cached_public_json_response;
 use crate::routes::v1::dto::{
     AuthCallbackResponse, LogoutResponse, ProfileResponse, ProviderInfoDto, ProvidersListResponse,
 };
@@ -147,10 +149,11 @@ fn redirect_with_no_store(location: &str) -> Result<Response, ApiProblem> {
     tag = "Auth",
     responses(
         (status = 200, description = "Enabled identity providers", body = ProvidersListResponse),
+        (status = 304, description = "Not Modified (ETag matched)"),
         (status = 429, description = "Rate limit exceeded", body = ApiProblem, content_type = "application/problem+json"),
     )
 )]
-pub async fn list_providers(State(state): State<AppState>) -> Json<ProvidersListResponse> {
+pub async fn list_providers(State(state): State<AppState>, request_headers: HeaderMap) -> Response {
     let providers = state
         .providers
         .list()
@@ -158,10 +161,11 @@ pub async fn list_providers(State(state): State<AppState>) -> Json<ProvidersList
         .map(|p| ProviderInfoDto::from_provider(p.id(), p.display_name(), p.kind()))
         .collect();
     let passkeys_enabled = state.runtime_config.load().webauthn.enabled;
-    Json(ProvidersListResponse {
+    let payload = ProvidersListResponse {
         providers,
         passkeys_enabled,
-    })
+    };
+    cached_public_json_response(&request_headers, &payload)
 }
 
 pub(crate) async fn start_provider_auth_tx(
@@ -896,7 +900,7 @@ pub(crate) async fn resolve_or_create_user_session(
             .await
             .map_err(|err| ApiProblem::from_core_error(&err))?;
 
-        tx.insert_audit_log(&AuditLogEntry {
+        let audit = AuditLogEntry {
             id: AuditLogId::new_at(now),
             user_id: Some(user.id),
             event_type: "auth.login.succeeded".to_owned(),
@@ -908,7 +912,37 @@ pub(crate) async fn resolve_or_create_user_session(
                 "jit_created": created,
             }),
             created_at: now,
-        })
+        };
+        tx.insert_audit_log(&audit)
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+        let runtime_cfg = state.runtime_config.load();
+        enqueue_audit_export_if_enabled(tx.as_mut(), &runtime_cfg.audit_export, &audit, now)
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+        if created {
+            enqueue_webhook_event(
+                tx.as_mut(),
+                "user.created",
+                json!({
+                    "user_id": user.id.as_uuid(),
+                    "provider": ext.provider,
+                }),
+                now,
+            )
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+        }
+        enqueue_webhook_event(
+            tx.as_mut(),
+            "login.succeeded",
+            json!({
+                "user_id": user.id.as_uuid(),
+                "session_id": created_session.id.as_uuid(),
+                "provider": ext.provider,
+            }),
+            now,
+        )
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
 
@@ -990,7 +1024,30 @@ pub async fn logout(
         .map_err(|err| ApiProblem::from_core_error(&err))?;
 
     if revoked {
-        tx.insert_audit_log(&AuditLogEntry {
+        let revoked_client_sessions = tx
+            .revoke_client_sessions_for_sso_session(auth.session.id, now)
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+        idwick_oidc::enqueue_backchannel_logout_outbox_events(
+            tx.as_mut(),
+            &revoked_client_sessions,
+            now,
+        )
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+        enqueue_webhook_event(
+            tx.as_mut(),
+            "session.revoked",
+            json!({
+                "session_id": auth.session.id.as_uuid(),
+                "user_id": auth.user.id.as_uuid(),
+                "source": "auth.logout",
+            }),
+            now,
+        )
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+        let audit = AuditLogEntry {
             id: AuditLogId::new_at(now),
             user_id: Some(auth.user.id),
             event_type: "session.revoked".to_owned(),
@@ -1001,9 +1058,14 @@ pub async fn logout(
                 "reason": "logout",
             }),
             created_at: now,
-        })
-        .await
-        .map_err(|err| ApiProblem::from_core_error(&err))?;
+        };
+        tx.insert_audit_log(&audit)
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+        let runtime = state.runtime_config.load();
+        enqueue_audit_export_if_enabled(tx.as_mut(), &runtime.audit_export, &audit, now)
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
     }
 
     tx.commit()

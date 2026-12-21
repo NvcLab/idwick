@@ -300,6 +300,7 @@ pub struct AdminClientDto {
     pub is_public: bool,
     pub has_secret: bool,
     pub backchannel_logout_uri: Option<String>,
+    pub backchannel_logout_session_required: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub custom_claims_config: Option<CustomClaimsConfigDto>,
     #[serde(with = "time::serde::rfc3339")]
@@ -321,6 +322,7 @@ impl From<&OAuthClient> for AdminClientDto {
             is_public: client.is_public,
             has_secret: client.client_secret_hash.is_some(),
             backchannel_logout_uri: client.backchannel_logout_uri.clone(),
+            backchannel_logout_session_required: client.backchannel_logout_session_required,
             custom_claims_config: client
                 .custom_claims_config
                 .as_ref()
@@ -358,6 +360,8 @@ pub struct CreateAdminClientRequest {
     #[serde(default)]
     pub backchannel_logout_uri: Option<String>,
     #[serde(default)]
+    pub backchannel_logout_session_required: bool,
+    #[serde(default)]
     pub custom_claims_config: Option<CustomClaimsConfigDto>,
 }
 
@@ -382,6 +386,8 @@ pub struct UpdateAdminClientRequest {
     #[serde(default, deserialize_with = "deserialize_double_option")]
     #[schema(value_type = Option<String>, nullable = true)]
     pub backchannel_logout_uri: Option<Option<String>>,
+    #[serde(default)]
+    pub backchannel_logout_session_required: Option<bool>,
     #[serde(default, deserialize_with = "deserialize_double_option")]
     #[schema(value_type = Option<CustomClaimsConfigDto>, nullable = true)]
     pub custom_claims_config: Option<Option<CustomClaimsConfigDto>>,

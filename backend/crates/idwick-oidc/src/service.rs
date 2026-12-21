@@ -4,14 +4,19 @@ use std::time::Duration as StdDuration;
 
 use idwick_core::clock::Clock;
 use idwick_core::domain::{
-    AuditLogEntry, GRANT_AUTHORIZATION_CODE, GRANT_CLIENT_CREDENTIALS, GRANT_REFRESH_TOKEN,
-    OAuthClient, RefreshToken, SUPPORTED_OAUTH_GRANTS, SigningAlgorithm, User,
+    AuditLogEntry, DEFAULT_OUTBOX_MAX_ATTEMPTS, GRANT_AUTHORIZATION_CODE, GRANT_CLIENT_CREDENTIALS,
+    GRANT_REFRESH_TOKEN, OAuthClient, OUTBOX_TOPIC_BACKCHANNEL_LOGOUT, OUTBOX_TOPIC_WEBHOOK,
+    OidcClientSession, OutboxEvent, OutboxStatus, RefreshToken, SUPPORTED_OAUTH_GRANTS,
+    SigningAlgorithm, User,
 };
 use idwick_core::events::{DomainEvent, EventBus};
-use idwick_core::ids::{AuditLogId, ClientId, RefreshTokenId, TokenFamilyId, UserId};
+use idwick_core::ids::{
+    AuditLogId, ClientId, ClientSessionId, OutboxEventId, RefreshTokenId, SessionId, TokenFamilyId,
+    UserId,
+};
 use idwick_core::ports::{
     AuthPolicy, AuthPolicyAction, AuthPolicyContext, AuthPolicyDecision, CacheStore, ClaimsContext,
-    ClaimsEnricher, NoopAuthPolicy, NoopClaimsEnricher, Storage,
+    ClaimsEnricher, NoopAuthPolicy, NoopClaimsEnricher, Storage, UnitOfWork,
 };
 use idwick_core::secrets::{ExposeSecret, SecretString};
 use idwick_crypto::{
@@ -82,6 +87,8 @@ pub struct DiscoveryDocument {
     pub grant_types_supported: Vec<String>,
     pub code_challenge_methods_supported: Vec<String>,
     pub claims_supported: Vec<String>,
+    pub backchannel_logout_supported: bool,
+    pub backchannel_logout_session_supported: bool,
 }
 
 /// Parsed parameters for `GET /oauth/authorize`.
@@ -314,6 +321,8 @@ pub struct LogoutOutcome {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct AuthCodeRecord {
     user_id: UserId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    session_id: Option<SessionId>,
     client_id: String,
     redirect_uri: String,
     scopes: Vec<String>,
@@ -335,6 +344,8 @@ struct AuthCodeRecord {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct ConsentChallengeRecord {
     user_id: UserId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    session_id: Option<SessionId>,
     client_id: String,
     client_name: String,
     redirect_uri: String,
@@ -483,7 +494,10 @@ impl OidcService {
                 "role".to_owned(),
                 "roles".to_owned(),
                 "act".to_owned(),
+                "sid".to_owned(),
             ],
+            backchannel_logout_supported: true,
+            backchannel_logout_session_supported: true,
         }
     }
 
@@ -516,6 +530,7 @@ impl OidcService {
                         tx.find_user_by_id(session.user_id).await?.map(|u| {
                             (
                                 u,
+                                session.id,
                                 session.created_at,
                                 session.amr,
                                 session.impersonated_by,
@@ -595,7 +610,8 @@ impl OidcService {
             return Ok(AuthorizeOutcome::LoginRequired);
         }
 
-        let Some((user, auth_time, amr, impersonated_by, session_expires_at)) = authenticated_user
+        let Some((user, sso_session_id, auth_time, amr, impersonated_by, session_expires_at)) =
+            authenticated_user
         else {
             if prompt_none {
                 return Ok(error_redirect(&OidcError::LoginRequired(
@@ -645,6 +661,7 @@ impl OidcService {
                 time::Duration::seconds(i64::try_from(CONSENT_CHALLENGE_TTL_SECS).unwrap_or(300));
             let record = ConsentChallengeRecord {
                 user_id: user.id,
+                session_id: Some(sso_session_id),
                 client_id: client.client_id.as_str().to_owned(),
                 client_name: if client.name.trim().is_empty() {
                     client.client_id.as_str().to_owned()
@@ -681,6 +698,7 @@ impl OidcService {
             .issue_authorization_code(
                 cfg,
                 user.id,
+                Some(sso_session_id),
                 client.client_id.as_str(),
                 &req.redirect_uri,
                 &redirect_url,
@@ -795,6 +813,7 @@ impl OidcService {
                 self.issue_authorization_code(
                     cfg,
                     record.user_id,
+                    record.session_id,
                     &record.client_id,
                     &record.redirect_uri,
                     &redirect_url,
@@ -818,6 +837,7 @@ impl OidcService {
         &self,
         cfg: &OidcConfig,
         user_id: UserId,
+        session_id: Option<SessionId>,
         client_id: &str,
         redirect_uri: &str,
         redirect_url: &url::Url,
@@ -838,6 +858,7 @@ impl OidcService {
         );
         let record = AuthCodeRecord {
             user_id,
+            session_id,
             client_id: client_id.to_owned(),
             redirect_uri: redirect_uri.to_owned(),
             scopes,
@@ -972,6 +993,16 @@ impl OidcService {
                 .iter()
                 .any(|g| g == GRANT_REFRESH_TOKEN);
         let family_id = TokenFamilyId::new_at(now);
+        let client_session = record.session_id.map(|sso_session_id| OidcClientSession {
+            sid: ClientSessionId::new_at(now),
+            session_id: sso_session_id,
+            user_id: user.id,
+            client_id: client.client_id.clone(),
+            created_at: now,
+            revoked_at: None,
+        });
+        let sid_claim = client_session.as_ref().map(|cs| cs.sid.to_string());
+
         // Mint JWTs (ClaimsEnricher + KeyManager) outside any open DB transaction.
         let (response, refresh_record) = self
             .mint_token_bundle(
@@ -982,6 +1013,7 @@ impl OidcService {
                 now,
                 Some(record.auth_time),
                 Some(record.amr),
+                sid_claim,
                 record.nonce,
                 family_id,
                 issue_refresh,
@@ -991,6 +1023,12 @@ impl OidcService {
             .await?;
 
         let mut tx = self.storage.begin().await?;
+        if let Some(ref cs) = client_session {
+            // Only persist client session if the parent SSO session still exists.
+            if tx.find_session_by_id(cs.session_id).await?.is_some() {
+                tx.create_client_session(cs).await?;
+            }
+        }
         if let Some(ref refresh_record) = refresh_record {
             tx.create_refresh_token(refresh_record).await?;
         }
@@ -1122,6 +1160,7 @@ impl OidcService {
                 &client,
                 &effective_scopes,
                 now,
+                None,
                 None,
                 None,
                 None,
@@ -1636,6 +1675,42 @@ impl OidcService {
                 if !matches_hint {
                     session_mismatched = true;
                 } else if tx.revoke_session(session.id, now).await? {
+                    let revoked_client_sessions = tx
+                        .revoke_client_sessions_for_sso_session(session.id, now)
+                        .await?;
+                    enqueue_backchannel_logout_outbox_events(
+                        tx.as_mut(),
+                        &revoked_client_sessions,
+                        now,
+                    )
+                    .await?;
+                    let webhook_endpoints = tx
+                        .list_enabled_webhooks_for_event("session.revoked")
+                        .await?;
+                    for endpoint in webhook_endpoints {
+                        tx.enqueue_outbox_event(&OutboxEvent {
+                            id: OutboxEventId::new_at(now),
+                            topic: OUTBOX_TOPIC_WEBHOOK.to_owned(),
+                            payload: json!({
+                                "endpoint_id": endpoint.id.as_uuid(),
+                                "event": "session.revoked",
+                                "data": {
+                                    "session_id": session.id.as_uuid(),
+                                    "user_id": session.user_id.as_uuid(),
+                                    "source": "oidc.logout",
+                                },
+                                "occurred_at": now.format(&time::format_description::well_known::Rfc3339).unwrap_or_default(),
+                            }),
+                            status: OutboxStatus::Pending,
+                            attempts: 0,
+                            max_attempts: DEFAULT_OUTBOX_MAX_ATTEMPTS,
+                            next_attempt_at: now,
+                            last_error: None,
+                            created_at: now,
+                            delivered_at: None,
+                        })
+                        .await?;
+                    }
                     tx.insert_audit_log(&AuditLogEntry {
                         id: AuditLogId::new_at(now),
                         user_id: Some(session.user_id),
@@ -1730,6 +1805,7 @@ impl OidcService {
         now: OffsetDateTime,
         auth_time: Option<OffsetDateTime>,
         amr: Option<Vec<String>>,
+        sid: Option<String>,
         nonce: Option<String>,
         family_id: TokenFamilyId,
         issue_refresh_token: bool,
@@ -1780,6 +1856,7 @@ impl OidcService {
                 id_ttl,
                 auth_time,
                 amr,
+                sid,
                 nonce,
                 &access_token,
                 client.signing_algorithm,
@@ -1826,4 +1903,62 @@ impl OidcService {
 
         Ok((response, refresh_record))
     }
+}
+
+/// Enqueues transactional `oidc.backchannel_logout` outbox events inside `tx` for every revoked
+/// `OidcClientSession` whose OAuth client has a `backchannel_logout_uri` configured.
+///
+/// Deduplicates by `(client_id, sid)` so each client session receives one notification.
+/// Never blocks on outbound HTTP delivery; the background outbox dispatcher signs and delivers
+/// each `logout_token` asynchronously with retry and backoff.
+pub async fn enqueue_backchannel_logout_outbox_events(
+    tx: &mut dyn UnitOfWork,
+    revoked_client_sessions: &[OidcClientSession],
+    now: OffsetDateTime,
+) -> Result<usize, idwick_core::CoreError> {
+    let mut enqueued = 0usize;
+    let mut client_cache: BTreeMap<String, Option<OAuthClient>> = BTreeMap::new();
+
+    for cs in revoked_client_sessions {
+        let client_opt = if let Some(cached) = client_cache.get(cs.client_id.as_str()) {
+            cached.as_ref()
+        } else {
+            let loaded = tx.find_oauth_client(&cs.client_id).await?;
+            client_cache.insert(cs.client_id.as_str().to_owned(), loaded);
+            client_cache
+                .get(cs.client_id.as_str())
+                .and_then(|opt| opt.as_ref())
+        };
+
+        let Some(client) = client_opt else {
+            continue;
+        };
+        let Some(ref uri) = client.backchannel_logout_uri else {
+            continue;
+        };
+
+        tx.enqueue_outbox_event(&OutboxEvent {
+            id: OutboxEventId::new_at(now),
+            topic: OUTBOX_TOPIC_BACKCHANNEL_LOGOUT.to_owned(),
+            payload: json!({
+                "client_id": client.client_id.as_str(),
+                "user_id": cs.user_id.as_uuid(),
+                "sid": cs.sid.as_uuid(),
+                "backchannel_logout_uri": uri,
+                "backchannel_logout_session_required": client.backchannel_logout_session_required,
+                "signing_algorithm": client.signing_algorithm.as_str(),
+            }),
+            status: OutboxStatus::Pending,
+            attempts: 0,
+            max_attempts: DEFAULT_OUTBOX_MAX_ATTEMPTS,
+            next_attempt_at: now,
+            last_error: None,
+            created_at: now,
+            delivered_at: None,
+        })
+        .await?;
+        enqueued += 1;
+    }
+
+    Ok(enqueued)
 }
