@@ -8,10 +8,12 @@ use axum::Router;
 use axum::body::Body;
 #[cfg(feature = "bundled-ui")]
 use axum::http::header::{
-    ACCEPT_ENCODING, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_SECURITY_POLICY, ETAG, IF_NONE_MATCH,
-    VARY, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS,
+    ACCEPT_ENCODING, CONTENT_ENCODING, CONTENT_SECURITY_POLICY, VARY, X_CONTENT_TYPE_OPTIONS,
+    X_FRAME_OPTIONS,
 };
-use axum::http::header::{CONTENT_TYPE, COOKIE, LOCATION, ORIGIN};
+use axum::http::header::{
+    CACHE_CONTROL, CONTENT_TYPE, COOKIE, ETAG, IF_NONE_MATCH, LOCATION, ORIGIN, PRAGMA,
+};
 use axum::http::{Method, Request, StatusCode};
 use http_body_util::BodyExt;
 use idwick_core::clock::{Clock, FakeClock};
@@ -43,6 +45,7 @@ struct TestHarness {
     app: Router,
     storage: Arc<MemoryStorage>,
     clock: Arc<FakeClock>,
+    runtime_config: Arc<ArcSwap<RuntimeConfig>>,
 }
 
 async fn setup_harness(
@@ -84,6 +87,7 @@ async fn setup_harness(
         clock.clone(),
         events.clone(),
     ));
+    let runtime_config = Arc::new(ArcSwap::from_pointee(runtime_cfg));
     let state = AppState {
         storage: storage.clone(),
         cache,
@@ -92,7 +96,7 @@ async fn setup_harness(
         key_manager,
         oidc,
         providers: Arc::new(ProviderRegistry::new()),
-        runtime_config: Arc::new(ArcSwap::from_pointee(runtime_cfg)),
+        runtime_config: runtime_config.clone(),
         rate_limiter,
         metrics: Arc::new(idwick_server::observability::Metrics::new()),
     };
@@ -101,6 +105,7 @@ async fn setup_harness(
         app: build_router(state),
         storage,
         clock,
+        runtime_config,
     }
 }
 
@@ -1020,4 +1025,237 @@ async fn prompt_login_strips_login_token_from_return_to_preventing_loop() {
         return_params.get("prompt").map(String::as_str),
         Some("consent")
     );
+}
+
+#[tokio::test]
+async fn public_bootstrap_endpoints_emit_etag_cache_control_and_support_304() {
+    const EXPECTED_CACHE_CONTROL: &str = "public, max-age=60, stale-while-revalidate=300";
+    let harness = setup_harness(false, None, None).await;
+
+    // 1. GET /api/v1/ui/config returns strong ETag + public Cache-Control.
+    let ui_resp = harness
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/ui/config")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ui_resp.status(), StatusCode::OK);
+    assert_eq!(
+        ui_resp
+            .headers()
+            .get(CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok()),
+        Some(EXPECTED_CACHE_CONTROL)
+    );
+    assert!(ui_resp.headers().get(PRAGMA).is_none());
+    let ui_etag = ui_resp
+        .headers()
+        .get(ETAG)
+        .and_then(|v| v.to_str().ok())
+        .unwrap()
+        .to_owned();
+    assert!(
+        ui_etag.starts_with('"') && ui_etag.ends_with('"') && ui_etag.len() == 66,
+        "expected strong SHA-256 ETag, got {ui_etag}"
+    );
+    let ui_body = read_json(ui_resp).await;
+    assert_eq!(ui_body["brand_name"], "idwick");
+
+    // 2. Conditional GET /api/v1/ui/config with matching If-None-Match returns 304 Not Modified.
+    let ui_not_modified = harness
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/ui/config")
+                .header(IF_NONE_MATCH, &ui_etag)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ui_not_modified.status(), StatusCode::NOT_MODIFIED);
+    assert_eq!(
+        ui_not_modified
+            .headers()
+            .get(ETAG)
+            .and_then(|v| v.to_str().ok()),
+        Some(ui_etag.as_str())
+    );
+    assert_eq!(
+        ui_not_modified
+            .headers()
+            .get(CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok()),
+        Some(EXPECTED_CACHE_CONTROL)
+    );
+    let empty_bytes = ui_not_modified
+        .into_body()
+        .collect()
+        .await
+        .unwrap()
+        .to_bytes();
+    assert!(empty_bytes.is_empty());
+
+    // 3. Updating branding in RuntimeConfig immediately invalidates the ETag.
+    let mut updated_cfg = (**harness.runtime_config.load()).clone();
+    updated_cfg.branding.name = "Acme Identity".to_owned();
+    updated_cfg.branding.primary_color = "#10b981".to_owned();
+    harness.runtime_config.store(Arc::new(updated_cfg));
+
+    let ui_changed = harness
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/ui/config")
+                .header(IF_NONE_MATCH, &ui_etag)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ui_changed.status(), StatusCode::OK);
+    let new_ui_etag = ui_changed
+        .headers()
+        .get(ETAG)
+        .and_then(|v| v.to_str().ok())
+        .unwrap()
+        .to_owned();
+    assert_ne!(new_ui_etag, ui_etag);
+    let updated_ui_body = read_json(ui_changed).await;
+    assert_eq!(updated_ui_body["brand_name"], "Acme Identity");
+
+    // 4. GET /api/v1/auth/providers returns strong ETag + public Cache-Control and supports 304.
+    let providers_resp = harness
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/auth/providers")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(providers_resp.status(), StatusCode::OK);
+    assert_eq!(
+        providers_resp
+            .headers()
+            .get(CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok()),
+        Some(EXPECTED_CACHE_CONTROL)
+    );
+    assert!(providers_resp.headers().get(PRAGMA).is_none());
+    let providers_etag = providers_resp
+        .headers()
+        .get(ETAG)
+        .and_then(|v| v.to_str().ok())
+        .unwrap()
+        .to_owned();
+    assert!(
+        providers_etag.starts_with('"')
+            && providers_etag.ends_with('"')
+            && providers_etag.len() == 66,
+        "expected strong SHA-256 ETag, got {providers_etag}"
+    );
+
+    let providers_304 = harness
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/auth/providers")
+                .header(IF_NONE_MATCH, &providers_etag)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(providers_304.status(), StatusCode::NOT_MODIFIED);
+    assert_eq!(
+        providers_304
+            .headers()
+            .get(CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok()),
+        Some(EXPECTED_CACHE_CONTROL)
+    );
+
+    // Toggling passkeys in RuntimeConfig invalidates /api/v1/auth/providers ETag.
+    let mut webauthn_cfg = (**harness.runtime_config.load()).clone();
+    webauthn_cfg.webauthn.enabled = !webauthn_cfg.webauthn.enabled;
+    harness.runtime_config.store(Arc::new(webauthn_cfg));
+
+    let providers_changed = harness
+        .app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/v1/auth/providers")
+                .header(IF_NONE_MATCH, &providers_etag)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(providers_changed.status(), StatusCode::OK);
+    let new_providers_etag = providers_changed
+        .headers()
+        .get(ETAG)
+        .and_then(|v| v.to_str().ok())
+        .unwrap()
+        .to_owned();
+    assert_ne!(new_providers_etag, providers_etag);
+}
+
+#[tokio::test]
+async fn authenticated_endpoints_never_emit_public_cache_control() {
+    let harness = setup_harness(false, None, None).await;
+    let _alice = seed_user_and_session(
+        &harness,
+        "alice",
+        "alice@example.com",
+        "alice-cache-security-token",
+    )
+    .await;
+
+    for path in ["/api/v1/profile", "/api/v1/sessions"] {
+        let resp = harness
+            .app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .uri(path)
+                    .header(COOKIE, "idwick_session=alice-cache-security-token")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK, "expected 200 for {path}");
+        let cc = resp
+            .headers()
+            .get(CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("");
+        assert_eq!(cc, "no-store", "{path} must keep Cache-Control: no-store");
+        assert!(
+            !cc.contains("public"),
+            "{path} must NEVER return public caching"
+        );
+        assert_eq!(
+            resp.headers().get(PRAGMA).and_then(|v| v.to_str().ok()),
+            Some("no-cache"),
+            "{path} must keep Pragma: no-cache"
+        );
+        assert!(
+            resp.headers().get(ETAG).is_none(),
+            "{path} must not emit public bootstrap ETag"
+        );
+    }
 }

@@ -4,6 +4,7 @@ import { CheckCircle2, Link2, Plus, Unlink } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { api, normalizeApiError, type NormalizedApiError, type ProfileResponse } from '@/api/client'
+import { authProvidersQueryOptions } from '@/lib/bootstrap-queries'
 import { ProviderIcon } from '@/components/branding/ProviderIcon'
 import { ConfirmDialog } from '@/components/feedback/ConfirmDialog'
 import { EmptyState } from '@/components/feedback/EmptyState'
@@ -35,16 +36,7 @@ export function ConnectedAccountsSection({
     providerUserId: string
   } | null>(null)
 
-  const providersQuery = useQuery({
-    queryKey: ['auth-providers'],
-    queryFn: async () => {
-      const res = await api.GET('/api/v1/auth/providers')
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
-      }
-      return res.data.providers
-    },
-  })
+  const providersQuery = useQuery(authProvidersQueryOptions)
 
   const linkMutation = useMutation({
     mutationFn: async (provider: string) => {

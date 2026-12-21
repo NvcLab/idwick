@@ -29,6 +29,7 @@ import { InAppBrowserBanner } from '@/features/auth/InAppBrowserBanner'
 import { MfaVerifyStep } from '@/features/auth/MfaVerifyStep'
 import { TelegramAuthSection } from '@/features/auth/TelegramAuthSection'
 import { PROFILE_QUERY_KEY, useOptionalProfile } from '@/hooks/useProfile'
+import { authProvidersQueryOptions } from '@/lib/bootstrap-queries'
 import { useBranding } from '@/lib/branding-context'
 import {
   getCurrentInAppBrowser,
@@ -81,16 +82,7 @@ export function LoginPage() {
   const conditionalStartedRef = useRef(false)
   const urlMfaLoadedRef = useRef(false)
 
-  const providersQuery = useQuery({
-    queryKey: ['auth-providers'],
-    queryFn: async () => {
-      const res = await api.GET('/api/v1/auth/providers')
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
-      }
-      return res.data.providers
-    },
-  })
+  const providersQuery = useQuery(authProvidersQueryOptions)
 
   const profileQuery = useOptionalProfile()
 

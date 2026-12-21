@@ -5155,6 +5155,13 @@ export interface operations {
                     "application/json": components["schemas"]["ProvidersListResponse"];
                 };
             };
+            /** @description Not Modified (ETag matched) */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description Rate limit exceeded */
             429: {
                 headers: {
@@ -7479,6 +7486,13 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["UiConfigResponse"];
                 };
+            };
+            /** @description Not Modified (ETag matched) */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Rate limit exceeded */
             429: {

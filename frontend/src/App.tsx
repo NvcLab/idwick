@@ -8,6 +8,7 @@ import { Toaster } from '@/components/ui/sonner'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { LoginPage } from '@/features/auth/LoginPage'
 import { BrandingProvider } from '@/lib/branding'
+import { prefetchPublicBootstrap } from '@/lib/bootstrap-queries'
 
 const EmailVerifyPage = lazy(() =>
   import('@/features/auth/EmailVerifyPage').then((m) => ({ default: m.EmailVerifyPage })),
@@ -45,6 +46,10 @@ const queryClient = new QueryClient({
     },
   },
 })
+
+if (typeof window !== 'undefined') {
+  prefetchPublicBootstrap(queryClient, window.location.pathname)
+}
 
 function ScrollToTopOnRouteChange() {
   const { pathname } = useLocation()
