@@ -1,13 +1,9 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use std::sync::Arc;
 
 use arc_swap::ArcSwap;
 use axum::Router;
-use axum::body::Body;
-use axum::http::header::{CONTENT_TYPE, COOKIE, ORIGIN, SET_COOKIE};
-use axum::http::{Method, Request, StatusCode};
-use http_body_util::BodyExt;
+use axum::http::header::SET_COOKIE;
+use axum::http::{Method, StatusCode};
 use idwick_core::clock::{Clock, FakeClock};
 use idwick_core::domain::{
     Session, SmtpTlsMode, StoredEmailSmtpConfig, User, UserIdentity, UserRole,
@@ -32,11 +28,10 @@ use idwick_server::routes::v1::dto::{
 };
 use idwick_server::state::AppState;
 use idwick_storage::{MemoryCache, MemoryStorage};
-use serde_json::{Value, json};
+use serde_json::json;
 use time::{Duration, OffsetDateTime};
-use tower::ServiceExt;
 
-const TEST_ISSUER: &str = "https://auth.example.com";
+use crate::common::{TEST_ISSUER, send_json_with_headers as send_json};
 
 struct EmailTestHarness {
     app: Router,
@@ -105,34 +100,6 @@ async fn setup_email_app(enabled: bool, max_requests: u64) -> EmailTestHarness {
         clock,
         email_sender,
     }
-}
-
-async fn send_json(
-    app: &Router,
-    method: Method,
-    uri: &str,
-    body: Value,
-    cookie: Option<&str>,
-    csrf: Option<&str>,
-) -> (StatusCode, axum::http::HeaderMap, Value) {
-    let mut builder = Request::builder()
-        .method(method)
-        .uri(uri)
-        .header(CONTENT_TYPE, "application/json")
-        .header(ORIGIN, TEST_ISSUER);
-    if let Some(c) = cookie {
-        builder = builder.header(COOKIE, c);
-    }
-    if let Some(t) = csrf {
-        builder = builder.header("x-csrf-token", t);
-    }
-    let req = builder.body(Body::from(body.to_string())).unwrap();
-    let resp = app.clone().oneshot(req).await.unwrap();
-    let status = resp.status();
-    let headers = resp.headers().clone();
-    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-    let json: Value = serde_json::from_slice(&bytes).unwrap_or_else(|_| json!({}));
-    (status, headers, json)
 }
 
 async fn create_authenticated_user(

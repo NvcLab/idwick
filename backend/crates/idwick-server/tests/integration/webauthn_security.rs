@@ -1,6 +1,3 @@
-#![cfg(feature = "provider-webauthn")]
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use std::sync::Arc;
 
 use arc_swap::ArcSwap;
@@ -8,7 +5,6 @@ use axum::Router;
 use axum::body::Body;
 use axum::http::header::{CONTENT_TYPE, COOKIE, ORIGIN, SET_COOKIE};
 use axum::http::{Method, Request, StatusCode};
-use http_body_util::BodyExt;
 use idwick_core::clock::{Clock, FakeClock};
 use idwick_core::domain::{CREDENTIAL_KIND_PASSKEY, Session, User, UserIdentity, UserRole};
 use idwick_core::events::RecordingEventBus;
@@ -38,7 +34,8 @@ use uuid::Uuid;
 use webauthn_authenticator_rs::WebauthnAuthenticator;
 use webauthn_authenticator_rs::softpasskey::SoftPasskey;
 
-const TEST_ISSUER: &str = "https://auth.example.com";
+use crate::common::{TEST_ISSUER, read_json};
+
 const TEST_RP_ID: &str = "auth.example.com";
 const TEST_RP_ORIGIN: &str = "https://auth.example.com";
 
@@ -178,11 +175,6 @@ async fn seed_authenticated_user(
         cookie_header: format!("idwick_session={raw_session}; idwick_csrf={csrf_token}"),
         csrf_token,
     }
-}
-
-async fn read_json(resp: axum::response::Response) -> Value {
-    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-    serde_json::from_slice(&bytes).unwrap()
 }
 
 fn post_auth_json(uri: &str, user: &SeededUser, body: Value) -> Request<Body> {

@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use std::sync::Arc;
 
 use arc_swap::ArcSwap;
@@ -20,7 +18,7 @@ use idwick_server::state::AppState;
 use idwick_storage::{MemoryCache, MemoryStorage};
 use tower::ServiceExt;
 
-const TEST_KEK_HEX: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+use crate::common::TEST_KEK_HEX;
 
 fn make_test_state() -> (AppState, Arc<MemoryStorage>, Arc<MemoryCache>) {
     let storage = Arc::new(MemoryStorage::new());

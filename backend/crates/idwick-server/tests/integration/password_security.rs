@@ -1,13 +1,10 @@
-#![cfg(feature = "provider-password")]
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use std::sync::{Arc, Mutex};
 
 use arc_swap::ArcSwap;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::Path as AxumPath;
-use axum::http::header::{CONTENT_TYPE, COOKIE, ORIGIN, SET_COOKIE};
+use axum::http::header::{COOKIE, ORIGIN, SET_COOKIE};
 use axum::http::{HeaderMap, Method, Request, StatusCode};
 use axum::routing::{get, post};
 use http_body_util::BodyExt;
@@ -20,9 +17,8 @@ use idwick_core::ids::{ClientId, IdentityId, RefreshTokenId, SessionId, TokenFam
 use idwick_core::ports::{AuditLogFilter, Storage};
 use idwick_core::secrets::{ExposeSecret, SecretString};
 use idwick_crypto::{
-    AesGcmCipher, Argon2Params, KeyManager, KeyRotationPolicy, SigningAlgorithm,
-    generate_dummy_password_hash, generate_master_key, sha1_hex_upper, sha256_hex,
-    verify_pow_solution,
+    AesGcmCipher, KeyManager, KeyRotationPolicy, SigningAlgorithm, generate_dummy_password_hash,
+    generate_master_key, sha1_hex_upper, sha256_hex, verify_pow_solution,
 };
 use idwick_oidc::OidcService;
 use idwick_providers::{HibpClient, HibpConfig, MemoryEmailSender, ProviderRegistry};
@@ -47,15 +43,7 @@ use time::{Duration, OffsetDateTime};
 use tokio::net::TcpListener;
 use tower::ServiceExt;
 
-const TEST_ISSUER: &str = "https://auth.example.com";
-
-fn fast_argon2() -> Argon2Params {
-    Argon2Params {
-        memory_kib: 1024,
-        iterations: 1,
-        parallelism: 1,
-    }
-}
+use crate::common::{TEST_ISSUER, fast_argon2, send_json_with_headers as send_json};
 
 struct PasswordTestHarness {
     app: Router,
@@ -125,34 +113,6 @@ async fn setup_app_with(
         clock,
         email_sender,
     }
-}
-
-async fn send_json(
-    app: &Router,
-    method: Method,
-    uri: &str,
-    body: Value,
-    cookie: Option<&str>,
-    csrf: Option<&str>,
-) -> (StatusCode, HeaderMap, Value) {
-    let mut builder = Request::builder()
-        .method(method)
-        .uri(uri)
-        .header(CONTENT_TYPE, "application/json")
-        .header(ORIGIN, TEST_ISSUER);
-    if let Some(c) = cookie {
-        builder = builder.header(COOKIE, c);
-    }
-    if let Some(t) = csrf {
-        builder = builder.header("x-csrf-token", t);
-    }
-    let req = builder.body(Body::from(body.to_string())).unwrap();
-    let resp = app.clone().oneshot(req).await.unwrap();
-    let status = resp.status();
-    let headers = resp.headers().clone();
-    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-    let json: Value = serde_json::from_slice(&bytes).unwrap_or_else(|_| json!({}));
-    (status, headers, json)
 }
 
 fn extract_cookies(headers: &HeaderMap) -> (String, String) {

@@ -1,6 +1,3 @@
-#![cfg(feature = "provider-google")]
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -17,7 +14,6 @@ use axum::routing::{get, post};
 use axum::{Form, Json, Router};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use http_body_util::BodyExt;
 use idwick_core::clock::{Clock, FakeClock};
 use idwick_core::domain::OAuthClient;
 use idwick_core::events::{DomainEvent, RecordingEventBus};
@@ -36,13 +32,14 @@ use idwick_server::http::rate_limit::HybridRateLimiter;
 use idwick_server::state::AppState;
 use idwick_storage::{MemoryCache, MemoryStorage};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::json;
 use time::{Duration, OffsetDateTime};
 use tokio::net::TcpListener;
 use tower::ServiceExt;
 use url::Url;
 
-const TEST_ISSUER: &str = "https://auth.example.com";
+use crate::common::{TEST_ISSUER, read_json};
+
 const GOOGLE_CLIENT_ID: &str = "google-test-client-id";
 const GOOGLE_CLIENT_SECRET: &str = "google-super-secret-value-12345";
 
@@ -363,11 +360,6 @@ fn find_raw_set_cookie<'a>(headers: &'a axum::http::HeaderMap, name: &str) -> Op
         .iter()
         .filter_map(|v| v.to_str().ok())
         .find(|s| s.starts_with(&format!("{name}=")))
-}
-
-async fn read_json(resp: axum::response::Response) -> Value {
-    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
-    serde_json::from_slice(&bytes).unwrap()
 }
 
 /// Performs a full Google login flow against the mock upstream and returns

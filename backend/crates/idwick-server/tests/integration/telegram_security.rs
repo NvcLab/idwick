@@ -1,8 +1,4 @@
-#![cfg(feature = "provider-telegram")]
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use std::collections::BTreeMap;
-use std::io;
 use std::sync::{Arc, Mutex};
 
 use arc_swap::ArcSwap;
@@ -36,7 +32,8 @@ use time::{Duration, OffsetDateTime};
 use tokio::net::TcpListener;
 use tower::ServiceExt;
 
-const TEST_ISSUER: &str = "https://auth.example.com";
+use crate::common::{LogBuffer, TEST_ISSUER};
+
 const TEST_INTERNAL_KEY: &str = "super-secret-internal-key-1234567890";
 const BOT_A_ID: &str = "111111";
 const BOT_A_TOKEN: &str = "111111:AAH_super_secret_bot_a_token_never_log";
@@ -664,28 +661,6 @@ async fn telegram_otp_enforces_single_use_getdel_replay_and_rate_limits() {
         .await
         .unwrap();
     assert_eq!(resp3.status(), StatusCode::TOO_MANY_REQUESTS);
-}
-
-#[derive(Clone, Default)]
-struct LogBuffer(Arc<Mutex<Vec<u8>>>);
-
-struct LogWriter(Arc<Mutex<Vec<u8>>>);
-
-impl io::Write for LogWriter {
-    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-        self.0.lock().unwrap().extend_from_slice(buf);
-        Ok(buf.len())
-    }
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for LogBuffer {
-    type Writer = LogWriter;
-    fn make_writer(&'a self) -> Self::Writer {
-        LogWriter(Arc::clone(&self.0))
-    }
 }
 
 #[tokio::test]

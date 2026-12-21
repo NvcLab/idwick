@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -26,7 +24,7 @@ use idwick_storage::{MemoryCache, MemoryStorage};
 use time::{Duration, OffsetDateTime};
 use tower::ServiceExt;
 
-const TEST_KEK_HEX: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+use crate::common::TEST_KEK_HEX;
 
 async fn make_jwks_test_state() -> (AppState, Arc<FakeClock>, Arc<KeyManager>) {
     let storage = Arc::new(MemoryStorage::new());

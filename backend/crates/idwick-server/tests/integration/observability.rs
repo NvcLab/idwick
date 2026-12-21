@@ -1,5 +1,3 @@
-#![allow(clippy::unwrap_used, clippy::expect_used)]
-
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -34,7 +32,8 @@ use idwick_storage::{MemoryCache, MemoryStorage};
 use time::{Duration, OffsetDateTime};
 use tower::ServiceExt;
 
-const TEST_KEK_HEX: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+use crate::common::TEST_KEK_HEX;
+
 const SENTINEL_EMAIL: &str = "sentinel-alice@example.org";
 const SENTINEL_CLIENT_ID: &str = "sentinel-client-bomb-9999";
 const SENTINEL_IP: &str = "203.0.113.77";
