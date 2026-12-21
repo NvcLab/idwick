@@ -310,16 +310,18 @@ export function ClientsPage() {
             <div className="flex items-center justify-end gap-1">
               <Button
                 type="button"
-                variant="ghost"
-                size="icon-sm"
+                variant="outline"
+                size="xs"
                 title={t('admin.clients.quickstartTitle')}
                 aria-label={t('admin.clients.quickstartTitle')}
+                className="font-mono text-[11px] gap-1"
                 onClick={(event) => {
                   event.stopPropagation()
                   setInspectClientId(client.client_id)
                 }}
               >
-                <Code2 className="size-4" aria-hidden="true" />
+                <Code2 className="size-3.5 text-primary" aria-hidden="true" />
+                <span>SDK</span>
               </Button>
               <Button
                 type="button"

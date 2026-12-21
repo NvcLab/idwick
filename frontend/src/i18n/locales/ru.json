@@ -551,7 +551,17 @@
       "confidential": "Confidential",
       "publicCardDesc": "SPA, мобильные и нативные клиенты на PKCE S256 без секрета.",
       "confidentialCardDesc": "Серверные приложения и бэкенды, безопасно хранящие client secret.",
-      "quickstartTitle": "Быстрая интеграция",
+      "quickstartTitle": "SDK и быстрая интеграция",
+      "sdkInstallLabel": "Установка",
+      "sdkDocsLink": "Документация",
+      "sdkHintsTitle": "Подсказки по интеграции",
+      "sdkHints": {
+        "publicPkce": "Публичный клиент: PKCE (S256) применяется автоматически. Никогда не храните client secret на фронтенде или в мобильном приложении.",
+        "confidentialSecret": "Конфиденциальный клиент: храните OIDC_CLIENT_SECRET только в серверных переменных окружения. Если секрет утерян, используйте «Ротировать секрет» выше.",
+        "signingAlgorithm": "Токены подписываются алгоритмом {{algorithm}}. Все официальные SDK (@idwick/sdk, idwick, idwick-sdk) проверяют EdDSA, ES256 и RS256 через кэшированный JWKS с автоматическим обновлением ключей.",
+        "clientCredentials": "Включён grant Client Credentials — клиент может запрашивать machine-to-machine токены на /oauth/token.",
+        "deviceCode": "Включён Device Authorization (RFC 8628) для входа с CLI, ТВ и устройств без браузера через /oauth/device_authorization."
+      },
       "isPublic": "Публичный клиент (PKCE)",
       "isPublicHint": "Включите для SPA, мобильных или десктопных приложений без серверного секрета.",
       "allowedGrants": "Разрешённые типы grant",

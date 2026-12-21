@@ -551,7 +551,17 @@
       "confidential": "Confidential",
       "publicCardDesc": "Browser SPAs, mobile & native apps using PKCE S256 without a secret.",
       "confidentialCardDesc": "Backend web servers & APIs able to store a client secret securely.",
-      "quickstartTitle": "Quickstart Integration",
+      "quickstartTitle": "SDK & Quickstart Integration",
+      "sdkInstallLabel": "Install",
+      "sdkDocsLink": "Docs",
+      "sdkHintsTitle": "Integration Tips",
+      "sdkHints": {
+        "publicPkce": "Public client: PKCE (S256) is enforced automatically. Never embed a client secret in browser or mobile apps.",
+        "confidentialSecret": "Confidential client: store OIDC_CLIENT_SECRET strictly in server-side environment variables. If lost, use Rotate Secret above.",
+        "signingAlgorithm": "Tokens are signed with {{algorithm}}. All official SDKs (@idwick/sdk, idwick, idwick-sdk) verify EdDSA, ES256, and RS256 via cached JWKS with automatic key rotation.",
+        "clientCredentials": "Client Credentials grant is enabled — this client can request machine-to-machine access tokens from /oauth/token.",
+        "deviceCode": "Device Authorization grant (RFC 8628) is enabled for CLI, TV, and headless device sign-in via /oauth/device_authorization."
+      },
       "isPublic": "Public Client (PKCE)",
       "isPublicHint": "Enable for SPAs, mobile apps, or native clients without a server-side secret.",
       "allowedGrants": "Allowed Grant Types",
