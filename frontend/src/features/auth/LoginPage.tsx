@@ -8,6 +8,7 @@ import {
   EyeOff,
   Fingerprint,
   Loader2,
+  Lock,
   ShieldCheck,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -371,15 +372,15 @@ export function LoginPage() {
 
   return (
     <AuthSplitShell>
-      <div className="flex flex-col gap-4 min-w-0">
+      <div className="flex flex-col gap-5 min-w-0">
         {returnTo ? (
-          <div className="inline-flex max-w-full min-w-0 items-center gap-2 self-center sm:self-start rounded-full border bg-muted/40 px-3 py-1 text-xs text-muted-foreground">
+          <div className="inline-flex max-w-full min-w-0 items-center gap-2 self-center rounded-full border border-border/80 bg-muted/45 px-3 py-1 text-xs text-muted-foreground">
             <ExternalLink className="size-3 text-primary shrink-0" aria-hidden="true" />
             <span className="truncate min-w-0">{t('login.returnToNotice')}</span>
           </div>
         ) : null}
 
-        <div className="flex flex-col gap-4 min-w-0 max-sm:rounded-2xl max-sm:border max-sm:bg-card max-sm:p-5 max-sm:shadow-xs">
+        <div className="flex flex-col gap-5 min-w-0">
           {view === 'mfa' && pendingMfa ? (
             <MfaVerifyStep
               challenge={pendingMfa.challenge}
@@ -393,8 +394,11 @@ export function LoginPage() {
             />
           ) : view === 'register' ? (
             <div className="flex flex-col gap-4 min-w-0">
-              <div className="flex flex-col gap-1">
-                <h1 className="text-2xl font-semibold tracking-tight text-balance">
+              <div className="flex flex-col items-center gap-1.5 text-center">
+                <div className="mb-0.5 flex size-10 items-center justify-center rounded-xl bg-primary/10 text-primary ring-1 ring-primary/20">
+                  <Lock className="size-4" aria-hidden="true" />
+                </div>
+                <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-balance">
                   {t('login.createAccount')}
                 </h1>
                 <p className="text-sm text-muted-foreground text-pretty">
@@ -427,7 +431,7 @@ export function LoginPage() {
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="name@example.com"
-                      className="h-10"
+                      className="h-11 sm:h-10"
                       required
                     />
                   </div>
@@ -442,7 +446,7 @@ export function LoginPage() {
                       value={displayName}
                       onChange={(e) => setDisplayName(e.target.value)}
                       placeholder={t('login.password.displayNamePlaceholder')}
-                      className="h-10"
+                      className="h-11 sm:h-10"
                     />
                   </div>
                   <div className="flex flex-col gap-1.5">
@@ -456,7 +460,7 @@ export function LoginPage() {
                         autoComplete="new-password"
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
-                        className="h-10 pr-10"
+                        className="h-11 sm:h-10 pr-11"
                         minLength={12}
                         maxLength={128}
                         required
@@ -465,7 +469,7 @@ export function LoginPage() {
                         type="button"
                         onClick={() => setShowPassword((prev) => !prev)}
                         aria-label={showPassword ? t('login.hidePassword') : t('login.showPassword')}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                        className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex size-9 items-center justify-center rounded-md text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
                       >
                         {showPassword ? <EyeOff className="size-4" /> : <Eye className="size-4" />}
                       </button>
@@ -479,7 +483,7 @@ export function LoginPage() {
                   <Button
                     type="submit"
                     size="lg"
-                    className="w-full h-10 mt-1"
+                    className="w-full h-11 sm:h-10 mt-1"
                     disabled={registerMutation.isPending}
                   >
                     {registerMutation.isPending ? (
@@ -501,8 +505,11 @@ export function LoginPage() {
             </div>
           ) : view === 'forgot' ? (
             <div className="flex flex-col gap-4 min-w-0">
-              <div className="flex flex-col gap-1">
-                <h1 className="text-2xl font-semibold tracking-tight text-balance">
+              <div className="flex flex-col items-center gap-1.5 text-center">
+                <div className="mb-0.5 flex size-10 items-center justify-center rounded-xl bg-primary/10 text-primary ring-1 ring-primary/20">
+                  <Lock className="size-4" aria-hidden="true" />
+                </div>
+                <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-balance">
                   {t('login.password.forgotPassword')}
                 </h1>
                 <p className="text-sm text-muted-foreground text-pretty">
@@ -535,7 +542,7 @@ export function LoginPage() {
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="name@example.com"
-                      className="h-10"
+                      className="h-11 sm:h-10"
                       required
                     />
                   </div>
@@ -547,7 +554,7 @@ export function LoginPage() {
                   <Button
                     type="submit"
                     size="lg"
-                    className="w-full h-10 mt-1"
+                    className="w-full h-11 sm:h-10 mt-1"
                     disabled={resetMutation.isPending}
                   >
                     {resetMutation.isPending ? (
@@ -568,10 +575,13 @@ export function LoginPage() {
               </button>
             </div>
           ) : (
-            /* Compact Zero-Scroll Primary Sign-In View */
+            /* Focused Zero-Scroll Primary Sign-In View */
             <>
-              <div className="flex flex-col gap-1 min-w-0">
-                <h1 className="text-2xl font-semibold tracking-tight text-balance">
+              <div className="flex flex-col items-center gap-1.5 text-center min-w-0">
+                <div className="mb-0.5 flex size-10 items-center justify-center rounded-xl bg-primary/10 text-primary ring-1 ring-primary/20">
+                  <Lock className="size-4" aria-hidden="true" />
+                </div>
+                <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-balance">
                   {t('login.title', { brand: config.brand_name })}
                 </h1>
                 <p className="text-sm text-muted-foreground text-pretty">{t('login.subtitle')}</p>
@@ -603,7 +613,7 @@ export function LoginPage() {
                         value={email}
                         onChange={(e) => setEmail(e.target.value)}
                         placeholder="name@example.com"
-                        className="h-10"
+                        className="h-11 sm:h-10"
                         required
                       />
                     </div>
@@ -628,7 +638,7 @@ export function LoginPage() {
                           autoComplete="current-password"
                           value={password}
                           onChange={(e) => setPassword(e.target.value)}
-                          className="h-10 pr-10"
+                          className="h-11 sm:h-10 pr-11"
                           required
                         />
                         <button
@@ -637,7 +647,7 @@ export function LoginPage() {
                           aria-label={
                             showPassword ? t('login.hidePassword') : t('login.showPassword')
                           }
-                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                          className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex size-9 items-center justify-center rounded-md text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
                         >
                           {showPassword ? (
                             <EyeOff className="size-4" />
@@ -651,7 +661,7 @@ export function LoginPage() {
                     <Button
                       type="submit"
                       size="lg"
-                      className="relative w-full h-10 mt-0.5"
+                      className="relative w-full h-11 sm:h-10 mt-0.5 font-medium"
                       disabled={loginMutation.isPending}
                     >
                       {loginMutation.isPending ? (
@@ -682,7 +692,7 @@ export function LoginPage() {
                     type="button"
                     variant="outline"
                     size="lg"
-                    className="relative w-full h-10 bg-card hover:bg-accent/70"
+                    className="relative w-full h-11 sm:h-10 border-border bg-secondary/50 hover:bg-secondary text-foreground font-medium"
                     disabled={passkeyMutation.isPending}
                     onClick={() => {
                       setFormError(null)
@@ -708,11 +718,10 @@ export function LoginPage() {
                 ) : null}
 
                 {providersQuery.isLoading ? (
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    <Skeleton className="h-10 rounded-lg" />
-                    <Skeleton className="h-10 rounded-lg" />
-                    <Skeleton className="h-10 rounded-lg" />
-                    <Skeleton className="h-10 rounded-lg" />
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    <Skeleton className="h-11 sm:h-10 rounded-lg" />
+                    <Skeleton className="h-11 sm:h-10 rounded-lg" />
+                    <Skeleton className="h-11 sm:h-10 rounded-lg" />
                   </div>
                 ) : socialCount > 0 ? (
                   <div
@@ -738,14 +747,14 @@ export function LoginPage() {
                           href={href}
                           onClick={() => setLastLoginMethod(provider.id)}
                           className={cn(
-                            'relative flex h-10 items-center justify-center gap-2 rounded-lg border bg-card px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent/70 hover:border-foreground/20 active:scale-[0.985]',
+                            'relative flex h-11 sm:h-10 items-center justify-center gap-2 rounded-lg border border-border bg-secondary/35 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary hover:border-foreground/20 active:scale-[0.985]',
                             isLast && 'border-primary/45 ring-1 ring-primary/20',
                           )}
                         >
                           <ProviderIcon provider={provider.id} className="size-4 shrink-0" />
                           <span className="truncate">{provider.display_name}</span>
                           {isLast ? (
-                            <span className="absolute -top-2 right-1.5 rounded-full border border-primary/35 bg-background px-1.5 py-px text-[9px] font-medium text-primary shadow-2xs">
+                            <span className="absolute -top-2 right-1.5 rounded-full border border-primary/35 bg-card px-1.5 py-px text-[9px] font-medium text-primary shadow-2xs">
                               {t('login.lastUsed')}
                             </span>
                           ) : null}
@@ -758,14 +767,14 @@ export function LoginPage() {
                         type="button"
                         onClick={() => setTelegramModalOpen(true)}
                         className={cn(
-                          'relative flex h-10 items-center justify-center gap-2 rounded-lg border bg-card px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-accent/70 hover:border-foreground/20 active:scale-[0.985] cursor-pointer',
+                          'relative flex h-11 sm:h-10 items-center justify-center gap-2 rounded-lg border border-border bg-secondary/35 px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-secondary hover:border-foreground/20 active:scale-[0.985] cursor-pointer',
                           lastMethod === 'telegram' && 'border-primary/45 ring-1 ring-primary/20',
                         )}
                       >
                         <ProviderIcon provider="telegram" className="size-4 shrink-0" />
                         <span className="truncate">Telegram</span>
                         {lastMethod === 'telegram' ? (
-                          <span className="absolute -top-2 right-1.5 rounded-full border border-primary/35 bg-background px-1.5 py-px text-[9px] font-medium text-primary shadow-2xs">
+                          <span className="absolute -top-2 right-1.5 rounded-full border border-primary/35 bg-card px-1.5 py-px text-[9px] font-medium text-primary shadow-2xs">
                             {t('login.lastUsed')}
                           </span>
                         ) : null}
@@ -795,7 +804,7 @@ export function LoginPage() {
           )}
         </div>
 
-        <p className="flex items-center justify-center sm:justify-start gap-2 text-xs text-muted-foreground min-w-0">
+        <p className="flex items-center justify-center gap-2 border-t border-border/60 pt-3.5 text-center text-xs text-muted-foreground min-w-0">
           <ShieldCheck className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
           <span className="text-pretty">{t('login.securityCaption')}</span>
         </p>

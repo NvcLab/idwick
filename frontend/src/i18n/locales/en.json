@@ -33,13 +33,19 @@
     },
     "language": "Language"
   },
+  "nav": {
+    "workspaceAccount": "Account",
+    "workspaceAdmin": "Admin",
+    "switchWorkspace": "Switch workspace"
+  },
   "authShell": {
     "headline": "Single sign-on for your infrastructure.",
     "subtitle": "Self-hosted OpenID Connect identity provider written in Rust. No telemetry.",
     "pillOidc": "OIDC 1.0 + PKCE S256",
     "pillCrypto": "EdDSA JWKS",
     "pillPrivacy": "Zero Telemetry",
-    "footerNote": "Secured by idwick"
+    "footerNote": "Secured by idwick",
+    "protocolMeta": "OIDC 1.0 • PKCE S256"
   },
   "errors": {
     "unknown_error": "An unexpected error occurred.",
