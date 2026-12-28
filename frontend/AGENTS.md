@@ -12,10 +12,10 @@ Subsystem-specific instructions for AI coding agents working on `frontend/` (opt
 
 - **Zero tokens in `localStorage`:** Never store session tokens, access tokens, refresh tokens, or client secrets in `localStorage`. Rely strictly on `HttpOnly; SameSite=Lax` cookies (`credentials: 'same-origin'`) and double-submit `X-CSRF-Token` headers.
 - **Strict URL sanitization:** Any user- or config-supplied URL (avatars, custom logos) must pass `safeHttpsUrl()` (`https://` only, no embedded credentials). Any `return_to` redirect must pass `safeReturnTo()` (relative `/` path only).
-- **OpenAPI contract sync:** Never edit `src/api/schema.d.ts` manually. Regenerate it from `idwick openapi` via `openapi-typescript`:
+- **OpenAPI contract sync:** Never edit `src/api/generated.ts` manually. Regenerate it from `idwick openapi` via `orval`:
   ```bash
   cargo run --locked --manifest-path backend/Cargo.toml --bin idwick -- openapi > /tmp/idwick-openapi.json
-  ./frontend/node_modules/.bin/openapi-typescript /tmp/idwick-openapi.json -o frontend/src/api/schema.d.ts
+  (cd frontend && npm run api:generate)
   ```
 
 ## 3. Commands & Verification

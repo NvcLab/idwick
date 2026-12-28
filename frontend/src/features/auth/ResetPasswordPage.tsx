@@ -3,7 +3,8 @@ import { useMutation } from '@tanstack/react-query'
 import { CheckCircle2, KeyRound, Loader2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate, useSearchParams } from 'react-router'
-import { api, normalizeApiError, type NormalizedApiError } from '@/api/client'
+import { normalizeApiError, type NormalizedApiError } from '@/api/client'
+import { passwordResetFinish } from '@/api/generated'
 import { AuthSplitShell } from '@/components/layout/AuthSplitShell'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { Button } from '@/components/ui/button'
@@ -30,14 +31,12 @@ export function ResetPasswordPage() {
 
   const finishMutation = useMutation({
     mutationFn: async () => {
-      const res = await api.POST('/api/v1/auth/password/reset/finish', {
-        body: {
-          token,
-          new_password: newPassword,
-        },
+      const res = await passwordResetFinish({
+        token,
+        new_password: newPassword,
       })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },

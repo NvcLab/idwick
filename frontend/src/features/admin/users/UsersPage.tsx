@@ -5,7 +5,8 @@ import * as m from 'motion/react-m'
 import { Activity, Eye, RefreshCw, Search, ShieldCheck, Users, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
-import { api, normalizeApiError, type AdminUserSummaryDto } from '@/api/client'
+import { normalizeApiError, type AdminUserSummaryDto } from '@/api/client'
+import { listUsers } from '@/api/generated'
 import { DataTable } from '@/components/data-table/DataTable'
 import { DataTablePagination } from '@/components/data-table/DataTablePagination'
 import { EmptyState } from '@/components/feedback/EmptyState'
@@ -42,18 +43,14 @@ export function UsersPage() {
   const usersQuery = useQuery({
     queryKey: ['admin-users', debouncedSearch, roleFilter, offset],
     queryFn: async () => {
-      const res = await api.GET('/api/v1/admin/users', {
-        params: {
-          query: {
-            q: debouncedSearch || undefined,
-            role: roleFilter === 'all' ? undefined : roleFilter,
-            limit: PAGE_LIMIT,
-            offset,
-          },
-        },
+      const res = await listUsers({
+        q: debouncedSearch || undefined,
+        role: roleFilter === 'all' ? undefined : roleFilter,
+        limit: PAGE_LIMIT,
+        offset,
       })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },

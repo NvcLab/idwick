@@ -4,7 +4,8 @@ import { AnimatePresence } from 'motion/react'
 import * as m from 'motion/react-m'
 import { ArrowLeft, ExternalLink, MessageSquare, Send } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { api, normalizeApiError, type NormalizedApiError } from '@/api/client'
+import { normalizeApiError, type NormalizedApiError } from '@/api/client'
+import { telegramOtpStart, telegramOtpVerify, telegramWidgetLogin } from '@/api/generated'
 import { ProviderIcon } from '@/components/branding/ProviderIcon'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { Badge } from '@/components/ui/badge'
@@ -66,21 +67,19 @@ export function TelegramAuthSection({
 
   const widgetMutation = useMutation({
     mutationFn: async (user: TelegramWidgetUser) => {
-      const res = await api.POST('/api/v1/auth/telegram/widget', {
-        body: {
-          bot_id: config.telegram?.widget_bot_id ?? undefined,
-          id: user.id,
-          first_name: user.first_name,
-          last_name: user.last_name,
-          username: user.username,
-          photo_url: user.photo_url,
-          auth_date: user.auth_date,
-          hash: user.hash,
-          return_to: returnTo ?? undefined,
-        },
+      const res = await telegramWidgetLogin({
+        bot_id: config.telegram?.widget_bot_id ?? undefined,
+        id: user.id,
+        first_name: user.first_name,
+        last_name: user.last_name,
+        username: user.username,
+        photo_url: user.photo_url,
+        auth_date: user.auth_date,
+        hash: user.hash,
+        return_to: returnTo ?? undefined,
       })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -139,9 +138,9 @@ export function TelegramAuthSection({
         body.telegram_username = strippedUsername
       }
 
-      const res = await api.POST('/api/v1/auth/telegram/otp/start', { body })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await telegramOtpStart(body)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -156,15 +155,13 @@ export function TelegramAuthSection({
   const otpVerifyMutation = useMutation({
     mutationFn: async () => {
       if (!otpChallengeId) return null
-      const res = await api.POST('/api/v1/auth/telegram/otp/verify', {
-        body: {
-          challenge_id: otpChallengeId,
-          code: otpCode.trim(),
-          return_to: returnTo ?? undefined,
-        },
+      const res = await telegramOtpVerify({
+        challenge_id: otpChallengeId,
+        code: otpCode.trim(),
+        return_to: returnTo ?? undefined,
       })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },

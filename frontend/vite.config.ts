@@ -189,7 +189,7 @@ export default defineConfig({
             },
             {
               name: 'vendor-data',
-              test: /[\\/]node_modules[\\/](@tanstack[\\/](react-query|query-core)|openapi-fetch|zod|react-hook-form|@hookform[\\/]resolvers)[\\/]/,
+              test: /[\\/]node_modules[\\/](@tanstack[\\/](react-query|query-core)|zod|react-hook-form|@hookform[\\/]resolvers)[\\/]/,
               priority: 10,
             },
           ],

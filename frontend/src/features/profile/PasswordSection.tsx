@@ -3,7 +3,8 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { KeyRound, Loader2, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { api, normalizeApiError, type NormalizedApiError, type ProfileResponse } from '@/api/client'
+import { normalizeApiError, type NormalizedApiError, type ProfileResponse } from '@/api/client'
+import { deletePassword, setOrChangePassword } from '@/api/generated'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -27,14 +28,12 @@ export function PasswordSection({ profile }: PasswordSectionProps) {
 
   const saveMutation = useMutation({
     mutationFn: async () => {
-      const res = await api.POST('/api/v1/profile/password', {
-        body: {
-          current_password: profile.has_password ? currentPassword : undefined,
-          new_password: newPassword,
-        },
+      const res = await setOrChangePassword({
+        current_password: profile.has_password ? currentPassword : undefined,
+        new_password: newPassword,
       })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -56,13 +55,11 @@ export function PasswordSection({ profile }: PasswordSectionProps) {
 
   const deleteMutation = useMutation({
     mutationFn: async () => {
-      const res = await api.DELETE('/api/v1/profile/password', {
-        body: {
-          current_password: removePassword,
-        },
+      const res = await deletePassword({
+        current_password: removePassword,
       })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },

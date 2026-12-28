@@ -3,7 +3,8 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
-import { api, normalizeApiError, type NormalizedApiError, type ProfileResponse } from '@/api/client'
+import { normalizeApiError, type NormalizedApiError, type ProfileResponse } from '@/api/client'
+import { listSessions } from '@/api/generated'
 import { isPasskeysEnabled, listPasskeys, PASSKEYS_QUERY_KEY } from '@/api/passkeys'
 import {
   getActiveProfileSection,
@@ -58,9 +59,9 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
   const sessionsQuery = useQuery({
     queryKey: ['sessions'],
     queryFn: async () => {
-      const res = await api.GET('/api/v1/sessions')
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await listSessions()
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data.sessions
     },

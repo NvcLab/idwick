@@ -1,5 +1,6 @@
 import { queryOptions, type QueryClient } from '@tanstack/react-query'
-import { api, normalizeApiError, setCsrfCookieName } from '@/api/client'
+import { normalizeApiError, setCsrfCookieName } from '@/api/client'
+import { getUiConfig, listProviders } from '@/api/generated'
 
 /** Matches backend `Cache-Control: public, max-age=60, stale-while-revalidate=300`. */
 export const PUBLIC_BOOTSTRAP_STALE_TIME_MS = 60_000
@@ -10,9 +11,9 @@ export const AUTH_PROVIDERS_QUERY_KEY = ['auth-providers'] as const
 export const uiConfigQueryOptions = queryOptions({
   queryKey: UI_CONFIG_QUERY_KEY,
   queryFn: async ({ signal }) => {
-    const res = await api.GET('/api/v1/ui/config', { signal })
-    if (res.error || !res.data) {
-      throw normalizeApiError(res.error, res.response.status)
+    const res = await getUiConfig({ signal })
+    if (res.status !== 200) {
+      throw normalizeApiError(res.data, res.status)
     }
     setCsrfCookieName(res.data.csrf_cookie_name)
     return res.data
@@ -24,9 +25,9 @@ export const uiConfigQueryOptions = queryOptions({
 export const authProvidersQueryOptions = queryOptions({
   queryKey: AUTH_PROVIDERS_QUERY_KEY,
   queryFn: async ({ signal }) => {
-    const res = await api.GET('/api/v1/auth/providers', { signal })
-    if (res.error || !res.data) {
-      throw normalizeApiError(res.error, res.response.status)
+    const res = await listProviders({ signal })
+    if (res.status !== 200) {
+      throw normalizeApiError(res.data, res.status)
     }
     return res.data.providers
   },

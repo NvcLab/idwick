@@ -4,7 +4,18 @@ import { Copy, Plus, ShieldAlert, UserCheck, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router'
 import { toast } from 'sonner'
-import { api, normalizeApiError, type NormalizedApiError } from '@/api/client'
+import { normalizeApiError, type NormalizedApiError } from '@/api/client'
+import {
+  createImpersonationRequest,
+  getImpersonationRequestStatus,
+  grantUserRole,
+  listClients,
+  listUserRoles,
+  redeemSupportCode,
+  revokeUserRole,
+  startApprovedImpersonation,
+  startDirectImpersonation,
+} from '@/api/generated'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -52,9 +63,9 @@ export function UserRolesAndImpersonationSection({
   const clientsQuery = useQuery({
     queryKey: ['admin-clients'],
     queryFn: async () => {
-      const res = await api.GET('/api/v1/admin/clients')
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await listClients()
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data.clients
     },
@@ -63,11 +74,9 @@ export function UserRolesAndImpersonationSection({
   const rolesQuery = useQuery({
     queryKey: ['admin-user-roles', userId],
     queryFn: async () => {
-      const res = await api.GET('/api/v1/admin/users/{id}/roles', {
-        params: { path: { id: userId } },
-      })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await listUserRoles(userId)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data.roles
     },
@@ -79,11 +88,9 @@ export function UserRolesAndImpersonationSection({
     refetchInterval: 3000,
     queryFn: async () => {
       if (!pendingReq) return null
-      const res = await api.GET('/api/v1/admin/impersonation/requests/{request_id}', {
-        params: { path: { request_id: pendingReq.requestId } },
-      })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await getImpersonationRequestStatus(pendingReq.requestId)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -91,12 +98,12 @@ export function UserRolesAndImpersonationSection({
 
   const grantRoleMutation = useMutation({
     mutationFn: async () => {
-      const res = await api.POST('/api/v1/admin/users/{id}/roles', {
-        params: { path: { id: userId } },
-        body: { client_id: selectedClientId, role: roleName.trim() },
+      const res = await grantUserRole(userId, {
+        client_id: selectedClientId,
+        role: roleName.trim(),
       })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      if (res.status !== 201) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -111,11 +118,9 @@ export function UserRolesAndImpersonationSection({
 
   const revokeRoleMutation = useMutation({
     mutationFn: async ({ clientId, role }: { clientId: string; role: string }) => {
-      const res = await api.DELETE('/api/v1/admin/users/{id}/roles/{client_id}/{role}', {
-        params: { path: { id: userId, client_id: clientId, role } },
-      })
-      if (res.error) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await revokeUserRole(userId, clientId, role)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
     },
     onSuccess: () => {
@@ -137,15 +142,13 @@ export function UserRolesAndImpersonationSection({
 
   const createRequestMutation = useMutation({
     mutationFn: async () => {
-      const res = await api.POST('/api/v1/admin/impersonation/requests', {
-        body: {
-          target_user_id: userId,
-          reason: impReason.trim(),
-          duration_minutes: Number(impDuration),
-        },
+      const res = await createImpersonationRequest({
+        target_user_id: userId,
+        reason: impReason.trim(),
+        duration_minutes: Number(impDuration),
       })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      if (res.status !== 201) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -162,11 +165,9 @@ export function UserRolesAndImpersonationSection({
 
   const startApprovedMutation = useMutation({
     mutationFn: async (requestId: string) => {
-      const res = await api.POST('/api/v1/admin/impersonation/requests/{request_id}/start', {
-        params: { path: { request_id: requestId } },
-      })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await startApprovedImpersonation(requestId)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -176,11 +177,12 @@ export function UserRolesAndImpersonationSection({
 
   const redeemCodeMutation = useMutation({
     mutationFn: async () => {
-      const res = await api.POST('/api/v1/admin/impersonation/redeem-code', {
-        body: { code: supportCode.trim(), reason: impReason.trim() },
+      const res = await redeemSupportCode({
+        code: supportCode.trim(),
+        reason: impReason.trim(),
       })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -190,15 +192,13 @@ export function UserRolesAndImpersonationSection({
 
   const directStartMutation = useMutation({
     mutationFn: async () => {
-      const res = await api.POST('/api/v1/admin/impersonation/start', {
-        body: {
-          target_user_id: userId,
-          reason: impReason.trim(),
-          duration_minutes: Number(impDuration),
-        },
+      const res = await startDirectImpersonation({
+        target_user_id: userId,
+        reason: impReason.trim(),
+        duration_minutes: Number(impDuration),
       })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },

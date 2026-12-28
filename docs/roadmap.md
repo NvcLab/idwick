@@ -16,7 +16,7 @@
 ## `v0.2` — Google auth, headless API, admin, and SPA UI (released as `v0.2.1`)
 
 - [x] **Authentication and sessions:** `IdentityProvider` trait + Google OAuth2/OIDC (`provider_user_id` matching, JIT provisioning, cached upstream Discovery/JWKS, `reqwest` timeouts), `HttpOnly; Secure; SameSite=Lax` SSO sessions.
-- [x] **Headless API:** OpenAPI 3.1 (`utoipa` + `/docs`), RFC 9457 Problem Details errors, generated TypeScript types (`openapi-typescript`), `/api/v1/profile`, and `/api/v1/sessions`.
+- [x] **Headless API:** OpenAPI 3.1 (`utoipa` + `/docs`), RFC 9457 Problem Details errors, generated TypeScript types/clients (`orval`), `/api/v1/profile`, and `/api/v1/sessions`.
 - [x] **Admin API and UI (`/admin`):** RBAC `admin` role, `idwick admin promote`, OIDC client management (copy-paste integration snippets + built-in OIDC tester and JWT decoder), user/session management, and `audit_logs` viewer.
 - [x] **Optional React + Vite SPA (`SERVE_UI=true/false`):** `/login`, `/consent`, `/profile`, `/admin` with branding customization (logo, colors, dark mode) and `i18n`.
 - [x] **Integrations:** ForwardAuth (`GET /api/v1/auth/forward` for Caddy/Nginx/Traefik), internal batch profile lookup (`POST /internal/users/batch`), `idwick serve --dev` sandbox mode, and `examples/`.

@@ -18,7 +18,14 @@ import {
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router'
 import { toast } from 'sonner'
-import { api, normalizeApiError, type AdminClientDto, type NormalizedApiError } from '@/api/client'
+import { normalizeApiError, type AdminClientDto, type NormalizedApiError } from '@/api/client'
+import {
+  createClient,
+  deleteClient,
+  listClients,
+  rotateClientSecret,
+  updateClient,
+} from '@/api/generated'
 import { DataTable } from '@/components/data-table/DataTable'
 import { ConfirmDialog } from '@/components/feedback/ConfirmDialog'
 import { EmptyState } from '@/components/feedback/EmptyState'
@@ -75,9 +82,9 @@ export function ClientsPage() {
   const clientsQuery = useQuery({
     queryKey: ['admin-clients'],
     queryFn: async () => {
-      const res = await api.GET('/api/v1/admin/clients')
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await listClients()
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data.clients
     },
@@ -85,22 +92,20 @@ export function ClientsPage() {
 
   const createMutation = useMutation({
     mutationFn: async (values: ClientFormValues) => {
-      const res = await api.POST('/api/v1/admin/clients', {
-        body: {
-          client_id: values.client_id.trim(),
-          name: values.name.trim(),
-          is_public: values.is_public,
-          allowed_grants: values.allowed_grants,
-          signing_algorithm: values.signing_algorithm,
-          redirect_uris: parseLines(values.redirect_uris),
-          post_logout_redirect_uris: parseLines(values.post_logout_redirect_uris),
-          allowed_scopes: parseScopes(values.allowed_scopes),
-          backchannel_logout_uri: values.backchannel_logout_uri?.trim() || null,
-          backchannel_logout_session_required: values.backchannel_logout_session_required,
-        },
+      const res = await createClient({
+        client_id: values.client_id.trim(),
+        name: values.name.trim(),
+        is_public: values.is_public,
+        allowed_grants: values.allowed_grants,
+        signing_algorithm: values.signing_algorithm,
+        redirect_uris: parseLines(values.redirect_uris),
+        post_logout_redirect_uris: parseLines(values.post_logout_redirect_uris),
+        allowed_scopes: parseScopes(values.allowed_scopes),
+        backchannel_logout_uri: values.backchannel_logout_uri?.trim() || null,
+        backchannel_logout_session_required: values.backchannel_logout_session_required,
       })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      if (res.status !== 201) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -118,21 +123,18 @@ export function ClientsPage() {
 
   const updateMutation = useMutation({
     mutationFn: async ({ clientId, values }: { clientId: string; values: ClientFormValues }) => {
-      const res = await api.PATCH('/api/v1/admin/clients/{client_id}', {
-        params: { path: { client_id: clientId } },
-        body: {
-          name: values.name.trim(),
-          allowed_grants: values.allowed_grants,
-          signing_algorithm: values.signing_algorithm,
-          redirect_uris: parseLines(values.redirect_uris),
-          post_logout_redirect_uris: parseLines(values.post_logout_redirect_uris),
-          allowed_scopes: parseScopes(values.allowed_scopes),
-          backchannel_logout_uri: values.backchannel_logout_uri?.trim() || null,
-          backchannel_logout_session_required: values.backchannel_logout_session_required,
-        },
+      const res = await updateClient(clientId, {
+        name: values.name.trim(),
+        allowed_grants: values.allowed_grants,
+        signing_algorithm: values.signing_algorithm,
+        redirect_uris: parseLines(values.redirect_uris),
+        post_logout_redirect_uris: parseLines(values.post_logout_redirect_uris),
+        allowed_scopes: parseScopes(values.allowed_scopes),
+        backchannel_logout_uri: values.backchannel_logout_uri?.trim() || null,
+        backchannel_logout_session_required: values.backchannel_logout_session_required,
       })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -148,11 +150,9 @@ export function ClientsPage() {
 
   const rotateMutation = useMutation({
     mutationFn: async (clientId: string) => {
-      const res = await api.POST('/api/v1/admin/clients/{client_id}/rotate-secret', {
-        params: { path: { client_id: clientId } },
-      })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await rotateClientSecret(clientId)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -170,11 +170,9 @@ export function ClientsPage() {
 
   const deleteMutation = useMutation({
     mutationFn: async (clientId: string) => {
-      const res = await api.DELETE('/api/v1/admin/clients/{client_id}', {
-        params: { path: { client_id: clientId } },
-      })
-      if (res.error) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await deleteClient(clientId)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
     },
     onSuccess: () => {

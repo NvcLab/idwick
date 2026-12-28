@@ -18,7 +18,8 @@ import { Controller, useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { z } from 'zod'
-import { api, normalizeApiError, type ProfileResponse } from '@/api/client'
+import { normalizeApiError, type ProfileResponse } from '@/api/client'
+import { patchProfile, profileEmailVerifyStart } from '@/api/generated'
 import { CopyButton } from '@/components/motion/MotionPrimitives'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { TimezoneSelect } from '@/components/TimezoneSelect'
@@ -103,11 +104,9 @@ export function ProfileDetailsSection({
   const verifyEmailMutation = useMutation({
     mutationFn: async (targetEmail?: string) => {
       const trimmed = targetEmail?.trim()
-      const res = await api.POST('/api/v1/profile/email/verify/start', {
-        body: trimmed ? { email: trimmed } : {},
-      })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await profileEmailVerifyStart(trimmed ? { email: trimmed } : {})
+      if (res.status !== 202) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -157,17 +156,15 @@ export function ProfileDetailsSection({
         const trimmed = val?.trim() ?? ''
         return trimmed === '' ? null : trimmed
       }
-      const res = await api.PATCH('/api/v1/profile', {
-        body: {
-          display_name: normalizeField(values.display_name),
-          username: normalizeField(values.username),
-          avatar_url: normalizeField(values.avatar_url),
-          locale: normalizeField(values.locale),
-          zoneinfo: normalizeField(values.zoneinfo),
-        },
+      const res = await patchProfile({
+        display_name: normalizeField(values.display_name),
+        username: normalizeField(values.username),
+        avatar_url: normalizeField(values.avatar_url),
+        locale: normalizeField(values.locale),
+        zoneinfo: normalizeField(values.zoneinfo),
       })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },

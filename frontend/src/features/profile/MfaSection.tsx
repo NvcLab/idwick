@@ -15,7 +15,15 @@ import {
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import { encode } from 'uqr'
-import { api, normalizeApiError, type NormalizedApiError } from '@/api/client'
+import { normalizeApiError, type NormalizedApiError } from '@/api/client'
+import {
+  disableTotp,
+  getMfaStatus,
+  regenerateBackupCodes,
+  totpEnrollConfirm,
+  totpEnrollStart,
+  updateMfaPreferences,
+} from '@/api/generated'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -84,9 +92,9 @@ export function MfaSection() {
   const mfaQuery = useQuery({
     queryKey: MFA_STATUS_QUERY_KEY,
     queryFn: async () => {
-      const res = await api.GET('/api/v1/profile/mfa')
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await getMfaStatus()
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -99,9 +107,9 @@ export function MfaSection() {
       require_mfa_on_magic_link?: boolean
       require_mfa_after_passkey?: boolean
     }) => {
-      const res = await api.PATCH('/api/v1/profile/mfa/preferences', { body })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await updateMfaPreferences(body)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -118,9 +126,9 @@ export function MfaSection() {
 
   const startTotpMutation = useMutation({
     mutationFn: async () => {
-      const res = await api.POST('/api/v1/profile/mfa/totp/enroll/start')
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await totpEnrollStart()
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -140,14 +148,12 @@ export function MfaSection() {
   const confirmTotpMutation = useMutation({
     mutationFn: async () => {
       if (!enrollData) return null
-      const res = await api.POST('/api/v1/profile/mfa/totp/enroll/confirm', {
-        body: {
-          enrollment_token: enrollData.enrollment_token,
-          code: enrollCode.trim(),
-        },
+      const res = await totpEnrollConfirm({
+        enrollment_token: enrollData.enrollment_token,
+        code: enrollCode.trim(),
       })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -169,11 +175,9 @@ export function MfaSection() {
     mutationFn: async () => {
       const trimmed = disableCode.trim()
       const isTotpDigits = /^\d{6}$/.test(trimmed.replace(/\s+/g, ''))
-      const res = await api.DELETE('/api/v1/profile/mfa/totp', {
-        body: isTotpDigits ? { code: trimmed } : { backup_code: trimmed },
-      })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await disableTotp(isTotpDigits ? { code: trimmed } : { backup_code: trimmed })
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -197,9 +201,9 @@ export function MfaSection() {
         : isBackupShape
           ? { backup_code: trimmed }
           : { password: regenVerifyInput }
-      const res = await api.POST('/api/v1/profile/mfa/backup-codes/regenerate', { body })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await regenerateBackupCodes(body)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },

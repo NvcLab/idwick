@@ -23,9 +23,9 @@ npm run build
 
 ## Regenerating OpenAPI types
 
-Do not edit `src/api/schema.d.ts` by hand. Regenerate it from the backend OpenAPI spec:
+Do not edit `src/api/generated.ts` by hand. Regenerate it from the backend OpenAPI spec via Orval:
 
 ```bash
 cargo run --locked --manifest-path ../backend/Cargo.toml --bin idwick -- openapi > /tmp/idwick-openapi.json
-./node_modules/.bin/openapi-typescript /tmp/idwick-openapi.json -o src/api/schema.d.ts
+npm run api:generate
 ```

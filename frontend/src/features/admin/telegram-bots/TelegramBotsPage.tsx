@@ -5,11 +5,16 @@ import { Bot, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import {
-  api,
   normalizeApiError,
   type AdminTelegramBotDto,
   type NormalizedApiError,
 } from '@/api/client'
+import {
+  createTelegramBot,
+  deleteTelegramBot,
+  listTelegramBots,
+  updateTelegramBot,
+} from '@/api/generated'
 import { DataTable } from '@/components/data-table/DataTable'
 import { ConfirmDialog } from '@/components/feedback/ConfirmDialog'
 import { EmptyState } from '@/components/feedback/EmptyState'
@@ -36,9 +41,9 @@ export function TelegramBotsPage() {
   const botsQuery = useQuery({
     queryKey: ['admin-telegram-bots'],
     queryFn: async () => {
-      const res = await api.GET('/api/v1/admin/telegram-bots')
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await listTelegramBots()
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data.bots
     },
@@ -46,16 +51,14 @@ export function TelegramBotsPage() {
 
   const createMutation = useMutation({
     mutationFn: async (values: TelegramBotFormValues) => {
-      const res = await api.POST('/api/v1/admin/telegram-bots', {
-        body: {
-          bot_id: values.bot_id.trim(),
-          bot_username: values.bot_username.trim().replace(/^@/, ''),
-          bot_token: values.bot_token?.trim() ?? '',
-          enabled: values.enabled,
-        },
+      const res = await createTelegramBot({
+        bot_id: values.bot_id.trim(),
+        bot_username: values.bot_username.trim().replace(/^@/, ''),
+        bot_token: values.bot_token?.trim() ?? '',
+        enabled: values.enabled,
       })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      if (res.status !== 201) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -70,16 +73,13 @@ export function TelegramBotsPage() {
 
   const updateMutation = useMutation({
     mutationFn: async ({ botId, values }: { botId: string; values: TelegramBotFormValues }) => {
-      const res = await api.PATCH('/api/v1/admin/telegram-bots/{bot_id}', {
-        params: { path: { bot_id: botId } },
-        body: {
-          bot_username: values.bot_username.trim().replace(/^@/, ''),
-          bot_token: values.bot_token?.trim() ? values.bot_token.trim() : undefined,
-          enabled: values.enabled,
-        },
+      const res = await updateTelegramBot(botId, {
+        bot_username: values.bot_username.trim().replace(/^@/, ''),
+        bot_token: values.bot_token?.trim() ? values.bot_token.trim() : undefined,
+        enabled: values.enabled,
       })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -95,11 +95,9 @@ export function TelegramBotsPage() {
 
   const deleteMutation = useMutation({
     mutationFn: async (botId: string) => {
-      const res = await api.DELETE('/api/v1/admin/telegram-bots/{bot_id}', {
-        params: { path: { bot_id: botId } },
-      })
-      if (res.error) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await deleteTelegramBot(botId)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
     },
     onSuccess: () => {

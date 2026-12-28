@@ -13,7 +13,8 @@ import {
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
-import { api, normalizeApiError, type NormalizedApiError } from '@/api/client'
+import { normalizeApiError, type NormalizedApiError } from '@/api/client'
+import { getUserDetail, revokeUserSessions, updateUserRole } from '@/api/generated'
 import { ConfirmDialog } from '@/components/feedback/ConfirmDialog'
 import { EmptyState } from '@/components/feedback/EmptyState'
 import { CopyButton } from '@/components/motion/MotionPrimitives'
@@ -62,11 +63,9 @@ export function UserInspectorDialog({ userId, onClose }: UserInspectorDialogProp
     enabled: Boolean(userId),
     queryFn: async () => {
       if (!userId) return null
-      const res = await api.GET('/api/v1/admin/users/{id}', {
-        params: { path: { id: userId } },
-      })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await getUserDetail(userId)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -74,12 +73,9 @@ export function UserInspectorDialog({ userId, onClose }: UserInspectorDialogProp
 
   const roleMutation = useMutation({
     mutationFn: async ({ id, role }: { id: string; role: 'admin' | 'user' }) => {
-      const res = await api.PATCH('/api/v1/admin/users/{id}/role', {
-        params: { path: { id } },
-        body: { role },
-      })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await updateUserRole(id, { role })
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -94,11 +90,9 @@ export function UserInspectorDialog({ userId, onClose }: UserInspectorDialogProp
 
   const revokeAllMutation = useMutation({
     mutationFn: async (id: string) => {
-      const res = await api.POST('/api/v1/admin/users/{id}/revoke-sessions', {
-        params: { path: { id } },
-      })
-      if (res.error) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await revokeUserSessions(id)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
     },
     onSuccess: () => {

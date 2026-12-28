@@ -15,7 +15,7 @@ import {
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router'
-import { api } from '@/api/client'
+import { listClients } from '@/api/generated'
 import {
   Command,
   CommandDialog,
@@ -55,8 +55,8 @@ export function AdminCommandPalette({ open, onOpenChange }: AdminCommandPaletteP
     queryKey: ['admin-clients'],
     enabled: open,
     queryFn: async () => {
-      const res = await api.GET('/api/v1/admin/clients')
-      if (res.error || !res.data) return []
+      const res = await listClients()
+      if (res.status !== 200) return []
       return res.data.clients
     },
   })

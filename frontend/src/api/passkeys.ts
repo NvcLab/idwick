@@ -3,13 +3,21 @@ import type {
   PublicKeyCredentialRequestOptionsJSON,
 } from '@simplewebauthn/browser'
 import {
-  api,
   normalizeApiError,
   type DeletePasskeyResponse,
   type PasskeyAuthResponse,
   type PasskeyDto,
   type UiConfigResponse,
 } from '@/api/client'
+import {
+  deletePasskey as deletePasskeyApi,
+  listPasskeys as listPasskeysApi,
+  loginPasskeyFinish,
+  loginPasskeyStart,
+  registerPasskeyFinish,
+  registerPasskeyStart,
+  renamePasskey as renamePasskeyApi,
+} from '@/api/generated'
 import type { AuthenticationResponseJSON, RegistrationResponseJSON } from '@/lib/webauthn'
 
 export const PASSKEYS_QUERY_KEY = ['profile-passkeys'] as const
@@ -37,20 +45,18 @@ export function isPasskeysEnabled(config: UiConfigResponse): boolean {
 }
 
 export async function listPasskeys(): Promise<PasskeyDto[]> {
-  const res = await api.GET('/api/v1/profile/passkeys')
-  if (res.error || !res.data) {
-    throw normalizeApiError(res.error, res.response.status)
+  const res = await listPasskeysApi()
+  if (res.status !== 200) {
+    throw normalizeApiError(res.data, res.status)
   }
   return res.data.passkeys
 }
 
 export async function startPasskeyRegister(label?: string): Promise<PasskeyRegisterStartResult> {
   const trimmed = label?.trim()
-  const res = await api.POST('/api/v1/profile/passkeys/register/start', {
-    body: { label: trimmed || null },
-  })
-  if (res.error || !res.data) {
-    throw normalizeApiError(res.error, res.response.status)
+  const res = await registerPasskeyStart({ label: trimmed || null })
+  if (res.status !== 200) {
+    throw normalizeApiError(res.data, res.status)
   }
   return {
     challenge_id: res.data.challenge_id,
@@ -65,36 +71,29 @@ export async function finishPasskeyRegister(payload: {
   credential: RegistrationResponseJSON
 }): Promise<PasskeyDto> {
   const trimmed = payload.label?.trim()
-  const res = await api.POST('/api/v1/profile/passkeys/register/finish', {
-    body: {
-      challenge_id: payload.challenge_id,
-      label: trimmed || null,
-      credential: payload.credential as unknown as Record<string, never>,
-    },
+  const res = await registerPasskeyFinish({
+    challenge_id: payload.challenge_id,
+    label: trimmed || null,
+    credential: payload.credential as unknown as Record<string, unknown>,
   })
-  if (res.error || !res.data) {
-    throw normalizeApiError(res.error, res.response.status)
+  if (res.status !== 201) {
+    throw normalizeApiError(res.data, res.status)
   }
   return res.data
 }
 
 export async function renamePasskey(id: string, label: string): Promise<PasskeyDto> {
-  const res = await api.PATCH('/api/v1/profile/passkeys/{id}', {
-    params: { path: { id } },
-    body: { label: label.trim() },
-  })
-  if (res.error || !res.data) {
-    throw normalizeApiError(res.error, res.response.status)
+  const res = await renamePasskeyApi(id, { label: label.trim() })
+  if (res.status !== 200) {
+    throw normalizeApiError(res.data, res.status)
   }
   return res.data
 }
 
 export async function deletePasskey(id: string): Promise<DeletePasskeyResponse> {
-  const res = await api.DELETE('/api/v1/profile/passkeys/{id}', {
-    params: { path: { id } },
-  })
-  if (res.error || !res.data) {
-    throw normalizeApiError(res.error, res.response.status)
+  const res = await deletePasskeyApi(id)
+  if (res.status !== 200) {
+    throw normalizeApiError(res.data, res.status)
   }
   return res.data
 }
@@ -104,14 +103,12 @@ export async function startPasskeyLogin(params?: {
   returnTo?: string | null
 }): Promise<PasskeyLoginStartResult> {
   const trimmed = params?.username?.trim()
-  const res = await api.POST('/api/v1/auth/passkey/login/start', {
-    body: {
-      username: trimmed || null,
-      return_to: params?.returnTo ?? null,
-    },
+  const res = await loginPasskeyStart({
+    username: trimmed || null,
+    return_to: params?.returnTo ?? null,
   })
-  if (res.error || !res.data) {
-    throw normalizeApiError(res.error, res.response.status)
+  if (res.status !== 200) {
+    throw normalizeApiError(res.data, res.status)
   }
   return {
     challenge_id: res.data.challenge_id,
@@ -125,15 +122,13 @@ export async function finishPasskeyLogin(payload: {
   credential: AuthenticationResponseJSON
   return_to?: string | null
 }): Promise<PasskeyAuthResponse> {
-  const res = await api.POST('/api/v1/auth/passkey/login/finish', {
-    body: {
-      challenge_id: payload.challenge_id,
-      credential: payload.credential as unknown as Record<string, never>,
-      return_to: payload.return_to ?? null,
-    },
+  const res = await loginPasskeyFinish({
+    challenge_id: payload.challenge_id,
+    credential: payload.credential as unknown as Record<string, unknown>,
+    return_to: payload.return_to ?? null,
   })
-  if (res.error || !res.data) {
-    throw normalizeApiError(res.error, res.response.status)
+  if (res.status !== 200) {
+    throw normalizeApiError(res.data, res.status)
   }
   return res.data
 }

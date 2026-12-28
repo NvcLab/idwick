@@ -3,7 +3,13 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Loader2, Mail, RotateCcw, Save, Send } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { api, normalizeApiError, type NormalizedApiError } from '@/api/client'
+import { normalizeApiError, type NormalizedApiError } from '@/api/client'
+import {
+  deleteAdminEmailSmtp,
+  getAdminEmailSmtp,
+  testAdminEmailSmtp,
+  upsertAdminEmailSmtp,
+} from '@/api/generated'
 import { PageSkeleton } from '@/components/feedback/PageSkeleton'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { Badge } from '@/components/ui/badge'
@@ -29,9 +35,9 @@ export function EmailSmtpPage() {
   const smtpQuery = useQuery({
     queryKey: ADMIN_EMAIL_SMTP_QUERY_KEY,
     queryFn: async () => {
-      const res = await api.GET('/api/v1/admin/email/smtp')
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await getAdminEmailSmtp()
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -71,24 +77,22 @@ export function EmailSmtpPage() {
 
   const saveMutation = useMutation({
     mutationFn: async () => {
-      const res = await api.PUT('/api/v1/admin/email/smtp', {
-        body: {
-          enabled,
-          host: host.trim(),
-          port: Number(port) || 587,
-          username: username.trim() || null,
-          password: password ? password : null,
-          clear_password: clearPassword,
-          tls_mode: tlsMode,
-          from_address: fromAddress.trim(),
-          from_name: fromName.trim() || null,
-          timeout_secs: Number(timeoutSecs) || 10,
-          magic_link_enabled: magicLinkEnabled,
-          otp_enabled: otpEnabled,
-        },
+      const res = await upsertAdminEmailSmtp({
+        enabled,
+        host: host.trim(),
+        port: Number(port) || 587,
+        username: username.trim() || null,
+        password: password ? password : null,
+        clear_password: clearPassword,
+        tls_mode: tlsMode,
+        from_address: fromAddress.trim(),
+        from_name: fromName.trim() || null,
+        timeout_secs: Number(timeoutSecs) || 10,
+        magic_link_enabled: magicLinkEnabled,
+        otp_enabled: otpEnabled,
       })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -104,9 +108,9 @@ export function EmailSmtpPage() {
 
   const deleteMutation = useMutation({
     mutationFn: async () => {
-      const res = await api.DELETE('/api/v1/admin/email/smtp')
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await deleteAdminEmailSmtp()
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -120,11 +124,9 @@ export function EmailSmtpPage() {
 
   const testMutation = useMutation({
     mutationFn: async (to: string) => {
-      const res = await api.POST('/api/v1/admin/email/smtp/test', {
-        body: { to: to.trim(), locale: i18n.language },
-      })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await testAdminEmailSmtp({ to: to.trim(), locale: i18n.language })
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },

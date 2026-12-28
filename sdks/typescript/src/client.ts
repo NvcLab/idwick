@@ -1,4 +1,27 @@
-import type { components } from './generated/openapi.js'
+import type {
+  ApiProblem,
+  DeletePasskeyResponse,
+  InternalPublicUserDto,
+  InternalTelegramMiniAppRequest,
+  InternalTelegramMiniAppResponse,
+  InternalUsersBatchRequest,
+  InternalUsersBatchResponse,
+  LinkedIdentityDto,
+  PasskeyAuthResponse,
+  PasskeyDto,
+  PasskeyLoginFinishRequest,
+  PasskeyLoginStartRequest,
+  PasskeyLoginStartResponse,
+  PasskeyRegisterFinishRequest,
+  PasskeyRegisterStartRequest,
+  PasskeyRegisterStartResponse,
+  PasskeysListResponse,
+  ProfileResponse,
+  ProviderInfoDto,
+  ProvidersListResponse,
+  UiConfigResponse,
+  UpdatePasskeyLabelRequest,
+} from './generated/openapi.js'
 import { IdwickApiError, IdwickConfigError } from './errors.js'
 import { JwksCache, type FetchLike } from './jwks.js'
 import {
@@ -11,29 +34,30 @@ import {
 } from './jwt.js'
 import { fetchDiscovery, type DiscoveryDocument } from './oidc.js'
 
-export type ApiProblem = components['schemas']['ApiProblem']
-export type InternalUsersBatchRequest = components['schemas']['InternalUsersBatchRequest']
-export type InternalPublicUserDto = components['schemas']['InternalPublicUserDto']
-export type InternalUsersBatchResponse = components['schemas']['InternalUsersBatchResponse']
-export type InternalTelegramMiniAppRequest = components['schemas']['InternalTelegramMiniAppRequest']
-export type InternalTelegramMiniAppResponse =
-  components['schemas']['InternalTelegramMiniAppResponse']
-export type ProfileResponse = components['schemas']['ProfileResponse']
-export type LinkedIdentityDto = components['schemas']['LinkedIdentityDto']
-export type UiConfigResponse = components['schemas']['UiConfigResponse']
-export type ProviderInfoDto = components['schemas']['ProviderInfoDto']
-export type ProvidersListResponse = components['schemas']['ProvidersListResponse']
-export type PasskeyDto = components['schemas']['PasskeyDto']
-export type PasskeysListResponse = components['schemas']['PasskeysListResponse']
-export type PasskeyAuthResponse = components['schemas']['PasskeyAuthResponse']
-export type PasskeyLoginStartRequest = components['schemas']['PasskeyLoginStartRequest']
-export type PasskeyLoginStartResponse = components['schemas']['PasskeyLoginStartResponse']
-export type PasskeyLoginFinishRequest = components['schemas']['PasskeyLoginFinishRequest']
-export type PasskeyRegisterStartRequest = components['schemas']['PasskeyRegisterStartRequest']
-export type PasskeyRegisterStartResponse = components['schemas']['PasskeyRegisterStartResponse']
-export type PasskeyRegisterFinishRequest = components['schemas']['PasskeyRegisterFinishRequest']
-export type UpdatePasskeyLabelRequest = components['schemas']['UpdatePasskeyLabelRequest']
-export type DeletePasskeyResponse = components['schemas']['DeletePasskeyResponse']
+export type {
+  ApiProblem,
+  DeletePasskeyResponse,
+  InternalPublicUserDto,
+  InternalTelegramMiniAppRequest,
+  InternalTelegramMiniAppResponse,
+  InternalUsersBatchRequest,
+  InternalUsersBatchResponse,
+  LinkedIdentityDto,
+  PasskeyAuthResponse,
+  PasskeyDto,
+  PasskeyLoginFinishRequest,
+  PasskeyLoginStartRequest,
+  PasskeyLoginStartResponse,
+  PasskeyRegisterFinishRequest,
+  PasskeyRegisterStartRequest,
+  PasskeyRegisterStartResponse,
+  PasskeysListResponse,
+  ProfileResponse,
+  ProviderInfoDto,
+  ProvidersListResponse,
+  UiConfigResponse,
+  UpdatePasskeyLabelRequest,
+}
 
 const DEFAULT_TIMEOUT_MS = 10_000
 export const MAX_INTERNAL_BATCH_SIZE = 100
