@@ -3,6 +3,8 @@ export interface NormalizedApiError {
   code: string
   title: string
   detail: string
+  suspendedUntil?: string | null
+  suspendedReason?: string | null
 }
 
 export function normalizeApiError(error: unknown, fallbackStatus = 500): NormalizedApiError {
@@ -21,6 +23,10 @@ export function normalizeApiError(error: unknown, fallbackStatus = 500): Normali
       code: typeof rec.code === 'string' ? rec.code : 'unknown_error',
       title: typeof rec.title === 'string' ? rec.title : 'Request failed',
       detail: typeof rec.detail === 'string' ? rec.detail : 'An unexpected error occurred.',
+      ...(typeof rec.suspended_until === 'string' ? { suspendedUntil: rec.suspended_until } : {}),
+      ...(typeof rec.suspended_reason === 'string'
+        ? { suspendedReason: rec.suspended_reason }
+        : {}),
     }
   }
   return {

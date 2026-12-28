@@ -1,5 +1,6 @@
 pub mod admin;
 pub mod admin_email;
+pub mod admin_moderation;
 pub mod admin_roles;
 pub mod admin_telegram;
 pub mod admin_webhooks;
@@ -401,6 +402,14 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(
             "/api/v1/admin/users/{id}/revoke-sessions",
             post(admin::revoke_user_sessions),
+        )
+        .route(
+            "/api/v1/admin/users/{id}/suspend",
+            post(admin_moderation::suspend_user),
+        )
+        .route(
+            "/api/v1/admin/users/{id}/unsuspend",
+            post(admin_moderation::unsuspend_user),
         )
         .route(
             "/api/v1/admin/users/{id}/roles",

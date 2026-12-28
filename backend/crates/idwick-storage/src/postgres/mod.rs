@@ -237,6 +237,12 @@ impl Storage for PostgresStorage {
                  u.email AS u_email, \
                  u.email_verified_at AS u_email_verified_at, \
                  u.role AS u_role, \
+                 u.status AS u_status, \
+                 u.suspended_until AS u_suspended_until, \
+                 u.suspended_reason AS u_suspended_reason, \
+                 u.suspended_reason_public AS u_suspended_reason_public, \
+                 u.suspended_by AS u_suspended_by, \
+                 u.suspended_at AS u_suspended_at, \
                  u.locale AS u_locale, \
                  u.zoneinfo AS u_zoneinfo, \
                  u.preferences AS u_preferences, \
@@ -486,6 +492,28 @@ impl Storage for PostgresStorage {
                 break;
             }
         }
+
+        // Periodically reset expired temporary suspensions back to active.
+        sqlx::query(
+            r#"
+            UPDATE users
+            SET
+                status = 'active',
+                suspended_until = NULL,
+                suspended_reason = NULL,
+                suspended_reason_public = FALSE,
+                suspended_by = NULL,
+                suspended_at = NULL,
+                updated_at = $1
+            WHERE status = 'suspended'
+              AND suspended_until IS NOT NULL
+              AND suspended_until <= $1
+            "#,
+        )
+        .bind(now)
+        .execute(&self.pool)
+        .await
+        .map_err(|err| map_sqlx_error(&err, "reset expired user suspensions"))?;
 
         Ok(RetentionCleanupReport {
             expired_sessions,

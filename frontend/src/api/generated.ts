@@ -270,6 +270,32 @@ export interface AdminSessionDto {
 }
 
 /**
+ * Request body for `POST /api/v1/admin/users/{id}/suspend`.
+ */
+export interface AdminSuspendUserRequest {
+  /**
+     * Optional temporary suspension duration in seconds (cannot be combined with `permanent = true` or `expires_at`).
+     * @minimum 0
+     * @nullable
+     */
+  duration_secs?: number | null;
+  /**
+     * Optional RFC 3339 expiration timestamp for temporary suspension (cannot be combined with `permanent = true` or `duration_secs`).
+     * @nullable
+     */
+  expires_at?: string | null;
+  /** When `true`, permanently bans the user (`status = "banned"`, no expiration). */
+  permanent?: boolean;
+  /**
+     * Optional moderation reason (max 500 characters; admin/audit-only unless `show_reason_to_user` is `true`).
+     * @nullable
+     */
+  reason?: string | null;
+  /** Whether `reason` may be disclosed to the blocked user on sign-in (defaults to `false`). */
+  show_reason_to_user?: boolean;
+}
+
+/**
  * Admin representation of a registered Telegram bot (never exposes bot tokens or ciphertext).
  */
 export interface AdminTelegramBotDto {
@@ -318,6 +344,7 @@ export interface ProfileResponse {
   locale?: string | null;
   preferences: unknown;
   role: string;
+  status?: string;
   updated_at: string;
   /** @nullable */
   username?: string | null;
@@ -330,6 +357,16 @@ export interface ProfileResponse {
  */
 export interface AdminUserDetailResponse {
   sessions: AdminSessionDto[];
+  status: string;
+  /** @nullable */
+  suspended_at?: string | null;
+  /** @nullable */
+  suspended_by?: string | null;
+  /** @nullable */
+  suspended_reason?: string | null;
+  suspended_reason_public?: boolean;
+  /** @nullable */
+  suspended_until?: string | null;
   user: ProfileResponse;
 }
 
@@ -354,7 +391,7 @@ export interface AdminUserRolesResponse {
 }
 
 /**
- * Summary user DTO returned in paginated admin listings.
+ * Summary user DTO returned in paginated admin listings and moderation responses.
  */
 export interface AdminUserSummaryDto {
   /** @nullable */
@@ -367,6 +404,14 @@ export interface AdminUserSummaryDto {
   email_verified: boolean;
   id: string;
   role: string;
+  status: string;
+  /** @nullable */
+  suspended_at?: string | null;
+  /** @nullable */
+  suspended_reason?: string | null;
+  suspended_reason_public?: boolean;
+  /** @nullable */
+  suspended_until?: string | null;
   updated_at: string;
   /** @nullable */
   username?: string | null;
@@ -458,6 +503,16 @@ export interface ApiProblem {
      * @minimum 0
      */
   status: number;
+  /**
+     * Optional public moderation reason (ONLY populated when an admin explicitly enabled `show_reason_to_user`).
+     * @nullable
+     */
+  suspended_reason?: string | null;
+  /**
+     * Optional RFC 3339 timestamp until which a temporary account suspension remains in effect.
+     * @nullable
+     */
+  suspended_until?: string | null;
   /** Short, human-readable summary of the problem type. */
   title: string;
   /** URI reference identifying the problem type. */
@@ -1936,6 +1991,8 @@ export type ListUsersParams = {
   q?: string;
   /** Optional role filter (`"user"` or `"admin"`). */
   role?: string;
+  /** Optional account status filter (`"active"`, `"suspended"`, or `"banned"`). */
+  status?: string;
   /**
    * Page size (`1..=100`, default `20`).
    * @minimum 0
@@ -3751,6 +3808,129 @@ export const revokeUserRole = async (id: string,
   {
     ...options,
     method: 'DELETE'
+
+
+  }
+);}
+
+
+
+export type suspendUserResponse200 = {
+  data: AdminUserSummaryDto
+  status: 200
+}
+
+export type suspendUserResponse400 = {
+  data: ApiProblem
+  status: 400
+}
+
+export type suspendUserResponse401 = {
+  data: ApiProblem
+  status: 401
+}
+
+export type suspendUserResponse403 = {
+  data: ApiProblem
+  status: 403
+}
+
+export type suspendUserResponse404 = {
+  data: ApiProblem
+  status: 404
+}
+
+export type suspendUserResponse409 = {
+  data: ApiProblem
+  status: 409
+}
+
+export type suspendUserResponseSuccess = (suspendUserResponse200) & {
+  headers: Headers;
+};
+export type suspendUserResponseError = (suspendUserResponse400 | suspendUserResponse401 | suspendUserResponse403 | suspendUserResponse404 | suspendUserResponse409) & {
+  headers: Headers;
+};
+
+export type suspendUserResponse = (suspendUserResponseSuccess | suspendUserResponseError)
+
+export const getSuspendUserUrl = (id: string,) => {
+
+
+
+
+  return `/api/v1/admin/users/${id}/suspend`
+}
+
+/**
+ * @summary Suspends (temporarily or indefinitely) or permanently bans a user account, immediately
+revoking all SSO sessions, refresh tokens, and OIDC client sessions inside one transaction
+and enqueueing Back-Channel Logout + webhook outbox events (admin only).
+ */
+export const suspendUser = async (id: string,
+    adminSuspendUserRequest: AdminSuspendUserRequest, options?: Parameters<typeof customFetch>[1]): Promise<suspendUserResponse> => {
+
+  return customFetch<suspendUserResponse>(getSuspendUserUrl(id),
+  {
+    ...options,
+    ...jsonRequestOptions('POST', adminSuspendUserRequest, options?.headers)
+  }
+);}
+
+
+
+export type unsuspendUserResponse200 = {
+  data: AdminUserSummaryDto
+  status: 200
+}
+
+export type unsuspendUserResponse400 = {
+  data: ApiProblem
+  status: 400
+}
+
+export type unsuspendUserResponse401 = {
+  data: ApiProblem
+  status: 401
+}
+
+export type unsuspendUserResponse403 = {
+  data: ApiProblem
+  status: 403
+}
+
+export type unsuspendUserResponse404 = {
+  data: ApiProblem
+  status: 404
+}
+
+export type unsuspendUserResponseSuccess = (unsuspendUserResponse200) & {
+  headers: Headers;
+};
+export type unsuspendUserResponseError = (unsuspendUserResponse400 | unsuspendUserResponse401 | unsuspendUserResponse403 | unsuspendUserResponse404) & {
+  headers: Headers;
+};
+
+export type unsuspendUserResponse = (unsuspendUserResponseSuccess | unsuspendUserResponseError)
+
+export const getUnsuspendUserUrl = (id: string,) => {
+
+
+
+
+  return `/api/v1/admin/users/${id}/unsuspend`
+}
+
+/**
+ * @summary Restores a suspended or banned user account back to `active`, clearing all moderation fields
+and emitting `user.unsuspended` audit and webhook events (admin only).
+ */
+export const unsuspendUser = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<unsuspendUserResponse> => {
+
+  return customFetch<unsuspendUserResponse>(getUnsuspendUserUrl(id),
+  {
+    ...options,
+    method: 'POST'
 
 
   }

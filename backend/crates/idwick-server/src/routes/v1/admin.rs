@@ -6,7 +6,7 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use idwick_core::domain::{
     AuditLogEntry, DEFAULT_OAUTH_GRANTS, GRANT_AUTHORIZATION_CODE, GRANT_CLIENT_CREDENTIALS,
-    OAuthClient, SUPPORTED_OAUTH_GRANTS, SigningAlgorithm, UserRole,
+    OAuthClient, SUPPORTED_OAUTH_GRANTS, SigningAlgorithm, UserAccountStatus, UserRole,
 };
 use idwick_core::events::DomainEvent;
 use idwick_core::ids::{AuditLogId, ClientId, UserId};
@@ -765,6 +765,8 @@ pub struct AdminUsersQuery {
     pub q: Option<String>,
     /// Optional role filter (`"user"` or `"admin"`).
     pub role: Option<String>,
+    /// Optional account status filter (`"active"`, `"suspended"`, or `"banned"`).
+    pub status: Option<String>,
     /// Page size (`1..=100`, default `20`).
     pub limit: Option<u32>,
     /// Zero-based pagination offset (default `0`).
@@ -807,9 +809,25 @@ pub async fn list_users(
         None => None,
     };
 
+    let status = match params
+        .status
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        Some(raw) => Some(
+            UserAccountStatus::from_str(raw)
+                .map_err(|err| ApiProblem::bad_request("invalid_status", err.to_string()))?,
+        ),
+        None => None,
+    };
+
+    let now = state.clock.now();
     let filter = UserListFilter {
         query: params.q,
         role,
+        status,
+        now: Some(now),
         limit,
         offset,
     };
@@ -828,7 +846,11 @@ pub async fn list_users(
         .map_err(|err| ApiProblem::from_core_error(&err))?;
 
     Ok(Json(AdminUsersListResponse {
-        users: page.items.iter().map(AdminUserSummaryDto::from).collect(),
+        users: page
+            .items
+            .iter()
+            .map(|u| AdminUserSummaryDto::from_domain_at(u, now))
+            .collect(),
         total: page.total,
         limit,
         offset,
@@ -878,9 +900,17 @@ pub async fn get_user_detail(
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
 
+    let now = state.clock.now();
+    let normalized = user.normalized_at(now);
     Ok(Json(AdminUserDetailResponse {
-        user: ProfileResponse::from_domain(&user, &identities),
+        user: ProfileResponse::from_domain(&normalized, &identities),
         sessions: sessions.iter().map(AdminSessionDto::from).collect(),
+        status: normalized.status.as_str().to_owned(),
+        suspended_until: normalized.suspended_until,
+        suspended_reason: normalized.suspended_reason,
+        suspended_reason_public: normalized.suspended_reason_public,
+        suspended_by: normalized.suspended_by.map(|id| id.as_uuid()),
+        suspended_at: normalized.suspended_at,
     }))
 }
 
@@ -942,7 +972,7 @@ pub async fn update_user_role(
         .find_user_by_id(admin.user.id)
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?
-        .is_some_and(|u| u.role == UserRole::Admin);
+        .is_some_and(|u| u.role == UserRole::Admin && u.is_active(now));
     if !actor_still_admin {
         let _ = tx.rollback().await;
         return Err(ApiProblem::forbidden(
@@ -958,9 +988,9 @@ pub async fn update_user_role(
         .ok_or_else(|| ApiProblem::not_found("user_not_found", "user not found"))?;
 
     let old_role = target.role;
-    if old_role == UserRole::Admin && new_role != UserRole::Admin {
+    if old_role == UserRole::Admin && new_role != UserRole::Admin && target.is_active(now) {
         let admin_count = tx
-            .count_admins()
+            .count_active_admins(now)
             .await
             .map_err(|err| ApiProblem::from_core_error(&err))?;
         if admin_count <= 1 {
@@ -1015,7 +1045,7 @@ pub async fn update_user_role(
         .map_err(|err| ApiProblem::from_core_error(&err))?;
 
     Ok(Json(UpdateUserRoleResponse {
-        user: AdminUserSummaryDto::from(&updated),
+        user: AdminUserSummaryDto::from_domain_at(&updated, now),
     }))
 }
 

@@ -1,18 +1,19 @@
 use axum::extract::rejection::QueryRejection;
 use axum::extract::{Query, State};
-use axum::http::header::{CACHE_CONTROL, HeaderName, LOCATION, PRAGMA};
+use axum::http::header::{CACHE_CONTROL, HeaderName, LOCATION, PRAGMA, SET_COOKIE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use idwick_core::secrets::ExposeSecret;
 use idwick_crypto::sha256_hex;
 use idwick_oidc::validate_redirect_uri_syntax;
 use serde::Deserialize;
+use time::format_description::well_known::Rfc3339;
 use url::Url;
 use utoipa::IntoParams;
 
 use crate::http::client_ip::is_trusted_proxy;
-use crate::http::problem::ApiProblem;
-use crate::http::session::extract_cookie;
+use crate::http::problem::{ApiProblem, ensure_user_active};
+use crate::http::session::{clear_csrf_cookie, clear_session_cookie, extract_cookie};
 use crate::routes::oidc::OptionalPeerIp;
 use crate::state::AppState;
 
@@ -174,7 +175,88 @@ pub async fn forward_auth(
             .map_err(|err| ApiProblem::from_core_error(&err))?
             .map(|(_session, user)| user);
 
-        if let Some(user) = authenticated_user {
+        if let Some(mut user) = authenticated_user {
+            if let Err(problem) = ensure_user_active(&user, now) {
+                let clear_sess =
+                    clear_session_cookie(&runtime.session_cookie_name, &runtime.oidc.issuer)?;
+                let clear_csrf =
+                    clear_csrf_cookie(&runtime.csrf_cookie_name, &runtime.oidc.issuer)?;
+                let mode = params.mode.as_deref().unwrap_or("status");
+                if mode == "redirect" {
+                    let candidate_target = if let Some(rd) = params.rd.as_deref().map(str::trim)
+                        && !rd.is_empty()
+                    {
+                        rd.to_owned()
+                    } else if is_trusted_peer(peer_ip, &runtime.trusted_proxies) {
+                        reconstruct_forwarded_url(&headers).ok_or_else(|| {
+                            ApiProblem::bad_request(
+                                "missing_redirect_target",
+                                "unable to determine ForwardAuth redirect target from X-Forwarded-* headers",
+                            )
+                        })?
+                    } else {
+                        return Err(ApiProblem::bad_request(
+                            "untrusted_forward_proxy",
+                            "X-Forwarded-* redirect target requires a trusted reverse proxy or explicit allowlisted rd parameter",
+                        ));
+                    };
+                    let validated_target = validate_forward_redirect_target(
+                        &candidate_target,
+                        &runtime.oidc.issuer,
+                        &runtime.forward_auth_allowed_origins,
+                    )?;
+                    let base_location = build_login_redirect_url(
+                        &runtime.oidc.issuer,
+                        runtime.login_url.as_deref(),
+                        &validated_target,
+                    )?;
+                    let mut parsed = Url::parse(&base_location).map_err(|_| {
+                        ApiProblem::internal("invalid ForwardAuth redirect location")
+                    })?;
+                    {
+                        let mut qp = parsed.query_pairs_mut();
+                        qp.append_pair("error", &problem.code);
+                        if let Some(ref until) = problem.suspended_until
+                            && let Ok(formatted) = until.format(&Rfc3339)
+                        {
+                            qp.append_pair("until", &formatted);
+                        }
+                        if let Some(ref reason) = problem.suspended_reason {
+                            qp.append_pair("reason", reason);
+                        }
+                    }
+                    let loc_header = HeaderValue::from_str(parsed.as_str()).map_err(|_| {
+                        ApiProblem::internal("invalid ForwardAuth redirect location")
+                    })?;
+                    let mut response = StatusCode::FOUND.into_response();
+                    response.headers_mut().insert(LOCATION, loc_header);
+                    response.headers_mut().append(SET_COOKIE, clear_sess);
+                    response.headers_mut().append(SET_COOKIE, clear_csrf);
+                    response
+                        .headers_mut()
+                        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+                    response
+                        .headers_mut()
+                        .insert(PRAGMA, HeaderValue::from_static("no-cache"));
+                    return Ok(response);
+                }
+
+                let mut response = problem.into_response();
+                response.headers_mut().append(SET_COOKIE, clear_sess);
+                response.headers_mut().append(SET_COOKIE, clear_csrf);
+                return Ok(response);
+            }
+            if user.is_suspension_expired(now) {
+                if let Ok(mut tx) = state.storage.begin().await
+                    && let Ok(updated) = tx.unsuspend_user(user.id, now).await
+                    && tx.commit().await.is_ok()
+                {
+                    user = updated;
+                } else {
+                    user = user.normalized_at(now);
+                }
+            }
+
             let mut response = StatusCode::OK.into_response();
             let resp_headers = response.headers_mut();
             // Always explicitly emit/overwrite all four identity headers from verified DB state

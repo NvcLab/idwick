@@ -14,7 +14,7 @@ use url::Url;
 /// Minimum interval between persisted `sessions.last_seen_at` updates (5 minutes).
 pub const SESSION_LAST_SEEN_THROTTLE_SECS: i64 = 300;
 
-use crate::http::problem::ApiProblem;
+use crate::http::problem::{ApiProblem, ensure_user_active};
 use crate::state::AppState;
 
 /// Cookie name used to bind an interactive OAuth login transaction to the initiating browser (Login-CSRF).
@@ -331,7 +331,7 @@ pub async fn resolve_authenticated_session(
     let session_hash = sha256_hex(raw_cookie.expose_secret());
     let now = state.clock.now();
 
-    let Some((mut session, user)) = state
+    let Some((mut session, mut user)) = state
         .storage
         .find_active_session_with_user(&session_hash, now)
         .await
@@ -342,6 +342,18 @@ pub async fn resolve_authenticated_session(
             "session is invalid or expired",
         ));
     };
+
+    ensure_user_active(&user, now)?;
+    if user.is_suspension_expired(now) {
+        if let Ok(mut tx) = state.storage.begin().await
+            && let Ok(updated) = tx.unsuspend_user(user.id, now).await
+            && tx.commit().await.is_ok()
+        {
+            user = updated;
+        } else {
+            user = user.normalized_at(now);
+        }
+    }
 
     if now - session.last_seen_at >= Duration::seconds(SESSION_LAST_SEEN_THROTTLE_SECS)
         && let Ok(mut tx) = state.storage.begin().await

@@ -517,6 +517,12 @@ impl OidcService {
             .ok_or_else(|| OidcError::InvalidToken("subject user not found".into()))?;
         tx.commit().await?;
 
+        if !user.is_active(self.clock.now()) {
+            return Err(OidcError::InvalidToken(
+                "subject account is not active".into(),
+            ));
+        }
+
         let scopes: Vec<&str> = claims.scope.split_whitespace().collect();
         if !scopes.contains(&"openid") {
             return Err(OidcError::InvalidToken(

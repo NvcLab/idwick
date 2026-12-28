@@ -1,5 +1,5 @@
 use idwick_core::domain::AuditLogEntry;
-use idwick_core::ids::{AuditLogId, ClientId};
+use idwick_core::ids::{AuditLogId, ClientId, UserId};
 use idwick_core::secrets::ExposeSecret;
 use idwick_crypto::sha256_hex;
 use serde_json::json;
@@ -100,14 +100,14 @@ impl OidcService {
             }
             if let Some(resp) = self
                 .introspect_access_token(config, raw_token, caller_client_id.as_ref())
-                .await
+                .await?
             {
                 return Ok(resp);
             }
         } else {
             if let Some(resp) = self
                 .introspect_access_token(config, raw_token, caller_client_id.as_ref())
-                .await
+                .await?
             {
                 return Ok(resp);
             }
@@ -127,26 +127,49 @@ impl OidcService {
         config: &OidcConfig,
         raw_token: &str,
         caller_client_id: Option<&ClientId>,
-    ) -> Option<IntrospectResponse> {
-        let claims = verify_access_token(
+    ) -> Result<Option<IntrospectResponse>, OidcError> {
+        let Ok(claims) = verify_access_token(
             &self.key_manager,
             self.clock.as_ref(),
             raw_token,
             &config.issuer,
         )
         .await
-        .ok()?;
+        else {
+            return Ok(None);
+        };
 
         if let Some(cid) = caller_client_id
             && claims.client_id.as_deref() != Some(cid.as_str())
             && claims.aud != cid.as_str()
         {
-            return None;
+            return Ok(None);
+        }
+
+        // Real-time account status check for user-delegated access tokens.
+        // M2M `client_credentials` tokens set `sub == client_id == aud` and have no user subject.
+        let is_client_credentials =
+            claims.client_id.as_deref() == Some(claims.sub.as_str()) && claims.aud == claims.sub;
+        if !is_client_credentials {
+            let Ok(user_uuid) = uuid::Uuid::parse_str(&claims.sub) else {
+                return Ok(None);
+            };
+            let user_id = UserId::from_uuid(user_uuid);
+            let now = self.clock.now();
+            let mut tx = self.storage.begin().await?;
+            let user = tx.find_user_by_id(user_id).await?;
+            tx.commit().await?;
+            let Some(user) = user else {
+                return Ok(None);
+            };
+            if !user.is_active(now) {
+                return Ok(None);
+            }
         }
 
         let scope = (!claims.scope.is_empty()).then_some(claims.scope);
         let client_id = claims.client_id.or_else(|| Some(claims.aud.clone()));
-        Some(IntrospectResponse {
+        Ok(Some(IntrospectResponse {
             active: true,
             scope,
             client_id,
@@ -159,7 +182,7 @@ impl OidcService {
             iss: Some(claims.iss),
             jti: Some(claims.jti),
             act: claims.act,
-        })
+        }))
     }
 
     async fn introspect_refresh_token(
@@ -173,17 +196,24 @@ impl OidcService {
 
         let mut tx = self.storage.begin().await?;
         let stored = tx.find_refresh_token_by_hash(&token_hash).await?;
-        tx.commit().await?;
-
         let Some(stored) = stored else {
+            tx.commit().await?;
             return Ok(None);
         };
         if let Some(cid) = caller_client_id
             && stored.client_id != *cid
         {
+            tx.commit().await?;
             return Ok(None);
         }
         if stored.revoked_at.is_some() || stored.used_at.is_some() || stored.expires_at <= now {
+            tx.commit().await?;
+            return Ok(None);
+        }
+        let user = tx.find_user_by_id(stored.user_id).await?;
+        tx.commit().await?;
+
+        if user.is_none_or(|u| !u.is_active(now)) {
             return Ok(None);
         }
 

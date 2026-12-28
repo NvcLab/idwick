@@ -36,6 +36,8 @@ export function LoginPage() {
   const returnTo = safeReturnTo(searchParams.get('return_to'))
   const queryErrorCode = searchParams.get('error')
   const queryErrorDesc = searchParams.get('error_description')
+  const queryUntil = searchParams.get('until')
+  const queryReason = searchParams.get('reason')
 
   const [view, setView] = useState<LoginView>('signin')
   const [email, setEmail] = useState('')
@@ -114,10 +116,13 @@ export function LoginPage() {
 
   const queryError: NormalizedApiError | null = queryErrorCode
     ? {
-        status: 400,
+        status:
+          queryErrorCode === 'account_suspended' || queryErrorCode === 'account_banned' ? 403 : 400,
         code: queryErrorCode,
         title: t('login.errorTitle'),
         detail: queryErrorDesc ?? t(`errors.${queryErrorCode}`, { defaultValue: queryErrorCode }),
+        suspendedUntil: queryUntil || undefined,
+        suspendedReason: queryReason || undefined,
       }
     : null
 

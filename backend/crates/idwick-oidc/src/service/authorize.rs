@@ -326,6 +326,31 @@ impl OidcService {
                 Ok(append_query_params(&redirect_url, &params))
             }
             ConsentDecision::Approve => {
+                let client_id = ClientId::new(&record.client_id).map_err(|_| {
+                    OidcError::ServerError("stored consent client_id is invalid".into())
+                })?;
+                let policy_decision = self
+                    .auth_policy
+                    .evaluate(&AuthPolicyContext {
+                        user_id: record.user_id,
+                        client_id,
+                        scopes: record.scopes.clone(),
+                        ip_address: None,
+                        user_agent: None,
+                        action: AuthPolicyAction::Authorize,
+                    })
+                    .await?;
+                if let AuthPolicyDecision::Deny { reason } = policy_decision {
+                    let mut params: Vec<(&str, &str)> = vec![
+                        ("error", "access_denied"),
+                        ("error_description", reason.as_str()),
+                    ];
+                    if let Some(ref st) = record.state {
+                        params.push(("state", st.as_str()));
+                    }
+                    return Ok(append_query_params(&redirect_url, &params));
+                }
+
                 self.issue_authorization_code(
                     cfg,
                     record.user_id,

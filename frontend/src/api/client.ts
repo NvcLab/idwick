@@ -4,6 +4,7 @@ export type {
   AdminClientDto,
   AdminOutboxCountsDto,
   AdminOutboxEventDto,
+  AdminSuspendUserRequest,
   AdminTelegramBotDto,
   AdminUserDetailResponse,
   AdminUserSummaryDto,

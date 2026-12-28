@@ -9,7 +9,9 @@ use axum::http::header::{ACCEPT, CACHE_CONTROL, LOCATION, PRAGMA, SET_COOKIE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use idwick_core::CoreError;
-use idwick_core::domain::{AuditLogEntry, Session, User, UserIdentity, UserRole};
+use idwick_core::domain::{
+    AuditLogEntry, Session, User, UserAccountStatus, UserIdentity, UserRole,
+};
 use idwick_core::events::DomainEvent;
 use idwick_core::ids::{AuditLogId, IdentityId, SessionId, UserId};
 use idwick_core::ports::{ExternalIdentity, ProviderAuthCompleteRequest, ProviderAuthStartRequest};
@@ -22,7 +24,7 @@ use serde_json::json;
 use utoipa::{IntoParams, ToSchema};
 
 use crate::http::extract_ip_and_ua;
-use crate::http::problem::ApiProblem;
+use crate::http::problem::{ApiProblem, ensure_user_active_or_reset};
 use crate::http::session::{
     AUTH_TX_COOKIE_NAME, AuthenticatedSession, build_auth_tx_cookie_with_mode, build_csrf_cookie,
     build_session_cookie, clear_auth_tx_cookie_with_mode, clear_csrf_cookie, clear_session_cookie,
@@ -513,7 +515,7 @@ async fn complete_provider_callback(
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
 
-    let resolved = resolve_or_create_user_session(
+    let resolved = match resolve_or_create_user_session(
         &state,
         &external_identity,
         runtime.session_ttl,
@@ -521,7 +523,31 @@ async fn complete_provider_callback(
         Some(client_ip.to_string()),
         user_agent,
     )
-    .await?;
+    .await
+    {
+        Ok(res) => res,
+        Err(problem)
+            if !wants_json(&headers)
+                && matches!(
+                    problem.code.as_ref(),
+                    "account_suspended" | "account_banned"
+                ) =>
+        {
+            let mut target = append_relative_query_param("/login", "error", &problem.code);
+            if let Some(ref until) = problem.suspended_until
+                && let Ok(formatted) = until.format(&time::format_description::well_known::Rfc3339)
+            {
+                target = append_relative_query_param(&target, "until", &formatted);
+            }
+            if let Some(ref reason) = problem.suspended_reason {
+                target = append_relative_query_param(&target, "reason", reason);
+            }
+            let mut response = redirect_with_no_store(&target)?;
+            response.headers_mut().append(SET_COOKIE, cleared_tx_cookie);
+            return Ok(response);
+        }
+        Err(problem) => return Err(problem),
+    };
 
     let (user, identities, session, raw_session_token, created) = match resolved {
         ResolvedUserSession::Authenticated {
@@ -775,6 +801,13 @@ pub(crate) async fn resolve_or_create_user_session(
                 .await
                 .map_err(|err| ApiProblem::from_core_error(&err))?
                 .ok_or_else(|| ApiProblem::internal("linked identity references missing user"))?;
+            let user = match ensure_user_active_or_reset(tx.as_mut(), user, now).await {
+                Ok(active_user) => active_user,
+                Err(problem) => {
+                    let _ = tx.rollback().await;
+                    return Err(problem);
+                }
+            };
             (user, false)
         } else {
             let new_user = User {
@@ -785,6 +818,12 @@ pub(crate) async fn resolve_or_create_user_session(
                 email: ext.email.clone(),
                 email_verified_at: ext.email_verified.then_some(now),
                 role: UserRole::User,
+                status: UserAccountStatus::Active,
+                suspended_until: None,
+                suspended_reason: None,
+                suspended_reason_public: false,
+                suspended_by: None,
+                suspended_at: None,
                 locale: ext.locale.clone(),
                 zoneinfo: None,
                 preferences: json!({}),

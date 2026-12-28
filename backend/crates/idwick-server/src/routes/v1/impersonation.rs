@@ -222,6 +222,10 @@ async fn create_impersonation_session_response(
         let _ = tx.rollback().await;
         return Err(problem);
     }
+    if let Err(problem) = crate::http::problem::ensure_user_active(&target_user, now) {
+        let _ = tx.rollback().await;
+        return Err(problem);
+    }
 
     let session = Session {
         id: SessionId::new_at(now),
@@ -385,6 +389,10 @@ pub async fn create_impersonation_request(
         target_user.role,
         &runtime.impersonation,
     ) {
+        let _ = tx.rollback().await;
+        return Err(problem);
+    }
+    if let Err(problem) = crate::http::problem::ensure_user_active(&target_user, now) {
         let _ = tx.rollback().await;
         return Err(problem);
     }

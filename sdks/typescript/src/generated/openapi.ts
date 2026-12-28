@@ -269,6 +269,32 @@ export interface AdminSessionDto {
 }
 
 /**
+ * Request body for `POST /api/v1/admin/users/{id}/suspend`.
+ */
+export interface AdminSuspendUserRequest {
+  /**
+     * Optional temporary suspension duration in seconds (cannot be combined with `permanent = true` or `expires_at`).
+     * @minimum 0
+     * @nullable
+     */
+  duration_secs?: number | null;
+  /**
+     * Optional RFC 3339 expiration timestamp for temporary suspension (cannot be combined with `permanent = true` or `duration_secs`).
+     * @nullable
+     */
+  expires_at?: string | null;
+  /** When `true`, permanently bans the user (`status = "banned"`, no expiration). */
+  permanent?: boolean;
+  /**
+     * Optional moderation reason (max 500 characters; admin/audit-only unless `show_reason_to_user` is `true`).
+     * @nullable
+     */
+  reason?: string | null;
+  /** Whether `reason` may be disclosed to the blocked user on sign-in (defaults to `false`). */
+  show_reason_to_user?: boolean;
+}
+
+/**
  * Admin representation of a registered Telegram bot (never exposes bot tokens or ciphertext).
  */
 export interface AdminTelegramBotDto {
@@ -317,6 +343,7 @@ export interface ProfileResponse {
   locale?: string | null;
   preferences: unknown;
   role: string;
+  status?: string;
   updated_at: string;
   /** @nullable */
   username?: string | null;
@@ -329,6 +356,16 @@ export interface ProfileResponse {
  */
 export interface AdminUserDetailResponse {
   sessions: AdminSessionDto[];
+  status: string;
+  /** @nullable */
+  suspended_at?: string | null;
+  /** @nullable */
+  suspended_by?: string | null;
+  /** @nullable */
+  suspended_reason?: string | null;
+  suspended_reason_public?: boolean;
+  /** @nullable */
+  suspended_until?: string | null;
   user: ProfileResponse;
 }
 
@@ -353,7 +390,7 @@ export interface AdminUserRolesResponse {
 }
 
 /**
- * Summary user DTO returned in paginated admin listings.
+ * Summary user DTO returned in paginated admin listings and moderation responses.
  */
 export interface AdminUserSummaryDto {
   /** @nullable */
@@ -366,6 +403,14 @@ export interface AdminUserSummaryDto {
   email_verified: boolean;
   id: string;
   role: string;
+  status: string;
+  /** @nullable */
+  suspended_at?: string | null;
+  /** @nullable */
+  suspended_reason?: string | null;
+  suspended_reason_public?: boolean;
+  /** @nullable */
+  suspended_until?: string | null;
   updated_at: string;
   /** @nullable */
   username?: string | null;
@@ -457,6 +502,16 @@ export interface ApiProblem {
      * @minimum 0
      */
   status: number;
+  /**
+     * Optional public moderation reason (ONLY populated when an admin explicitly enabled `show_reason_to_user`).
+     * @nullable
+     */
+  suspended_reason?: string | null;
+  /**
+     * Optional RFC 3339 timestamp until which a temporary account suspension remains in effect.
+     * @nullable
+     */
+  suspended_until?: string | null;
   /** Short, human-readable summary of the problem type. */
   title: string;
   /** URI reference identifying the problem type. */
@@ -1935,6 +1990,8 @@ export type ListUsersParams = {
   q?: string;
   /** Optional role filter (`"user"` or `"admin"`). */
   role?: string;
+  /** Optional account status filter (`"active"`, `"suspended"`, or `"banned"`). */
+  status?: string;
   /**
    * Page size (`1..=100`, default `20`).
    * @minimum 0

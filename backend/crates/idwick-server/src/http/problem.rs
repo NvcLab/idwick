@@ -1,12 +1,42 @@
+use std::num::NonZeroU64;
+
 use axum::Json;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE, PRAGMA, RETRY_AFTER};
 use axum::http::{HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use idwick_core::CoreError;
+use idwick_core::domain::{User, UserAccountStatus};
+use idwick_core::ports::UnitOfWork;
 use serde::{Deserialize, Serialize};
+use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
 use utoipa::ToSchema;
 
 const PROBLEM_JSON_CONTENT_TYPE: &str = "application/problem+json";
+
+mod option_boxed_rfc3339 {
+    use serde::{Deserializer, Serializer};
+    use time::OffsetDateTime;
+
+    pub fn serialize<S>(
+        value: &Option<Box<OffsetDateTime>>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        let opt = value.as_deref().copied();
+        time::serde::rfc3339::option::serialize(&opt, serializer)
+    }
+
+    pub fn deserialize<'de, D>(deserializer: D) -> Result<Option<Box<OffsetDateTime>>, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let opt = time::serde::rfc3339::option::deserialize(deserializer)?;
+        Ok(opt.map(Box::new))
+    }
+}
 
 /// RFC 9457 Problem Details payload returned for all `/api/v1/*` errors.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -30,11 +60,25 @@ pub struct ApiProblem {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<String>)]
     pub instance: Option<Box<str>>,
+    /// Optional RFC 3339 timestamp until which a temporary account suspension remains in effect.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "option_boxed_rfc3339"
+    )]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub suspended_until: Option<Box<OffsetDateTime>>,
+    /// Optional public moderation reason (ONLY populated when an admin explicitly enabled `show_reason_to_user`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>)]
+    pub suspended_reason: Option<Box<str>>,
     /// Internal-only `Retry-After` header value (not serialized into JSON body).
     #[serde(skip)]
     #[schema(ignore)]
-    pub retry_after_secs: Option<u64>,
+    pub retry_after_secs: Option<NonZeroU64>,
 }
+
+const _: () = assert!(std::mem::size_of::<ApiProblem>() < 128);
 
 impl ApiProblem {
     #[must_use]
@@ -48,6 +92,8 @@ impl ApiProblem {
             detail: detail.into().into_boxed_str(),
             code: code.into_boxed_str(),
             instance: None,
+            suspended_until: None,
+            suspended_reason: None,
             retry_after_secs: None,
         }
     }
@@ -84,7 +130,7 @@ impl ApiProblem {
             "rate_limited",
             "too many requests; please retry later",
         );
-        problem.retry_after_secs = Some(retry_after_secs);
+        problem.retry_after_secs = NonZeroU64::new(retry_after_secs.max(1));
         problem
     }
 
@@ -110,6 +156,74 @@ impl ApiProblem {
             }
         }
     }
+
+    /// Builds a sanitized `403 Forbidden` Problem Details when `user` is suspended or banned at `now`.
+    ///
+    /// Never leaks private `suspended_reason` when `user.suspended_reason_public` is `false`.
+    #[must_use]
+    pub fn account_blocked(user: &User, now: OffsetDateTime) -> Option<Self> {
+        let public_reason = if user.suspended_reason_public {
+            user.suspended_reason.clone()
+        } else {
+            None
+        };
+        match user.effective_status(now) {
+            UserAccountStatus::Active => None,
+            UserAccountStatus::Suspended => {
+                let mut detail = if let Some(until) = user.suspended_until {
+                    let formatted = until.format(&Rfc3339).unwrap_or_else(|_| until.to_string());
+                    format!("your account is temporarily suspended until {formatted}")
+                } else {
+                    "your account is suspended".to_owned()
+                };
+                if let Some(ref reason) = public_reason {
+                    detail.push_str(": ");
+                    detail.push_str(reason);
+                }
+                let mut problem = Self::forbidden("account_suspended", detail);
+                problem.suspended_until = user.suspended_until.map(Box::new);
+                problem.suspended_reason = public_reason.map(String::into_boxed_str);
+                Some(problem)
+            }
+            UserAccountStatus::Banned => {
+                let mut detail = "your account has been permanently banned".to_owned();
+                if let Some(ref reason) = public_reason {
+                    detail.push_str(": ");
+                    detail.push_str(reason);
+                }
+                let mut problem = Self::forbidden("account_banned", detail);
+                problem.suspended_reason = public_reason.map(String::into_boxed_str);
+                Some(problem)
+            }
+        }
+    }
+}
+
+/// Rejects suspended or banned users with a consistent RFC 9457 `403 Forbidden` Problem Details.
+///
+/// Private `suspended_reason` is NEVER exposed unless `user.suspended_reason_public` is `true`.
+pub fn ensure_user_active(user: &User, now: OffsetDateTime) -> Result<(), ApiProblem> {
+    if let Some(problem) = ApiProblem::account_blocked(user, now) {
+        return Err(problem);
+    }
+    Ok(())
+}
+
+/// Checks that `user` is effectively active at `now`, lazily resetting an expired temporary
+/// suspension in the active `UnitOfWork` transaction.
+pub async fn ensure_user_active_or_reset(
+    tx: &mut dyn UnitOfWork,
+    user: User,
+    now: OffsetDateTime,
+) -> Result<User, ApiProblem> {
+    ensure_user_active(&user, now)?;
+    if user.is_suspension_expired(now) {
+        return tx
+            .unsuspend_user(user.id, now)
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err));
+    }
+    Ok(user)
 }
 
 impl IntoResponse for ApiProblem {

@@ -20,8 +20,9 @@ use axum::extract::rejection::JsonRejection;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use idwick_core::domain::{
-    AuditLogEntry, CREDENTIAL_KIND_PASSWORD, Session, StoredEmailSmtpConfig, User, UserIdentity,
-    UserRole, is_disposable_email_domain, normalize_and_validate_email,
+    AuditLogEntry, CREDENTIAL_KIND_PASSWORD, Session, StoredEmailSmtpConfig, User,
+    UserAccountStatus, UserIdentity, UserRole, is_disposable_email_domain,
+    normalize_and_validate_email,
 };
 use idwick_core::events::DomainEvent;
 use idwick_core::ids::{AuditLogId, IdentityId, SessionId, UserId};
@@ -35,7 +36,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::config::EmailProviderKind;
-use crate::http::problem::ApiProblem;
+use crate::http::problem::{ApiProblem, ensure_user_active_or_reset};
 use crate::http::rate_limit::normalize_rate_limit_ip;
 use crate::http::session::{AuthenticatedSession, validate_return_to, verify_csrf};
 use crate::http::{build_sso_json_response, extract_ip_and_ua, resolve_locale};
@@ -292,11 +293,18 @@ async fn resolve_or_create_email_user_session(
             .map_err(|err| ApiProblem::from_core_error(&err))?;
 
         let (user, created) = if let Some(identity) = existing_identity {
-            let mut user = tx
+            let user = tx
                 .find_user_by_id_for_update(identity.user_id)
                 .await
                 .map_err(|err| ApiProblem::from_core_error(&err))?
                 .ok_or_else(|| ApiProblem::internal("linked identity references missing user"))?;
+            let mut user = match ensure_user_active_or_reset(tx.as_mut(), user, now).await {
+                Ok(active_user) => active_user,
+                Err(problem) => {
+                    let _ = tx.rollback().await;
+                    return Err(problem);
+                }
+            };
             if user.email_verified_at.is_none() && user.email.as_deref() == Some(normalized_email) {
                 user.email_verified_at = Some(now);
                 user.updated_at = now;
@@ -318,6 +326,12 @@ async fn resolve_or_create_email_user_session(
                 email: Some(normalized_email.to_owned()),
                 email_verified_at: Some(now),
                 role: UserRole::User,
+                status: UserAccountStatus::Active,
+                suspended_until: None,
+                suspended_reason: None,
+                suspended_reason_public: false,
+                suspended_by: None,
+                suspended_at: None,
                 locale: None,
                 zoneinfo: None,
                 preferences: json!({}),
