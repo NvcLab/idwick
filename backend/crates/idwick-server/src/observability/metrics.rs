@@ -171,6 +171,7 @@ pub enum OutboxTopicLabel {
     Webhook,
     AuditExport,
     EmailInvite,
+    SecurityAlertNewLogin,
     Other,
 }
 
@@ -182,6 +183,9 @@ impl OutboxTopicLabel {
             idwick_core::domain::OUTBOX_TOPIC_WEBHOOK => Self::Webhook,
             idwick_core::domain::OUTBOX_TOPIC_AUDIT_EXPORT => Self::AuditExport,
             idwick_core::domain::OUTBOX_TOPIC_EMAIL_INVITE => Self::EmailInvite,
+            idwick_core::domain::OUTBOX_TOPIC_SECURITY_ALERT_NEW_LOGIN => {
+                Self::SecurityAlertNewLogin
+            }
             _ => Self::Other,
         }
     }

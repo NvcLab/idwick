@@ -528,6 +528,86 @@ pub fn render_registration_invite(
     }
 }
 
+/// Renders a localized new-device / new-IP login security alert email with a prefetch-safe
+/// one-click session revoke link.
+#[must_use]
+pub fn render_new_login_alert(
+    locale: EmailLocale,
+    brand: &str,
+    device_summary: &str,
+    ip_address: &str,
+    occurred_at_display: &str,
+    sign_in_method: &str,
+    revoke_url: &str,
+) -> RenderedEmail {
+    let url_esc = escape_html(revoke_url);
+    let device_esc = escape_html(device_summary);
+    let ip_esc = escape_html(ip_address);
+    let time_esc = escape_html(occurred_at_display);
+    let method_esc = escape_html(sign_in_method);
+
+    match locale {
+        EmailLocale::En => {
+            let subject = format!("New sign-in to your {brand} account");
+            let text_body = format!(
+                "We noticed a new sign-in to your {brand} account from an unrecognized device or location.\n\nDevice: {device_summary}\nIP address: {ip_address}\nTime (UTC): {occurred_at_display}\nSign-in method: {sign_in_method}\n\nIf this was you, you can safely ignore this email.\n\nIf this wasn't you, revoke this session immediately:\n{revoke_url}"
+            );
+            let body_html = format!(
+                r#"<p style="font-size:14px;color:#334155;margin:0 0 16px 0;">We noticed a new sign-in to your <strong>{}</strong> account from an unrecognized device or network.</p>
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;margin:0 0 20px 0;">
+      <tr><td style="padding:12px 16px;font-size:13px;color:#475569;border-bottom:1px solid #e2e8f0;"><strong>Device:</strong> {device_esc}</td></tr>
+      <tr><td style="padding:12px 16px;font-size:13px;color:#475569;border-bottom:1px solid #e2e8f0;"><strong>IP address:</strong> <span style="font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;">{ip_esc}</span></td></tr>
+      <tr><td style="padding:12px 16px;font-size:13px;color:#475569;border-bottom:1px solid #e2e8f0;"><strong>Time (UTC):</strong> {time_esc}</td></tr>
+      <tr><td style="padding:12px 16px;font-size:13px;color:#475569;"><strong>Sign-in method:</strong> {method_esc}</td></tr>
+    </table>
+    <p style="margin:0 0 20px 0;"><a href="{url_esc}" style="display:inline-block;background:#dc2626;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 22px;border-radius:8px;">This wasn't me — revoke session</a></p>
+    <p style="font-size:12px;color:#64748b;margin:0;word-break:break-all;">If the button doesn't work, open this link in your browser:<br>{url_esc}</p>"#,
+                escape_html(brand)
+            );
+            let html_body = wrap_html(
+                brand,
+                "New sign-in detected",
+                &body_html,
+                "If this was you, you can safely ignore this security alert.",
+            );
+            RenderedEmail {
+                subject,
+                text_body,
+                html_body,
+            }
+        }
+        EmailLocale::Ru => {
+            let subject = format!("Новый вход в ваш аккаунт {brand}");
+            let text_body = format!(
+                "Зафиксирован новый вход в ваш аккаунт {brand} с нового устройства или из новой сети.\n\nУстройство: {device_summary}\nIP-адрес: {ip_address}\nВремя (UTC): {occurred_at_display}\nСпособ входа: {sign_in_method}\n\nЕсли это были вы, просто проигнорируйте это письмо.\n\nЕсли это были не вы, немедленно отзовите эту сессию:\n{revoke_url}"
+            );
+            let body_html = format!(
+                r#"<p style="font-size:14px;color:#334155;margin:0 0 16px 0;">Зафиксирован новый вход в ваш аккаунт <strong>{}</strong> с нового устройства или из новой сети.</p>
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;margin:0 0 20px 0;">
+      <tr><td style="padding:12px 16px;font-size:13px;color:#475569;border-bottom:1px solid #e2e8f0;"><strong>Устройство:</strong> {device_esc}</td></tr>
+      <tr><td style="padding:12px 16px;font-size:13px;color:#475569;border-bottom:1px solid #e2e8f0;"><strong>IP-адрес:</strong> <span style="font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;">{ip_esc}</span></td></tr>
+      <tr><td style="padding:12px 16px;font-size:13px;color:#475569;border-bottom:1px solid #e2e8f0;"><strong>Время (UTC):</strong> {time_esc}</td></tr>
+      <tr><td style="padding:12px 16px;font-size:13px;color:#475569;"><strong>Способ входа:</strong> {method_esc}</td></tr>
+    </table>
+    <p style="margin:0 0 20px 0;"><a href="{url_esc}" style="display:inline-block;background:#dc2626;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 22px;border-radius:8px;">Это был не я — отозвать сессию</a></p>
+    <p style="font-size:12px;color:#64748b;margin:0;word-break:break-all;">Если кнопка не работает, откройте эту ссылку в браузере:<br>{url_esc}</p>"#,
+                escape_html(brand)
+            );
+            let html_body = wrap_html(
+                brand,
+                "Обнаружен новый вход",
+                &body_html,
+                "Если это были вы, просто проигнорируйте это уведомление безопасности.",
+            );
+            RenderedEmail {
+                subject,
+                text_body,
+                html_body,
+            }
+        }
+    }
+}
+
 /// Renders an Admin SMTP connectivity test email.
 #[must_use]
 pub fn render_smtp_test(locale: EmailLocale, brand: &str) -> RenderedEmail {

@@ -36,6 +36,43 @@ pub struct ParsedUserAgent {
     pub os: Option<String>,
 }
 
+impl ParsedUserAgent {
+    /// Returns the stable browser family name without version numbers (e.g., `"Chrome 132"` -> `"Chrome"`),
+    /// or `"unknown"` when no browser was detected.
+    #[must_use]
+    pub fn browser_family(&self) -> &str {
+        let Some(raw) = self.browser.as_deref() else {
+            return "unknown";
+        };
+        if let Some((prefix, suffix)) = raw.rsplit_once(' ')
+            && !suffix.is_empty()
+            && suffix.bytes().all(|b| b.is_ascii_digit())
+        {
+            return prefix;
+        }
+        raw
+    }
+
+    /// Returns the stable OS family name (e.g., `"macOS"`, `"Linux"`, `"iOS"`),
+    /// or `"unknown"` when no OS was detected.
+    #[must_use]
+    pub fn os_family(&self) -> &str {
+        self.os.as_deref().unwrap_or("unknown")
+    }
+
+    /// Returns a bounded human-readable summary such as `"Chrome 132 on macOS"` or `"Unknown device"`.
+    #[must_use]
+    pub fn device_summary(&self) -> String {
+        let raw = match (self.browser.as_deref(), self.os.as_deref()) {
+            (Some(browser), Some(os)) => format!("{browser} on {os}"),
+            (Some(browser), None) => browser.to_owned(),
+            (None, Some(os)) => os.to_owned(),
+            (None, None) => "Unknown device".to_owned(),
+        };
+        raw.chars().take(160).collect()
+    }
+}
+
 /// Sanitizes and bounds a raw `User-Agent` header for safe storage and display.
 ///
 /// Strips control characters, trims surrounding whitespace, and truncates to
@@ -245,6 +282,14 @@ mod tests {
         assert_eq!(parsed.device_type, DeviceType::Desktop);
         assert_eq!(parsed.browser.as_deref(), Some("Chrome 132"));
         assert_eq!(parsed.os.as_deref(), Some("macOS"));
+        assert_eq!(parsed.browser_family(), "Chrome");
+        assert_eq!(parsed.os_family(), "macOS");
+        assert_eq!(parsed.device_summary(), "Chrome 132 on macOS");
+
+        let ua_next = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/133.0.1.0 Safari/537.36";
+        let parsed_next = parse_user_agent(Some(ua_next));
+        assert_eq!(parsed_next.browser_family(), "Chrome");
+        assert_eq!(parsed_next.os_family(), "macOS");
     }
 
     #[test]

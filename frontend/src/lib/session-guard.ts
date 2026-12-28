@@ -29,6 +29,7 @@ const PUBLIC_AUTH_ENDPOINT_PREFIXES = [
   '/api/v1/auth/dev/',
   '/api/v1/auth/pow',
   '/api/v1/auth/register',
+  '/api/v1/auth/sessions/revoke-by-token',
 ] as const
 
 const KNOWN_KICKOUT_REASONS = new Set([

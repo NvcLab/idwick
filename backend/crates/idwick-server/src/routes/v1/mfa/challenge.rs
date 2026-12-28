@@ -736,9 +736,28 @@ pub async fn mfa_verify(
         revoked_at: None,
         created_at: now,
     };
-    tx.create_session(&session)
+    let created_session = tx
+        .create_session(&session)
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    let client_ip_str = client_ip.to_string();
+    let sign_in_method = format!("{}+{method}", stored.primary_amr);
+    let alert_enqueued = crate::http::alerts::maybe_record_device_and_enqueue_login_alert(
+        &state,
+        tx.as_mut(),
+        crate::http::alerts::LoginAlertContext {
+            user_id: user.id,
+            session_id: created_session.id,
+            ip_address: Some(&client_ip_str),
+            user_agent: user_agent.as_deref(),
+            sign_in_method: &sign_in_method,
+            locale_hint: None,
+            is_new_user: false,
+            now,
+        },
+    )
+    .await?;
 
     let identities = tx
         .list_identities_for_user(user.id)
@@ -750,7 +769,7 @@ pub async fn mfa_verify(
         id: AuditLogId::new_at(now),
         user_id: Some(user.id),
         event_type: "mfa.verify.succeeded".to_owned(),
-        ip_address: Some(client_ip.to_string()),
+        ip_address: Some(client_ip_str),
         user_agent,
         metadata: json!({
             "method": method,
@@ -764,6 +783,10 @@ pub async fn mfa_verify(
     tx.commit()
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    if alert_enqueued {
+        state.notify_outbox();
+    }
 
     if let Some(step) = new_totp_step {
         record_last_totp_step_in_cache(&state, user.id, step).await;

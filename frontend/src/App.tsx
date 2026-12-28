@@ -30,6 +30,11 @@ const DeviceVerifyPage = lazy(() =>
 const StepUpPage = lazy(() =>
   import('@/features/auth/StepUpPage').then((m) => ({ default: m.StepUpPage })),
 )
+const RevokeSessionPage = lazy(() =>
+  import('@/features/security/RevokeSessionPage').then((m) => ({
+    default: m.RevokeSessionPage,
+  })),
+)
 const ProfilePage = lazy(() =>
   import('@/features/profile/ProfilePage').then((m) => ({ default: m.ProfilePage })),
 )
@@ -154,6 +159,7 @@ export function App() {
                 <Route path="/consent" element={<ConsentPage />} />
                 <Route path="/device" element={<DeviceVerifyPage />} />
                 <Route path="/step-up" element={<StepUpPage />} />
+                <Route path="/security/revoke-session" element={<RevokeSessionPage />} />
                 <Route path="/profile/*" element={<ProfilePage />} />
                 <Route path="/admin/*" element={<AdminRoutes />} />
                 <Route path="*" element={<Navigate to="/login" replace />} />

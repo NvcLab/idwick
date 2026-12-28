@@ -472,6 +472,22 @@ async fn resolve_or_create_email_user_session(
             .await
             .map_err(|err| ApiProblem::from_core_error(&err))?;
 
+        let alert_enqueued = crate::http::alerts::maybe_record_device_and_enqueue_login_alert(
+            state,
+            tx.as_mut(),
+            crate::http::alerts::LoginAlertContext {
+                user_id: user.id,
+                session_id: created_session.id,
+                ip_address: ip_str.as_deref(),
+                user_agent: user_agent.as_deref(),
+                sign_in_method: method,
+                locale_hint: None,
+                is_new_user: created,
+                now,
+            },
+        )
+        .await?;
+
         let identities = tx
             .list_identities_for_user(user.id)
             .await
@@ -496,6 +512,10 @@ async fn resolve_or_create_email_user_session(
         tx.commit()
             .await
             .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+        if alert_enqueued {
+            state.notify_outbox();
+        }
 
         if created {
             let _ = state

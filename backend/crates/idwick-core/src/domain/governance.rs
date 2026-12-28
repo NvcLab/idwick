@@ -77,6 +77,9 @@ pub struct StoredGovernanceSettings {
     pub allowed_email_domains: Vec<String>,
     pub allow_existing_users_outside_domains: bool,
     pub sensitive_action_max_age_secs: u64,
+    pub security_alerts_enabled: bool,
+    pub security_alerts_revoke_link_ttl_secs: u64,
+    pub security_alerts_cooldown_secs: u64,
     pub updated_at: OffsetDateTime,
 }
 

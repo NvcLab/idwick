@@ -196,6 +196,18 @@ export interface AdminGovernanceSettingsResponse {
   /** Active registration mode: `"open" | "invite_only" | "closed"`. */
   registration_mode: string;
   /**
+     * Per-user cooldown (in seconds) between consecutive new-login alerts (`0..=86400`).
+     * @minimum 0
+     */
+  security_alerts_cooldown_secs: number;
+  /** Whether new-device / new-IP login security alerts are globally enabled. */
+  security_alerts_enabled: boolean;
+  /**
+     * Lifetime (in seconds) of single-use one-click session revoke links (`300..=604800`).
+     * @minimum 0
+     */
+  security_alerts_revoke_link_ttl_secs: number;
+  /**
      * Maximum elapsed seconds since active authentication for sensitive `/profile` actions (`0` disables).
      * @minimum 0
      */
@@ -1634,6 +1646,53 @@ export interface PowChallengeResponse {
 }
 
 /**
+ * Sanitized personal security activity log entry returned by `GET /api/v1/profile/activity`.
+ */
+export interface ProfileActivityEntryDto {
+  /** Event category: `"auth" | "security" | "sessions" | "account"`. */
+  category: string;
+  /** @nullable */
+  device_summary?: string | null;
+  event_type: string;
+  id: string;
+  /** @nullable */
+  ip_address?: string | null;
+  /** @nullable */
+  method?: string | null;
+  occurred_at: string;
+  /** @nullable */
+  provider?: string | null;
+  /** @nullable */
+  reason_code?: string | null;
+}
+
+/**
+ * Paginated response for `GET /api/v1/profile/activity`.
+ */
+export interface ProfileActivityListResponse {
+  items: ProfileActivityEntryDto[];
+  /** @minimum 0 */
+  limit: number;
+  /** @minimum 0 */
+  offset: number;
+  /** @minimum 0 */
+  total: number;
+}
+
+/**
+ * Response body for `GET` and `PATCH /api/v1/profile/alerts`.
+ */
+export interface ProfileAlertPreferencesResponse {
+  alerts_globally_enabled: boolean;
+  has_telegram_identity: boolean;
+  has_verified_email: boolean;
+  new_login_email: boolean;
+  new_login_telegram: boolean;
+  /** @nullable */
+  updated_at?: string | null;
+}
+
+/**
  * Response body for `GET /api/v1/profile/impersonation`.
  */
 export interface ProfileImpersonationStatusResponse {
@@ -1717,6 +1776,28 @@ export interface RevokeAdminInviteResponse {
 export interface RevokeOtherSessionsResponse {
   /** @minimum 0 */
   revoked_count: number;
+}
+
+/**
+ * Request body for `POST /api/v1/auth/sessions/revoke-by-token`.
+ */
+export interface RevokeSessionByTokenRequest {
+  /**
+     * When `true`, revokes all active SSO sessions and refresh tokens for the account instead of
+     * only the session referenced by the alert.
+     */
+  revoke_all_other_sessions?: boolean;
+  /** Single-use opaque revoke token delivered via login alert Email or Telegram message. */
+  token: string;
+}
+
+/**
+ * Response body for `POST /api/v1/auth/sessions/revoke-by-token`.
+ */
+export interface RevokeSessionByTokenResponse {
+  revoked: boolean;
+  /** @minimum 0 */
+  revoked_sessions_count: number;
 }
 
 /**
@@ -2183,6 +2264,16 @@ export interface UpdatePasskeyLabelRequest {
 }
 
 /**
+ * Request body for `PATCH /api/v1/profile/alerts`.
+ */
+export interface UpdateProfileAlertPreferencesRequest {
+  /** @nullable */
+  new_login_email?: boolean | null;
+  /** @nullable */
+  new_login_telegram?: boolean | null;
+}
+
+/**
  * Request body for `PATCH /api/v1/admin/users/{id}/role`.
  */
 export interface UpdateUserRoleRequest {
@@ -2240,6 +2331,26 @@ export interface UpsertAdminGovernanceSettingsRequest {
   allowed_email_domains?: string[];
   /** Registration mode: `"open" | "invite_only" | "closed"`. */
   registration_mode: string;
+  /**
+     * Optional override for per-user alert cooldown in seconds (`0..=86400`).
+     * When omitted, preserves the current effective value.
+     * @minimum 0
+     * @nullable
+     */
+  security_alerts_cooldown_secs?: number | null;
+  /**
+     * Optional override enabling or disabling new-device/new-IP login security alerts globally.
+     * When omitted, preserves the current effective value.
+     * @nullable
+     */
+  security_alerts_enabled?: boolean | null;
+  /**
+     * Optional override for single-use revoke link TTL in seconds (`300..=604800`).
+     * When omitted, preserves the current effective value.
+     * @minimum 0
+     * @nullable
+     */
+  security_alerts_revoke_link_ttl_secs?: number | null;
   /**
      * Optional override for built-in `/profile` sensitive-action re-auth max age in seconds (`0` disables, max `86400`).
      * When omitted, preserves the current effective value.
@@ -2352,4 +2463,19 @@ export type LoginStartParams = {
 export type GetDeviceVerificationParams = {
   /** User code displayed on the requesting device */
   user_code: string;
+};
+
+export type GetProfileActivityParams = {
+  /**
+   * Maximum number of entries to return (default `20`, max `100`).
+   * @minimum 0
+   */
+  limit?: number;
+  /**
+   * Zero-based pagination offset (default `0`).
+   * @minimum 0
+   */
+  offset?: number;
+  /** Optional category filter: `"auth" | "security" | "sessions" | "account"`. */
+  category?: string;
 };

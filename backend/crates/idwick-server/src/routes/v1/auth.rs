@@ -1203,6 +1203,22 @@ pub(crate) async fn resolve_or_create_user_session(
             .await
             .map_err(|err| ApiProblem::from_core_error(&err))?;
 
+        let alert_enqueued = crate::http::alerts::maybe_record_device_and_enqueue_login_alert(
+            state,
+            tx.as_mut(),
+            crate::http::alerts::LoginAlertContext {
+                user_id: user.id,
+                session_id: created_session.id,
+                ip_address: ip_address.as_deref(),
+                user_agent: user_agent.as_deref(),
+                sign_in_method: &ext.provider,
+                locale_hint: None,
+                is_new_user: created,
+                now,
+            },
+        )
+        .await?;
+
         let audit = AuditLogEntry {
             id: AuditLogId::new_at(now),
             user_id: Some(user.id),
@@ -1257,6 +1273,10 @@ pub(crate) async fn resolve_or_create_user_session(
         tx.commit()
             .await
             .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+        if alert_enqueued {
+            state.notify_outbox();
+        }
 
         if created {
             let _ = state

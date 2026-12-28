@@ -197,6 +197,18 @@ export interface AdminGovernanceSettingsResponse {
   /** Active registration mode: `"open" | "invite_only" | "closed"`. */
   registration_mode: string;
   /**
+     * Per-user cooldown (in seconds) between consecutive new-login alerts (`0..=86400`).
+     * @minimum 0
+     */
+  security_alerts_cooldown_secs: number;
+  /** Whether new-device / new-IP login security alerts are globally enabled. */
+  security_alerts_enabled: boolean;
+  /**
+     * Lifetime (in seconds) of single-use one-click session revoke links (`300..=604800`).
+     * @minimum 0
+     */
+  security_alerts_revoke_link_ttl_secs: number;
+  /**
      * Maximum elapsed seconds since active authentication for sensitive `/profile` actions (`0` disables).
      * @minimum 0
      */
@@ -1635,6 +1647,53 @@ export interface PowChallengeResponse {
 }
 
 /**
+ * Sanitized personal security activity log entry returned by `GET /api/v1/profile/activity`.
+ */
+export interface ProfileActivityEntryDto {
+  /** Event category: `"auth" | "security" | "sessions" | "account"`. */
+  category: string;
+  /** @nullable */
+  device_summary?: string | null;
+  event_type: string;
+  id: string;
+  /** @nullable */
+  ip_address?: string | null;
+  /** @nullable */
+  method?: string | null;
+  occurred_at: string;
+  /** @nullable */
+  provider?: string | null;
+  /** @nullable */
+  reason_code?: string | null;
+}
+
+/**
+ * Paginated response for `GET /api/v1/profile/activity`.
+ */
+export interface ProfileActivityListResponse {
+  items: ProfileActivityEntryDto[];
+  /** @minimum 0 */
+  limit: number;
+  /** @minimum 0 */
+  offset: number;
+  /** @minimum 0 */
+  total: number;
+}
+
+/**
+ * Response body for `GET` and `PATCH /api/v1/profile/alerts`.
+ */
+export interface ProfileAlertPreferencesResponse {
+  alerts_globally_enabled: boolean;
+  has_telegram_identity: boolean;
+  has_verified_email: boolean;
+  new_login_email: boolean;
+  new_login_telegram: boolean;
+  /** @nullable */
+  updated_at?: string | null;
+}
+
+/**
  * Response body for `GET /api/v1/profile/impersonation`.
  */
 export interface ProfileImpersonationStatusResponse {
@@ -1718,6 +1777,28 @@ export interface RevokeAdminInviteResponse {
 export interface RevokeOtherSessionsResponse {
   /** @minimum 0 */
   revoked_count: number;
+}
+
+/**
+ * Request body for `POST /api/v1/auth/sessions/revoke-by-token`.
+ */
+export interface RevokeSessionByTokenRequest {
+  /**
+     * When `true`, revokes all active SSO sessions and refresh tokens for the account instead of
+     * only the session referenced by the alert.
+     */
+  revoke_all_other_sessions?: boolean;
+  /** Single-use opaque revoke token delivered via login alert Email or Telegram message. */
+  token: string;
+}
+
+/**
+ * Response body for `POST /api/v1/auth/sessions/revoke-by-token`.
+ */
+export interface RevokeSessionByTokenResponse {
+  revoked: boolean;
+  /** @minimum 0 */
+  revoked_sessions_count: number;
 }
 
 /**
@@ -2184,6 +2265,16 @@ export interface UpdatePasskeyLabelRequest {
 }
 
 /**
+ * Request body for `PATCH /api/v1/profile/alerts`.
+ */
+export interface UpdateProfileAlertPreferencesRequest {
+  /** @nullable */
+  new_login_email?: boolean | null;
+  /** @nullable */
+  new_login_telegram?: boolean | null;
+}
+
+/**
  * Request body for `PATCH /api/v1/admin/users/{id}/role`.
  */
 export interface UpdateUserRoleRequest {
@@ -2241,6 +2332,26 @@ export interface UpsertAdminGovernanceSettingsRequest {
   allowed_email_domains?: string[];
   /** Registration mode: `"open" | "invite_only" | "closed"`. */
   registration_mode: string;
+  /**
+     * Optional override for per-user alert cooldown in seconds (`0..=86400`).
+     * When omitted, preserves the current effective value.
+     * @minimum 0
+     * @nullable
+     */
+  security_alerts_cooldown_secs?: number | null;
+  /**
+     * Optional override enabling or disabling new-device/new-IP login security alerts globally.
+     * When omitted, preserves the current effective value.
+     * @nullable
+     */
+  security_alerts_enabled?: boolean | null;
+  /**
+     * Optional override for single-use revoke link TTL in seconds (`300..=604800`).
+     * When omitted, preserves the current effective value.
+     * @minimum 0
+     * @nullable
+     */
+  security_alerts_revoke_link_ttl_secs?: number | null;
   /**
      * Optional override for built-in `/profile` sensitive-action re-auth max age in seconds (`0` disables, max `86400`).
      * When omitted, preserves the current effective value.
@@ -2353,6 +2464,21 @@ export type LoginStartParams = {
 export type GetDeviceVerificationParams = {
   /** User code displayed on the requesting device */
   user_code: string;
+};
+
+export type GetProfileActivityParams = {
+  /**
+   * Maximum number of entries to return (default `20`, max `100`).
+   * @minimum 0
+   */
+  limit?: number;
+  /**
+   * Zero-based pagination offset (default `0`).
+   * @minimum 0
+   */
+  offset?: number;
+  /** Optional category filter: `"auth" | "security" | "sessions" | "account"`. */
+  category?: string;
 };
 
 const getHeaders = (...sources: (RequestInit['headers'] | Record<string, string | number | boolean | bigint | readonly string[] | undefined>)[]) => {
@@ -6695,6 +6821,59 @@ export const streamSessionEvents = async ( options?: Parameters<typeof customFet
 
 
 
+export type revokeSessionByTokenResponse200 = {
+  data: RevokeSessionByTokenResponse
+  status: 200
+}
+
+export type revokeSessionByTokenResponse400 = {
+  data: ApiProblem
+  status: 400
+}
+
+export type revokeSessionByTokenResponse404 = {
+  data: ApiProblem
+  status: 404
+}
+
+export type revokeSessionByTokenResponse429 = {
+  data: ApiProblem
+  status: 429
+}
+
+export type revokeSessionByTokenResponseSuccess = (revokeSessionByTokenResponse200) & {
+  headers: Headers;
+};
+export type revokeSessionByTokenResponseError = (revokeSessionByTokenResponse400 | revokeSessionByTokenResponse404 | revokeSessionByTokenResponse429) & {
+  headers: Headers;
+};
+
+export type revokeSessionByTokenResponse = (revokeSessionByTokenResponseSuccess | revokeSessionByTokenResponseError)
+
+export const getRevokeSessionByTokenUrl = () => {
+
+
+
+
+  return `/api/v1/auth/sessions/revoke-by-token`
+}
+
+/**
+ * @summary Atomically consumes a single-use login alert revoke token (`GETDEL`) and revokes the target
+session (or all active sessions and refresh tokens for the account when
+`revoke_all_other_sessions` is `true`), triggering instant SSE kickout and Back-Channel Logout.
+ */
+export const revokeSessionByToken = async (revokeSessionByTokenRequest: RevokeSessionByTokenRequest, options?: Parameters<typeof customFetch>[1]): Promise<revokeSessionByTokenResponse> => {
+
+  return customFetch<revokeSessionByTokenResponse>(getRevokeSessionByTokenUrl(),
+  {
+    ...options,
+    ...jsonRequestOptions('POST', revokeSessionByTokenRequest, options?.headers)
+  }
+);}
+
+
+
 export type stepUpEmailOtpStartResponse200 = {
   data: StepUpEmailOtpStartResponse
   status: 200
@@ -7773,6 +7952,170 @@ export const patchProfile = async (patchProfileRequest: PatchProfileRequest, opt
   {
     ...options,
     ...jsonRequestOptions('PATCH', patchProfileRequest, options?.headers)
+  }
+);}
+
+
+
+export type getProfileActivityResponse200 = {
+  data: ProfileActivityListResponse
+  status: 200
+}
+
+export type getProfileActivityResponse400 = {
+  data: ApiProblem
+  status: 400
+}
+
+export type getProfileActivityResponse401 = {
+  data: ApiProblem
+  status: 401
+}
+
+export type getProfileActivityResponse429 = {
+  data: ApiProblem
+  status: 429
+}
+
+export type getProfileActivityResponseSuccess = (getProfileActivityResponse200) & {
+  headers: Headers;
+};
+export type getProfileActivityResponseError = (getProfileActivityResponse400 | getProfileActivityResponse401 | getProfileActivityResponse429) & {
+  headers: Headers;
+};
+
+export type getProfileActivityResponse = (getProfileActivityResponseSuccess | getProfileActivityResponseError)
+
+export const getGetProfileActivityUrl = (params?: GetProfileActivityParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/profile/activity?${stringifiedParams}` : `/api/v1/profile/activity`
+}
+
+/**
+ * @summary Returns the authenticated user's personal, sanitized security activity feed.
+ */
+export const getProfileActivity = async (params?: GetProfileActivityParams, options?: Parameters<typeof customFetch>[1]): Promise<getProfileActivityResponse> => {
+
+  return customFetch<getProfileActivityResponse>(getGetProfileActivityUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+export type getProfileAlertsResponse200 = {
+  data: ProfileAlertPreferencesResponse
+  status: 200
+}
+
+export type getProfileAlertsResponse401 = {
+  data: ApiProblem
+  status: 401
+}
+
+export type getProfileAlertsResponse429 = {
+  data: ApiProblem
+  status: 429
+}
+
+export type getProfileAlertsResponseSuccess = (getProfileAlertsResponse200) & {
+  headers: Headers;
+};
+export type getProfileAlertsResponseError = (getProfileAlertsResponse401 | getProfileAlertsResponse429) & {
+  headers: Headers;
+};
+
+export type getProfileAlertsResponse = (getProfileAlertsResponseSuccess | getProfileAlertsResponseError)
+
+export const getGetProfileAlertsUrl = () => {
+
+
+
+
+  return `/api/v1/profile/alerts`
+}
+
+/**
+ * @summary Returns the authenticated user's login security alert preferences and channel availability.
+ */
+export const getProfileAlerts = async ( options?: Parameters<typeof customFetch>[1]): Promise<getProfileAlertsResponse> => {
+
+  return customFetch<getProfileAlertsResponse>(getGetProfileAlertsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+export type patchProfileAlertsResponse200 = {
+  data: ProfileAlertPreferencesResponse
+  status: 200
+}
+
+export type patchProfileAlertsResponse400 = {
+  data: ApiProblem
+  status: 400
+}
+
+export type patchProfileAlertsResponse401 = {
+  data: ApiProblem
+  status: 401
+}
+
+export type patchProfileAlertsResponse403 = {
+  data: ApiProblem
+  status: 403
+}
+
+export type patchProfileAlertsResponse429 = {
+  data: ApiProblem
+  status: 429
+}
+
+export type patchProfileAlertsResponseSuccess = (patchProfileAlertsResponse200) & {
+  headers: Headers;
+};
+export type patchProfileAlertsResponseError = (patchProfileAlertsResponse400 | patchProfileAlertsResponse401 | patchProfileAlertsResponse403 | patchProfileAlertsResponse429) & {
+  headers: Headers;
+};
+
+export type patchProfileAlertsResponse = (patchProfileAlertsResponseSuccess | patchProfileAlertsResponseError)
+
+export const getPatchProfileAlertsUrl = () => {
+
+
+
+
+  return `/api/v1/profile/alerts`
+}
+
+/**
+ * @summary Updates the authenticated user's login alert preferences (CSRF + non-impersonated session required).
+ */
+export const patchProfileAlerts = async (updateProfileAlertPreferencesRequest: UpdateProfileAlertPreferencesRequest, options?: Parameters<typeof customFetch>[1]): Promise<patchProfileAlertsResponse> => {
+
+  return customFetch<patchProfileAlertsResponse>(getPatchProfileAlertsUrl(),
+  {
+    ...options,
+    ...jsonRequestOptions('PATCH', updateProfileAlertPreferencesRequest, options?.headers)
   }
 );}
 

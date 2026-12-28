@@ -6,6 +6,7 @@ pub mod admin_moderation;
 pub mod admin_roles;
 pub mod admin_telegram;
 pub mod admin_webhooks;
+pub mod alerts;
 pub mod auth;
 pub mod consent;
 pub mod device;
@@ -273,6 +274,10 @@ pub fn router(state: AppState) -> Router<AppState> {
             get(session_events::stream_session_events),
         )
         .route(
+            "/api/v1/auth/sessions/revoke-by-token",
+            post(alerts::revoke_session_by_token),
+        )
+        .route(
             "/api/v1/auth/step-up/methods",
             get(step_up::get_step_up_methods),
         )
@@ -373,6 +378,14 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(
             "/api/v1/profile/impersonation/sessions/{session_id}/terminate",
             post(impersonation::terminate_impersonation_session),
+        )
+        .route(
+            "/api/v1/profile/activity",
+            get(alerts::get_profile_activity),
+        )
+        .route(
+            "/api/v1/profile/alerts",
+            get(alerts::get_profile_alerts).patch(alerts::patch_profile_alerts),
         )
         .route(
             "/api/v1/sessions",

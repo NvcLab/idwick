@@ -1,4 +1,5 @@
 pub mod acr;
+pub mod alerts;
 pub mod governance;
 pub mod user_agent;
 
@@ -7,6 +8,15 @@ pub use acr::{
     MAX_SENSITIVE_ACTION_MAX_AGE_SECS, SUPPORTED_ACR_VALUES, acr_for_amr, parse_requested_acr,
     validate_default_acr_values, validate_default_max_age_secs,
     validate_sensitive_action_max_age_secs,
+};
+pub use alerts::{
+    DEFAULT_SECURITY_ALERTS_COOLDOWN_SECS, DEFAULT_SECURITY_ALERTS_ENABLED,
+    DEFAULT_SECURITY_ALERTS_REVOKE_LINK_TTL_SECS, MAX_DEVICE_FINGERPRINT_HASH_LEN,
+    MAX_DEVICE_SUMMARY_LEN, MAX_IP_PREFIX_LEN, MAX_SECURITY_ALERTS_COOLDOWN_SECS,
+    MAX_SECURITY_ALERTS_REVOKE_LINK_TTL_SECS, MIN_DEVICE_FINGERPRINT_HASH_LEN,
+    MIN_SECURITY_ALERTS_REVOKE_LINK_TTL_SECS, UserAlertPreferences, UserKnownDevice,
+    validate_known_device_fields, validate_security_alerts_cooldown_secs,
+    validate_security_alerts_revoke_link_ttl_secs,
 };
 pub use governance::{
     InviteStatus, MAX_ALLOWED_EMAIL_DOMAINS, MAX_EMAIL_DOMAIN_LEN, MAX_INVITE_CODE_LEN,
@@ -1414,6 +1424,8 @@ pub const OUTBOX_TOPIC_WEBHOOK: &str = "webhook.delivery";
 pub const OUTBOX_TOPIC_AUDIT_EXPORT: &str = "audit.export";
 /// Outbox topic for localized registration invite emails (code encrypted at rest under active KEK).
 pub const OUTBOX_TOPIC_EMAIL_INVITE: &str = "email.invite";
+/// Outbox topic for asynchronous multi-channel new-device/new-IP login security alerts.
+pub const OUTBOX_TOPIC_SECURITY_ALERT_NEW_LOGIN: &str = "security_alert.new_login";
 
 /// Default maximum delivery attempts before an outbox event moves to `dead_letter`.
 pub const DEFAULT_OUTBOX_MAX_ATTEMPTS: u32 = 8;

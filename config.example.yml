@@ -276,6 +276,15 @@ security:
   # Maximum elapsed seconds since last active authentication before sensitive /profile actions
   # require fresh step-up re-authentication (default: 300 = 5 minutes; 0 disables built-in guard).
   sensitive_action_max_age_secs: 300
+
+# New-device / new-IP login security alerts defaults (may be overridden at runtime via /admin/settings).
+# Overridden by SECURITY_ALERTS_ENABLED, SECURITY_ALERTS_REVOKE_LINK_TTL_SECS, SECURITY_ALERTS_COOLDOWN_SECS.
+security_alerts:
+  enabled: true
+  # Lifetime of single-use one-click session revoke tokens (300..=604800, default: 86400 = 24h).
+  revoke_link_ttl_secs: 86400
+  # Per-user cooldown between consecutive new-login alerts (0..=86400, default: 300 = 5m).
+  cooldown_secs: 300
   support_code_ttl_secs: 600
   max_code_attempts: 5
   allow_admin_target: false

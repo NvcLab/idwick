@@ -9,6 +9,7 @@ use axum::extract::rejection::JsonRejection;
 use axum::http::HeaderMap;
 use idwick_core::domain::{
     AuditLogEntry, RegistrationMode, StoredGovernanceSettings, normalize_allowed_email_domains,
+    validate_security_alerts_cooldown_secs, validate_security_alerts_revoke_link_ttl_secs,
     validate_sensitive_action_max_age_secs,
 };
 use idwick_core::ids::AuditLogId;
@@ -40,6 +41,12 @@ pub struct AdminGovernanceSettingsResponse {
     pub allow_existing_users_outside_domains: bool,
     /// Maximum elapsed seconds since active authentication for sensitive `/profile` actions (`0` disables).
     pub sensitive_action_max_age_secs: u64,
+    /// Whether new-device / new-IP login security alerts are globally enabled.
+    pub security_alerts_enabled: bool,
+    /// Lifetime (in seconds) of single-use one-click session revoke links (`300..=604800`).
+    pub security_alerts_revoke_link_ttl_secs: u64,
+    /// Per-user cooldown (in seconds) between consecutive new-login alerts (`0..=86400`).
+    pub security_alerts_cooldown_secs: u64,
     #[serde(
         skip_serializing_if = "Option::is_none",
         with = "time::serde::rfc3339::option"
@@ -55,6 +62,9 @@ impl From<EffectiveRegistrationPolicy> for AdminGovernanceSettingsResponse {
             allowed_email_domains: policy.allowed_email_domains,
             allow_existing_users_outside_domains: policy.allow_existing_users_outside_domains,
             sensitive_action_max_age_secs: policy.sensitive_action_max_age_secs,
+            security_alerts_enabled: policy.security_alerts_enabled,
+            security_alerts_revoke_link_ttl_secs: policy.security_alerts_revoke_link_ttl_secs,
+            security_alerts_cooldown_secs: policy.security_alerts_cooldown_secs,
             updated_at: policy.updated_at,
         }
     }
@@ -75,6 +85,18 @@ pub struct UpsertAdminGovernanceSettingsRequest {
     /// When omitted, preserves the current effective value.
     #[serde(default)]
     pub sensitive_action_max_age_secs: Option<u64>,
+    /// Optional override enabling or disabling new-device/new-IP login security alerts globally.
+    /// When omitted, preserves the current effective value.
+    #[serde(default)]
+    pub security_alerts_enabled: Option<bool>,
+    /// Optional override for single-use revoke link TTL in seconds (`300..=604800`).
+    /// When omitted, preserves the current effective value.
+    #[serde(default)]
+    pub security_alerts_revoke_link_ttl_secs: Option<u64>,
+    /// Optional override for per-user alert cooldown in seconds (`0..=86400`).
+    /// When omitted, preserves the current effective value.
+    #[serde(default)]
+    pub security_alerts_cooldown_secs: Option<u64>,
 }
 
 const fn default_true() -> bool {
@@ -143,17 +165,27 @@ pub async fn upsert_admin_governance_settings(
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
 
+    let current_policy =
+        crate::http::registration::resolve_effective_registration_policy_in_tx(&state, tx.as_mut())
+            .await?;
+
     let sensitive_action_max_age_secs = match req.sensitive_action_max_age_secs {
         Some(secs) => validate_sensitive_action_max_age_secs(secs)
             .map_err(|err| ApiProblem::from_core_error(&err))?,
-        None => {
-            crate::http::registration::resolve_effective_registration_policy_in_tx(
-                &state,
-                tx.as_mut(),
-            )
-            .await?
-            .sensitive_action_max_age_secs
-        }
+        None => current_policy.sensitive_action_max_age_secs,
+    };
+    let security_alerts_enabled = req
+        .security_alerts_enabled
+        .unwrap_or(current_policy.security_alerts_enabled);
+    let security_alerts_revoke_link_ttl_secs = match req.security_alerts_revoke_link_ttl_secs {
+        Some(secs) => validate_security_alerts_revoke_link_ttl_secs(secs)
+            .map_err(|err| ApiProblem::from_core_error(&err))?,
+        None => current_policy.security_alerts_revoke_link_ttl_secs,
+    };
+    let security_alerts_cooldown_secs = match req.security_alerts_cooldown_secs {
+        Some(secs) => validate_security_alerts_cooldown_secs(secs)
+            .map_err(|err| ApiProblem::from_core_error(&err))?,
+        None => current_policy.security_alerts_cooldown_secs,
     };
 
     let stored = StoredGovernanceSettings {
@@ -161,6 +193,9 @@ pub async fn upsert_admin_governance_settings(
         allowed_email_domains,
         allow_existing_users_outside_domains: req.allow_existing_users_outside_domains,
         sensitive_action_max_age_secs,
+        security_alerts_enabled,
+        security_alerts_revoke_link_ttl_secs,
+        security_alerts_cooldown_secs,
         updated_at: now,
     };
 
@@ -180,6 +215,9 @@ pub async fn upsert_admin_governance_settings(
             "allowed_email_domains_count": saved.allowed_email_domains.len(),
             "allow_existing_users_outside_domains": saved.allow_existing_users_outside_domains,
             "sensitive_action_max_age_secs": saved.sensitive_action_max_age_secs,
+            "security_alerts_enabled": saved.security_alerts_enabled,
+            "security_alerts_revoke_link_ttl_secs": saved.security_alerts_revoke_link_ttl_secs,
+            "security_alerts_cooldown_secs": saved.security_alerts_cooldown_secs,
         }),
         created_at: now,
     })
@@ -196,6 +234,9 @@ pub async fn upsert_admin_governance_settings(
         allowed_email_domains: saved.allowed_email_domains,
         allow_existing_users_outside_domains: saved.allow_existing_users_outside_domains,
         sensitive_action_max_age_secs: saved.sensitive_action_max_age_secs,
+        security_alerts_enabled: saved.security_alerts_enabled,
+        security_alerts_revoke_link_ttl_secs: saved.security_alerts_revoke_link_ttl_secs,
+        security_alerts_cooldown_secs: saved.security_alerts_cooldown_secs,
         updated_at: Some(saved.updated_at),
     }))
 }
