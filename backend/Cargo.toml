@@ -96,4 +96,10 @@ utoipa-scalar = { version = "0.4", features = ["axum"] }
 
 # Storage & Cache
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "uuid", "time", "migrate", "json", "macros"] }
-fred = { version = "10.1", default-features = false, features = ["enable-rustls-ring", "i-keys", "i-scripts"] }
+redis = { version = "1.8", default-features = false, features = [
+    "tokio-comp",
+    "tokio-rustls-comp",
+    "tls-rustls-webpki-roots",
+    "connection-manager",
+    "script",
+] }

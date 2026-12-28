@@ -1,16 +1,13 @@
-use std::sync::Arc;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use fred::prelude::*;
 use idwick_core::CoreError;
 use idwick_core::ports::{CacheStore, RateLimitOutcome};
+use redis::aio::{ConnectionManager, ConnectionManagerConfig};
+use redis::{AsyncCommands, Client, ExistenceCheck, RedisError, Script, SetExpiry, SetOptions};
 use time::OffsetDateTime;
-use tokio::task::JoinHandle;
 use uuid::Uuid;
-
-/// Hard cap on queued Valkey commands during an outage to prevent unbounded memory growth.
-const MAX_VALKEY_COMMAND_BUFFER: usize = 1_024;
 
 /// Atomic Valkey compare-and-swap Lua script.
 ///
@@ -62,82 +59,59 @@ local remaining = limit - (count + 1)
 return {1, remaining, window_ms}
 "#;
 
-struct ConnectionTaskGuard(JoinHandle<()>);
+static COMPARE_AND_SWAP_SCRIPT: LazyLock<Script> =
+    LazyLock::new(|| Script::new(COMPARE_AND_SWAP_LUA));
+static SLIDING_WINDOW_SCRIPT: LazyLock<Script> = LazyLock::new(|| Script::new(SLIDING_WINDOW_LUA));
 
-impl Drop for ConnectionTaskGuard {
-    fn drop(&mut self) {
-        self.0.abort();
-    }
-}
-
-/// RESP-compatible Valkey/Redis cache adapter backed by `fred`.
+/// RESP-compatible Valkey/Redis cache adapter backed by `redis` (`redis-rs`).
 #[derive(Clone)]
 pub struct ValkeyCache {
-    client: Client,
+    manager: ConnectionManager,
     health_timeout: Duration,
-    _connection_guard: Arc<ConnectionTaskGuard>,
 }
 
 impl ValkeyCache {
-    /// Builds a `fred` client from a `redis://` or `rediss://` URL and starts background connection management.
-    pub fn connect(valkey_url: &str, command_timeout: Duration) -> Result<Self, CoreError> {
-        let mut config = Config::from_url(valkey_url).map_err(|_| {
+    /// Connects to a Valkey/Redis instance from a `redis://` or `rediss://` URL using an
+    /// auto-reconnecting multiplexed `ConnectionManager`.
+    pub async fn connect(valkey_url: &str, command_timeout: Duration) -> Result<Self, CoreError> {
+        // Ensure a process-wide rustls CryptoProvider is installed before opening any `rediss://`
+        // TLS connection, preventing runtime panics when multiple crypto features exist in the
+        // workspace dependency graph.
+        let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+
+        let client = Client::open(valkey_url).map_err(|_| {
             CoreError::Cache(
                 "invalid valkey connection URL (check scheme, host, and percent-encoded credentials)"
                     .into(),
             )
         })?;
-        // Allow ReconnectPolicy to recover from initial boot races or transient network glitches
-        // instead of permanently killing the router task.
-        config.fail_fast = false;
 
-        let mut builder = Builder::from_config(config);
-        builder.with_connection_config(|cfg| {
-            cfg.connection_timeout = command_timeout;
-            cfg.internal_command_timeout = command_timeout;
-            cfg.max_command_attempts = 2;
-            cfg.max_command_buffer_len = MAX_VALKEY_COMMAND_BUFFER;
-            cfg.unresponsive.max_timeout = Some(command_timeout.saturating_mul(2));
-            cfg.unresponsive.interval = Duration::from_secs(1);
-        });
-        builder.with_performance_config(|cfg| {
-            cfg.default_command_timeout = command_timeout;
-        });
-        builder.set_policy(ReconnectPolicy::new_exponential(0, 100, 5_000, 2));
+        let config = ConnectionManagerConfig::new()
+            .set_connection_timeout(Some(command_timeout))
+            .set_response_timeout(Some(command_timeout))
+            .set_number_of_retries(2)
+            .set_max_delay(Duration::from_secs(5));
 
-        let client = builder
-            .build()
-            .map_err(|_| CoreError::Cache("failed to build valkey client".into()))?;
-
-        let connection_task = client.connect();
-        let handle = tokio::spawn(async move {
-            match connection_task.await {
-                Ok(Ok(())) => tracing::debug!("valkey background connection task stopped cleanly"),
-                Ok(Err(err)) => {
-                    tracing::error!(error = %err, "valkey background connection task exited with error");
-                }
-                Err(err) => {
-                    tracing::error!(error = %err, "valkey background connection task panicked or cancelled");
-                }
-            }
-        });
+        let manager = ConnectionManager::new_with_config(client, config)
+            .await
+            .map_err(|err| {
+                tracing::warn!(kind = ?err.kind(), "valkey connection manager initialization failed");
+                CoreError::Cache("failed to connect to valkey".into())
+            })?;
 
         Ok(Self {
-            client,
+            manager,
             health_timeout: command_timeout,
-            _connection_guard: Arc::new(ConnectionTaskGuard(handle)),
         })
     }
 
     /// Gracefully closes the Valkey/Redis connection.
-    pub async fn quit(&self) {
-        if let Err(err) = self.client.quit().await {
-            tracing::warn!(error = %err, "valkey client quit returned an error");
-        }
-    }
+    ///
+    /// `redis::aio::ConnectionManager` closes its underlying connection cleanly on drop.
+    pub async fn quit(&self) {}
 }
 
-fn map_fred_error(err: &fred::error::Error, op: &str) -> CoreError {
+fn map_redis_error(err: &RedisError, op: &str) -> CoreError {
     tracing::warn!(op = op, kind = ?err.kind(), "valkey command failed");
     CoreError::Cache(format!("valkey {op} failed"))
 }
@@ -145,10 +119,10 @@ fn map_fred_error(err: &fred::error::Error, op: &str) -> CoreError {
 #[async_trait]
 impl CacheStore for ValkeyCache {
     async fn get(&self, key: &str) -> Result<Option<String>, CoreError> {
-        self.client
-            .get(key)
+        let mut conn = self.manager.clone();
+        conn.get(key)
             .await
-            .map_err(|err| map_fred_error(&err, "GET"))
+            .map_err(|err| map_redis_error(&err, "GET"))
     }
 
     async fn set_ex(&self, key: &str, value: &str, ttl: Duration) -> Result<(), CoreError> {
@@ -157,12 +131,13 @@ impl CacheStore for ValkeyCache {
                 "cache ttl must be greater than zero".into(),
             ));
         }
-        let ttl_ms = i64::try_from(ttl.as_millis().max(1))
+        let ttl_ms = u64::try_from(ttl.as_millis().max(1))
             .map_err(|_| CoreError::InvalidInput("cache ttl out of range".into()))?;
-        self.client
-            .set::<(), _, _>(key, value, Some(Expiration::PX(ttl_ms)), None, false)
+        let opts = SetOptions::default().with_expiration(SetExpiry::PX(ttl_ms));
+        let mut conn = self.manager.clone();
+        conn.set_options::<_, _, ()>(key, value, opts)
             .await
-            .map_err(|err| map_fred_error(&err, "SET PX"))
+            .map_err(|err| map_redis_error(&err, "SET PX"))
     }
 
     async fn set_nx_ex(&self, key: &str, value: &str, ttl: Duration) -> Result<bool, CoreError> {
@@ -171,19 +146,16 @@ impl CacheStore for ValkeyCache {
                 "cache ttl must be greater than zero".into(),
             ));
         }
-        let ttl_ms = i64::try_from(ttl.as_millis().max(1))
+        let ttl_ms = u64::try_from(ttl.as_millis().max(1))
             .map_err(|_| CoreError::InvalidInput("cache ttl out of range".into()))?;
-        let outcome: Option<String> = self
-            .client
-            .set(
-                key,
-                value,
-                Some(Expiration::PX(ttl_ms)),
-                Some(SetOptions::NX),
-                false,
-            )
+        let opts = SetOptions::default()
+            .conditional_set(ExistenceCheck::NX)
+            .with_expiration(SetExpiry::PX(ttl_ms));
+        let mut conn = self.manager.clone();
+        let outcome: Option<String> = conn
+            .set_options(key, value, opts)
             .await
-            .map_err(|err| map_fred_error(&err, "SET PX NX"))?;
+            .map_err(|err| map_redis_error(&err, "SET PX NX"))?;
         Ok(outcome.is_some())
     }
 
@@ -199,33 +171,32 @@ impl CacheStore for ValkeyCache {
                 "cache ttl must be greater than zero".into(),
             ));
         }
-        let ttl_ms = i64::try_from(ttl.as_millis().max(1))
+        let ttl_ms = u64::try_from(ttl.as_millis().max(1))
             .map_err(|_| CoreError::InvalidInput("cache ttl out of range".into()))?;
-        let ttl_ms_str = ttl_ms.to_string();
-        let swapped: i64 = self
-            .client
-            .eval(
-                COMPARE_AND_SWAP_LUA,
-                vec![key],
-                vec![expected, new_value, ttl_ms_str.as_str()],
-            )
+        let mut conn = self.manager.clone();
+        let swapped: i64 = COMPARE_AND_SWAP_SCRIPT
+            .key(key)
+            .arg(expected)
+            .arg(new_value)
+            .arg(ttl_ms)
+            .invoke_async(&mut conn)
             .await
-            .map_err(|err| map_fred_error(&err, "EVAL compare_and_swap"))?;
+            .map_err(|err| map_redis_error(&err, "EVALSHA compare_and_swap"))?;
         Ok(swapped == 1)
     }
 
     async fn get_del(&self, key: &str) -> Result<Option<String>, CoreError> {
-        self.client
-            .getdel(key)
+        let mut conn = self.manager.clone();
+        conn.get_del(key)
             .await
-            .map_err(|err| map_fred_error(&err, "GETDEL"))
+            .map_err(|err| map_redis_error(&err, "GETDEL"))
     }
 
     async fn delete(&self, key: &str) -> Result<(), CoreError> {
-        self.client
-            .del::<(), _>(key)
+        let mut conn = self.manager.clone();
+        conn.del::<_, ()>(key)
             .await
-            .map_err(|err| map_fred_error(&err, "DEL"))
+            .map_err(|err| map_redis_error(&err, "DEL"))
     }
 
     async fn check_rate_limit(
@@ -248,20 +219,16 @@ impl CacheStore for ValkeyCache {
             .map_err(|_| CoreError::InvalidInput("rate limit out of range".into()))?;
         let member = Uuid::now_v7().to_string();
 
-        let (allowed, remaining, reset_ms): (i64, i64, i64) = self
-            .client
-            .eval(
-                SLIDING_WINDOW_LUA,
-                vec![key],
-                vec![
-                    now_ms.to_string(),
-                    window_ms.to_string(),
-                    limit_i64.to_string(),
-                    member,
-                ],
-            )
+        let mut conn = self.manager.clone();
+        let (allowed, remaining, reset_ms): (i64, i64, i64) = SLIDING_WINDOW_SCRIPT
+            .key(key)
+            .arg(now_ms)
+            .arg(window_ms)
+            .arg(limit_i64)
+            .arg(member)
+            .invoke_async(&mut conn)
             .await
-            .map_err(|err| map_fred_error(&err, "EVAL rate_limit"))?;
+            .map_err(|err| map_redis_error(&err, "EVALSHA rate_limit"))?;
 
         let reset_after_secs = u64::try_from(reset_ms.max(1)).unwrap_or(1).div_ceil(1000);
         Ok(RateLimitOutcome {
@@ -272,11 +239,37 @@ impl CacheStore for ValkeyCache {
     }
 
     async fn health_check(&self) -> Result<(), CoreError> {
-        let ping = self.client.ping::<String>(None);
-        tokio::time::timeout(self.health_timeout, ping)
-            .await
-            .map_err(|_| CoreError::Cache("valkey health check timed out".into()))?
-            .map_err(|_| CoreError::Cache("valkey health check ping failed".into()))?;
+        let mut conn = self.manager.clone();
+        let ping_cmd = redis::cmd("PING");
+        tokio::time::timeout(
+            self.health_timeout,
+            ping_cmd.query_async::<String>(&mut conn),
+        )
+        .await
+        .map_err(|_| CoreError::Cache("valkey health check timed out".into()))?
+        .map_err(|_| CoreError::Cache("valkey health check ping failed".into()))?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn connect_redacts_credentials_and_installs_rustls_provider() {
+        let result = ValkeyCache::connect(
+            "not-a-redis-url://secret-user:super-secret-pass@internal.example.com:6379/0",
+            Duration::from_secs(1),
+        )
+        .await;
+        assert!(result.is_err());
+        if let Err(err) = result {
+            let msg = err.to_string();
+            assert!(!msg.contains("secret-user"));
+            assert!(!msg.contains("super-secret-pass"));
+            assert!(!msg.contains("internal.example.com"));
+        }
+        assert!(rustls::crypto::CryptoProvider::get_default().is_some());
     }
 }

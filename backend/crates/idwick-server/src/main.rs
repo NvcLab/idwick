@@ -223,7 +223,9 @@ async fn run_doctor(config_path: Option<&std::path::Path>) -> anyhow::Result<()>
     match ValkeyCache::connect(
         config.valkey.url.expose_secret(),
         config.valkey_command_timeout(),
-    ) {
+    )
+    .await
+    {
         Ok(valkey) => {
             match valkey.health_check().await {
                 Ok(()) => println!("[OK] Valkey/RESP cache reachable and healthy"),
@@ -453,6 +455,7 @@ async fn run_server(
                     config.valkey.url.expose_secret(),
                     config.valkey_command_timeout(),
                 )
+                .await
                 .context("failed to initialize valkey client")?,
             );
             valkey_shutdown_handle = Some(Arc::clone(&valkey_cache));

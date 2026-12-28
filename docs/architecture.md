@@ -27,7 +27,7 @@ idwick/
 │       │   ├── migrations/           # SQLx migrations (PostgreSQL 16+ compatible)
 │       │   └── src/
 │       │       ├── postgres/         # SQLx PostgreSQL repositories + UnitOfWork transactions
-│       │       ├── valkey/           # Fred Valkey/Redis CacheStore + sliding-window rate limiter
+│       │       ├── valkey/           # redis-rs Valkey/Redis CacheStore + sliding-window rate limiter
 │       │       └── memory/           # In-memory adapters for fast, Docker-free unit tests
 │       │
 │       ├── idwick-oidc/              # Pure OIDC Provider domain service (depends only on idwick-core + idwick-crypto)
