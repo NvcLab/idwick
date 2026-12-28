@@ -306,6 +306,8 @@ impl std::fmt::Debug for LogoutRequest {
 pub struct LogoutOutcome {
     pub redirect_url: Option<String>,
     pub clear_session_cookie: bool,
+    pub revoked_session_id: Option<SessionId>,
+    pub enqueued_outbox_events: usize,
 }
 
 /// Ephemeral payload persisted in `CacheStore` under `oidc:auth_code:<sha256(code)>`.

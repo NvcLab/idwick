@@ -77,6 +77,8 @@ async fn setup_harness() -> TestHarness {
         runtime_config: Arc::new(ArcSwap::from_pointee(runtime_cfg)),
         rate_limiter,
         metrics: Arc::new(idwick_server::observability::Metrics::new()),
+        session_events: Arc::new(idwick_server::session_events::SessionEventHub::in_memory()),
+        outbox_wake: Arc::new(tokio::sync::Notify::new()),
     };
 
     TestHarness {

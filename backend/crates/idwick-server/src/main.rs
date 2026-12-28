@@ -9,7 +9,7 @@ use clap::{Parser, Subcommand, ValueEnum};
 use idwick_core::ExposeSecret;
 use idwick_core::clock::{Clock, SystemClock};
 use idwick_core::domain::UserRole;
-use idwick_core::events::{EventBus, NoopEventBus};
+use idwick_core::events::{EventBus, NoopEventBus, SessionEventPublisher};
 use idwick_core::ports::{AuthPolicy, CacheStore, ClaimsEnricher, KeyCipher, Storage};
 use idwick_crypto::{AesGcmCipher, KekFormat, KeyManager, SigningAlgorithm, generate_master_key};
 use idwick_oidc::OidcService;
@@ -23,6 +23,7 @@ use idwick_server::observability::{
     Metrics, MetricsEventBus, build_metrics_router, init_otlp, init_sentry, init_tracing,
 };
 use idwick_server::outbox::{OutboxDispatcher, spawn_outbox_dispatcher_task};
+use idwick_server::session_events::{MAX_SSE_GLOBAL, MAX_SSE_PER_SESSION, SessionEventHub};
 use idwick_server::state::AppState;
 use idwick_server::{build_router, shutdown_signal};
 use idwick_storage::{
@@ -30,7 +31,7 @@ use idwick_storage::{
     spawn_retention_cleanup_task,
 };
 use tokio::net::TcpListener;
-use tokio::sync::watch;
+use tokio::sync::{Notify, watch};
 
 /// Self-hosted modular OIDC Identity Provider.
 #[derive(Debug, Parser)]
@@ -530,11 +531,27 @@ async fn run_server(
     );
     let outbox_poll_interval =
         Duration::from_millis(config.outbound.outbox_poll_interval_ms.max(100));
+    let outbox_wake = Arc::new(Notify::new());
     let mut outbox_handle = spawn_outbox_dispatcher_task(
         outbox_dispatcher,
         outbox_poll_interval,
+        Arc::clone(&outbox_wake),
         worker_shutdown_rx.clone(),
     );
+
+    let remote_session_publisher: Option<Arc<dyn SessionEventPublisher>> = valkey_shutdown_handle
+        .as_ref()
+        .map(|vk| Arc::clone(vk) as Arc<dyn SessionEventPublisher>);
+    let (session_events_hub, session_events_tx) = SessionEventHub::with_config(
+        MAX_SSE_PER_SESSION,
+        MAX_SSE_GLOBAL,
+        remote_session_publisher,
+        worker_shutdown_rx.clone(),
+    );
+    let session_events = Arc::new(session_events_hub);
+    let mut valkey_pubsub_handle = valkey_shutdown_handle.as_ref().map(|vk| {
+        vk.spawn_session_events_subscriber(session_events_tx, worker_shutdown_rx.clone())
+    });
 
     let state = AppState {
         storage,
@@ -547,6 +564,8 @@ async fn run_server(
         runtime_config,
         rate_limiter,
         metrics,
+        session_events,
+        outbox_wake,
     };
 
     let mut metrics_server_handle: Option<tokio::task::JoinHandle<()>> = None;
@@ -627,6 +646,14 @@ async fn run_server(
     {
         tracing::warn!("timed out waiting for outbox dispatcher shutdown; aborting task");
         outbox_handle.abort();
+    }
+    if let Some(mut handle) = valkey_pubsub_handle.take()
+        && tokio::time::timeout(shutdown_timeout, &mut handle)
+            .await
+            .is_err()
+    {
+        tracing::warn!("timed out waiting for valkey pubsub subscriber shutdown; aborting task");
+        handle.abort();
     }
     if let Some(valkey_cache) = valkey_shutdown_handle
         && tokio::time::timeout(shutdown_timeout, valkey_cache.quit())

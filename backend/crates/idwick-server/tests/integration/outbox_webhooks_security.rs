@@ -97,6 +97,8 @@ async fn setup_harness(allow_private_ips: bool) -> TestHarness {
         runtime_config: runtime_config.clone(),
         rate_limiter,
         metrics: metrics.clone(),
+        session_events: Arc::new(idwick_server::session_events::SessionEventHub::in_memory()),
+        outbox_wake: Arc::new(tokio::sync::Notify::new()),
     };
 
     let dispatcher = OutboxDispatcher::new(

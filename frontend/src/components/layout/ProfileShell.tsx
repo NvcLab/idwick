@@ -7,6 +7,7 @@ import {
   WorkspaceShell,
   type WorkspaceNavGroup,
 } from '@/components/layout/WorkspaceShell'
+import { useSessionGuard } from '@/hooks/useSessionGuard'
 
 export type ProfileSectionId = 'general' | 'security' | 'connections' | 'sessions'
 
@@ -70,6 +71,7 @@ interface ProfileShellProps {
 export function ProfileShell({ profile, sectionCounts, children }: ProfileShellProps) {
   const { t } = useTranslation()
   const location = useLocation()
+  useSessionGuard(true)
 
   const activeId = getActiveProfileSection(location.pathname)
   const activeItem =

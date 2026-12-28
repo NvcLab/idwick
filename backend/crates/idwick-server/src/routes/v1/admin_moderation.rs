@@ -274,6 +274,16 @@ pub async fn suspend_user(
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
 
+    state
+        .publish_session_invalidation(
+            idwick_core::events::SessionInvalidationEvent::UserStatusChanged {
+                user_id: updated.id,
+                status: updated.status,
+            },
+        )
+        .await;
+    state.notify_outbox();
+
     tracing::info!(
         actor_user_id = %admin.user.id,
         target_user_id = %updated.id,
@@ -375,6 +385,8 @@ pub async fn unsuspend_user(
     tx.commit()
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    state.notify_outbox();
 
     tracing::info!(
         actor_user_id = %admin.user.id,

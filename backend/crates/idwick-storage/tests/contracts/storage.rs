@@ -1480,4 +1480,93 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
 
         tx.commit().await.unwrap();
     }
+
+    // 12. OidcClientSessionRepo::find_client_session_by_sid (active vs revoked vs missing).
+    {
+        let sid_now = now + Duration::hours(2);
+        let sid_user = sample_user(sid_now, &format!("sid-user-{suffix}"));
+        let sid_client_id = ClientId::new(format!("sid-client-{suffix}")).unwrap();
+        let sid_client = OAuthClient {
+            client_id: sid_client_id.clone(),
+            name: "SID Lookup Client".into(),
+            client_secret_hash: None,
+            redirect_uris: vec!["https://sid.example.com/cb".into()],
+            post_logout_redirect_uris: Vec::new(),
+            allowed_scopes: vec!["openid".into()],
+            allowed_grants: DEFAULT_OAUTH_GRANTS.iter().map(|s| (*s).into()).collect(),
+            signing_algorithm: SigningAlgorithm::EdDsa,
+            is_public: true,
+            backchannel_logout_uri: None,
+            backchannel_logout_session_required: false,
+            custom_claims_config: None,
+            created_at: sid_now,
+            updated_at: sid_now,
+        };
+        let sso_session = Session {
+            id: SessionId::new_at(sid_now),
+            user_id: sid_user.id,
+            session_hash: SecretString::from(format!("sid-session-hash-{suffix}")),
+            amr: vec!["pwd".into()],
+            impersonated_by: None,
+            impersonation_reason: None,
+            ip_address: None,
+            user_agent: None,
+            last_seen_at: sid_now,
+            expires_at: sid_now + Duration::hours(1),
+            revoked_at: None,
+            created_at: sid_now,
+        };
+        let client_session = idwick_core::domain::OidcClientSession {
+            sid: idwick_core::ids::ClientSessionId::new_at(sid_now),
+            session_id: sso_session.id,
+            user_id: sid_user.id,
+            client_id: sid_client_id.clone(),
+            created_at: sid_now,
+            revoked_at: None,
+        };
+
+        let mut tx = storage.begin().await.unwrap();
+        tx.create_user(&sid_user).await.unwrap();
+        tx.create_oauth_client(&sid_client).await.unwrap();
+        tx.create_session(&sso_session).await.unwrap();
+        tx.create_client_session(&client_session).await.unwrap();
+
+        // Missing sid returns None.
+        let missing = tx
+            .find_client_session_by_sid(idwick_core::ids::ClientSessionId::new_at(
+                sid_now + Duration::seconds(1),
+            ))
+            .await
+            .unwrap();
+        assert!(missing.is_none());
+
+        // Active sid returns Some with revoked_at == None.
+        let active = tx
+            .find_client_session_by_sid(client_session.sid)
+            .await
+            .unwrap()
+            .expect("active client session should be found by sid");
+        assert_eq!(active.sid, client_session.sid);
+        assert_eq!(active.session_id, sso_session.id);
+        assert_eq!(active.user_id, sid_user.id);
+        assert_eq!(active.client_id, sid_client_id);
+        assert!(active.revoked_at.is_none());
+
+        // Revoking the parent SSO session's client sessions populates revoked_at.
+        let revoke_ts = sid_now + Duration::minutes(5);
+        let revoked_list = tx
+            .revoke_client_sessions_for_sso_session(sso_session.id, revoke_ts)
+            .await
+            .unwrap();
+        assert_eq!(revoked_list.len(), 1);
+
+        let revoked = tx
+            .find_client_session_by_sid(client_session.sid)
+            .await
+            .unwrap()
+            .expect("revoked client session should still be retrievable by sid");
+        assert_eq!(revoked.revoked_at, Some(revoke_ts));
+
+        tx.commit().await.unwrap();
+    }
 }

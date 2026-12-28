@@ -87,6 +87,7 @@ impl OidcService {
         };
 
         let mut revoked_event: Option<(idwick_core::ids::SessionId, UserId)> = None;
+        let mut enqueued_outbox_events = 0usize;
         let mut session_mismatched = false;
         if let Some(raw_session) = session_token {
             let hash = sha256_hex(raw_session.expose_secret());
@@ -100,7 +101,7 @@ impl OidcService {
                     let revoked_client_sessions = tx
                         .revoke_client_sessions_for_sso_session(session.id, now)
                         .await?;
-                    enqueue_backchannel_logout_outbox_events(
+                    enqueued_outbox_events += enqueue_backchannel_logout_outbox_events(
                         tx.as_mut(),
                         &revoked_client_sessions,
                         now,
@@ -132,6 +133,7 @@ impl OidcService {
                             delivered_at: None,
                         })
                         .await?;
+                        enqueued_outbox_events += 1;
                     }
                     tx.insert_audit_log(&AuditLogEntry {
                         id: AuditLogId::new_at(now),
@@ -171,6 +173,8 @@ impl OidcService {
         Ok(LogoutOutcome {
             redirect_url,
             clear_session_cookie: !session_mismatched,
+            revoked_session_id: revoked_event.map(|(session_id, _)| session_id),
+            enqueued_outbox_events,
         })
     }
 }

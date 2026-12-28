@@ -43,6 +43,7 @@ idwick-providers = { path = "crates/idwick-providers" }
 # Async & Traits
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "net", "sync", "time", "fs"] }
 async-trait = "0.1"
+futures-util = { version = "0.3", default-features = false }
 
 # Serialization & Config
 serde = { version = "1", features = ["derive"] }

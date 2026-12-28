@@ -9,6 +9,7 @@ import {
   type WorkspaceNavGroup,
 } from '@/components/layout/WorkspaceShell'
 import { Button } from '@/components/ui/button'
+import { useSessionGuard } from '@/hooks/useSessionGuard'
 
 const AdminCommandPalette = lazy(() =>
   import('@/components/command/AdminCommandPalette').then((m) => ({
@@ -36,6 +37,7 @@ export function AdminShell({ profile, children }: AdminShellProps) {
   const { t } = useTranslation()
   const location = useLocation()
   const [commandOpen, setCommandOpen] = useState(false)
+  useSessionGuard(true)
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {

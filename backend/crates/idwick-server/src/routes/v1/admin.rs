@@ -1147,6 +1147,17 @@ pub async fn revoke_user_sessions(
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
 
+    state
+        .publish_session_invalidation(
+            idwick_core::events::SessionInvalidationEvent::UserSessionsRevoked {
+                user_id: target_id,
+                except_session_id: None,
+                reason: idwick_core::events::SessionInvalidationReason::Revoked,
+            },
+        )
+        .await;
+    state.notify_outbox();
+
     Ok(Json(AdminRevokeUserSessionsResponse {
         user_id: target_id.as_uuid(),
         revoked_count,

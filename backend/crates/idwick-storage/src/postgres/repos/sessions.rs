@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use idwick_core::CoreError;
 use idwick_core::domain::{OidcClientSession, Session};
-use idwick_core::ids::{SessionId, UserId};
+use idwick_core::ids::{ClientSessionId, SessionId, UserId};
 use idwick_core::ports::{OidcClientSessionRepo, SessionRepo};
 use idwick_core::secrets::ExposeSecret;
 use time::OffsetDateTime;
@@ -224,6 +224,25 @@ impl OidcClientSessionRepo for PostgresUnitOfWork {
         .map_err(|err| map_sqlx_error(&err, "create_client_session"))?;
 
         OidcClientSession::try_from(row)
+    }
+
+    async fn find_client_session_by_sid(
+        &mut self,
+        sid: ClientSessionId,
+    ) -> Result<Option<OidcClientSession>, CoreError> {
+        let row = sqlx::query_as::<_, OidcClientSessionRow>(
+            r#"
+            SELECT sid, session_id, user_id, client_id, created_at, revoked_at
+            FROM oidc_client_sessions
+            WHERE sid = $1
+            "#,
+        )
+        .bind(sid.as_uuid())
+        .fetch_optional(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "find_client_session_by_sid"))?;
+
+        row.map(OidcClientSession::try_from).transpose()
     }
 
     async fn list_active_client_sessions_for_sso_session(

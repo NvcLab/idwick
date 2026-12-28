@@ -14,6 +14,7 @@ workspace = true
 
 [dependencies]
 async-trait.workspace = true
+futures-util.workspace = true
 redis.workspace = true
 rustls.workspace = true
 idwick-core.workspace = true

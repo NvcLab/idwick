@@ -13,8 +13,8 @@ use crate::domain::{
     UserIdentity, UserMfaBackupCode, UserMfaSettings, UserRole, WebhookEndpoint,
 };
 use crate::ids::{
-    ClientId, CredentialId, IdentityId, KeyId, OutboxEventId, RefreshTokenId, SessionId,
-    TelegramBotId, TokenFamilyId, UserId, WebhookEndpointId,
+    ClientId, ClientSessionId, CredentialId, IdentityId, KeyId, OutboxEventId, RefreshTokenId,
+    SessionId, TelegramBotId, TokenFamilyId, UserId, WebhookEndpointId,
 };
 use crate::secrets::{SecretBox, SecretString};
 
@@ -394,6 +394,10 @@ pub trait OidcClientSessionRepo: Send {
         &mut self,
         session: &OidcClientSession,
     ) -> Result<OidcClientSession, CoreError>;
+    async fn find_client_session_by_sid(
+        &mut self,
+        sid: ClientSessionId,
+    ) -> Result<Option<OidcClientSession>, CoreError>;
     async fn list_active_client_sessions_for_sso_session(
         &mut self,
         session_id: SessionId,

@@ -1,5 +1,5 @@
 use idwick_core::domain::AuditLogEntry;
-use idwick_core::ids::{AuditLogId, ClientId, UserId};
+use idwick_core::ids::{AuditLogId, ClientId, ClientSessionId, UserId};
 use idwick_core::secrets::ExposeSecret;
 use idwick_crypto::sha256_hex;
 use serde_json::json;
@@ -146,7 +146,7 @@ impl OidcService {
             return Ok(None);
         }
 
-        // Real-time account status check for user-delegated access tokens.
+        // Real-time account status and `sid` session check for user-delegated access tokens.
         // M2M `client_credentials` tokens set `sub == client_id == aud` and have no user subject.
         let is_client_credentials =
             claims.client_id.as_deref() == Some(claims.sub.as_str()) && claims.aud == claims.sub;
@@ -158,13 +158,33 @@ impl OidcService {
             let now = self.clock.now();
             let mut tx = self.storage.begin().await?;
             let user = tx.find_user_by_id(user_id).await?;
-            tx.commit().await?;
             let Some(user) = user else {
+                tx.commit().await?;
                 return Ok(None);
             };
             if !user.is_active(now) {
+                tx.commit().await?;
                 return Ok(None);
             }
+            if let Some(ref sid_str) = claims.sid {
+                let Ok(sid_uuid) = uuid::Uuid::parse_str(sid_str) else {
+                    tx.commit().await?;
+                    return Ok(None);
+                };
+                let client_session = tx
+                    .find_client_session_by_sid(ClientSessionId::from_uuid(sid_uuid))
+                    .await?;
+                let session_active = client_session.is_some_and(|cs| {
+                    cs.revoked_at.is_none()
+                        && cs.user_id == user_id
+                        && claims.client_id.as_deref() == Some(cs.client_id.as_str())
+                });
+                if !session_active {
+                    tx.commit().await?;
+                    return Ok(None);
+                }
+            }
+            tx.commit().await?;
         }
 
         let scope = (!claims.scope.is_empty()).then_some(claims.scope);

@@ -7,14 +7,17 @@ use std::time::Duration;
 
 use idwick_core::clock::{Clock, FakeClock};
 use idwick_core::domain::{DEFAULT_OAUTH_GRANTS, OAuthClient, SigningAlgorithm};
-use idwick_core::ids::ClientId;
+use idwick_core::events::{
+    SessionEventPublisher, SessionInvalidationEvent, SessionInvalidationReason,
+};
+use idwick_core::ids::{ClientId, SessionId};
 use idwick_core::ports::{CacheStore, Storage};
 use idwick_storage::{
     MemoryCache, MemoryStorage, PostgresStorage, RetentionCleanupConfig, ValkeyCache,
     spawn_retention_cleanup_task,
 };
 use time::OffsetDateTime;
-use tokio::sync::watch;
+use tokio::sync::{broadcast, watch};
 use tokio::task::JoinSet;
 use uuid::Uuid;
 
@@ -90,6 +93,30 @@ async fn valkey_cache_passes_contract_suite() {
         .unwrap();
     tokio::time::sleep(Duration::from_millis(250)).await;
     assert_eq!(cache.get(&ttl_key).await.unwrap(), None);
+
+    // Verify real Valkey Pub/Sub fan-out for SessionInvalidationEvent.
+    let (event_tx, mut event_rx) = broadcast::channel(16);
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let sub_handle = cache.spawn_session_events_subscriber(event_tx, shutdown_rx);
+    tokio::time::sleep(Duration::from_millis(150)).await;
+
+    let expected = SessionInvalidationEvent::SessionRevoked {
+        session_id: SessionId::new(),
+        reason: SessionInvalidationReason::Revoked,
+    };
+    cache
+        .publish_session_invalidation(&expected)
+        .await
+        .expect("Valkey PUBLISH should succeed");
+
+    let received = tokio::time::timeout(Duration::from_secs(3), event_rx.recv())
+        .await
+        .expect("Valkey subscriber should receive published event promptly")
+        .expect("broadcast channel should remain open");
+    assert_eq!(received, expected);
+
+    let _ = shutdown_tx.send(true);
+    let _ = tokio::time::timeout(Duration::from_secs(2), sub_handle).await;
 
     cache.quit().await;
 }

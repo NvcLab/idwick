@@ -1471,6 +1471,13 @@ impl OidcClientSessionRepo for MemoryUnitOfWork {
         Ok(session.clone())
     }
 
+    async fn find_client_session_by_sid(
+        &mut self,
+        sid: ClientSessionId,
+    ) -> Result<Option<OidcClientSession>, CoreError> {
+        Ok(self.staging.oidc_client_sessions.get(&sid).cloned())
+    }
+
     async fn list_active_client_sessions_for_sso_session(
         &mut self,
         session_id: SessionId,

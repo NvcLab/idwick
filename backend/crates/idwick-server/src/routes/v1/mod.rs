@@ -14,6 +14,7 @@ pub mod impersonation;
 pub mod mfa;
 pub mod password;
 pub mod profile;
+pub mod session_events;
 pub mod sessions;
 pub mod telegram;
 pub mod ui_config;
@@ -260,6 +261,10 @@ pub fn router(state: AppState) -> Router<AppState> {
             get(auth::login_callback).post(auth::login_callback_form_post),
         )
         .route("/api/v1/auth/logout", post(auth::logout))
+        .route(
+            "/api/v1/auth/session/events",
+            get(session_events::stream_session_events),
+        )
         .route(
             "/api/v1/auth/impersonation/stop",
             post(impersonation::stop_impersonation),

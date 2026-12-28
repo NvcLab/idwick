@@ -68,6 +68,8 @@ async fn make_jwks_test_state() -> (AppState, Arc<FakeClock>, Arc<KeyManager>) {
         runtime_config,
         rate_limiter,
         metrics: Arc::new(idwick_server::observability::Metrics::new()),
+        session_events: Arc::new(idwick_server::session_events::SessionEventHub::in_memory()),
+        outbox_wake: Arc::new(tokio::sync::Notify::new()),
     };
 
     (state, fake_clock, key_manager)

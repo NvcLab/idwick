@@ -1921,6 +1921,7 @@ dependencies = [
  "bytes",
  "clap",
  "figment",
+ "futures-util",
  "governor",
  "http-body-util",
  "idwick-core",
@@ -1962,6 +1963,7 @@ name = "idwick-storage"
 version = "0.6.0"
 dependencies = [
  "async-trait",
+ "futures-util",
  "idwick-core",
  "redis",
  "rustls",
