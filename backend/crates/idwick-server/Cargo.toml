@@ -59,11 +59,11 @@ anyhow.workspace = true
 arc-swap.workspace = true
 async-trait.workspace = true
 axum.workspace = true
+base16ct.workspace = true
 base64.workspace = true
 clap.workspace = true
 figment.workspace = true
 governor.workspace = true
-hex.workspace = true
 idwick-core.workspace = true
 idwick-crypto.workspace = true
 idwick-oidc.workspace = true
@@ -98,6 +98,5 @@ webpki-roots.workspace = true
 
 [dev-dependencies]
 aws-lc-rs.workspace = true
-hex.workspace = true
 http-body-util = "0.1"
 webauthn-authenticator-rs.workspace = true

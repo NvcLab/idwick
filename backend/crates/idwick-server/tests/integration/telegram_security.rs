@@ -147,7 +147,7 @@ fn sign_mini_app(pairs: &[(&str, &str)], bot_token: &str) -> String {
         .collect::<Vec<_>>()
         .join("\n");
     let secret_key = hmac_sha256(b"WebAppData", bot_token.as_bytes());
-    let hash = hex::encode(hmac_sha256(&secret_key, dcs.as_bytes()));
+    let hash = base16ct::lower::encode_string(&hmac_sha256(&secret_key, dcs.as_bytes()));
 
     let mut ser = url::form_urlencoded::Serializer::new(String::new());
     for &(k, v) in pairs {
@@ -179,7 +179,7 @@ fn sign_widget_json(
         .collect::<Vec<_>>()
         .join("\n");
     let secret_key = sha256_bytes(bot_token.as_bytes());
-    let hash = hex::encode(hmac_sha256(&secret_key, dcs.as_bytes()));
+    let hash = base16ct::lower::encode_string(&hmac_sha256(&secret_key, dcs.as_bytes()));
 
     json!({
         "bot_id": bot_id,

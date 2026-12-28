@@ -96,24 +96,19 @@ fn validate_auth_date_freshness(
 }
 
 fn decode_hex_32(raw_hex: &str) -> Result<[u8; 32], CoreError> {
-    if raw_hex.len() != 64
-        || !raw_hex
-            .bytes()
-            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-    {
+    if raw_hex.len() != 64 {
         return Err(CoreError::Unauthorized(
             "invalid telegram signature format".into(),
         ));
     }
-    let bytes = hex::decode(raw_hex)
-        .map_err(|_| CoreError::Unauthorized("invalid telegram signature format".into()))?;
     let mut out = [0u8; 32];
-    if bytes.len() != 32 {
+    let decoded = base16ct::lower::decode(raw_hex, &mut out)
+        .map_err(|_| CoreError::Unauthorized("invalid telegram signature format".into()))?;
+    if decoded.len() != 32 {
         return Err(CoreError::Unauthorized(
             "invalid telegram signature length".into(),
         ));
     }
-    out.copy_from_slice(&bytes);
     Ok(out)
 }
 
@@ -1011,7 +1006,7 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
         let secret_key = hmac_sha256(b"WebAppData", bot_token.as_bytes());
-        let hash = hex::encode(hmac_sha256(&secret_key, dcs.as_bytes()));
+        let hash = base16ct::lower::encode_string(&hmac_sha256(&secret_key, dcs.as_bytes()));
 
         let mut ser = url::form_urlencoded::Serializer::new(String::new());
         for &(k, v) in pairs {
@@ -1041,7 +1036,7 @@ mod tests {
             .collect::<Vec<_>>()
             .join("\n");
         let secret_key = sha256_bytes(bot_token.as_bytes());
-        let hash = hex::encode(hmac_sha256(&secret_key, dcs.as_bytes()));
+        let hash = base16ct::lower::encode_string(&hmac_sha256(&secret_key, dcs.as_bytes()));
 
         TelegramLoginWidgetPayload {
             id,

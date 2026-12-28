@@ -588,7 +588,10 @@ async fn webhook_hmac_signature_secret_redaction_and_backoff_dead_letter_retry()
         secret_v2.as_bytes(),
         format!("{ts}.{}", req.body).as_bytes(),
     );
-    assert_eq!(sig, &format!("v1={}", hex::encode(expected_mac)));
+    assert_eq!(
+        sig,
+        &format!("v1={}", base16ct::lower::encode_string(&expected_mac))
+    );
 
     // 7. Verify Prometheus metrics expose outbox counters & queue depth with zero PII.
     let metrics_res = harness
