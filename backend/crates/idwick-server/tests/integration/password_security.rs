@@ -1190,6 +1190,7 @@ fn zero_secret_leakage_in_debug_and_dynamic_csp() {
         return_to: None,
         locale: None,
         anti_abuse: None,
+        invite_code: None,
     };
     let login = PasswordLoginRequest {
         email: "secret@example.com".into(),

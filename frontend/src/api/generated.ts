@@ -181,6 +181,60 @@ export interface AdminEmailSmtpConfigResponse {
 }
 
 /**
+ * Effective governance settings returned by `GET`/`PUT`/`DELETE /api/v1/admin/settings/governance`.
+ */
+export interface AdminGovernanceSettingsResponse {
+  /** Whether existing users outside `allowed_email_domains` may still sign in. */
+  allow_existing_users_outside_domains: boolean;
+  /** Normalized lowercase exact email domains permitted for open registration (empty = unrestricted). */
+  allowed_email_domains: string[];
+  /** Active registration mode: `"open" | "invite_only" | "closed"`. */
+  registration_mode: string;
+  /**
+     * Active source: `"database"` when an admin runtime override exists, or `"config"` when
+     * YAML/env defaults are active.
+     */
+  source: string;
+  /** @nullable */
+  updated_at?: string | null;
+}
+
+/**
+ * Admin view of a registration invite (never contains the raw invite code or its hash).
+ */
+export interface AdminInviteDto {
+  /** @nullable */
+  bound_email?: string | null;
+  code_prefix: string;
+  created_at: string;
+  /** @nullable */
+  created_by?: string | null;
+  /** @nullable */
+  expires_at?: string | null;
+  id: string;
+  max_uses: number;
+  /** @nullable */
+  note?: string | null;
+  /** @nullable */
+  revoked_at?: string | null;
+  status: string;
+  uses_count: number;
+}
+
+/**
+ * Paginated response for `GET /api/v1/admin/invites`.
+ */
+export interface AdminInviteListResponse {
+  items: AdminInviteDto[];
+  /** @minimum 0 */
+  limit: number;
+  /** @minimum 0 */
+  offset: number;
+  /** @minimum 0 */
+  total: number;
+}
+
+/**
  * Outbox status counts summary.
  */
 export interface AdminOutboxCountsDto {
@@ -646,6 +700,35 @@ export interface CreateAdminClientResponse {
 }
 
 /**
+ * Request body for `POST /api/v1/admin/invites`.
+ */
+export interface CreateAdminInviteRequest {
+  /** @nullable */
+  bound_email?: string | null;
+  /**
+     * @minimum 0
+     * @nullable
+     */
+  expires_in_secs?: number | null;
+  /** @nullable */
+  locale?: string | null;
+  max_uses?: number;
+  /** @nullable */
+  note?: string | null;
+  send_email?: boolean;
+}
+
+/**
+ * Response body for `POST /api/v1/admin/invites` (raw `code` and `invite_url` are returned ONCE).
+ */
+export interface CreateAdminInviteResponse {
+  code: string;
+  email_queued: boolean;
+  invite: AdminInviteDto;
+  invite_url: string;
+}
+
+/**
  * Request body for `POST /api/v1/admin/telegram-bots`.
  */
 export interface CreateAdminTelegramBotRequest {
@@ -824,6 +907,11 @@ export interface EmailAuthResponse {
 export interface EmailAuthStartRequest {
   email: string;
   /**
+     * Optional registration invite code (only its SHA-256 hash is persisted in the challenge).
+     * @nullable
+     */
+  invite_code?: string | null;
+  /**
      * Optional locale hint (`en`, `ru`) for the outgoing email template.
      * @nullable
      */
@@ -840,6 +928,11 @@ export interface EmailAuthStartRequest {
  */
 export interface EmailMagicLinkVerifyRequest {
   /**
+     * Optional fallback registration invite code if not supplied at magic-link start.
+     * @nullable
+     */
+  invite_code?: string | null;
+  /**
      * Optional relative path (e.g. `/oauth/authorize?...`) overriding any stored `return_to`.
      * @nullable
      */
@@ -853,6 +946,11 @@ export interface EmailMagicLinkVerifyRequest {
 export interface EmailOtpVerifyRequest {
   code: string;
   email: string;
+  /**
+     * Optional fallback registration invite code if not supplied at OTP start.
+     * @nullable
+     */
+  invite_code?: string | null;
   /**
      * Optional relative path (e.g. `/oauth/authorize?...`) overriding any stored `return_to`.
      * @nullable
@@ -980,6 +1078,11 @@ export interface InternalTelegramMiniAppRequest {
   bot_id: string;
   /** Raw URL-encoded `window.Telegram.WebApp.initData` query string. */
   init_data: string;
+  /**
+     * Optional registration invite code for new Telegram users.
+     * @nullable
+     */
+  invite_code?: string | null;
 }
 
 /**
@@ -1383,6 +1486,11 @@ export interface PasswordRegisterRequest {
   /** @nullable */
   display_name?: string | null;
   email: string;
+  /**
+     * Optional registration invite code (required in `invite_only` mode; bypasses domain allowlist).
+     * @nullable
+     */
+  invite_code?: string | null;
   /** @nullable */
   locale?: string | null;
   password: string;
@@ -1566,6 +1674,13 @@ export interface RedeemSupportCodeRequest {
 }
 
 /**
+ * Response body for `DELETE /api/v1/admin/invites/{id}`.
+ */
+export interface RevokeAdminInviteResponse {
+  invite: AdminInviteDto;
+}
+
+/**
  * Response body for `DELETE /api/v1/sessions`.
  */
 export interface RevokeOtherSessionsResponse {
@@ -1695,6 +1810,11 @@ export interface TelegramLoginWidgetRequest {
   first_name: string;
   hash: string;
   id: number;
+  /**
+     * Optional registration invite code for new Telegram users.
+     * @nullable
+     */
+  invite_code?: string | null;
   /** @nullable */
   last_name?: string | null;
   /** @nullable */
@@ -1717,6 +1837,11 @@ export interface TelegramOtpStartRequest {
      * @nullable
      */
   bot_id?: string | null;
+  /**
+     * Optional registration invite code (only its SHA-256 hash is stored in the OTP challenge).
+     * @nullable
+     */
+  invite_code?: string | null;
   /**
      * Numeric Telegram user/chat ID (the user must have previously sent `/start` to the bot).
      * @nullable
@@ -1744,6 +1869,11 @@ export interface TelegramOtpStartResponse {
 export interface TelegramOtpVerifyRequest {
   challenge_id: string;
   code: string;
+  /**
+     * Optional fallback registration invite code if not provided at OTP start.
+     * @nullable
+     */
+  invite_code?: string | null;
   /**
      * Optional relative path (e.g. `/oauth/authorize?...`) to continue after sign-in.
      * @nullable
@@ -1802,6 +1932,8 @@ export interface UiConfigResponse {
   email_verification_enabled: boolean;
   /** Active admin impersonation mode: `"disabled" | "admin_request" | "user_code" | "admin_only"`. */
   impersonation_mode: string;
+  /** Convenience flag (`true` when `registration_mode == "invite_only"`). */
+  invite_required: boolean;
   issuer: string;
   languages: LanguageOptionDto[];
   /** @nullable */
@@ -1811,6 +1943,8 @@ export interface UiConfigResponse {
   password_enabled: boolean;
   password_registration_enabled: boolean;
   primary_color: string;
+  /** Active registration policy mode: `"open" | "invite_only" | "closed"`. */
+  registration_mode: string;
   telegram?: TelegramUiConfigDto | null;
 }
 
@@ -1956,6 +2090,35 @@ export interface UpsertAdminEmailSmtpRequest {
   username?: string | null;
 }
 
+/**
+ * Request body for `PUT /api/v1/admin/settings/governance`.
+ */
+export interface UpsertAdminGovernanceSettingsRequest {
+  /** Whether existing users outside `allowed_email_domains` may still sign in (default `true`). */
+  allow_existing_users_outside_domains?: boolean;
+  /** Exact email domains permitted for open registration (empty = unrestricted). */
+  allowed_email_domains?: string[];
+  /** Registration mode: `"open" | "invite_only" | "closed"`. */
+  registration_mode: string;
+}
+
+/**
+ * Request body for public `POST /api/v1/auth/invite/validate`.
+ */
+export interface ValidateInviteRequest {
+  code: string;
+}
+
+/**
+ * Response body for public `POST /api/v1/auth/invite/validate`.
+ *
+ * Intentionally omits `bound_email` and any failure reason to prevent enumeration.
+ */
+export interface ValidateInviteResponse {
+  email_bound: boolean;
+  valid: boolean;
+}
+
 export type ListAuditLogsParams = {
   /** Filter by actor/subject user UUID. */
   user_id?: string;
@@ -1974,6 +2137,14 @@ export type ListAuditLogsParams = {
    * Zero-based pagination offset (default `0`).
    * @minimum 0
    */
+  offset?: number;
+};
+
+export type ListAdminInvitesParams = {
+  status?: string;
+  /** @minimum 0 */
+  limit?: number;
+  /** @minimum 0 */
   offset?: number;
 };
 
@@ -2027,6 +2198,8 @@ export type LoginCallbackParams = {
 export type LoginStartParams = {
   /** Optional relative path (e.g. `/oauth/authorize?...`) to redirect to after login completes. */
   return_to?: string;
+  /** Optional registration invite code (hashed immediately and stored only in server-side cache). */
+  invite_code?: string;
 };
 
 export type GetDeviceVerificationParams = {
@@ -3552,6 +3725,171 @@ export const startDirectImpersonation = async (directImpersonationStartRequest: 
 
 
 
+export type listAdminInvitesResponse200 = {
+  data: AdminInviteListResponse
+  status: 200
+}
+
+export type listAdminInvitesResponse400 = {
+  data: ApiProblem
+  status: 400
+}
+
+export type listAdminInvitesResponse401 = {
+  data: ApiProblem
+  status: 401
+}
+
+export type listAdminInvitesResponse403 = {
+  data: ApiProblem
+  status: 403
+}
+
+export type listAdminInvitesResponseSuccess = (listAdminInvitesResponse200) & {
+  headers: Headers;
+};
+export type listAdminInvitesResponseError = (listAdminInvitesResponse400 | listAdminInvitesResponse401 | listAdminInvitesResponse403) & {
+  headers: Headers;
+};
+
+export type listAdminInvitesResponse = (listAdminInvitesResponseSuccess | listAdminInvitesResponseError)
+
+export const getListAdminInvitesUrl = (params?: ListAdminInvitesParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/admin/invites?${stringifiedParams}` : `/api/v1/admin/invites`
+}
+
+/**
+ * @summary Lists registration invites with optional derived status filter (`active` | `used` | `expired` | `revoked`).
+ */
+export const listAdminInvites = async (params?: ListAdminInvitesParams, options?: Parameters<typeof customFetch>[1]): Promise<listAdminInvitesResponse> => {
+
+  return customFetch<listAdminInvitesResponse>(getListAdminInvitesUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+export type createAdminInviteResponse201 = {
+  data: CreateAdminInviteResponse
+  status: 201
+}
+
+export type createAdminInviteResponse400 = {
+  data: ApiProblem
+  status: 400
+}
+
+export type createAdminInviteResponse401 = {
+  data: ApiProblem
+  status: 401
+}
+
+export type createAdminInviteResponse403 = {
+  data: ApiProblem
+  status: 403
+}
+
+export type createAdminInviteResponseSuccess = (createAdminInviteResponse201) & {
+  headers: Headers;
+};
+export type createAdminInviteResponseError = (createAdminInviteResponse400 | createAdminInviteResponse401 | createAdminInviteResponse403) & {
+  headers: Headers;
+};
+
+export type createAdminInviteResponse = (createAdminInviteResponseSuccess | createAdminInviteResponseError)
+
+export const getCreateAdminInviteUrl = () => {
+
+
+
+
+  return `/api/v1/admin/invites`
+}
+
+/**
+ * @summary Creates a new single-use or bounded registration invite. Returns the raw code and invite URL
+exactly once; only its SHA-256 hash and short prefix are stored in the database.
+ */
+export const createAdminInvite = async (createAdminInviteRequest: CreateAdminInviteRequest, options?: Parameters<typeof customFetch>[1]): Promise<createAdminInviteResponse> => {
+
+  return customFetch<createAdminInviteResponse>(getCreateAdminInviteUrl(),
+  {
+    ...options,
+    ...jsonRequestOptions('POST', createAdminInviteRequest, options?.headers)
+  }
+);}
+
+
+
+export type revokeAdminInviteResponse200 = {
+  data: RevokeAdminInviteResponse
+  status: 200
+}
+
+export type revokeAdminInviteResponse401 = {
+  data: ApiProblem
+  status: 401
+}
+
+export type revokeAdminInviteResponse403 = {
+  data: ApiProblem
+  status: 403
+}
+
+export type revokeAdminInviteResponse404 = {
+  data: ApiProblem
+  status: 404
+}
+
+export type revokeAdminInviteResponseSuccess = (revokeAdminInviteResponse200) & {
+  headers: Headers;
+};
+export type revokeAdminInviteResponseError = (revokeAdminInviteResponse401 | revokeAdminInviteResponse403 | revokeAdminInviteResponse404) & {
+  headers: Headers;
+};
+
+export type revokeAdminInviteResponse = (revokeAdminInviteResponseSuccess | revokeAdminInviteResponseError)
+
+export const getRevokeAdminInviteUrl = (id: string,) => {
+
+
+
+
+  return `/api/v1/admin/invites/${id}`
+}
+
+/**
+ * @summary Revokes a registration invite so it can no longer be redeemed.
+ */
+export const revokeAdminInvite = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<revokeAdminInviteResponse> => {
+
+  return customFetch<revokeAdminInviteResponse>(getRevokeAdminInviteUrl(id),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
 export type listOutboxEventsResponse200 = {
   data: AdminOutboxListResponse
   status: 200
@@ -3663,6 +4001,154 @@ export const retryOutboxEvent = async (id: string, options?: Parameters<typeof c
   {
     ...options,
     method: 'POST'
+
+
+  }
+);}
+
+
+
+export type getAdminGovernanceSettingsResponse200 = {
+  data: AdminGovernanceSettingsResponse
+  status: 200
+}
+
+export type getAdminGovernanceSettingsResponse401 = {
+  data: ApiProblem
+  status: 401
+}
+
+export type getAdminGovernanceSettingsResponse403 = {
+  data: ApiProblem
+  status: 403
+}
+
+export type getAdminGovernanceSettingsResponseSuccess = (getAdminGovernanceSettingsResponse200) & {
+  headers: Headers;
+};
+export type getAdminGovernanceSettingsResponseError = (getAdminGovernanceSettingsResponse401 | getAdminGovernanceSettingsResponse403) & {
+  headers: Headers;
+};
+
+export type getAdminGovernanceSettingsResponse = (getAdminGovernanceSettingsResponseSuccess | getAdminGovernanceSettingsResponseError)
+
+export const getGetAdminGovernanceSettingsUrl = () => {
+
+
+
+
+  return `/api/v1/admin/settings/governance`
+}
+
+/**
+ * @summary Returns the effective runtime governance settings (DB override if set, else YAML/env defaults).
+ */
+export const getAdminGovernanceSettings = async ( options?: Parameters<typeof customFetch>[1]): Promise<getAdminGovernanceSettingsResponse> => {
+
+  return customFetch<getAdminGovernanceSettingsResponse>(getGetAdminGovernanceSettingsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+export type upsertAdminGovernanceSettingsResponse200 = {
+  data: AdminGovernanceSettingsResponse
+  status: 200
+}
+
+export type upsertAdminGovernanceSettingsResponse400 = {
+  data: ApiProblem
+  status: 400
+}
+
+export type upsertAdminGovernanceSettingsResponse401 = {
+  data: ApiProblem
+  status: 401
+}
+
+export type upsertAdminGovernanceSettingsResponse403 = {
+  data: ApiProblem
+  status: 403
+}
+
+export type upsertAdminGovernanceSettingsResponseSuccess = (upsertAdminGovernanceSettingsResponse200) & {
+  headers: Headers;
+};
+export type upsertAdminGovernanceSettingsResponseError = (upsertAdminGovernanceSettingsResponse400 | upsertAdminGovernanceSettingsResponse401 | upsertAdminGovernanceSettingsResponse403) & {
+  headers: Headers;
+};
+
+export type upsertAdminGovernanceSettingsResponse = (upsertAdminGovernanceSettingsResponseSuccess | upsertAdminGovernanceSettingsResponseError)
+
+export const getUpsertAdminGovernanceSettingsUrl = () => {
+
+
+
+
+  return `/api/v1/admin/settings/governance`
+}
+
+/**
+ * @summary Creates or updates the database-backed governance settings override. Takes effect immediately
+without server restart.
+ */
+export const upsertAdminGovernanceSettings = async (upsertAdminGovernanceSettingsRequest: UpsertAdminGovernanceSettingsRequest, options?: Parameters<typeof customFetch>[1]): Promise<upsertAdminGovernanceSettingsResponse> => {
+
+  return customFetch<upsertAdminGovernanceSettingsResponse>(getUpsertAdminGovernanceSettingsUrl(),
+  {
+    ...options,
+    ...jsonRequestOptions('PUT', upsertAdminGovernanceSettingsRequest, options?.headers)
+  }
+);}
+
+
+
+export type deleteAdminGovernanceSettingsResponse200 = {
+  data: AdminGovernanceSettingsResponse
+  status: 200
+}
+
+export type deleteAdminGovernanceSettingsResponse401 = {
+  data: ApiProblem
+  status: 401
+}
+
+export type deleteAdminGovernanceSettingsResponse403 = {
+  data: ApiProblem
+  status: 403
+}
+
+export type deleteAdminGovernanceSettingsResponseSuccess = (deleteAdminGovernanceSettingsResponse200) & {
+  headers: Headers;
+};
+export type deleteAdminGovernanceSettingsResponseError = (deleteAdminGovernanceSettingsResponse401 | deleteAdminGovernanceSettingsResponse403) & {
+  headers: Headers;
+};
+
+export type deleteAdminGovernanceSettingsResponse = (deleteAdminGovernanceSettingsResponseSuccess | deleteAdminGovernanceSettingsResponseError)
+
+export const getDeleteAdminGovernanceSettingsUrl = () => {
+
+
+
+
+  return `/api/v1/admin/settings/governance`
+}
+
+/**
+ * @summary Deletes the database governance settings override so YAML/env defaults take effect immediately.
+ */
+export const deleteAdminGovernanceSettings = async ( options?: Parameters<typeof customFetch>[1]): Promise<deleteAdminGovernanceSettingsResponse> => {
+
+  return customFetch<deleteAdminGovernanceSettingsResponse>(getDeleteAdminGovernanceSettingsUrl(),
+  {
+    ...options,
+    method: 'DELETE'
 
 
   }
@@ -5267,6 +5753,54 @@ export const stopImpersonation = async ( options?: Parameters<typeof customFetch
     method: 'POST'
 
 
+  }
+);}
+
+
+
+export type validateInviteResponse200 = {
+  data: ValidateInviteResponse
+  status: 200
+}
+
+export type validateInviteResponse400 = {
+  data: ApiProblem
+  status: 400
+}
+
+export type validateInviteResponse429 = {
+  data: ApiProblem
+  status: 429
+}
+
+export type validateInviteResponseSuccess = (validateInviteResponse200) & {
+  headers: Headers;
+};
+export type validateInviteResponseError = (validateInviteResponse400 | validateInviteResponse429) & {
+  headers: Headers;
+};
+
+export type validateInviteResponse = (validateInviteResponseSuccess | validateInviteResponseError)
+
+export const getValidateInviteUrl = () => {
+
+
+
+
+  return `/api/v1/auth/invite/validate`
+}
+
+/**
+ * Strictly per-IP rate-limited and intentionally returns only `{ valid, email_bound }` without
+ * ever leaking the bound email address or the reason an invite is invalid.
+ * @summary Validates a registration invite code without consuming it.
+ */
+export const validateInvite = async (validateInviteRequest: ValidateInviteRequest, options?: Parameters<typeof customFetch>[1]): Promise<validateInviteResponse> => {
+
+  return customFetch<validateInviteResponse>(getValidateInviteUrl(),
+  {
+    ...options,
+    ...jsonRequestOptions('POST', validateInviteRequest, options?.headers)
   }
 );}
 

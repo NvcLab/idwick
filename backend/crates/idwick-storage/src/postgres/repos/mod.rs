@@ -1,3 +1,4 @@
+mod governance;
 mod oidc;
 mod ops;
 mod outbox;

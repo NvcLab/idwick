@@ -3,7 +3,7 @@ import { ExternalLink, Info, ShieldCheck } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate, useSearchParams } from 'react-router'
 import { normalizeApiError, type NormalizedApiError } from '@/api/client'
-import { mfaChallengeInfo } from '@/api/generated'
+import { mfaChallengeInfo, validateInvite } from '@/api/generated'
 import { AuthSplitShell } from '@/components/layout/AuthSplitShell'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { ForgotPasswordView } from '@/features/auth/ForgotPasswordView'
@@ -22,6 +22,12 @@ const TelegramAuthDialog = lazy(() =>
 )
 
 type LoginView = 'signin' | 'register' | 'forgot' | 'mfa'
+
+export type InviteValidationState =
+  | { status: 'idle' }
+  | { status: 'checking' }
+  | { status: 'valid'; emailBound: boolean }
+  | { status: 'invalid' }
 
 interface PendingMfaState {
   challenge: string
@@ -43,12 +49,17 @@ export function LoginPage() {
 
   const [view, setView] = useState<LoginView>('signin')
   const [email, setEmail] = useState('')
+  const [inviteCode, setInviteCode] = useState('')
+  const [inviteValidation, setInviteValidation] = useState<InviteValidationState>({
+    status: 'idle',
+  })
   const [formError, setFormError] = useState<NormalizedApiError | null>(null)
   const [telegramModalOpen, setTelegramModalOpen] = useState(false)
   const [pendingMfa, setPendingMfa] = useState<PendingMfaState | null>(null)
   const [inAppBrowser] = useState(() => getCurrentInAppBrowser())
   const [inAppBannerDismissed, setInAppBannerDismissed] = useState(false)
   const urlMfaLoadedRef = useRef(false)
+  const urlInviteLoadedRef = useRef(false)
 
   const profileQuery = useOptionalProfile()
 
@@ -77,6 +88,42 @@ export function LoginPage() {
     },
     [returnTo, setTelegramModalOpen, setFormError, setPendingMfa, setView],
   )
+
+  // Handle `?invite=...` on mount: immediately strip from URL via history.replaceState,
+  // hold only in React state, and validate via POST /api/v1/auth/invite/validate.
+  useEffect(() => {
+    if (urlInviteLoadedRef.current) return
+    const urlInvite = searchParams.get('invite')?.trim()
+    if (!urlInvite) return
+    urlInviteLoadedRef.current = true
+
+    if (typeof window !== 'undefined') {
+      const cleaned = new URLSearchParams(searchParams)
+      cleaned.delete('invite')
+      const qs = cleaned.toString()
+      window.history.replaceState(
+        {},
+        document.title,
+        qs ? `${window.location.pathname}?${qs}` : window.location.pathname,
+      )
+    }
+
+    setInviteCode(urlInvite)
+    setInviteValidation({ status: 'checking' })
+
+    void (async () => {
+      try {
+        const res = await validateInvite({ code: urlInvite })
+        if (res.status === 200 && res.data.valid) {
+          setInviteValidation({ status: 'valid', emailBound: res.data.email_bound })
+        } else {
+          setInviteValidation({ status: 'invalid' })
+        }
+      } catch {
+        setInviteValidation({ status: 'invalid' })
+      }
+    })()
+  }, [searchParams])
 
   // Handle `?mfa_challenge=...` redirected from OAuth callback or Magic Link verification.
   useEffect(() => {
@@ -116,10 +163,22 @@ export function LoginPage() {
         config.telegram.otp_enabled),
   )
 
+  const handleInviteCodeChange = useCallback((value: string) => {
+    setInviteCode(value)
+    setInviteValidation({ status: 'idle' })
+  }, [])
+
   const queryError: NormalizedApiError | null = queryErrorCode
     ? {
         status:
-          queryErrorCode === 'account_suspended' || queryErrorCode === 'account_banned' ? 403 : 400,
+          queryErrorCode === 'account_suspended' ||
+          queryErrorCode === 'account_banned' ||
+          queryErrorCode === 'registration_closed' ||
+          queryErrorCode === 'invite_required' ||
+          queryErrorCode === 'registration_email_domain_not_allowed' ||
+          queryErrorCode === 'invite_email_mismatch'
+            ? 403
+            : 400,
         code: queryErrorCode,
         title: t('login.errorTitle'),
         detail: queryErrorDesc ?? t(`errors.${queryErrorCode}`, { defaultValue: queryErrorCode }),
@@ -181,6 +240,9 @@ export function LoginPage() {
             <RegisterView
               email={email}
               onEmailChange={setEmail}
+              inviteCode={inviteCode}
+              onInviteCodeChange={handleInviteCodeChange}
+              inviteValidation={inviteValidation}
               returnTo={returnTo}
               onAuthenticated={completeRedirect}
               onBack={() => switchView('signin')}
@@ -196,6 +258,9 @@ export function LoginPage() {
             <SignInView
               email={email}
               onEmailChange={setEmail}
+              inviteCode={inviteCode}
+              onInviteCodeChange={handleInviteCodeChange}
+              inviteValidation={inviteValidation}
               returnTo={returnTo}
               hasTelegram={hasTelegram}
               isInAppBrowser={inAppBrowser.isInApp}
@@ -225,6 +290,7 @@ export function LoginPage() {
             open={telegramModalOpen}
             onOpenChange={setTelegramModalOpen}
             returnTo={returnTo}
+            inviteCode={inviteCode}
             onAuthenticated={(target) => {
               setTelegramModalOpen(false)
               completeRedirect(target)

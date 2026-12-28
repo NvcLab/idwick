@@ -7,23 +7,26 @@ use async_trait::async_trait;
 use idwick_core::CoreError;
 use idwick_core::clock::{Clock, SystemClock};
 use idwick_core::domain::{
-    AuditLogEntry, ClientRoleAssignment, MAX_OUTBOX_ERROR_LEN, OAuthClient, OidcClientSession,
-    OutboxEvent, OutboxStatus, OutboxStatusCounts, RefreshToken, RetentionCleanupReport, Session,
-    SigningKey, SigningKeyStatus, StoredEmailSmtpConfig, TelegramBot, User, UserAccountStatus,
+    AuditLogEntry, ClientRoleAssignment, MAX_INVITE_NOTE_LEN, MAX_INVITE_PREFIX_LEN,
+    MAX_OUTBOX_ERROR_LEN, MIN_INVITE_PREFIX_LEN, OAuthClient, OidcClientSession, OutboxEvent,
+    OutboxStatus, OutboxStatusCounts, RefreshToken, RegistrationInvite,
+    RegistrationInviteRedemption, RetentionCleanupReport, Session, SigningKey, SigningKeyStatus,
+    StoredEmailSmtpConfig, StoredGovernanceSettings, TelegramBot, User, UserAccountStatus,
     UserCredential, UserIdentity, UserMfaBackupCode, UserMfaSettings, UserRole, WebhookEndpoint,
     validate_client_role, validate_custom_claims_config, validate_suspended_reason,
     validate_user_preferences,
 };
 use idwick_core::ids::{
-    AuditLogId, ClientId, ClientSessionId, CredentialId, IdentityId, KeyId, MfaBackupCodeId,
-    OutboxEventId, RefreshTokenId, SessionId, TelegramBotId, TokenFamilyId, UserId,
-    WebhookEndpointId,
+    AuditLogId, ClientId, ClientSessionId, CredentialId, IdentityId, InviteId, InviteRedemptionId,
+    KeyId, MfaBackupCodeId, OutboxEventId, RefreshTokenId, SessionId, TelegramBotId, TokenFamilyId,
+    UserId, WebhookEndpointId,
 };
 use idwick_core::ports::{
-    AuditLogFilter, AuditLogRepo, CacheStore, CredentialRepo, EmailSmtpConfigRepo, IdentityRepo,
-    MfaRepo, OAuthClientRepo, OidcClientSessionRepo, OutboxListFilter, OutboxRepo, Paginated,
-    RateLimitOutcome, RefreshTokenRepo, SessionRepo, SigningKeyRepo, Storage, TelegramBotRepo,
-    UnitOfWork, UserClientRoleRepo, UserListFilter, UserRepo, WebhookEndpointRepo,
+    AuditLogFilter, AuditLogRepo, CacheStore, CredentialRepo, EmailSmtpConfigRepo,
+    GovernanceSettingsRepo, IdentityRepo, InviteListFilter, InviteRepo, MfaRepo, OAuthClientRepo,
+    OidcClientSessionRepo, OutboxListFilter, OutboxRepo, Paginated, RateLimitOutcome,
+    RefreshTokenRepo, SessionRepo, SigningKeyRepo, Storage, TelegramBotRepo, UnitOfWork,
+    UserClientRoleRepo, UserListFilter, UserRepo, WebhookEndpointRepo,
 };
 use idwick_core::secrets::ExposeSecret;
 use time::OffsetDateTime;
@@ -41,6 +44,9 @@ struct MemoryDb {
     audit_logs: HashMap<AuditLogId, AuditLogEntry>,
     telegram_bots: HashMap<TelegramBotId, TelegramBot>,
     email_smtp_config: Option<StoredEmailSmtpConfig>,
+    governance_settings: Option<StoredGovernanceSettings>,
+    registration_invites: HashMap<InviteId, RegistrationInvite>,
+    registration_invite_redemptions: HashMap<InviteRedemptionId, RegistrationInviteRedemption>,
     mfa_settings: HashMap<UserId, UserMfaSettings>,
     mfa_backup_codes: HashMap<MfaBackupCodeId, UserMfaBackupCode>,
     user_client_roles: HashMap<(UserId, ClientId, String), ClientRoleAssignment>,
@@ -433,6 +439,14 @@ impl UserRepo for MemoryUnitOfWork {
                     other_user.suspended_by = None;
                 }
             }
+            for invite in self.staging.registration_invites.values_mut() {
+                if invite.created_by == Some(id) {
+                    invite.created_by = None;
+                }
+            }
+            self.staging
+                .registration_invite_redemptions
+                .retain(|_, row| row.user_id != id);
         }
         Ok(existed)
     }
@@ -1233,6 +1247,200 @@ impl EmailSmtpConfigRepo for MemoryUnitOfWork {
 
     async fn delete_email_smtp_config(&mut self) -> Result<bool, CoreError> {
         Ok(self.staging.email_smtp_config.take().is_some())
+    }
+}
+
+#[async_trait]
+impl GovernanceSettingsRepo for MemoryUnitOfWork {
+    async fn get_governance_settings(
+        &mut self,
+    ) -> Result<Option<StoredGovernanceSettings>, CoreError> {
+        Ok(self.staging.governance_settings.clone())
+    }
+
+    async fn upsert_governance_settings(
+        &mut self,
+        settings: &StoredGovernanceSettings,
+    ) -> Result<StoredGovernanceSettings, CoreError> {
+        self.staging.governance_settings = Some(settings.clone());
+        Ok(settings.clone())
+    }
+
+    async fn delete_governance_settings(&mut self) -> Result<bool, CoreError> {
+        Ok(self.staging.governance_settings.take().is_some())
+    }
+}
+
+#[async_trait]
+impl InviteRepo for MemoryUnitOfWork {
+    async fn create_invite(
+        &mut self,
+        invite: &RegistrationInvite,
+    ) -> Result<RegistrationInvite, CoreError> {
+        let prefix_len = invite.code_prefix.chars().count();
+        if !(MIN_INVITE_PREFIX_LEN..=MAX_INVITE_PREFIX_LEN).contains(&prefix_len)
+            || invite.max_uses < 1
+            || invite.uses_count < 0
+            || invite.uses_count > invite.max_uses
+            || invite
+                .bound_email
+                .as_ref()
+                .is_some_and(|e| e.chars().count() > 320)
+            || invite
+                .note
+                .as_ref()
+                .is_some_and(|n| n.chars().count() > MAX_INVITE_NOTE_LEN)
+        {
+            return Err(CoreError::InvalidInput(
+                "registration_invites check constraint violated".into(),
+            ));
+        }
+        if let Some(created_by) = invite.created_by
+            && !self.staging.users.contains_key(&created_by)
+        {
+            return Err(CoreError::InvalidInput(
+                "registration_invites_created_by_fkey violated".into(),
+            ));
+        }
+        if self.staging.registration_invites.contains_key(&invite.id)
+            || self
+                .staging
+                .registration_invites
+                .values()
+                .any(|existing| existing.code_hash == invite.code_hash)
+        {
+            return Err(CoreError::Conflict("resource already exists".into()));
+        }
+        self.staging
+            .registration_invites
+            .insert(invite.id, invite.clone());
+        Ok(invite.clone())
+    }
+
+    async fn find_invite_by_id(
+        &mut self,
+        id: InviteId,
+    ) -> Result<Option<RegistrationInvite>, CoreError> {
+        Ok(self.staging.registration_invites.get(&id).cloned())
+    }
+
+    async fn find_invite_by_code_hash_for_update(
+        &mut self,
+        code_hash: &str,
+    ) -> Result<Option<RegistrationInvite>, CoreError> {
+        Ok(self
+            .staging
+            .registration_invites
+            .values()
+            .find(|inv| inv.code_hash == code_hash)
+            .cloned())
+    }
+
+    async fn increment_invite_uses(
+        &mut self,
+        id: InviteId,
+    ) -> Result<RegistrationInvite, CoreError> {
+        let Some(invite) = self.staging.registration_invites.get_mut(&id) else {
+            return Err(CoreError::NotFound(format!("invite {id}")));
+        };
+        if invite.revoked_at.is_some() || invite.uses_count >= invite.max_uses {
+            return Err(CoreError::Conflict(
+                "invite has reached its maximum uses or has been revoked".into(),
+            ));
+        }
+        invite.uses_count += 1;
+        Ok(invite.clone())
+    }
+
+    async fn record_invite_redemption(
+        &mut self,
+        redemption: &RegistrationInviteRedemption,
+    ) -> Result<RegistrationInviteRedemption, CoreError> {
+        if !self
+            .staging
+            .registration_invites
+            .contains_key(&redemption.invite_id)
+        {
+            return Err(CoreError::InvalidInput(
+                "registration_invite_redemptions_invite_id_fkey violated".into(),
+            ));
+        }
+        if !self.staging.users.contains_key(&redemption.user_id) {
+            return Err(CoreError::InvalidInput(
+                "registration_invite_redemptions_user_id_fkey violated".into(),
+            ));
+        }
+        if self
+            .staging
+            .registration_invite_redemptions
+            .contains_key(&redemption.id)
+            || self
+                .staging
+                .registration_invite_redemptions
+                .values()
+                .any(|r| r.invite_id == redemption.invite_id && r.user_id == redemption.user_id)
+        {
+            return Err(CoreError::Conflict("resource already exists".into()));
+        }
+        self.staging
+            .registration_invite_redemptions
+            .insert(redemption.id, redemption.clone());
+        Ok(redemption.clone())
+    }
+
+    async fn list_invites(
+        &mut self,
+        filter: &InviteListFilter,
+    ) -> Result<Paginated<RegistrationInvite>, CoreError> {
+        if i64::try_from(filter.offset).is_err() {
+            return Err(CoreError::InvalidInput("offset out of range".into()));
+        }
+        let mut items: Vec<RegistrationInvite> = self
+            .staging
+            .registration_invites
+            .values()
+            .filter(|inv| {
+                filter
+                    .status
+                    .is_none_or(|wanted| inv.status_at(filter.now) == wanted)
+            })
+            .cloned()
+            .collect();
+        items.sort_by_key(|inv| std::cmp::Reverse((inv.created_at, inv.id)));
+        let total = u64::try_from(items.len()).unwrap_or(u64::MAX);
+        let offset = usize::try_from(filter.offset).unwrap_or(usize::MAX);
+        let limit = usize::try_from(filter.limit.clamp(1, 200)).unwrap_or(50);
+        let page = items.into_iter().skip(offset).take(limit).collect();
+        Ok(Paginated { items: page, total })
+    }
+
+    async fn revoke_invite(
+        &mut self,
+        id: InviteId,
+        revoked_at: OffsetDateTime,
+    ) -> Result<Option<RegistrationInvite>, CoreError> {
+        let Some(invite) = self.staging.registration_invites.get_mut(&id) else {
+            return Ok(None);
+        };
+        if invite.revoked_at.is_none() {
+            invite.revoked_at = Some(revoked_at);
+        }
+        Ok(Some(invite.clone()))
+    }
+
+    async fn list_redemptions_for_invite(
+        &mut self,
+        invite_id: InviteId,
+    ) -> Result<Vec<RegistrationInviteRedemption>, CoreError> {
+        let mut items: Vec<RegistrationInviteRedemption> = self
+            .staging
+            .registration_invite_redemptions
+            .values()
+            .filter(|r| r.invite_id == invite_id)
+            .cloned()
+            .collect();
+        items.sort_by_key(|r| std::cmp::Reverse((r.redeemed_at, r.id)));
+        Ok(items)
     }
 }
 

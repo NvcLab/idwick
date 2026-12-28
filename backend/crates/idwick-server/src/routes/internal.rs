@@ -22,6 +22,8 @@ use idwick_providers::verify_mini_app_init_data;
 use crate::http::client_ip::extract_client_ip;
 use crate::http::problem::ApiProblem;
 use crate::http::rate_limit::RateLimitBucket;
+#[cfg(feature = "provider-telegram")]
+use crate::http::registration::hash_optional_invite_code;
 use crate::routes::oidc::OptionalPeerIp;
 #[cfg(feature = "provider-telegram")]
 use crate::routes::v1::auth::{ResolvedUserSession, resolve_or_create_user_session};
@@ -250,6 +252,7 @@ pub async fn telegram_miniapp_exchange(
             .and_then(|v| v.to_str().ok())
             .map(str::to_owned);
 
+        let invite_code_hash = hash_optional_invite_code(req.invite_code.as_deref())?;
         let resolved = resolve_or_create_user_session(
             &state,
             &external_identity,
@@ -257,6 +260,7 @@ pub async fn telegram_miniapp_exchange(
             None,
             Some(client_ip.to_string()),
             user_agent,
+            invite_code_hash.as_deref(),
         )
         .await?;
 

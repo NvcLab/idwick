@@ -20,6 +20,8 @@ const AdminCommandPalette = lazy(() =>
 function getActiveNavId(pathname: string): string {
   if (pathname.startsWith('/admin/clients')) return 'clients'
   if (pathname.startsWith('/admin/users')) return 'users'
+  if (pathname.startsWith('/admin/invites')) return 'invites'
+  if (pathname.startsWith('/admin/settings')) return 'settings'
   if (pathname.startsWith('/admin/audit')) return 'audit'
   if (pathname.startsWith('/admin/telegram-bots')) return 'telegram-bots'
   if (pathname.startsWith('/admin/email')) return 'email'

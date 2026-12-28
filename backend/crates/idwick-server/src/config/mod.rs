@@ -2,6 +2,7 @@ mod auth;
 mod email;
 mod env;
 mod providers;
+mod registration;
 mod registry;
 mod security;
 mod server;
@@ -34,6 +35,9 @@ pub use providers::{
     AppleProviderServerConfig, CustomOidcProviderServerConfig, DeclarativeTelegramBotConfig,
     DiscordProviderServerConfig, GitHubProviderServerConfig, GoogleProviderServerConfig,
     ProvidersConfig, TelegramOidcServerConfig, TelegramProviderServerConfig, TelegramRuntimeConfig,
+};
+pub use registration::{
+    RegistrationRuntimeConfig, RegistrationServerConfig, validate_registration_config,
 };
 pub use security::{
     AntiAbuseProviderKind, AntiAbuseRuntimeConfig, AntiAbuseServerConfig, AuditExportConfig,
@@ -83,6 +87,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub impersonation: ImpersonationServerConfig,
     #[serde(default)]
+    pub registration: RegistrationServerConfig,
+    #[serde(default)]
     pub outbound: OutboundConfig,
     #[serde(default)]
     pub audit_export: AuditExportConfig,
@@ -115,6 +121,7 @@ pub struct RuntimeConfig {
     pub password: PasswordRuntimeConfig,
     pub anti_abuse: AntiAbuseRuntimeConfig,
     pub impersonation: ImpersonationRuntimeConfig,
+    pub registration: RegistrationRuntimeConfig,
     pub outbound: OutboundConfig,
     pub audit_export: AuditExportConfig,
 }
@@ -151,6 +158,7 @@ impl RuntimeConfig {
             password: PasswordRuntimeConfig::default(),
             anti_abuse: AntiAbuseRuntimeConfig::default(),
             impersonation: ImpersonationRuntimeConfig::default(),
+            registration: RegistrationRuntimeConfig::default(),
             outbound: OutboundConfig::default(),
             audit_export: AuditExportConfig::default(),
         })

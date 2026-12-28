@@ -438,6 +438,96 @@ pub fn render_mfa_email_otp(
     }
 }
 
+/// Renders a localized registration invite email containing both a one-click signup URL and
+/// the copyable invite code.
+#[must_use]
+pub fn render_registration_invite(
+    locale: EmailLocale,
+    brand: &str,
+    invite_code: &str,
+    invite_url: &str,
+    expires_at_display: Option<&str>,
+) -> RenderedEmail {
+    let url_esc = escape_html(invite_url);
+    let code_esc = escape_html(invite_code);
+    match locale {
+        EmailLocale::En => {
+            let subject = format!("You're invited to join {brand}");
+            let expiry_text = expires_at_display
+                .map(|ts| format!("\nThis invitation expires on {ts} UTC."))
+                .unwrap_or_default();
+            let expiry_html = expires_at_display
+                .map(|ts| {
+                    format!(
+                        r#"<p style="font-size:13px;color:#475569;margin:0 0 16px 0;">This invitation expires on <strong>{} UTC</strong>.</p>"#,
+                        escape_html(ts)
+                    )
+                })
+                .unwrap_or_default();
+            let text_body = format!(
+                "You have been invited to create an account on {brand}.\n\nAccept your invitation:\n{invite_url}\n\nOr enter this invite code manually:\n{invite_code}{expiry_text}\n\nIf you weren't expecting this invitation, you can safely ignore this email."
+            );
+            let body_html = format!(
+                r#"<p style="font-size:14px;color:#334155;margin:0 0 16px 0;">You have been invited to create an account on <strong>{}</strong>.</p>
+    {expiry_html}
+    <p style="margin:0 0 20px 0;"><a href="{url_esc}" style="display:inline-block;background:#0f172a;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 22px;border-radius:8px;">Accept Invitation</a></p>
+    <p style="font-size:13px;color:#475569;margin:0 0 8px 0;">Or enter this invite code manually:</p>
+    <div style="font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:15px;font-weight:600;background:#f1f5f9;border:1px solid #cbd5e1;border-radius:8px;padding:12px 16px;text-align:center;color:#0f172a;margin:0 0 16px 0;word-break:break-all;">{code_esc}</div>
+    <p style="font-size:12px;color:#64748b;margin:0;word-break:break-all;">If the button doesn't work, paste this link into your browser:<br>{url_esc}</p>"#,
+                escape_html(brand)
+            );
+            let html_body = wrap_html(
+                brand,
+                "You're invited",
+                &body_html,
+                "If you were not expecting this invitation, you can safely ignore this message.",
+            );
+            RenderedEmail {
+                subject,
+                text_body,
+                html_body,
+            }
+        }
+        EmailLocale::Ru => {
+            let subject = format!("Приглашение в {brand}");
+            let expiry_text = expires_at_display
+                .map(|ts| format!("\nПриглашение действует до {ts} UTC."))
+                .unwrap_or_default();
+            let expiry_html = expires_at_display
+                .map(|ts| {
+                    format!(
+                        r#"<p style="font-size:13px;color:#475569;margin:0 0 16px 0;">Приглашение действует до <strong>{} UTC</strong>.</p>"#,
+                        escape_html(ts)
+                    )
+                })
+                .unwrap_or_default();
+            let text_body = format!(
+                "Вас пригласили создать аккаунт в {brand}.\n\nПерейдите по ссылке для регистрации:\n{invite_url}\n\nИли введите код приглашения вручную:\n{invite_code}{expiry_text}\n\nЕсли вы не ожидали это приглашение, просто проигнорируйте письмо."
+            );
+            let body_html = format!(
+                r#"<p style="font-size:14px;color:#334155;margin:0 0 16px 0;">Вас пригласили создать аккаунт в <strong>{}</strong>.</p>
+    {expiry_html}
+    <p style="margin:0 0 20px 0;"><a href="{url_esc}" style="display:inline-block;background:#0f172a;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 22px;border-radius:8px;">Принять приглашение</a></p>
+    <p style="font-size:13px;color:#475569;margin:0 0 8px 0;">Или введите код приглашения вручную:</p>
+    <div style="font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:15px;font-weight:600;background:#f1f5f9;border:1px solid #cbd5e1;border-radius:8px;padding:12px 16px;text-align:center;color:#0f172a;margin:0 0 16px 0;word-break:break-all;">{code_esc}</div>
+    <p style="font-size:12px;color:#64748b;margin:0;word-break:break-all;">Если кнопка не работает, откройте ссылку в браузере:<br>{url_esc}</p>"#,
+                escape_html(brand)
+            );
+            let html_body = wrap_html(
+                brand,
+                "Приглашение на регистрацию",
+                &body_html,
+                "Если вы не ожидали это приглашение, просто проигнорируйте письмо.",
+            );
+            RenderedEmail {
+                subject,
+                text_body,
+                html_body,
+            }
+        }
+    }
+}
+
 /// Renders an Admin SMTP connectivity test email.
 #[must_use]
 pub fn render_smtp_test(locale: EmailLocale, brand: &str) -> RenderedEmail {
@@ -512,5 +602,31 @@ mod tests {
         let dbg = format!("{rendered:?}");
         assert!(!dbg.contains("123456"));
         assert!(dbg.contains("[REDACTED]"));
+    }
+
+    #[test]
+    fn registration_invite_template_escapes_and_localizes() {
+        let en = render_registration_invite(
+            EmailLocale::En,
+            "Acme <Corp>",
+            "inv_secret123",
+            "https://auth.example.com/login?invite=inv_secret123",
+            Some("2027-01-01 00:00"),
+        );
+        assert!(en.subject.contains("Acme <Corp>"));
+        assert!(en.text_body.contains("inv_secret123"));
+        assert!(en.html_body.contains("Acme &lt;Corp&gt;"));
+        assert!(en.html_body.contains("2027-01-01 00:00 UTC"));
+        assert!(!format!("{en:?}").contains("inv_secret123"));
+
+        let ru = render_registration_invite(
+            EmailLocale::Ru,
+            "idwick",
+            "inv_ru_999",
+            "https://auth.example.com/login?invite=inv_ru_999",
+            None,
+        );
+        assert!(ru.subject.contains("Приглашение"));
+        assert!(ru.text_body.contains("inv_ru_999"));
     }
 }

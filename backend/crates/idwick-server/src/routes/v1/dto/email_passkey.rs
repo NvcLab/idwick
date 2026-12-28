@@ -186,7 +186,7 @@ pub struct PasskeyAuthResponse {
 // =============================================================================
 
 /// Request body for `POST /api/v1/auth/email/magic-link/start` and `POST /api/v1/auth/email/otp/start`.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
 pub struct EmailAuthStartRequest {
     pub email: String,
     /// Optional relative path (e.g. `/oauth/authorize?...`) to continue after sign-in.
@@ -195,6 +195,23 @@ pub struct EmailAuthStartRequest {
     /// Optional locale hint (`en`, `ru`) for the outgoing email template.
     #[serde(default)]
     pub locale: Option<String>,
+    /// Optional registration invite code (only its SHA-256 hash is persisted in the challenge).
+    #[serde(default)]
+    pub invite_code: Option<String>,
+}
+
+impl std::fmt::Debug for EmailAuthStartRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EmailAuthStartRequest")
+            .field("email", &"[REDACTED]")
+            .field("return_to", &self.return_to)
+            .field("locale", &self.locale)
+            .field(
+                "invite_code",
+                &self.invite_code.as_ref().map(|_| "[REDACTED]"),
+            )
+            .finish()
+    }
 }
 
 /// Uniform anti-enumeration `202 Accepted` response returned by email start endpoints.
@@ -211,6 +228,9 @@ pub struct EmailMagicLinkVerifyRequest {
     /// Optional relative path (e.g. `/oauth/authorize?...`) overriding any stored `return_to`.
     #[serde(default)]
     pub return_to: Option<String>,
+    /// Optional fallback registration invite code if not supplied at magic-link start.
+    #[serde(default)]
+    pub invite_code: Option<String>,
 }
 
 impl std::fmt::Debug for EmailMagicLinkVerifyRequest {
@@ -218,6 +238,10 @@ impl std::fmt::Debug for EmailMagicLinkVerifyRequest {
         f.debug_struct("EmailMagicLinkVerifyRequest")
             .field("token", &"[REDACTED]")
             .field("return_to", &self.return_to)
+            .field(
+                "invite_code",
+                &self.invite_code.as_ref().map(|_| "[REDACTED]"),
+            )
             .finish()
     }
 }
@@ -230,6 +254,9 @@ pub struct EmailOtpVerifyRequest {
     /// Optional relative path (e.g. `/oauth/authorize?...`) overriding any stored `return_to`.
     #[serde(default)]
     pub return_to: Option<String>,
+    /// Optional fallback registration invite code if not supplied at OTP start.
+    #[serde(default)]
+    pub invite_code: Option<String>,
 }
 
 impl std::fmt::Debug for EmailOtpVerifyRequest {
@@ -238,6 +265,10 @@ impl std::fmt::Debug for EmailOtpVerifyRequest {
             .field("email", &self.email)
             .field("code", &"[REDACTED]")
             .field("return_to", &self.return_to)
+            .field(
+                "invite_code",
+                &self.invite_code.as_ref().map(|_| "[REDACTED]"),
+            )
             .finish()
     }
 }

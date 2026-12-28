@@ -169,6 +169,7 @@ pub enum OutboxTopicLabel {
     BackchannelLogout,
     Webhook,
     AuditExport,
+    EmailInvite,
     Other,
 }
 
@@ -179,6 +180,7 @@ impl OutboxTopicLabel {
             idwick_core::domain::OUTBOX_TOPIC_BACKCHANNEL_LOGOUT => Self::BackchannelLogout,
             idwick_core::domain::OUTBOX_TOPIC_WEBHOOK => Self::Webhook,
             idwick_core::domain::OUTBOX_TOPIC_AUDIT_EXPORT => Self::AuditExport,
+            idwick_core::domain::OUTBOX_TOPIC_EMAIL_INVITE => Self::EmailInvite,
             _ => Self::Other,
         }
     }

@@ -53,6 +53,45 @@ class AdminEmailSmtpConfigResponse(BaseModel):
     username: str | None = None
 
 
+class AdminGovernanceSettingsResponse(BaseModel):
+    allow_existing_users_outside_domains: bool = Field(
+        ..., description="Whether existing users outside `allowed_email_domains` may still sign in."
+    )
+    allowed_email_domains: list[str] = Field(
+        ...,
+        description="Normalized lowercase exact email domains permitted for open registration (empty = unrestricted).",
+    )
+    registration_mode: str = Field(
+        ..., description='Active registration mode: `"open" | "invite_only" | "closed"`.'
+    )
+    source: str = Field(
+        ...,
+        description='Active source: `"database"` when an admin runtime override exists, or `"config"` when\nYAML/env defaults are active.',
+    )
+    updated_at: AwareDatetime | None = None
+
+
+class AdminInviteDto(BaseModel):
+    bound_email: str | None = None
+    code_prefix: str
+    created_at: AwareDatetime
+    created_by: UUID | None = None
+    expires_at: AwareDatetime | None = None
+    id: UUID
+    max_uses: int
+    note: str | None = None
+    revoked_at: AwareDatetime | None = None
+    status: str
+    uses_count: int
+
+
+class AdminInviteListResponse(BaseModel):
+    items: list[AdminInviteDto]
+    limit: conint(ge=0)
+    offset: conint(ge=0)
+    total: conint(ge=0)
+
+
 class AdminOutboxCountsDto(BaseModel):
     dead_letter: conint(ge=0)
     delivered: conint(ge=0)
@@ -265,6 +304,22 @@ class ConsentDecisionResponse(BaseModel):
     )
 
 
+class CreateAdminInviteRequest(BaseModel):
+    bound_email: str | None = None
+    expires_in_secs: conint(ge=0) | None = None
+    locale: str | None = None
+    max_uses: int | None = None
+    note: str | None = None
+    send_email: bool | None = None
+
+
+class CreateAdminInviteResponse(BaseModel):
+    code: str
+    email_queued: bool
+    invite: AdminInviteDto
+    invite_url: str
+
+
 class CreateAdminTelegramBotRequest(BaseModel):
     bot_id: str
     bot_token: str
@@ -430,6 +485,10 @@ class EmailActionAcceptedResponse(BaseModel):
 
 class EmailAuthStartRequest(BaseModel):
     email: str
+    invite_code: str | None = Field(
+        None,
+        description="Optional registration invite code (only its SHA-256 hash is persisted in the challenge).",
+    )
     locale: str | None = Field(
         None, description="Optional locale hint (`en`, `ru`) for the outgoing email template."
     )
@@ -440,6 +499,10 @@ class EmailAuthStartRequest(BaseModel):
 
 
 class EmailMagicLinkVerifyRequest(BaseModel):
+    invite_code: str | None = Field(
+        None,
+        description="Optional fallback registration invite code if not supplied at magic-link start.",
+    )
     return_to: str | None = Field(
         None,
         description="Optional relative path (e.g. `/oauth/authorize?...`) overriding any stored `return_to`.",
@@ -450,6 +513,9 @@ class EmailMagicLinkVerifyRequest(BaseModel):
 class EmailOtpVerifyRequest(BaseModel):
     code: str
     email: str
+    invite_code: str | None = Field(
+        None, description="Optional fallback registration invite code if not supplied at OTP start."
+    )
     return_to: str | None = Field(
         None,
         description="Optional relative path (e.g. `/oauth/authorize?...`) overriding any stored `return_to`.",
@@ -530,6 +596,9 @@ class InternalTelegramMiniAppRequest(BaseModel):
     )
     init_data: str = Field(
         ..., description="Raw URL-encoded `window.Telegram.WebApp.initData` query string."
+    )
+    invite_code: str | None = Field(
+        None, description="Optional registration invite code for new Telegram users."
     )
 
 
@@ -747,6 +816,10 @@ class PasswordRegisterRequest(BaseModel):
     anti_abuse: AntiAbusePayloadDto | None = None
     display_name: str | None = None
     email: str
+    invite_code: str | None = Field(
+        None,
+        description="Optional registration invite code (required in `invite_only` mode; bypasses domain allowlist).",
+    )
     locale: str | None = None
     password: str
     return_to: str | None = None
@@ -861,6 +934,10 @@ class RedeemSupportCodeRequest(BaseModel):
     reason: str
 
 
+class RevokeAdminInviteResponse(BaseModel):
+    invite: AdminInviteDto
+
+
 class RevokeOtherSessionsResponse(BaseModel):
     revoked_count: conint(ge=0)
 
@@ -945,6 +1022,9 @@ class TelegramLoginWidgetRequest(BaseModel):
     first_name: str
     hash: str
     id: int
+    invite_code: str | None = Field(
+        None, description="Optional registration invite code for new Telegram users."
+    )
     last_name: str | None = None
     photo_url: str | None = None
     return_to: str | None = Field(
@@ -958,6 +1038,10 @@ class TelegramOtpStartRequest(BaseModel):
     bot_id: str | None = Field(
         None,
         description="Optional registered bot ID (defaults to `default_widget_bot_id` or first enabled bot).",
+    )
+    invite_code: str | None = Field(
+        None,
+        description="Optional registration invite code (only its SHA-256 hash is stored in the OTP challenge).",
     )
     telegram_user_id: int | None = Field(
         None,
@@ -977,6 +1061,9 @@ class TelegramOtpStartResponse(BaseModel):
 class TelegramOtpVerifyRequest(BaseModel):
     challenge_id: str
     code: str
+    invite_code: str | None = Field(
+        None, description="Optional fallback registration invite code if not provided at OTP start."
+    )
     return_to: str | None = Field(
         None,
         description="Optional relative path (e.g. `/oauth/authorize?...`) to continue after sign-in.",
@@ -1018,6 +1105,9 @@ class UiConfigResponse(BaseModel):
         ...,
         description='Active admin impersonation mode: `"disabled" | "admin_request" | "user_code" | "admin_only"`.',
     )
+    invite_required: bool = Field(
+        ..., description='Convenience flag (`true` when `registration_mode == "invite_only"`).'
+    )
     issuer: str
     languages: list[LanguageOptionDto]
     logo_url: str | None = None
@@ -1026,6 +1116,9 @@ class UiConfigResponse(BaseModel):
     password_enabled: bool
     password_registration_enabled: bool
     primary_color: str
+    registration_mode: str = Field(
+        ..., description='Active registration policy mode: `"open" | "invite_only" | "closed"`.'
+    )
     telegram: TelegramUiConfigDto | None = None
 
 
@@ -1102,12 +1195,35 @@ class UpsertAdminEmailSmtpRequest(BaseModel):
     username: str | None = None
 
 
+class UpsertAdminGovernanceSettingsRequest(BaseModel):
+    allow_existing_users_outside_domains: bool | None = Field(
+        None,
+        description="Whether existing users outside `allowed_email_domains` may still sign in (default `true`).",
+    )
+    allowed_email_domains: list[str] | None = Field(
+        None,
+        description="Exact email domains permitted for open registration (empty = unrestricted).",
+    )
+    registration_mode: str = Field(
+        ..., description='Registration mode: `"open" | "invite_only" | "closed"`.'
+    )
+
+
 class UserClientRoleDto(BaseModel):
     client_id: str
     created_at: AwareDatetime
     granted_by: UUID | None = None
     role: str
     user_id: UUID
+
+
+class ValidateInviteRequest(BaseModel):
+    code: str
+
+
+class ValidateInviteResponse(BaseModel):
+    email_bound: bool
+    valid: bool
 
 
 class AdminClientRolesResponse(BaseModel):

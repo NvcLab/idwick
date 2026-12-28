@@ -5,6 +5,8 @@ import {
   FlaskConical,
   LayoutDashboard,
   Mail,
+  Settings,
+  Ticket,
   Users,
   Webhook,
   type LucideIcon,
@@ -41,6 +43,13 @@ export const ADMIN_NAV_ITEMS: readonly AdminNavItemConfig[] = [
     group: 'directory',
   },
   {
+    id: 'invites',
+    to: '/admin/invites',
+    labelKey: 'admin.tabs.invites',
+    icon: Ticket,
+    group: 'directory',
+  },
+  {
     id: 'clients',
     to: '/admin/clients',
     labelKey: 'admin.tabs.clients',
@@ -67,6 +76,13 @@ export const ADMIN_NAV_ITEMS: readonly AdminNavItemConfig[] = [
     labelKey: 'admin.tabs.webhooks',
     icon: Webhook,
     group: 'integrations',
+  },
+  {
+    id: 'settings',
+    to: '/admin/settings',
+    labelKey: 'admin.tabs.settings',
+    icon: Settings,
+    group: 'security',
   },
   {
     id: 'audit',

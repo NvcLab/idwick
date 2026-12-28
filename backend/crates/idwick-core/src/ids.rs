@@ -108,6 +108,16 @@ define_uuid_v7_id!(
     WebhookEndpointId
 );
 
+define_uuid_v7_id!(
+    /// Strongly typed registration invite identifier backed by UUIDv7.
+    InviteId
+);
+
+define_uuid_v7_id!(
+    /// Strongly typed registration invite redemption identifier backed by UUIDv7.
+    InviteRedemptionId
+);
+
 /// Strongly typed OAuth2/OIDC client identifier.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]

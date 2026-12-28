@@ -38,6 +38,10 @@ use serde_json::json;
 use crate::config::EmailProviderKind;
 use crate::http::problem::{ApiProblem, ensure_user_active_or_reset};
 use crate::http::rate_limit::normalize_rate_limit_ip;
+use crate::http::registration::{
+    InviteCodeInput, ensure_existing_user_allowed_in_tx, finalize_new_user_registration,
+    hash_optional_invite_code, prepare_new_user_registration,
+};
 use crate::http::session::{AuthenticatedSession, validate_return_to, verify_csrf};
 use crate::http::{build_sso_json_response, extract_ip_and_ua, resolve_locale};
 use crate::routes::oidc::OptionalPeerIp;
@@ -79,6 +83,8 @@ pub(crate) struct StoredMagicLink {
     pub(crate) email: String,
     pub(crate) return_to: Option<String>,
     pub(crate) expires_at_unix: i64,
+    #[serde(default)]
+    pub(crate) invite_code_hash: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -87,6 +93,8 @@ struct StoredEmailOtp {
     code_hash: String,
     return_to: Option<String>,
     expires_at_unix: i64,
+    #[serde(default)]
+    invite_code_hash: Option<String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -273,6 +281,7 @@ async fn resolve_or_create_email_user_session(
     return_to: Option<String>,
     client_ip: IpAddr,
     user_agent: Option<String>,
+    invite_code_hash: Option<&str>,
 ) -> Result<ResolvedUserSession, ApiProblem> {
     let raw_session_token =
         generate_opaque_token(32).map_err(|err| ApiProblem::from_core_error(&err))?;
@@ -305,6 +314,12 @@ async fn resolve_or_create_email_user_session(
                     return Err(problem);
                 }
             };
+            if let Err(problem) =
+                ensure_existing_user_allowed_in_tx(state, tx.as_mut(), user.email.as_deref()).await
+            {
+                let _ = tx.rollback().await;
+                return Err(problem);
+            }
             if user.email_verified_at.is_none() && user.email.as_deref() == Some(normalized_email) {
                 user.email_verified_at = Some(now);
                 user.updated_at = now;
@@ -315,6 +330,25 @@ async fn resolve_or_create_email_user_session(
             }
             (user, false)
         } else {
+            let invite_input = invite_code_hash
+                .map(InviteCodeInput::Hash)
+                .unwrap_or(InviteCodeInput::None);
+            let prepared = match prepare_new_user_registration(
+                state,
+                tx.as_mut(),
+                Some(normalized_email),
+                invite_input,
+                now,
+            )
+            .await
+            {
+                Ok(p) => p,
+                Err(problem) => {
+                    let _ = tx.rollback().await;
+                    return Err(problem);
+                }
+            };
+
             // Strict no-silent-account-merging invariant: match strictly by ("email", normalized_email)
             // in user_identities. Existing accounts must link an email identity explicitly via the
             // authenticated `/api/v1/profile/identities/email/*` flow.
@@ -364,6 +398,19 @@ async fn resolve_or_create_email_user_session(
                 ));
             }
             identity_res.map_err(|err| ApiProblem::from_core_error(&err))?;
+            if let Err(problem) = finalize_new_user_registration(
+                tx.as_mut(),
+                &prepared,
+                created_user.id,
+                ip_str.clone(),
+                user_agent.clone(),
+                now,
+            )
+            .await
+            {
+                let _ = tx.rollback().await;
+                return Err(problem);
+            }
             (created_user, true)
         };
 
@@ -560,10 +607,12 @@ pub async fn email_magic_link_start(
         .now()
         .unix_timestamp()
         .saturating_add(i64::try_from(ttl_secs).unwrap_or(600));
+    let invite_code_hash = hash_optional_invite_code(req.invite_code.as_deref())?;
     let stored = StoredMagicLink {
         email: email.clone(),
         return_to,
         expires_at_unix,
+        invite_code_hash,
     };
     let serialized = serde_json::to_string(&stored)
         .map_err(|_| ApiProblem::internal("failed to serialize magic link challenge"))?;
@@ -687,6 +736,10 @@ pub async fn email_magic_link_verify(
     }
 
     let redirect_to = override_return_to.or(stored.return_to);
+    let invite_code_hash = match stored.invite_code_hash {
+        Some(h) => Some(h),
+        None => hash_optional_invite_code(req.invite_code.as_deref())?,
+    };
     let resolved = resolve_or_create_email_user_session(
         &state,
         &stored.email,
@@ -696,6 +749,7 @@ pub async fn email_magic_link_verify(
         redirect_to.clone(),
         client_ip,
         user_agent,
+        invite_code_hash.as_deref(),
     )
     .await?;
 
@@ -820,11 +874,13 @@ pub async fn email_otp_start(
         .now()
         .unix_timestamp()
         .saturating_add(i64::try_from(ttl_secs).unwrap_or(600));
+    let invite_code_hash = hash_optional_invite_code(req.invite_code.as_deref())?;
     let stored = StoredEmailOtp {
         code_hash: otp_code_hash(&challenge_id, otp_code.expose_secret()),
         challenge_id,
         return_to,
         expires_at_unix,
+        invite_code_hash,
     };
     let serialized = serde_json::to_string(&stored)
         .map_err(|_| ApiProblem::internal("failed to serialize email OTP challenge"))?;
@@ -1008,6 +1064,10 @@ pub async fn email_otp_verify(
     let _ = state.cache.delete(&attempts_key).await;
 
     let redirect_to = override_return_to.or(consumed.return_to);
+    let invite_code_hash = match consumed.invite_code_hash {
+        Some(h) => Some(h),
+        None => hash_optional_invite_code(req.invite_code.as_deref())?,
+    };
     let resolved = resolve_or_create_email_user_session(
         &state,
         &email,
@@ -1017,6 +1077,7 @@ pub async fn email_otp_verify(
         redirect_to.clone(),
         client_ip,
         user_agent,
+        invite_code_hash.as_deref(),
     )
     .await?;
 

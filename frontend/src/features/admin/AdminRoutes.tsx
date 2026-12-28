@@ -15,6 +15,14 @@ const ClientsPage = lazy(() =>
 const UsersPage = lazy(() =>
   import('@/features/admin/users/UsersPage').then((m) => ({ default: m.UsersPage })),
 )
+const InvitesPage = lazy(() =>
+  import('@/features/admin/invites/InvitesPage').then((m) => ({ default: m.InvitesPage })),
+)
+const AdminSettingsPage = lazy(() =>
+  import('@/features/admin/settings/AdminSettingsPage').then((m) => ({
+    default: m.AdminSettingsPage,
+  })),
+)
 const AuditLogsPage = lazy(() =>
   import('@/features/admin/audit/AuditLogsPage').then((m) => ({ default: m.AuditLogsPage })),
 )
@@ -43,6 +51,8 @@ export function AdminRoutes() {
               <Route index element={<AdminOverviewPage />} />
               <Route path="clients" element={<ClientsPage />} />
               <Route path="users" element={<UsersPage />} />
+              <Route path="invites" element={<InvitesPage />} />
+              <Route path="settings" element={<AdminSettingsPage />} />
               <Route path="audit" element={<AuditLogsPage />} />
               <Route path="telegram-bots" element={<TelegramBotsPage />} />
               <Route path="email" element={<EmailSmtpPage />} />

@@ -41,6 +41,10 @@ use crate::config::AntiAbuseProviderKind;
 use crate::http::anti_abuse::{PowAntiAbuseGuard, issue_pow_challenge};
 use crate::http::problem::{ApiProblem, ensure_user_active_or_reset};
 use crate::http::rate_limit::normalize_rate_limit_ip;
+use crate::http::registration::{
+    InviteCodeInput, ensure_existing_user_allowed_in_tx, finalize_new_user_registration,
+    prepare_new_user_registration,
+};
 use crate::http::session::{AuthenticatedSession, validate_return_to, verify_csrf};
 use crate::http::{build_session_json_response, extract_ip_and_ua, resolve_locale};
 use crate::routes::oidc::OptionalPeerIp;
@@ -390,6 +394,22 @@ pub async fn password_register(
         ));
     }
 
+    let invite_input = req
+        .invite_code
+        .as_deref()
+        .map(InviteCodeInput::Raw)
+        .unwrap_or(InviteCodeInput::None);
+    let prepared =
+        match prepare_new_user_registration(&state, tx.as_mut(), Some(&email), invite_input, now)
+            .await
+        {
+            Ok(p) => p,
+            Err(problem) => {
+                let _ = tx.rollback().await;
+                return Err(problem);
+            }
+        };
+
     let user = User {
         id: UserId::new_at(now),
         username: None,
@@ -437,6 +457,20 @@ pub async fn password_register(
     tx.create_credential(&credential)
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    if let Err(problem) = finalize_new_user_registration(
+        tx.as_mut(),
+        &prepared,
+        created_user.id,
+        Some(client_ip.to_string()),
+        user_agent.clone(),
+        now,
+    )
+    .await
+    {
+        let _ = tx.rollback().await;
+        return Err(problem);
+    }
 
     tx.insert_audit_log(&AuditLogEntry {
         id: AuditLogId::new_at(now),
@@ -666,6 +700,13 @@ pub async fn password_login(
             return Err(problem);
         }
     };
+
+    if let Err(problem) =
+        ensure_existing_user_allowed_in_tx(&state, tx.as_mut(), user.email.as_deref()).await
+    {
+        let _ = tx.rollback().await;
+        return Err(problem);
+    }
 
     if runtime.password.require_email_verification && user.email_verified_at.is_none() {
         let _ = tx.rollback().await;
@@ -910,6 +951,7 @@ pub async fn password_reset_start(
                 email: email.clone(),
                 return_to,
                 expires_at_unix: magic_expires_at,
+                invite_code_hash: None,
             };
             let serialized_magic = serde_json::to_string(&stored_magic)
                 .map_err(|_| ApiProblem::internal("failed to serialize recovery magic link"))?;

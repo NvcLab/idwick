@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, CheckCircle2, Eye, EyeOff, Loader2, Lock } from 'lucide-react'
+import { ArrowLeft, CheckCircle2, Eye, EyeOff, Loader2, Lock, Ticket } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { normalizeApiError, type NormalizedApiError } from '@/api/client'
 import { passwordRegister } from '@/api/generated'
@@ -9,13 +9,18 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { AntiAbuseWidget } from '@/features/auth/AntiAbuseWidget'
+import type { InviteValidationState } from '@/features/auth/LoginPage'
 import { useAntiAbuseToken } from '@/features/auth/useAntiAbuseToken'
 import { clearSessionQueries, PROFILE_QUERY_KEY } from '@/hooks/useProfile'
+import { useBranding } from '@/lib/branding-context'
 import { setLastLoginMethod } from '@/lib/last-login'
 
 interface RegisterViewProps {
   email: string
   onEmailChange: (value: string) => void
+  inviteCode: string
+  onInviteCodeChange: (value: string) => void
+  inviteValidation: InviteValidationState
   returnTo: string | null
   onAuthenticated: (redirectTo?: string | null) => void
   onBack: () => void
@@ -24,19 +29,27 @@ interface RegisterViewProps {
 export function RegisterView({
   email,
   onEmailChange,
+  inviteCode,
+  onInviteCodeChange,
+  inviteValidation,
   returnTo,
   onAuthenticated,
   onBack,
 }: RegisterViewProps) {
   const { t, i18n } = useTranslation()
+  const { config } = useBranding()
   const queryClient = useQueryClient()
   const antiAbuse = useAntiAbuseToken()
 
   const [displayName, setDisplayName] = useState('')
   const [password, setPassword] = useState('')
   const [showPassword, setShowPassword] = useState(false)
+  const [showOptionalInvite, setShowOptionalInvite] = useState(false)
   const [verificationSent, setVerificationSent] = useState(false)
   const [formError, setFormError] = useState<NormalizedApiError | null>(null)
+
+  const inviteRequired = Boolean(config.invite_required)
+  const showInviteInput = inviteRequired || inviteCode.trim().length > 0 || showOptionalInvite
 
   const registerMutation = useMutation({
     mutationFn: async () => {
@@ -48,6 +61,7 @@ export function RegisterView({
         return_to: returnTo ?? undefined,
         locale: i18n.language,
         anti_abuse: antiAbusePayload,
+        invite_code: inviteCode.trim() || undefined,
       })
       if (res.status !== 201 && res.status !== 202) {
         throw normalizeApiError(res.data, res.status)
@@ -161,6 +175,42 @@ export function RegisterView({
               </button>
             </div>
           </div>
+          {showInviteInput ? (
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="register-invite-code" className="text-xs font-medium flex items-center gap-1.5">
+                <Ticket className="size-3.5 text-primary" aria-hidden="true" />
+                {inviteRequired ? t('login.invite.requiredLabel') : t('login.invite.optionalLabel')}
+              </Label>
+              <Input
+                id="register-invite-code"
+                type="text"
+                autoComplete="off"
+                value={inviteCode}
+                onChange={(e) => onInviteCodeChange(e.target.value)}
+                placeholder={t('login.invite.placeholder')}
+                className="h-11 sm:h-10 font-mono text-xs"
+                required={inviteRequired}
+              />
+              {inviteValidation.status === 'valid' ? (
+                <p className="text-[11px] text-emerald-600 dark:text-emerald-400">
+                  {inviteValidation.emailBound
+                    ? t('login.invite.validEmailBoundDesc')
+                    : t('login.invite.validDesc')}
+                </p>
+              ) : inviteValidation.status === 'invalid' ? (
+                <p className="text-[11px] text-destructive">{t('login.invite.invalidDesc')}</p>
+              ) : null}
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setShowOptionalInvite(true)}
+              className="self-start inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-primary transition-colors cursor-pointer"
+            >
+              <Ticket className="size-3" aria-hidden="true" />
+              {t('login.invite.haveInviteToggle')}
+            </button>
+          )}
           <AntiAbuseWidget
             provider={antiAbuse.provider}
             siteKey={antiAbuse.siteKey}

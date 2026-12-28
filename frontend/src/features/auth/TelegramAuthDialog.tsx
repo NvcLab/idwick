@@ -8,6 +8,7 @@ interface TelegramAuthDialogProps {
   open: boolean
   onOpenChange: (open: boolean) => void
   returnTo: string | null
+  inviteCode?: string
   onAuthenticated: (target?: string | null) => void
   onMfaRequired: (challenge: string, methods: string[], redirectTo?: string | null) => void
 }
@@ -16,6 +17,7 @@ export function TelegramAuthDialog({
   open,
   onOpenChange,
   returnTo,
+  inviteCode,
   onAuthenticated,
   onMfaRequired,
 }: TelegramAuthDialogProps) {
@@ -34,6 +36,7 @@ export function TelegramAuthDialog({
           <TelegramAuthSection
             compact
             returnTo={returnTo}
+            inviteCode={inviteCode}
             onAuthenticated={onAuthenticated}
             onMfaRequired={onMfaRequired}
           />
