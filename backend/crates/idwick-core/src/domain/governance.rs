@@ -76,6 +76,7 @@ pub struct StoredGovernanceSettings {
     pub registration_mode: RegistrationMode,
     pub allowed_email_domains: Vec<String>,
     pub allow_existing_users_outside_domains: bool,
+    pub sensitive_action_max_age_secs: u64,
     pub updated_at: OffsetDateTime,
 }
 

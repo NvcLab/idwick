@@ -18,6 +18,7 @@ pub mod password;
 pub mod profile;
 pub mod session_events;
 pub mod sessions;
+pub mod step_up;
 pub mod telegram;
 pub mod ui_config;
 pub mod webauthn;
@@ -270,6 +271,23 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(
             "/api/v1/auth/session/events",
             get(session_events::stream_session_events),
+        )
+        .route(
+            "/api/v1/auth/step-up/methods",
+            get(step_up::get_step_up_methods),
+        )
+        .route(
+            "/api/v1/auth/step-up/passkey/start",
+            post(step_up::step_up_passkey_start),
+        )
+        .route(
+            "/api/v1/auth/step-up/email-otp/start",
+            post(step_up::step_up_email_otp_start),
+        )
+        .route("/api/v1/auth/step-up/verify", post(step_up::step_up_verify))
+        .route(
+            "/api/v1/auth/step-up/reauth/{provider}",
+            post(step_up::step_up_reauth_start),
         )
         .route(
             "/api/v1/auth/impersonation/stop",

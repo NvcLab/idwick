@@ -9,7 +9,7 @@ use crate::routes::internal;
 use crate::routes::v1::{
     admin, admin_email, admin_governance, admin_invites, admin_moderation, admin_roles,
     admin_telegram, admin_webhooks, auth, consent, device, dto, email, forward, impersonation, mfa,
-    password, profile, session_events, sessions, telegram, ui_config, webauthn,
+    password, profile, session_events, sessions, step_up, telegram, ui_config, webauthn,
 };
 
 struct SecurityAddon;
@@ -61,6 +61,11 @@ impl Modify for SecurityAddon {
         auth::login_callback_form_post,
         auth::logout,
         session_events::stream_session_events,
+        step_up::get_step_up_methods,
+        step_up::step_up_passkey_start,
+        step_up::step_up_email_otp_start,
+        step_up::step_up_verify,
+        step_up::step_up_reauth_start,
         telegram::telegram_widget_login,
         telegram::telegram_otp_start,
         telegram::telegram_otp_verify,
@@ -327,6 +332,14 @@ impl Modify for SecurityAddon {
             admin_invites::RevokeAdminInviteResponse,
             admin_invites::ValidateInviteRequest,
             admin_invites::ValidateInviteResponse,
+            step_up::StepUpMethodsResponse,
+            step_up::StepUpPasskeyStartResponse,
+            step_up::StepUpEmailOtpStartRequest,
+            step_up::StepUpEmailOtpStartResponse,
+            step_up::StepUpVerifyRequest,
+            step_up::StepUpVerifyResponse,
+            step_up::StepUpReauthRequest,
+            step_up::StepUpReauthStartResponse,
         )
     ),
     tags(

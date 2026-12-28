@@ -34,6 +34,57 @@ pub fn reject_if_impersonated(session: &Session) -> Result<(), ApiProblem> {
     Ok(())
 }
 
+/// Enforces that `session.auth_time` is within the effective `sensitive_action_max_age_secs`
+/// window using an already-open `UnitOfWork` transaction.
+///
+/// When `sensitive_action_max_age_secs == 0`, the built-in `/profile` guard is disabled.
+/// Otherwise returns RFC 9457 `403 Forbidden` with `code = "step_up_required"` and structured
+/// `{ required_acr, max_age_secs }` extension fields.
+pub async fn require_fresh_step_up(
+    state: &AppState,
+    tx: &mut dyn idwick_core::ports::UnitOfWork,
+    session: &Session,
+) -> Result<(), ApiProblem> {
+    let policy =
+        crate::http::registration::resolve_effective_registration_policy_in_tx(state, tx).await?;
+    check_step_up_freshness(
+        state.clock.now(),
+        session,
+        policy.sensitive_action_max_age_secs,
+    )
+}
+
+/// Convenience wrapper around [`require_fresh_step_up`] that opens a short read-only transaction.
+pub async fn require_fresh_step_up_read_only(
+    state: &AppState,
+    session: &Session,
+) -> Result<(), ApiProblem> {
+    let policy = crate::http::registration::resolve_effective_registration_policy(state).await?;
+    check_step_up_freshness(
+        state.clock.now(),
+        session,
+        policy.sensitive_action_max_age_secs,
+    )
+}
+
+fn check_step_up_freshness(
+    now: time::OffsetDateTime,
+    session: &Session,
+    max_age_secs: u64,
+) -> Result<(), ApiProblem> {
+    if max_age_secs == 0 {
+        return Ok(());
+    }
+    let elapsed = (now - session.auth_time).whole_seconds();
+    if elapsed <= i64::try_from(max_age_secs).unwrap_or(i64::MAX) {
+        return Ok(());
+    }
+    Err(ApiProblem::step_up_required(
+        idwick_core::domain::ACR_AAL1,
+        max_age_secs,
+    ))
+}
+
 /// Header carrying the double-submit CSRF token on state-changing `/api/v1/*` requests.
 pub const CSRF_HEADER_NAME: HeaderName = HeaderName::from_static("x-csrf-token");
 

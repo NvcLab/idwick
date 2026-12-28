@@ -205,6 +205,17 @@ pub trait SessionRepo: Send {
         id: SessionId,
         last_seen_at: OffsetDateTime,
     ) -> Result<bool, CoreError>;
+    /// Atomically rotates `session_hash` and elevates/refreshes `auth_time`, `step_up_at`, `acr`,
+    /// and `amr` for an active (unrevoked, unexpired) session to prevent session fixation.
+    async fn rotate_session_step_up(
+        &mut self,
+        session_id: SessionId,
+        new_session_hash: &str,
+        auth_time: OffsetDateTime,
+        step_up_at: OffsetDateTime,
+        acr: &str,
+        amr: &[String],
+    ) -> Result<Option<Session>, CoreError>;
     async fn revoke_session(
         &mut self,
         id: SessionId,
@@ -715,6 +726,7 @@ pub struct ProviderAuthStartRequest {
     pub state: String,
     pub nonce: String,
     pub code_challenge: String,
+    pub prompt: Option<String>,
 }
 
 /// Result of `IdentityProvider::start_auth`.

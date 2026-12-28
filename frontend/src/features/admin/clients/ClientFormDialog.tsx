@@ -51,6 +51,11 @@ const clientFormSchema = z
     allowed_scopes: z.string().trim().min(1, 'scopesRequired'),
     backchannel_logout_uri: z.string().optional(),
     backchannel_logout_session_required: z.boolean(),
+    default_max_age_secs: z
+      .string()
+      .optional()
+      .refine((v) => !v || !v.trim() || /^\d+$/.test(v.trim()), 'invalidMaxAge'),
+    default_acr_value: z.enum(['none', 'urn:idwick:aal:1', 'urn:idwick:aal:2']),
   })
   .superRefine((data, ctx) => {
     if (
@@ -99,6 +104,8 @@ export function ClientFormDialog({
       allowed_scopes: 'openid profile email',
       backchannel_logout_uri: '',
       backchannel_logout_session_required: false,
+      default_max_age_secs: '',
+      default_acr_value: 'none',
     },
   })
 
@@ -126,6 +133,16 @@ export function ClientFormDialog({
         allowed_scopes: editingClient.allowed_scopes.join(' '),
         backchannel_logout_uri: editingClient.backchannel_logout_uri ?? '',
         backchannel_logout_session_required: editingClient.backchannel_logout_session_required,
+        default_max_age_secs:
+          editingClient.default_max_age_secs !== null &&
+          editingClient.default_max_age_secs !== undefined
+            ? String(editingClient.default_max_age_secs)
+            : '',
+        default_acr_value: editingClient.default_acr_values.includes('urn:idwick:aal:2')
+          ? 'urn:idwick:aal:2'
+          : editingClient.default_acr_values.includes('urn:idwick:aal:1')
+            ? 'urn:idwick:aal:1'
+            : 'none',
       })
     } else {
       form.reset({
@@ -139,6 +156,8 @@ export function ClientFormDialog({
         allowed_scopes: 'openid profile email',
         backchannel_logout_uri: '',
         backchannel_logout_session_required: false,
+        default_max_age_secs: '',
+        default_acr_value: 'none',
       })
     }
   }, [open, editingClient, form])
@@ -430,6 +449,55 @@ export function ClientFormDialog({
             <Label htmlFor="backchannel_logout_session_required" className="text-xs font-normal">
               {t('admin.clients.backchannelLogoutSessionRequired')}
             </Label>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="default_max_age_secs">
+                {t('admin.clients.defaultMaxAgeSecs')}
+              </Label>
+              <Input
+                id="default_max_age_secs"
+                type="number"
+                min={0}
+                step={1}
+                placeholder={t('admin.clients.defaultMaxAgePlaceholder')}
+                className="font-mono text-xs"
+                {...form.register('default_max_age_secs')}
+              />
+              {fieldError('default_max_age_secs')}
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="default_acr_value">{t('admin.clients.defaultAcrValues')}</Label>
+              <Controller
+                control={form.control}
+                name="default_acr_value"
+                render={({ field }) => (
+                  <Select
+                    value={field.value}
+                    onValueChange={(value) => {
+                      if (value) field.onChange(value)
+                    }}
+                  >
+                    <SelectTrigger id="default_acr_value" className="w-full font-mono text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">
+                        {t('admin.clients.defaultAcrOptions.none')}
+                      </SelectItem>
+                      <SelectItem value="urn:idwick:aal:1">
+                        {t('admin.clients.defaultAcrOptions.aal1')}
+                      </SelectItem>
+                      <SelectItem value="urn:idwick:aal:2">
+                        {t('admin.clients.defaultAcrOptions.aal2')}
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                )}
+              />
+            </div>
           </div>
 
           <DialogFooter>

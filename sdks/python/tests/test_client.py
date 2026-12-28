@@ -19,6 +19,8 @@ from idwick import (
     PasskeyDto,
     TokenResponse,
     __version__,
+    build_authorization_url,
+    generate_pkce_pair,
 )
 
 BASE_URL = "https://auth.example.com"
@@ -594,3 +596,40 @@ async def test_pkce_helpers_split_horizon_discovery_ttl_and_oauth_parity() -> No
 
         ui = await async_client.get_userinfo("tok-1")
         assert ui.email == "alice@example.com"
+
+
+def test_build_authorization_url_step_up_params() -> None:
+    pkce = generate_pkce_pair()
+    url = build_authorization_url(
+        authorization_endpoint=f"{BASE_URL}/oauth/authorize",
+        client_id="step-up-app",
+        redirect_uri="https://app.example.com/callback",
+        state="st-1",
+        code_challenge=pkce.code_challenge,
+        acr_values=["urn:idwick:aal:2", "urn:idwick:aal:1"],
+        max_age=0,
+    )
+    assert "acr_values=urn%3Aidwick%3Aaal%3A2+urn%3Aidwick%3Aaal%3A1" in url
+    assert "max_age=0" in url
+
+    url2 = build_authorization_url(
+        authorization_endpoint=f"{BASE_URL}/oauth/authorize",
+        client_id="step-up-app",
+        redirect_uri="https://app.example.com/callback",
+        state="st-2",
+        code_challenge=pkce.code_challenge,
+        acr_values="urn:idwick:aal:2",
+        max_age=300,
+    )
+    assert "acr_values=urn%3Aidwick%3Aaal%3A2" in url2
+    assert "max_age=300" in url2
+
+    with pytest.raises(IdwickConfigError):
+        build_authorization_url(
+            authorization_endpoint=f"{BASE_URL}/oauth/authorize",
+            client_id="step-up-app",
+            redirect_uri="https://app.example.com/callback",
+            state="st-3",
+            code_challenge=pkce.code_challenge,
+            max_age=-5,
+        )

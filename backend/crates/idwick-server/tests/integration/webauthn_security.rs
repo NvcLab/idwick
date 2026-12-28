@@ -166,6 +166,9 @@ async fn seed_authenticated_user(
         user_agent: Some("test-agent".to_owned()),
         ip_address: Some("127.0.0.1".to_owned()),
         amr: Vec::new(),
+        auth_time: now,
+        acr: idwick_core::domain::ACR_AAL1.to_owned(),
+        step_up_at: None,
         impersonated_by: None,
         impersonation_reason: None,
         last_seen_at: now,
@@ -246,7 +249,7 @@ fn perform_soft_discoverable_auth(
 
 async fn register_passkey_e2e(
     app: &Router,
-    user: &SeededUser,
+    user: &mut SeededUser,
     soft: &mut SoftPasskey,
     label: &str,
 ) -> (Uuid, String) {
@@ -278,6 +281,28 @@ async fn register_passkey_e2e(
         .await
         .unwrap();
     assert_eq!(finish_resp.status(), StatusCode::CREATED);
+    // First passkey enrollment elevates the session to AAL2 and rotates session/CSRF cookies.
+    let mut rotated_session: Option<String> = None;
+    let mut rotated_csrf: Option<String> = None;
+    for val in finish_resp.headers().get_all(SET_COOKIE) {
+        if let Ok(s) = val.to_str() {
+            if let Some(rest) = s.strip_prefix("idwick_session=")
+                && let Some((tok, _)) = rest.split_once(';')
+                && !tok.is_empty()
+            {
+                rotated_session = Some(tok.to_owned());
+            } else if let Some(rest) = s.strip_prefix("idwick_csrf=")
+                && let Some((tok, _)) = rest.split_once(';')
+                && !tok.is_empty()
+            {
+                rotated_csrf = Some(tok.to_owned());
+            }
+        }
+    }
+    if let (Some(sess), Some(csrf)) = (rotated_session, rotated_csrf) {
+        user.cookie_header = format!("idwick_session={sess}; idwick_csrf={csrf}");
+        user.csrf_token = csrf;
+    }
     let finish_json = read_json(finish_resp).await;
     let cred_uuid = Uuid::parse_str(finish_json["id"].as_str().unwrap()).unwrap();
     (cred_uuid, raw_cred_id_b64)
@@ -286,7 +311,7 @@ async fn register_passkey_e2e(
 #[tokio::test]
 async fn full_passkey_registration_management_discoverable_signin_and_oidc_continuation() {
     let harness = setup_webauthn_app(100, 300).await;
-    let alice = seed_authenticated_user(&harness.storage, &harness.clock, "alice").await;
+    let mut alice = seed_authenticated_user(&harness.storage, &harness.clock, "alice").await;
     let mut soft = SoftPasskey::new(true);
 
     // 1. Discovery endpoints advertise passkeys_enabled = true.
@@ -322,7 +347,7 @@ async fn full_passkey_registration_management_discoverable_signin_and_oidc_conti
 
     // 2. Register a Passkey.
     let (cred_id, cred_b64) =
-        register_passkey_e2e(&harness.app, &alice, &mut soft, "MacBook Touch ID").await;
+        register_passkey_e2e(&harness.app, &mut alice, &mut soft, "MacBook Touch ID").await;
 
     // 3. List passkeys: metadata present, zero secret_data/blob leakage.
     let list_resp = harness
@@ -657,7 +682,7 @@ async fn challenge_replay_and_expiration_are_rejected() {
 #[tokio::test]
 async fn wrong_origin_and_cloned_authenticator_sign_counter_regression_are_rejected() {
     let harness = setup_webauthn_app(100, 300).await;
-    let alice = seed_authenticated_user(&harness.storage, &harness.clock, "alice").await;
+    let mut alice = seed_authenticated_user(&harness.storage, &harness.clock, "alice").await;
     let mut soft = SoftPasskey::new(true);
 
     // 1. Registration signed for a wrong origin / RP ID is rejected by the server.
@@ -693,7 +718,7 @@ async fn wrong_origin_and_cloned_authenticator_sign_counter_regression_are_rejec
     // 2. Register legitimately, sign in once (counter = 1), then simulate stored counter = 50
     //    so the next assertion (counter = 2 <= 50) triggers clone detection.
     let (cred_id, cred_b64) =
-        register_passkey_e2e(&harness.app, &alice, &mut soft, "Hardware Key").await;
+        register_passkey_e2e(&harness.app, &mut alice, &mut soft, "Hardware Key").await;
 
     let login1 = harness
         .app
@@ -807,8 +832,8 @@ async fn wrong_origin_and_cloned_authenticator_sign_counter_regression_are_rejec
 #[tokio::test]
 async fn cross_user_access_challenge_hijack_and_unified_lockout_guard() {
     let harness = setup_webauthn_app(100, 300).await;
-    let alice = seed_authenticated_user(&harness.storage, &harness.clock, "alice").await;
-    let bob = seed_authenticated_user(&harness.storage, &harness.clock, "bob").await;
+    let mut alice = seed_authenticated_user(&harness.storage, &harness.clock, "alice").await;
+    let mut bob = seed_authenticated_user(&harness.storage, &harness.clock, "bob").await;
     let mut soft = SoftPasskey::new(true);
 
     // 1. Cross-user registration challenge hijacking is rejected with 403 Forbidden.
@@ -842,7 +867,7 @@ async fn cross_user_access_challenge_hijack_and_unified_lockout_guard() {
 
     // 2. Register a passkey for Alice.
     let (alice_cred_id, _) =
-        register_passkey_e2e(&harness.app, &alice, &mut soft, "Alice Primary").await;
+        register_passkey_e2e(&harness.app, &mut alice, &mut soft, "Alice Primary").await;
 
     // 3. Bob cannot rename or delete Alice's passkey (404 Not Found).
     let bob_patch = harness
@@ -925,7 +950,7 @@ async fn cross_user_access_challenge_hijack_and_unified_lockout_guard() {
 
     // 5. Symmetric check: Bob registers a passkey, deletes it (succeeds because Google identity remains),
     //    then cannot unlink his last Google identity (409 Conflict).
-    let (bob_cred_id, _) = register_passkey_e2e(&harness.app, &bob, &mut soft, "Bob Key").await;
+    let (bob_cred_id, _) = register_passkey_e2e(&harness.app, &mut bob, &mut soft, "Bob Key").await;
     let bob_del_ok = harness
         .app
         .clone()

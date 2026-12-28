@@ -224,6 +224,9 @@ impl Storage for PostgresStorage {
                  s.user_agent AS s_user_agent, \
                  s.ip_address AS s_ip_address, \
                  s.amr AS s_amr, \
+                 s.auth_time AS s_auth_time, \
+                 s.acr AS s_acr, \
+                 s.step_up_at AS s_step_up_at, \
                  s.impersonated_by AS s_impersonated_by, \
                  s.impersonation_reason AS s_impersonation_reason, \
                  s.last_seen_at AS s_last_seen_at, \
@@ -286,6 +289,18 @@ impl Storage for PostgresStorage {
             if let Some(cfg) = &client.custom_claims_config {
                 idwick_core::domain::validate_custom_claims_config(cfg)?;
             }
+            idwick_core::domain::validate_default_max_age_secs(client.default_max_age_secs)?;
+            idwick_core::domain::validate_default_acr_values(&client.default_acr_values)?;
+            let default_max_age_i32 = client
+                .default_max_age_secs
+                .map(|v| {
+                    i32::try_from(v).map_err(|_| {
+                        CoreError::InvalidInput(
+                            "default_max_age_secs exceeds PostgreSQL integer range".into(),
+                        )
+                    })
+                })
+                .transpose()?;
             let secret_hash = client
                 .client_secret_hash
                 .as_ref()
@@ -304,6 +319,8 @@ impl Storage for PostgresStorage {
                 .bind(&client.backchannel_logout_uri)
                 .bind(client.backchannel_logout_session_required)
                 .bind(client.custom_claims_config.as_ref().map(sqlx::types::Json))
+                .bind(default_max_age_i32)
+                .bind(&client.default_acr_values)
                 .bind(client.created_at)
                 .bind(client.updated_at)
                 .fetch_one(&mut *tx)

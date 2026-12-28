@@ -1,5 +1,7 @@
+use std::str::FromStr;
 use std::time::Duration as StdDuration;
 
+use idwick_core::domain::{AuthAssuranceLevel, parse_requested_acr};
 use idwick_core::ids::{ClientId, SessionId, UserId};
 use idwick_core::ports::{AuthPolicyAction, AuthPolicyContext, AuthPolicyDecision};
 use idwick_core::secrets::{ExposeSecret, SecretString};
@@ -47,7 +49,9 @@ impl OidcService {
                             (
                                 u,
                                 session.id,
-                                session.created_at,
+                                session.auth_time,
+                                session.acr,
+                                session.step_up_at,
                                 session.amr,
                                 session.impersonated_by,
                                 session.expires_at,
@@ -109,6 +113,19 @@ impl OidcService {
             Err(err) => return Ok(error_redirect(&err)),
         };
 
+        if req.max_age_malformed {
+            return Ok(error_redirect(&OidcError::InvalidRequest(
+                "max_age must be a non-negative integer".into(),
+            )));
+        }
+        if let Some(ref raw_acr) = req.acr_values
+            && (raw_acr.len() > 512 || raw_acr.bytes().any(|b| b.is_ascii_control()))
+        {
+            return Ok(error_redirect(&OidcError::InvalidRequest(
+                "acr_values is malformed".into(),
+            )));
+        }
+
         let prompt_tokens: Vec<&str> = req
             .prompt
             .as_deref()
@@ -126,8 +143,16 @@ impl OidcService {
             return Ok(AuthorizeOutcome::LoginRequired);
         }
 
-        let Some((user, sso_session_id, auth_time, amr, impersonated_by, session_expires_at)) =
-            authenticated_user
+        let Some((
+            user,
+            sso_session_id,
+            auth_time,
+            session_acr,
+            step_up_at,
+            amr,
+            impersonated_by,
+            session_expires_at,
+        )) = authenticated_user
         else {
             if prompt_none {
                 return Ok(error_redirect(&OidcError::LoginRequired(
@@ -136,6 +161,54 @@ impl OidcService {
             }
             return Ok(AuthorizeOutcome::LoginRequired);
         };
+
+        // OIDC Core 1.0 §3.1.2.1: enforce effective `max_age` and `acr_values`.
+        let effective_max_age = req.max_age.or(client.default_max_age_secs);
+        let required_aal =
+            parse_requested_acr(req.acr_values.as_deref(), &client.default_acr_values);
+        let session_aal =
+            AuthAssuranceLevel::from_str(&session_acr).unwrap_or(AuthAssuranceLevel::Aal1);
+
+        let stale = match effective_max_age {
+            None => false,
+            Some(0) => {
+                // `max_age=0` ALWAYS requires a freshly completed step-up authentication.
+                // A normal initial login has `step_up_at = None` and triggers step-up; once
+                // completed, the immediate redirect back to `/oauth/authorize` is accepted
+                // within a tight 60-second window.
+                !step_up_at.is_some_and(|t| {
+                    let elapsed = (now - t).whole_seconds();
+                    (0..=60).contains(&elapsed)
+                })
+            }
+            Some(max_secs) => {
+                let elapsed = (now - auth_time).whole_seconds();
+                elapsed > i64::try_from(max_secs).unwrap_or(i64::MAX)
+            }
+        };
+        let insufficient_acr = required_aal.is_some_and(|req_aal| !session_aal.satisfies(req_aal));
+
+        if stale || insufficient_acr {
+            if prompt_none {
+                if stale && !insufficient_acr {
+                    return Ok(error_redirect(&OidcError::LoginRequired(
+                        "fresh authentication required".into(),
+                    )));
+                }
+                if insufficient_acr {
+                    return Ok(error_redirect(&OidcError::UnmetAuthenticationRequirements(
+                        "authentication assurance level requirements not met".into(),
+                    )));
+                }
+                return Ok(error_redirect(&OidcError::LoginRequired(
+                    "fresh authentication required".into(),
+                )));
+            }
+            return Ok(AuthorizeOutcome::StepUpRequired {
+                required_acr: required_aal.map(|aal| aal.as_str().to_owned()),
+                max_age: effective_max_age,
+            });
+        }
 
         let mut scopes = scopes;
         let impersonation_expires_at = if impersonated_by.is_some() {
@@ -190,6 +263,7 @@ impl OidcService {
                 nonce: req.nonce,
                 state: req.state,
                 auth_time,
+                acr: Some(session_acr),
                 amr,
                 impersonated_by,
                 impersonation_expires_at,
@@ -223,6 +297,7 @@ impl OidcService {
                 req.nonce,
                 req.state.as_deref(),
                 auth_time,
+                Some(session_acr),
                 amr,
                 impersonated_by,
                 impersonation_expires_at,
@@ -363,6 +438,7 @@ impl OidcService {
                     record.nonce,
                     record.state.as_deref(),
                     record.auth_time,
+                    record.acr,
                     record.amr,
                     record.impersonated_by,
                     record.impersonation_expires_at,
@@ -387,6 +463,7 @@ impl OidcService {
         nonce: Option<String>,
         state: Option<&str>,
         auth_time: OffsetDateTime,
+        acr: Option<String>,
         amr: Vec<String>,
         impersonated_by: Option<UserId>,
         impersonation_expires_at: Option<OffsetDateTime>,
@@ -406,6 +483,7 @@ impl OidcService {
             code_challenge: code_challenge.to_owned(),
             nonce,
             auth_time,
+            acr,
             amr,
             impersonated_by,
             impersonation_expires_at,

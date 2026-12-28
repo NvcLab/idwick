@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Loader2, Plus, RotateCcw, Save, Shield, X } from 'lucide-react'
+import { Loader2, Plus, RotateCcw, Save, Shield, ShieldCheck, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { normalizeApiError, type NormalizedApiError } from '@/api/client'
 import {
@@ -86,6 +86,7 @@ function RegistrationGovernanceForm({
         registration_mode: registrationMode,
         allowed_email_domains: effectiveDomains,
         allow_existing_users_outside_domains: allowExistingOutside,
+        sensitive_action_max_age_secs: current.sensitive_action_max_age_secs,
       })
       if (res.status !== 200) {
         throw normalizeApiError(res.data, res.status)
@@ -316,6 +317,179 @@ function RegistrationGovernanceForm({
   )
 }
 
+const STEP_UP_MAX_AGE_PRESETS = [0, 300, 900, 3600] as const
+
+function SecurityStepUpForm({
+  current,
+  onError,
+}: {
+  current: AdminGovernanceSettingsResponse
+  onError: (err: NormalizedApiError | null) => void
+}) {
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+
+  const [maxAgeSecs, setMaxAgeSecs] = useState(String(current.sensitive_action_max_age_secs))
+  const [resetDialogOpen, setResetDialogOpen] = useState(false)
+
+  const parsedValue = /^\d+$/.test(maxAgeSecs.trim()) ? Number(maxAgeSecs.trim()) : NaN
+  const isValid = Number.isInteger(parsedValue) && parsedValue >= 0 && parsedValue <= 86400
+
+  const saveMutation = useMutation({
+    mutationFn: async (secs: number) => {
+      const res = await upsertAdminGovernanceSettings({
+        registration_mode: current.registration_mode,
+        allowed_email_domains: current.allowed_email_domains,
+        allow_existing_users_outside_domains: current.allow_existing_users_outside_domains,
+        sensitive_action_max_age_secs: secs,
+      })
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
+      }
+      return res.data
+    },
+    onSuccess: (saved) => {
+      onError(null)
+      queryClient.setQueryData(ADMIN_GOVERNANCE_SETTINGS_QUERY_KEY, saved)
+      toast.success(t('admin.settings.security.saved'))
+    },
+    onError: (err) => onError(normalizeApiError(err)),
+  })
+
+  const resetMutation = useMutation({
+    mutationFn: async () => {
+      const res = await deleteAdminGovernanceSettings()
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
+      }
+      return res.data
+    },
+    onSuccess: (reverted) => {
+      onError(null)
+      setResetDialogOpen(false)
+      queryClient.setQueryData(ADMIN_GOVERNANCE_SETTINGS_QUERY_KEY, reverted)
+      toast.success(t('admin.settings.registration.resetSuccess'))
+    },
+    onError: (err) => {
+      setResetDialogOpen(false)
+      onError(normalizeApiError(err))
+    },
+  })
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault()
+    if (!isValid) return
+    saveMutation.mutate(parsedValue)
+  }
+
+  return (
+    <>
+      <form
+        onSubmit={handleSubmit}
+        className="rounded-xl border bg-card p-5 sm:p-6 flex flex-col gap-5"
+      >
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="governance-sensitive-max-age">
+            {t('admin.settings.security.sensitiveMaxAgeLabel')}
+          </Label>
+          <p className="text-xs text-muted-foreground">
+            {t('admin.settings.security.sensitiveMaxAgeHint')}
+          </p>
+
+          <div className="flex flex-wrap gap-1.5 pt-1">
+            {STEP_UP_MAX_AGE_PRESETS.map((preset) => (
+              <Button
+                key={preset}
+                type="button"
+                size="sm"
+                variant={parsedValue === preset ? 'default' : 'outline'}
+                onClick={() => setMaxAgeSecs(String(preset))}
+              >
+                {t(`admin.settings.security.presets.${preset}`)}
+              </Button>
+            ))}
+          </div>
+
+          <div className="flex items-center gap-2 pt-2 max-w-xs">
+            <Input
+              id="governance-sensitive-max-age"
+              type="number"
+              min={0}
+              max={86400}
+              step={1}
+              value={maxAgeSecs}
+              onChange={(e) => setMaxAgeSecs(e.target.value)}
+              className="font-mono"
+            />
+            <span className="text-xs text-muted-foreground shrink-0">
+              {t('admin.settings.security.secondsUnit')}
+            </span>
+          </div>
+          {!isValid ? (
+            <p className="text-xs text-destructive">
+              {t('admin.settings.security.invalidRange')}
+            </p>
+          ) : null}
+        </div>
+
+        <Separator />
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            {current.source === 'database' ? (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setResetDialogOpen(true)}
+                disabled={resetMutation.isPending || saveMutation.isPending}
+              >
+                <RotateCcw className="size-4" aria-hidden="true" />
+                {t('admin.settings.resetToConfig')}
+              </Button>
+            ) : null}
+          </div>
+
+          <Button
+            type="submit"
+            disabled={!isValid || saveMutation.isPending || resetMutation.isPending}
+          >
+            {saveMutation.isPending ? (
+              <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <Save className="size-4" aria-hidden="true" />
+            )}
+            {t('common.save')}
+          </Button>
+        </div>
+      </form>
+
+      <AlertDialog open={resetDialogOpen} onOpenChange={setResetDialogOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('admin.settings.resetConfirmTitle')}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t('admin.settings.resetConfirmDesc')}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => resetMutation.mutate()}
+              disabled={resetMutation.isPending}
+            >
+              {resetMutation.isPending ? (
+                <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+              ) : null}
+              {t('admin.settings.resetToConfig')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  )
+}
+
 export function AdminSettingsPage() {
   const { t } = useTranslation()
   const [actionError, setActionError] = useState<NormalizedApiError | null>(null)
@@ -369,12 +543,26 @@ export function AdminSettingsPage() {
             <Shield className="size-3.5" aria-hidden="true" />
             {t('admin.settings.tabs.registration')}
           </TabsTrigger>
+          <TabsTrigger value="security">
+            <ShieldCheck className="size-3.5" aria-hidden="true" />
+            {t('admin.settings.tabs.security')}
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="registration" className="mt-4">
           {current ? (
             <RegistrationGovernanceForm
-              key={`${current.source}-${current.updated_at ?? 'cfg'}-${settingsQuery.dataUpdatedAt}`}
+              key={`reg-${current.source}-${current.updated_at ?? 'cfg'}-${settingsQuery.dataUpdatedAt}`}
+              current={current}
+              onError={setActionError}
+            />
+          ) : null}
+        </TabsContent>
+
+        <TabsContent value="security" className="mt-4">
+          {current ? (
+            <SecurityStepUpForm
+              key={`sec-${current.source}-${current.updated_at ?? 'cfg'}-${settingsQuery.dataUpdatedAt}`}
               current={current}
               onError={setActionError}
             />

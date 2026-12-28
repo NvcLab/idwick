@@ -7,14 +7,15 @@ use async_trait::async_trait;
 use idwick_core::CoreError;
 use idwick_core::clock::{Clock, SystemClock};
 use idwick_core::domain::{
-    AuditLogEntry, ClientRoleAssignment, MAX_INVITE_NOTE_LEN, MAX_INVITE_PREFIX_LEN,
-    MAX_OUTBOX_ERROR_LEN, MIN_INVITE_PREFIX_LEN, OAuthClient, OidcClientSession, OutboxEvent,
-    OutboxStatus, OutboxStatusCounts, RefreshToken, RegistrationInvite,
-    RegistrationInviteRedemption, RetentionCleanupReport, Session, SigningKey, SigningKeyStatus,
-    StoredEmailSmtpConfig, StoredGovernanceSettings, TelegramBot, User, UserAccountStatus,
-    UserCredential, UserIdentity, UserMfaBackupCode, UserMfaSettings, UserRole, WebhookEndpoint,
-    validate_client_role, validate_custom_claims_config, validate_suspended_reason,
-    validate_user_preferences,
+    AuditLogEntry, AuthAssuranceLevel, ClientRoleAssignment, MAX_INVITE_NOTE_LEN,
+    MAX_INVITE_PREFIX_LEN, MAX_OUTBOX_ERROR_LEN, MIN_INVITE_PREFIX_LEN, OAuthClient,
+    OidcClientSession, OutboxEvent, OutboxStatus, OutboxStatusCounts, RefreshToken,
+    RegistrationInvite, RegistrationInviteRedemption, RetentionCleanupReport, Session, SigningKey,
+    SigningKeyStatus, StoredEmailSmtpConfig, StoredGovernanceSettings, TelegramBot, User,
+    UserAccountStatus, UserCredential, UserIdentity, UserMfaBackupCode, UserMfaSettings, UserRole,
+    WebhookEndpoint, validate_client_role, validate_custom_claims_config,
+    validate_default_acr_values, validate_default_max_age_secs,
+    validate_sensitive_action_max_age_secs, validate_suspended_reason, validate_user_preferences,
 };
 use idwick_core::ids::{
     AuditLogId, ClientId, ClientSessionId, CredentialId, IdentityId, InviteId, InviteRedemptionId,
@@ -29,6 +30,7 @@ use idwick_core::ports::{
     UserClientRoleRepo, UserListFilter, UserRepo, WebhookEndpointRepo,
 };
 use idwick_core::secrets::ExposeSecret;
+use std::str::FromStr;
 use time::OffsetDateTime;
 use tokio::sync::{Mutex, OwnedMutexGuard};
 
@@ -112,6 +114,8 @@ fn upsert_client_in_db(db: &mut MemoryDb, client: &OAuthClient) -> Result<OAuthC
     if let Some(cfg) = &client.custom_claims_config {
         validate_custom_claims_config(cfg)?;
     }
+    validate_default_max_age_secs(client.default_max_age_secs)?;
+    validate_default_acr_values(&client.default_acr_values)?;
     let mut stored = client.clone();
     if let Some(existing) = db.oauth_clients.get(&client.client_id) {
         stored.created_at = existing.created_at;
@@ -641,6 +645,8 @@ impl OAuthClientRepo for MemoryUnitOfWork {
         if let Some(cfg) = &client.custom_claims_config {
             validate_custom_claims_config(cfg)?;
         }
+        validate_default_max_age_secs(client.default_max_age_secs)?;
+        validate_default_acr_values(&client.default_acr_values)?;
         if self.staging.oauth_clients.contains_key(&client.client_id) {
             return Err(CoreError::Conflict("oauth_clients_pkey violated".into()));
         }
@@ -669,6 +675,8 @@ impl OAuthClientRepo for MemoryUnitOfWork {
         if let Some(cfg) = &client.custom_claims_config {
             validate_custom_claims_config(cfg)?;
         }
+        validate_default_max_age_secs(client.default_max_age_secs)?;
+        validate_default_acr_values(&client.default_acr_values)?;
         let existing_created_at = self
             .staging
             .oauth_clients
@@ -742,6 +750,11 @@ impl SessionRepo for MemoryUnitOfWork {
         {
             return Err(CoreError::InvalidInput(
                 "sessions_impersonation_reason_check violated".into(),
+            ));
+        }
+        if AuthAssuranceLevel::from_str(&session.acr).is_err() {
+            return Err(CoreError::InvalidInput(
+                "sessions_acr_check violated".into(),
             ));
         }
         if self.staging.sessions.contains_key(&session.id) {
@@ -824,6 +837,42 @@ impl SessionRepo for MemoryUnitOfWork {
             return Ok(true);
         }
         Ok(false)
+    }
+
+    async fn rotate_session_step_up(
+        &mut self,
+        session_id: SessionId,
+        new_session_hash: &str,
+        auth_time: OffsetDateTime,
+        step_up_at: OffsetDateTime,
+        acr: &str,
+        amr: &[String],
+    ) -> Result<Option<Session>, CoreError> {
+        AuthAssuranceLevel::from_str(acr)?;
+        if self
+            .staging
+            .sessions
+            .iter()
+            .any(|(id, s)| *id != session_id && s.session_hash.expose_secret() == new_session_hash)
+        {
+            return Err(CoreError::Conflict(
+                "sessions_session_hash_key violated".into(),
+            ));
+        }
+        if let Some(session) = self.staging.sessions.get_mut(&session_id)
+            && session.revoked_at.is_none()
+            && session.expires_at > step_up_at
+        {
+            session.session_hash =
+                idwick_core::secrets::SecretString::from(new_session_hash.to_owned());
+            session.auth_time = auth_time;
+            session.step_up_at = Some(step_up_at);
+            session.acr = acr.to_owned();
+            session.amr = amr.to_vec();
+            session.last_seen_at = step_up_at;
+            return Ok(Some(session.clone()));
+        }
+        Ok(None)
     }
 
     async fn revoke_session(
@@ -1262,6 +1311,7 @@ impl GovernanceSettingsRepo for MemoryUnitOfWork {
         &mut self,
         settings: &StoredGovernanceSettings,
     ) -> Result<StoredGovernanceSettings, CoreError> {
+        validate_sensitive_action_max_age_secs(settings.sensitive_action_max_age_secs)?;
         self.staging.governance_settings = Some(settings.clone());
         Ok(settings.clone())
     }

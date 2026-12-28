@@ -103,6 +103,7 @@ pub enum OidcAuthorizeOutcome {
     CodeIssued,
     ConsentRequired,
     LoginRequired,
+    StepUpRequired,
     Error,
 }
 

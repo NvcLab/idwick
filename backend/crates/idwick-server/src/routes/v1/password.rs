@@ -525,6 +525,9 @@ pub async fn password_register(
         user_agent: idwick_core::domain::sanitize_user_agent(user_agent.as_deref()),
         ip_address: Some(client_ip.to_string()),
         amr: vec!["pwd".to_owned()],
+        auth_time: now,
+        acr: idwick_core::domain::ACR_AAL1.to_owned(),
+        step_up_at: None,
         impersonated_by: None,
         impersonation_reason: None,
         last_seen_at: now,
@@ -773,6 +776,9 @@ pub async fn password_login(
         user_agent: idwick_core::domain::sanitize_user_agent(user_agent.as_deref()),
         ip_address: Some(client_ip.to_string()),
         amr: vec!["pwd".to_owned()],
+        auth_time: now,
+        acr: idwick_core::domain::ACR_AAL1.to_owned(),
+        step_up_at: None,
         impersonated_by: None,
         impersonation_reason: None,
         last_seen_at: now,
@@ -1225,6 +1231,7 @@ pub async fn set_or_change_password(
 ) -> Result<Json<ProfilePasswordResponse>, ApiProblem> {
     verify_csrf(&state, &headers)?;
     crate::http::session::reject_if_impersonated(&auth.session)?;
+    crate::http::session::require_fresh_step_up_read_only(&state, &auth.session).await?;
     ensure_password_enabled(&state)?;
     let runtime = state.runtime_config.load();
 
@@ -1441,6 +1448,7 @@ pub async fn delete_password(
 ) -> Result<Json<ProfilePasswordDeleteResponse>, ApiProblem> {
     verify_csrf(&state, &headers)?;
     crate::http::session::reject_if_impersonated(&auth.session)?;
+    crate::http::session::require_fresh_step_up_read_only(&state, &auth.session).await?;
     ensure_password_enabled(&state)?;
 
     let Json(req) = payload

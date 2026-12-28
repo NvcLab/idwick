@@ -162,6 +162,7 @@ def _to_access_claims(payload: dict[str, Any]) -> AccessTokenClaims:
         jti=str(payload["jti"]) if payload.get("jti") is not None else None,
         sid=payload["sid"] if isinstance(payload.get("sid"), str) else None,
         client_id=payload["client_id"] if isinstance(payload.get("client_id"), str) else None,
+        acr=payload["acr"] if isinstance(payload.get("acr"), str) else None,
         amr=_extract_str_tuple(payload, "amr"),
         scope=str(payload.get("scope", "")),
         token_use="access",  # noqa: S106
@@ -233,6 +234,9 @@ def _to_id_claims(
     expected_audience: str | Sequence[str],
     authorized_party: str | None,
     expected_nonce: str | None,
+    max_age_seconds: int | None = None,
+    required_acr_values: Sequence[str] | None = None,
+    leeway_seconds: int = 0,
 ) -> IdTokenClaims:
     # OIDC Back-Channel Logout 1.0 §2.4 & §2.8: reject logout+jwt and any non-JWT typ header.
     if header_typ is not None and (not isinstance(header_typ, str) or header_typ.lower() != "jwt"):
@@ -264,6 +268,34 @@ def _to_id_claims(
         raise IdwickTokenError("invalid_nonce", "ID token nonce mismatch")
 
     auth_time = _parse_optional_int_claim(payload, "auth_time")
+    acr = payload["acr"] if isinstance(payload.get("acr"), str) else None
+
+    if max_age_seconds is not None:
+        if max_age_seconds < 0:
+            raise IdwickConfigError("max_age_seconds must be a non-negative integer")
+        if auth_time is None:
+            raise IdwickTokenError(
+                "max_age_exceeded",
+                "ID token is missing auth_time claim required by max_age_seconds",
+            )
+        import time
+
+        now_ts = int(time.time())
+        if now_ts - auth_time > max_age_seconds + leeway_seconds:
+            raise IdwickTokenError(
+                "max_age_exceeded",
+                "ID token auth_time exceeds configured max_age_seconds",
+            )
+
+    if (
+        required_acr_values is not None
+        and len(required_acr_values) > 0
+        and (acr is None or acr not in required_acr_values)
+    ):
+        raise IdwickTokenError(
+            "invalid_acr",
+            "ID token acr claim does not satisfy required_acr_values",
+        )
 
     return IdTokenClaims(
         iss=str(payload["iss"]),
@@ -274,6 +306,7 @@ def _to_id_claims(
         sid=payload["sid"] if isinstance(payload.get("sid"), str) else None,
         azp=azp,
         client_id=payload["client_id"] if isinstance(payload.get("client_id"), str) else None,
+        acr=acr,
         amr=_extract_str_tuple(payload, "amr"),
         auth_time=auth_time,
         nonce=payload["nonce"] if isinstance(payload.get("nonce"), str) else None,
@@ -418,6 +451,8 @@ def verify_id_token_sync(
     jwks_cache: SyncJwksCache,
     nonce: str | None = None,
     authorized_party: str | None = None,
+    max_age_seconds: int | None = None,
+    required_acr_values: Sequence[str] | None = None,
     algorithms: Sequence[str] | None = None,
     leeway_seconds: int = 0,
 ) -> IdTokenClaims:
@@ -436,6 +471,9 @@ def verify_id_token_sync(
         expected_audience=audience,
         authorized_party=authorized_party,
         expected_nonce=nonce,
+        max_age_seconds=max_age_seconds,
+        required_acr_values=required_acr_values,
+        leeway_seconds=leeway_seconds,
     )
 
 
@@ -447,6 +485,8 @@ async def verify_id_token_async(
     jwks_cache: AsyncJwksCache,
     nonce: str | None = None,
     authorized_party: str | None = None,
+    max_age_seconds: int | None = None,
+    required_acr_values: Sequence[str] | None = None,
     algorithms: Sequence[str] | None = None,
     leeway_seconds: int = 0,
 ) -> IdTokenClaims:
@@ -465,4 +505,7 @@ async def verify_id_token_async(
         expected_audience=audience,
         authorized_party=authorized_party,
         expected_nonce=nonce,
+        max_age_seconds=max_age_seconds,
+        required_acr_values=required_acr_values,
+        leeway_seconds=leeway_seconds,
     )

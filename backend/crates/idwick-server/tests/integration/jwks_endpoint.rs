@@ -301,6 +301,7 @@ fn config_fails_fast_when_master_encryption_key_missing_or_invalid() {
         branding: Default::default(),
         impersonation: Default::default(),
         registration: Default::default(),
+        security: Default::default(),
         outbound: Default::default(),
         audit_export: Default::default(),
         oauth_clients: Vec::new(),

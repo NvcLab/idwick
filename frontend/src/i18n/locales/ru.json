@@ -118,7 +118,49 @@
     "invite_email_mismatch": "Этот код приглашения привязан к другому адресу электронной почты.",
     "bound_email_required": "Укажите привязанный email, чтобы отправить письмо с приглашением.",
     "email_not_configured": "Отправка почты не настроена на этом сервере.",
-    "invite_not_found": "Приглашение на регистрацию не найдено."
+    "invite_not_found": "Приглашение на регистрацию не найдено.",
+    "step_up_required": "Для выполнения этого чувствительного действия требуется повторное подтверждение личности.",
+    "step_up_identity_mismatch": "Аккаунт, через который вы прошли повторный вход, не совпадает с текущим аккаунтом.",
+    "step_up_session_mismatch": "Сессия изменилась во время проверки. Повторите попытку.",
+    "step_up_challenge_invalid": "Код подтверждения недействителен или истёк. Запросите новый код.",
+    "unmet_authentication_requirements": "Приложение требует усиленную аутентификацию (Passkey или 2FA через приложение-аутентификатор).",
+    "unsupported_step_up_method": "Выбранный способ подтверждения не поддерживается.",
+    "provider_not_linked": "Этот провайдер не привязан к вашей учётной записи."
+  },
+  "stepUp": {
+    "title": "Подтвердите личность",
+    "subtitle": "Повторно подтвердите личность, чтобы продолжить выполнение этого действия.",
+    "dialogTitle": "Подтверждение личности",
+    "dialogSubtitle": "В целях безопасности подтвердите текущую сессию перед продолжением.",
+    "showcaseTitle": "Усиленная проверка",
+    "showcaseSubtitle": "{{brand}} проверяет свежесть входа и уровень аутентификации перед чувствительными операциями.",
+    "badgeAal1": "Свежий вход (AAL1)",
+    "badgeAal2": "Требуется 2FA / Passkey (AAL2)",
+    "maxAgeImmediate": "Требуется немедленная повторная проверка",
+    "maxAgeWindow": "Вход не старше {{seconds}} сек.",
+    "methods": {
+      "passkey": "Passkey",
+      "totp": "Аутентификатор",
+      "password": "Пароль",
+      "email_otp": "Код на почту",
+      "oauth": "Провайдер"
+    },
+    "passkeyPrompt": "Используйте зарегистрированный ключ доступа (Passkey) для подтверждения.",
+    "passkeyButton": "Подтвердить через Passkey",
+    "totpCodeLabel": "6-значный код из аутентификатора",
+    "passwordLabel": "Текущий пароль",
+    "emailOtpPrompt": "Отправить одноразовый 6-значный код на подтверждённый адрес электронной почты.",
+    "sendEmailCodeButton": "Отправить код подтверждения",
+    "emailOtpCodeLabel": "Код подтверждения из письма",
+    "resendCodeButton": "Отправить снова",
+    "oauthPrompt": "Пройдите повторный вход через привязанного провайдера для подтверждения сессии.",
+    "reauthWithProvider": "Подтвердить через {{provider}}",
+    "verifyButton": "Подтвердить и продолжить",
+    "enrollAal2Title": "Настройте усиленную защиту (AAL2)",
+    "enrollAal2Desc": "Для этого запроса требуется Passkey или приложение-аутентификатор (TOTP). Настройте один из них прямо сейчас.",
+    "enrollPasskeyButton": "Зарегистрировать Passkey",
+    "enrollTotpButton": "Настроить аутентификатор (TOTP)",
+    "enrollTotpConfirmButton": "Активировать и продолжить"
   },
   "login": {
     "title": "Вход в {{brand}}",
@@ -565,7 +607,21 @@
       "resetConfirmTitle": "Сбросить настройки к значениям из конфига?",
       "resetConfirmDesc": "Переопределение в базе данных будет удалено, и сразу вступят в силу значения из YAML и переменных окружения.",
       "tabs": {
-        "registration": "Регистрация"
+        "registration": "Регистрация",
+        "security": "Безопасность и Step-Up"
+      },
+      "security": {
+        "sensitiveMaxAgeLabel": "Окно свежести входа для чувствительных действий в профиле",
+        "sensitiveMaxAgeHint": "Требовать недавнее подтверждение входа перед сменой/удалением пароля, отключением 2FA, перегенерацией резервных кодов и управлением Passkey. Укажите 0 для отключения.",
+        "secondsUnit": "сек.",
+        "invalidRange": "Введите целое число от 0 до 86400 секунд.",
+        "saved": "Настройки безопасности и step-up сохранены.",
+        "presets": {
+          "0": "Отключено (0с)",
+          "300": "5 мин",
+          "900": "15 мин",
+          "3600": "1 час"
+        }
       },
       "registration": {
         "modeLabel": "Режим регистрации",
@@ -737,6 +793,14 @@
       "allowedScopes": "Разрешённые scopes (через пробел или запятую)",
       "backchannelLogoutUri": "Back-Channel Logout URI (опционально)",
       "backchannelLogoutSessionRequired": "Требовать идентификатор сессии (sid) в Back-Channel Logout токенах",
+      "defaultMaxAgeSecs": "Default max_age (сек., опционально)",
+      "defaultMaxAgePlaceholder": "напр. 300",
+      "defaultAcrValues": "Требование ACR по умолчанию",
+      "defaultAcrOptions": {
+        "none": "Нет (по умолчанию)",
+        "aal1": "AAL1 (urn:idwick:aal:1)",
+        "aal2": "AAL2 (urn:idwick:aal:2)"
+      },
       "rotateSecret": "Ротировать секрет",
       "snippets": "Сниппеты интеграции",
       "snippetsTitle": "Сниппеты интеграции",
@@ -757,7 +821,8 @@
         "nameRequired": "Укажите название клиента.",
         "grantsRequired": "Выберите хотя бы один разрешённый тип grant.",
         "redirectUrisRequired": "Укажите хотя бы один точный Redirect URI.",
-        "scopesRequired": "Укажите хотя бы один scope."
+        "scopesRequired": "Укажите хотя бы один scope.",
+        "invalidMaxAge": "Введите неотрицательное целое число секунд."
       }
     },
     "users": {

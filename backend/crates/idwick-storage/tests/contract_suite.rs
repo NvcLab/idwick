@@ -157,6 +157,8 @@ async fn postgres_storage_passes_contract_suite_and_advisory_locks() {
         backchannel_logout_uri: None,
         backchannel_logout_session_required: false,
         custom_claims_config: None,
+        default_max_age_secs: None,
+        default_acr_values: Vec::new(),
         created_at: now,
         updated_at: now,
     };

@@ -35,6 +35,7 @@ export interface AccessTokenClaims extends JWTPayload {
   jti: string
   sid?: string
   client_id?: string
+  acr?: string
   amr?: string[]
   scope: string
   token_use: 'access'
@@ -53,6 +54,7 @@ export interface IdTokenClaims extends JWTPayload {
   sid?: string
   azp?: string
   client_id?: string
+  acr?: string
   amr?: string[]
   auth_time?: number
   nonce?: string
@@ -98,6 +100,10 @@ export interface VerifyIdTokenOptions extends VerifyTokenOptions {
   nonce?: string
   /** Expected `azp` (authorized party) claim per OIDC Core §3.1.3.7. */
   authorizedParty?: string
+  /** Maximum permitted elapsed seconds since `auth_time` per OIDC Core §3.1.2.1. */
+  maxAgeSeconds?: number
+  /** Acceptable OIDC `acr` values (e.g. `['urn:idwick:aal:2']`). */
+  requiredAcrValues?: readonly string[]
 }
 
 function validateAllowedAlgorithms(algorithms: readonly string[] | undefined): string[] {
@@ -351,6 +357,35 @@ export async function verifyIdToken(
 
   if (options.nonce !== undefined && payload.nonce !== options.nonce) {
     throw new IdwickTokenError('invalid_nonce', 'ID token nonce mismatch')
+  }
+
+  if (options.maxAgeSeconds !== undefined) {
+    if (!Number.isInteger(options.maxAgeSeconds) || options.maxAgeSeconds < 0) {
+      throw new IdwickConfigError('maxAgeSeconds must be a non-negative integer')
+    }
+    if (typeof payload.auth_time !== 'number' || !Number.isFinite(payload.auth_time)) {
+      throw new IdwickTokenError(
+        'max_age_exceeded',
+        'ID token is missing auth_time claim required by maxAgeSeconds',
+      )
+    }
+    const nowSeconds = Math.floor((options.now ? options.now() : Date.now()) / 1000)
+    const tolerance = options.clockToleranceSeconds ?? 0
+    if (nowSeconds - payload.auth_time > options.maxAgeSeconds + tolerance) {
+      throw new IdwickTokenError(
+        'max_age_exceeded',
+        'ID token auth_time exceeds configured maxAgeSeconds',
+      )
+    }
+  }
+
+  if (options.requiredAcrValues !== undefined && options.requiredAcrValues.length > 0) {
+    if (typeof payload.acr !== 'string' || !options.requiredAcrValues.includes(payload.acr)) {
+      throw new IdwickTokenError(
+        'invalid_acr',
+        'ID token acr claim does not satisfy requiredAcrValues',
+      )
+    }
   }
 
   return payload as IdTokenClaims

@@ -201,6 +201,7 @@ impl OidcService {
             aud: Some(claims.aud),
             iss: Some(claims.iss),
             jti: Some(claims.jti),
+            acr: claims.acr,
             act: claims.act,
         }))
     }
@@ -251,6 +252,7 @@ impl OidcService {
             aud: Some(stored.client_id.as_str().to_owned()),
             iss: Some(config.issuer.clone()),
             jti: Some(stored.id.to_string()),
+            acr: None,
             act: None,
         }))
     }

@@ -79,7 +79,9 @@ fn map_oidc_error(err: &OidcError) -> Response {
         OidcError::InvalidClient(_) | OidcError::InvalidToken(_) | OidcError::LoginRequired(_) => {
             StatusCode::UNAUTHORIZED
         }
-        OidcError::AccessDenied(_) | OidcError::ConsentRequired(_) => StatusCode::FORBIDDEN,
+        OidcError::AccessDenied(_)
+        | OidcError::ConsentRequired(_)
+        | OidcError::UnmetAuthenticationRequirements(_) => StatusCode::FORBIDDEN,
         OidcError::ServerError(_) => StatusCode::INTERNAL_SERVER_ERROR,
         OidcError::InvalidRequest(_)
         | OidcError::UnauthorizedClient(_)
@@ -326,6 +328,8 @@ pub struct AuthorizeQuery {
     pub code_challenge: Option<String>,
     pub code_challenge_method: Option<String>,
     pub prompt: Option<String>,
+    pub max_age: Option<String>,
+    pub acr_values: Option<String>,
 }
 
 /// `GET /oauth/authorize`
@@ -358,6 +362,14 @@ pub async fn authorize(
     let runtime = state.runtime_config.load();
     let session_cookie = extract_cookie(&headers, &runtime.session_cookie_name);
 
+    let (max_age, max_age_malformed) = match params.max_age.as_deref().map(str::trim) {
+        None | Some("") => (None, false),
+        Some(raw) => match raw.parse::<u64>() {
+            Ok(secs) => (Some(secs), false),
+            Err(_) => (None, true),
+        },
+    };
+
     let req = AuthorizeRequest {
         response_type: params.response_type,
         client_id: params.client_id,
@@ -368,6 +380,9 @@ pub async fn authorize(
         code_challenge: params.code_challenge,
         code_challenge_method: params.code_challenge_method,
         prompt: params.prompt,
+        max_age,
+        max_age_malformed,
+        acr_values: params.acr_values,
         require_consent: runtime.serve_ui,
     };
 
@@ -406,6 +421,27 @@ pub async fn authorize(
                     "authentication required",
                 )
             }
+        }
+        Ok(AuthorizeOutcome::StepUpRequired {
+            required_acr,
+            max_age,
+        }) => {
+            state
+                .metrics
+                .record_oidc_authorize(OidcAuthorizeOutcome::StepUpRequired);
+            let sanitized_return = strip_prompt_login_from_uri(&original_uri.to_string());
+            let safe_return = crate::http::session::validate_return_to(&sanitized_return)
+                .unwrap_or_else(|_| "/profile".to_owned());
+            let mut serializer = form_urlencoded::Serializer::new(String::new());
+            serializer.append_pair("return_to", &safe_return);
+            if let Some(ref acr) = required_acr {
+                serializer.append_pair("required_acr", acr);
+            }
+            if let Some(secs) = max_age {
+                serializer.append_pair("max_age", &secs.to_string());
+            }
+            let encoded = serializer.finish();
+            redirect_response(&format!("/step-up?{encoded}"))
         }
         Ok(AuthorizeOutcome::ConsentRequired { challenge_token }) => {
             state

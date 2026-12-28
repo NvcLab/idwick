@@ -3,7 +3,18 @@ export const SESSION_STORAGE_SYNC_KEY = 'idwick:session_sync'
 
 const KICKOUT_COOLDOWN_MS = 1_000
 
-const PROTECTED_ROUTE_PREFIXES = ['/profile', '/admin', '/consent', '/device'] as const
+const PROTECTED_ROUTE_PREFIXES = ['/profile', '/admin', '/consent', '/device', '/step-up'] as const
+
+const CREDENTIAL_VERIFY_ERROR_CODES = new Set([
+  'invalid_credentials',
+  'invalid_mfa_code',
+  'invalid_otp_code',
+  'mfa_verification_failed',
+  'step_up_challenge_invalid',
+  'webauthn_challenge_invalid',
+  'passkey_not_found',
+  'telegram_widget_replayed',
+])
 
 const PUBLIC_AUTH_ENDPOINT_PREFIXES = [
   '/api/v1/ui/config',
@@ -150,6 +161,9 @@ export function shouldTriggerKickoutForResponse(
         : undefined
 
   if (status === 401) {
+    if (code && CREDENTIAL_VERIFY_ERROR_CODES.has(code)) {
+      return null
+    }
     return {
       code: code ?? 'session_invalid',
       reason: 'revoked',

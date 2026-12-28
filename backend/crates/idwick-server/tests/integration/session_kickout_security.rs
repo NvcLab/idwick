@@ -155,6 +155,8 @@ async fn setup_harness(backchannel_logout_uri: Option<String>) -> KickoutHarness
         backchannel_logout_uri,
         backchannel_logout_session_required: true,
         custom_claims_config: None,
+        default_max_age_secs: None,
+        default_acr_values: Vec::new(),
         created_at: now,
         updated_at: now,
     })
@@ -213,6 +215,9 @@ async fn seed_session(
         user_id,
         session_hash: SecretString::from(sha256_hex(raw_token)),
         amr: vec!["pwd".to_owned()],
+        auth_time: now,
+        acr: idwick_core::domain::ACR_AAL1.to_owned(),
+        step_up_at: None,
         impersonated_by,
         impersonation_reason: impersonated_by.map(|_| "support ticket".to_owned()),
         ip_address: Some("203.0.113.10".to_owned()),

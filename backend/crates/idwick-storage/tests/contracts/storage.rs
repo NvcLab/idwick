@@ -331,6 +331,8 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             backchannel_logout_uri: None,
             backchannel_logout_session_required: false,
             custom_claims_config: None,
+            default_max_age_secs: Some(600),
+            default_acr_values: vec![idwick_core::domain::ACR_AAL1.into()],
             created_at: now,
             updated_at: now,
         },
@@ -350,6 +352,8 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             backchannel_logout_uri: Some("https://api.example.com/logout".into()),
             backchannel_logout_session_required: false,
             custom_claims_config: None,
+            default_max_age_secs: None,
+            default_acr_values: Vec::new(),
             created_at: now,
             updated_at: now,
         },
@@ -389,6 +393,11 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             vec![GRANT_AUTHORIZATION_CODE, GRANT_DEVICE_CODE]
         );
         assert_eq!(fetched.signing_algorithm, SigningAlgorithm::Es256);
+        assert_eq!(fetched.default_max_age_secs, Some(600));
+        assert_eq!(
+            fetched.default_acr_values,
+            vec![idwick_core::domain::ACR_AAL1]
+        );
         assert_eq!(fetched.created_at, now);
 
         let fetched_conf = tx
@@ -417,16 +426,25 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             backchannel_logout_uri: None,
             backchannel_logout_session_required: false,
             custom_claims_config: None,
+            default_max_age_secs: Some(300),
+            default_acr_values: vec![idwick_core::domain::ACR_AAL2.into()],
             created_at: now,
             updated_at: now,
         };
         let created = tx.create_oauth_client(&crud_client).await.unwrap();
         assert_eq!(created.allowed_grants, vec![GRANT_CLIENT_CREDENTIALS]);
         assert_eq!(created.signing_algorithm, SigningAlgorithm::Rs256);
+        assert_eq!(created.default_max_age_secs, Some(300));
+        assert_eq!(
+            created.default_acr_values,
+            vec![idwick_core::domain::ACR_AAL2]
+        );
 
         crud_client.allowed_grants =
             vec![GRANT_CLIENT_CREDENTIALS.into(), GRANT_DEVICE_CODE.into()];
         crud_client.signing_algorithm = SigningAlgorithm::Es256;
+        crud_client.default_max_age_secs = None;
+        crud_client.default_acr_values = Vec::new();
         crud_client.updated_at = now + Duration::seconds(120);
         let updated = tx.update_oauth_client(&crud_client).await.unwrap();
         assert_eq!(
@@ -434,6 +452,8 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             vec![GRANT_CLIENT_CREDENTIALS, GRANT_DEVICE_CODE]
         );
         assert_eq!(updated.signing_algorithm, SigningAlgorithm::Es256);
+        assert_eq!(updated.default_max_age_secs, None);
+        assert!(updated.default_acr_values.is_empty());
 
         crud_client.allowed_grants = default_grants.clone();
         crud_client.signing_algorithm = SigningAlgorithm::EdDsa;
@@ -460,6 +480,9 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
         user_agent: Some("Firefox".into()),
         ip_address: Some("198.51.100.42".into()),
         amr: vec!["pwd".into(), "otp".into(), "mfa".into()],
+        auth_time: now,
+        acr: idwick_core::domain::ACR_AAL2.into(),
+        step_up_at: None,
         impersonated_by: None,
         impersonation_reason: None,
         last_seen_at: now,
@@ -494,6 +517,9 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             user_agent: Some("Chrome".into()),
             ip_address: Some("198.51.100.43".into()),
             amr: Vec::new(),
+            auth_time: now + Duration::seconds(1),
+            acr: idwick_core::domain::ACR_AAL1.into(),
+            step_up_at: None,
             impersonated_by: None,
             impersonation_reason: None,
             last_seen_at: now + Duration::seconds(1),
@@ -508,6 +534,9 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             user_agent: Some("Safari".into()),
             ip_address: Some("198.51.100.44".into()),
             amr: Vec::new(),
+            auth_time: now + Duration::seconds(2),
+            acr: idwick_core::domain::ACR_AAL1.into(),
+            step_up_at: None,
             impersonated_by: None,
             impersonation_reason: None,
             last_seen_at: now + Duration::seconds(2),
@@ -570,6 +599,9 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             user_agent: Some("Firefox".into()),
             ip_address: Some("198.51.100.45".into()),
             amr: vec!["pwd".into()],
+            auth_time: now + Duration::seconds(10),
+            acr: idwick_core::domain::ACR_AAL1.into(),
+            step_up_at: None,
             impersonated_by: None,
             impersonation_reason: None,
             last_seen_at: now + Duration::seconds(10),
@@ -854,6 +886,9 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
         user_agent: None,
         ip_address: None,
         amr: Vec::new(),
+        auth_time: now - Duration::days(2),
+        acr: idwick_core::domain::ACR_AAL1.into(),
+        step_up_at: None,
         impersonated_by: None,
         impersonation_reason: None,
         last_seen_at: now - Duration::days(2),
@@ -1130,6 +1165,8 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             backchannel_logout_uri: None,
             backchannel_logout_session_required: false,
             custom_claims_config: Some(claims_cfg.clone()),
+            default_max_age_secs: None,
+            default_acr_values: Vec::new(),
             created_at: now,
             updated_at: now,
         };
@@ -1181,6 +1218,9 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
                 user_agent: None,
                 ip_address: None,
                 amr: vec!["impersonation".into()],
+                auth_time: now,
+                acr: idwick_core::domain::ACR_AAL1.into(),
+                step_up_at: None,
                 impersonated_by: Some(admin_actor.id),
                 impersonation_reason: Some("self".into()),
                 last_seen_at: now,
@@ -1217,6 +1257,9 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             user_agent: Some("SupportBrowser".into()),
             ip_address: Some("198.51.100.99".into()),
             amr: vec!["impersonation".into()],
+            auth_time: now,
+            acr: idwick_core::domain::ACR_AAL1.into(),
+            step_up_at: None,
             impersonated_by: Some(admin_actor.id),
             impersonation_reason: Some("Ticket #123".into()),
             last_seen_at: now,
@@ -1499,6 +1542,8 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             backchannel_logout_uri: None,
             backchannel_logout_session_required: false,
             custom_claims_config: None,
+            default_max_age_secs: None,
+            default_acr_values: Vec::new(),
             created_at: sid_now,
             updated_at: sid_now,
         };
@@ -1507,6 +1552,9 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             user_id: sid_user.id,
             session_hash: SecretString::from(format!("sid-session-hash-{suffix}")),
             amr: vec!["pwd".into()],
+            auth_time: sid_now,
+            acr: idwick_core::domain::ACR_AAL1.into(),
+            step_up_at: None,
             impersonated_by: None,
             impersonation_reason: None,
             ip_address: None,
@@ -1590,6 +1638,7 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             registration_mode: RegistrationMode::InviteOnly,
             allowed_email_domains: vec!["example.com".to_owned(), "corp.io".to_owned()],
             allow_existing_users_outside_domains: true,
+            sensitive_action_max_age_secs: 300,
             updated_at: gov_now,
         };
         let saved = tx
@@ -1606,6 +1655,7 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             registration_mode: RegistrationMode::Closed,
             allowed_email_domains: vec![],
             allow_existing_users_outside_domains: false,
+            sensitive_action_max_age_secs: 0,
             updated_at: gov_now + Duration::seconds(10),
         };
         let saved2 = tx
@@ -1617,6 +1667,73 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
         assert!(!tx.delete_governance_settings().await.unwrap());
         assert!(tx.get_governance_settings().await.unwrap().is_none());
         tx.commit().await.unwrap();
+
+        // 13b. Atomic step-up session rotation contract: old session_hash is immediately
+        // invalidated while new session_hash resolves with updated auth_time, step_up_at, acr, amr.
+        let step_up_now = gov_now + Duration::minutes(10);
+        let orig_hash = format!("step-up-orig-hash-{suffix}");
+        let rotated_hash = format!("step-up-new-hash-{suffix}");
+        let step_up_session = Session {
+            id: SessionId::new_at(gov_now),
+            user_id: user.id,
+            session_hash: SecretString::from(orig_hash.clone()),
+            user_agent: Some("StepUpBrowser".into()),
+            ip_address: Some("198.51.100.77".into()),
+            amr: vec!["pwd".into()],
+            auth_time: gov_now,
+            acr: idwick_core::domain::ACR_AAL1.into(),
+            step_up_at: None,
+            impersonated_by: None,
+            impersonation_reason: None,
+            last_seen_at: gov_now,
+            expires_at: gov_now + Duration::hours(2),
+            revoked_at: None,
+            created_at: gov_now,
+        };
+        {
+            let mut tx = storage.begin().await.unwrap();
+            tx.create_session(&step_up_session).await.unwrap();
+            let rotated = tx
+                .rotate_session_step_up(
+                    step_up_session.id,
+                    &rotated_hash,
+                    step_up_now,
+                    step_up_now,
+                    idwick_core::domain::ACR_AAL2,
+                    &["pwd".into(), "otp".into(), "mfa".into()],
+                )
+                .await
+                .unwrap()
+                .expect("active session must rotate on step-up");
+            assert_eq!(rotated.session_hash.expose_secret(), rotated_hash);
+            assert_eq!(rotated.auth_time, step_up_now);
+            assert_eq!(rotated.step_up_at, Some(step_up_now));
+            assert_eq!(rotated.acr, idwick_core::domain::ACR_AAL2);
+            assert_eq!(rotated.amr, vec!["pwd", "otp", "mfa"]);
+            assert!(tx.find_session_by_hash(&orig_hash).await.unwrap().is_none());
+            assert!(
+                tx.find_session_by_hash(&rotated_hash)
+                    .await
+                    .unwrap()
+                    .is_some()
+            );
+            tx.commit().await.unwrap();
+        }
+        assert!(
+            storage
+                .find_active_session_with_user(&orig_hash, step_up_now)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let (found_rotated, _) = storage
+            .find_active_session_with_user(&rotated_hash, step_up_now)
+            .await
+            .unwrap()
+            .expect("rotated session must resolve via pool-level lookup");
+        assert_eq!(found_rotated.acr, idwick_core::domain::ACR_AAL2);
+        assert_eq!(found_rotated.step_up_at, Some(step_up_now));
+        assert_eq!(found_rotated.auth_time, step_up_now);
 
         // Registration invites: create, duplicate hash conflict, FOR UPDATE lookup, atomic increment,
         // redemption tracking, status filtering (active/used/expired/revoked), and idempotent revoke.

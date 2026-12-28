@@ -9,6 +9,7 @@ use axum::extract::rejection::JsonRejection;
 use axum::http::HeaderMap;
 use idwick_core::domain::{
     AuditLogEntry, RegistrationMode, StoredGovernanceSettings, normalize_allowed_email_domains,
+    validate_sensitive_action_max_age_secs,
 };
 use idwick_core::ids::AuditLogId;
 use serde::{Deserialize, Serialize};
@@ -37,6 +38,8 @@ pub struct AdminGovernanceSettingsResponse {
     pub allowed_email_domains: Vec<String>,
     /// Whether existing users outside `allowed_email_domains` may still sign in.
     pub allow_existing_users_outside_domains: bool,
+    /// Maximum elapsed seconds since active authentication for sensitive `/profile` actions (`0` disables).
+    pub sensitive_action_max_age_secs: u64,
     #[serde(
         skip_serializing_if = "Option::is_none",
         with = "time::serde::rfc3339::option"
@@ -51,6 +54,7 @@ impl From<EffectiveRegistrationPolicy> for AdminGovernanceSettingsResponse {
             registration_mode: policy.registration_mode.as_str().to_owned(),
             allowed_email_domains: policy.allowed_email_domains,
             allow_existing_users_outside_domains: policy.allow_existing_users_outside_domains,
+            sensitive_action_max_age_secs: policy.sensitive_action_max_age_secs,
             updated_at: policy.updated_at,
         }
     }
@@ -67,6 +71,10 @@ pub struct UpsertAdminGovernanceSettingsRequest {
     /// Whether existing users outside `allowed_email_domains` may still sign in (default `true`).
     #[serde(default = "default_true")]
     pub allow_existing_users_outside_domains: bool,
+    /// Optional override for built-in `/profile` sensitive-action re-auth max age in seconds (`0` disables, max `86400`).
+    /// When omitted, preserves the current effective value.
+    #[serde(default)]
+    pub sensitive_action_max_age_secs: Option<u64>,
 }
 
 const fn default_true() -> bool {
@@ -129,18 +137,33 @@ pub async fn upsert_admin_governance_settings(
     let now = state.clock.now();
     let (client_ip, user_agent) = extract_ip_and_ua(&state, peer_ip, &headers);
 
-    let stored = StoredGovernanceSettings {
-        registration_mode,
-        allowed_email_domains,
-        allow_existing_users_outside_domains: req.allow_existing_users_outside_domains,
-        updated_at: now,
-    };
-
     let mut tx = state
         .storage
         .begin()
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    let sensitive_action_max_age_secs = match req.sensitive_action_max_age_secs {
+        Some(secs) => validate_sensitive_action_max_age_secs(secs)
+            .map_err(|err| ApiProblem::from_core_error(&err))?,
+        None => {
+            crate::http::registration::resolve_effective_registration_policy_in_tx(
+                &state,
+                tx.as_mut(),
+            )
+            .await?
+            .sensitive_action_max_age_secs
+        }
+    };
+
+    let stored = StoredGovernanceSettings {
+        registration_mode,
+        allowed_email_domains,
+        allow_existing_users_outside_domains: req.allow_existing_users_outside_domains,
+        sensitive_action_max_age_secs,
+        updated_at: now,
+    };
+
     let saved = tx
         .upsert_governance_settings(&stored)
         .await
@@ -156,6 +179,7 @@ pub async fn upsert_admin_governance_settings(
             "registration_mode": saved.registration_mode.as_str(),
             "allowed_email_domains_count": saved.allowed_email_domains.len(),
             "allow_existing_users_outside_domains": saved.allow_existing_users_outside_domains,
+            "sensitive_action_max_age_secs": saved.sensitive_action_max_age_secs,
         }),
         created_at: now,
     })
@@ -171,6 +195,7 @@ pub async fn upsert_admin_governance_settings(
         registration_mode: saved.registration_mode.as_str().to_owned(),
         allowed_email_domains: saved.allowed_email_domains,
         allow_existing_users_outside_domains: saved.allow_existing_users_outside_domains,
+        sensitive_action_max_age_secs: saved.sensitive_action_max_age_secs,
         updated_at: Some(saved.updated_at),
     }))
 }

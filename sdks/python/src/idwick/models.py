@@ -90,6 +90,7 @@ class DiscoveryDocument(BaseModel):
     introspection_endpoint_auth_methods_supported: list[str] = Field(default_factory=list)
     grant_types_supported: list[str] = Field(default_factory=list)
     code_challenge_methods_supported: list[str] = Field(default_factory=list)
+    acr_values_supported: list[str] = Field(default_factory=list)
     claims_supported: list[str] = Field(default_factory=list)
     backchannel_logout_supported: bool = False
     backchannel_logout_session_supported: bool = False
@@ -167,6 +168,7 @@ class IntrospectResponse(BaseModel):
     aud: str | list[str] | None = None
     iss: str | None = None
     jti: str | None = None
+    acr: str | None = None
     act: ActorClaim | None = None
 
 
@@ -196,6 +198,7 @@ class AccessTokenClaims(BaseModel):
     jti: str | None = None
     sid: str | None = None
     client_id: str | None = None
+    acr: str | None = None
     amr: tuple[str, ...] = ()
     scope: str = ""
     token_use: str = "access"  # noqa: S105
@@ -228,6 +231,7 @@ class IdTokenClaims(BaseModel):
     sid: str | None = None
     azp: str | None = None
     client_id: str | None = None
+    acr: str | None = None
     amr: tuple[str, ...] = ()
     auth_time: int | None = None
     nonce: str | None = None
@@ -258,6 +262,7 @@ class IdwickUser(BaseModel):
     jti: str | None = None
     sid: str | None = None
     client_id: str | None = None
+    acr: str | None = None
     amr: tuple[str, ...] = ()
     scopes: tuple[str, ...] = ()
     role: str | None = None
@@ -291,6 +296,7 @@ class IdwickUser(BaseModel):
             jti=claims.jti,
             sid=claims.sid,
             client_id=claims.client_id,
+            acr=claims.acr,
             amr=claims.amr,
             scopes=claims.scopes,
             role=claims.role,

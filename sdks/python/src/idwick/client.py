@@ -90,6 +90,8 @@ def build_authorization_url(
     scope: str = "openid profile email",
     nonce: str | None = None,
     prompt: str | None = None,
+    acr_values: str | Sequence[str] | None = None,
+    max_age: int | None = None,
     allow_insecure_http: bool = False,
 ) -> str:
     """Build an OIDC Authorization Code + PKCE (`S256`) authorization URL."""
@@ -124,6 +126,18 @@ def build_authorization_url(
         query_items["nonce"] = nonce
     if prompt:
         query_items["prompt"] = prompt
+    if acr_values is not None:
+        raw_acr = (
+            acr_values.strip()
+            if isinstance(acr_values, str)
+            else " ".join(v.strip() for v in acr_values if v.strip())
+        )
+        if raw_acr:
+            query_items["acr_values"] = raw_acr
+    if max_age is not None:
+        if isinstance(max_age, bool) or max_age < 0:
+            raise IdwickConfigError("max_age must be a non-negative integer")
+        query_items["max_age"] = str(max_age)
     return urlunsplit(
         (parts.scheme, parts.netloc, parts.path, urlencode(query_items), parts.fragment)
     )
@@ -395,6 +409,8 @@ class IdwickClient:
         audience: str | Sequence[str] | None = None,
         nonce: str | None = None,
         authorized_party: str | None = None,
+        max_age_seconds: int | None = None,
+        required_acr_values: Sequence[str] | None = None,
         leeway_seconds: int = 0,
     ) -> IdTokenClaims:
         """Verify an idwick OIDC `id_token` against the cached JWKS."""
@@ -410,6 +426,8 @@ class IdwickClient:
             jwks_cache=self.jwks_cache,
             nonce=nonce,
             authorized_party=authorized_party,
+            max_age_seconds=max_age_seconds,
+            required_acr_values=required_acr_values,
             algorithms=self._algorithms,
             leeway_seconds=leeway_seconds,
         )
@@ -918,6 +936,8 @@ class AsyncIdwickClient:
         audience: str | Sequence[str] | None = None,
         nonce: str | None = None,
         authorized_party: str | None = None,
+        max_age_seconds: int | None = None,
+        required_acr_values: Sequence[str] | None = None,
         leeway_seconds: int = 0,
     ) -> IdTokenClaims:
         """Verify an idwick OIDC `id_token` against the cached JWKS."""
@@ -933,6 +953,8 @@ class AsyncIdwickClient:
             jwks_cache=self.jwks_cache,
             nonce=nonce,
             authorized_party=authorized_party,
+            max_age_seconds=max_age_seconds,
+            required_acr_values=required_acr_values,
             algorithms=self._algorithms,
             leeway_seconds=leeway_seconds,
         )

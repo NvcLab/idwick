@@ -2,6 +2,7 @@ use async_trait::async_trait;
 use idwick_core::CoreError;
 use idwick_core::domain::{
     RegistrationInvite, RegistrationInviteRedemption, StoredGovernanceSettings,
+    validate_sensitive_action_max_age_secs,
 };
 use idwick_core::ids::InviteId;
 use idwick_core::ports::{GovernanceSettingsRepo, InviteListFilter, InviteRepo, Paginated};
@@ -23,6 +24,7 @@ impl GovernanceSettingsRepo for PostgresUnitOfWork {
                 registration_mode,
                 allowed_email_domains,
                 allow_existing_users_outside_domains,
+                sensitive_action_max_age_secs,
                 updated_at
             FROM governance_settings
             WHERE id = 'default'
@@ -39,6 +41,12 @@ impl GovernanceSettingsRepo for PostgresUnitOfWork {
         &mut self,
         settings: &StoredGovernanceSettings,
     ) -> Result<StoredGovernanceSettings, CoreError> {
+        validate_sensitive_action_max_age_secs(settings.sensitive_action_max_age_secs)?;
+        let sensitive_max_age_i32 =
+            i32::try_from(settings.sensitive_action_max_age_secs).map_err(|_| {
+                CoreError::InvalidInput("sensitive_action_max_age_secs out of range".into())
+            })?;
+
         let row = sqlx::query_as::<_, GovernanceSettingsRow>(
             r#"
             INSERT INTO governance_settings (
@@ -46,24 +54,28 @@ impl GovernanceSettingsRepo for PostgresUnitOfWork {
                 registration_mode,
                 allowed_email_domains,
                 allow_existing_users_outside_domains,
+                sensitive_action_max_age_secs,
                 updated_at
             )
-            VALUES ('default', $1, $2, $3, $4)
+            VALUES ('default', $1, $2, $3, $4, $5)
             ON CONFLICT (id) DO UPDATE SET
                 registration_mode = EXCLUDED.registration_mode,
                 allowed_email_domains = EXCLUDED.allowed_email_domains,
                 allow_existing_users_outside_domains = EXCLUDED.allow_existing_users_outside_domains,
+                sensitive_action_max_age_secs = EXCLUDED.sensitive_action_max_age_secs,
                 updated_at = EXCLUDED.updated_at
             RETURNING
                 registration_mode,
                 allowed_email_domains,
                 allow_existing_users_outside_domains,
+                sensitive_action_max_age_secs,
                 updated_at
             "#,
         )
         .bind(settings.registration_mode.as_str())
         .bind(&settings.allowed_email_domains)
         .bind(settings.allow_existing_users_outside_domains)
+        .bind(sensitive_max_age_i32)
         .bind(settings.updated_at)
         .fetch_one(self.conn())
         .await

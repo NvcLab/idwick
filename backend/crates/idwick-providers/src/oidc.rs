@@ -261,6 +261,9 @@ impl IdentityProvider for CustomOidcProvider {
             params.push(("code_challenge", req.code_challenge.as_str()));
             params.push(("code_challenge_method", "S256"));
         }
+        if let Some(prompt) = req.prompt.as_deref() {
+            params.push(("prompt", prompt));
+        }
 
         Ok(ProviderAuthStart {
             authorization_url: build_authorize_url(

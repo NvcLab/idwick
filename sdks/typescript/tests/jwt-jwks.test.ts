@@ -561,4 +561,69 @@ describe('JWT verification and JWKS caching', () => {
     expect(() => new JwksCache({ jwksUri: 'http://127.0.0.1:8080/.well-known/jwks.json' })).not.toThrow()
     expect(() => new JwksCache({ jwksUri: 'http://[::1]:8080/.well-known/jwks.json' })).not.toThrow()
   })
+
+  it('enforces maxAgeSeconds and requiredAcrValues when verifying ID tokens', async () => {
+    const key = await makeEd25519Key('step-up-key-1')
+    const state = { keys: [key.publicJwk], etag: '"etag-step-up"' }
+    const { mockFetch } = makeJwksFetch(state)
+    const nowMs = 1_750_000_000_000
+    const nowSec = Math.floor(nowMs / 1000)
+    const clock = () => nowMs
+    const cache = new JwksCache({ jwksUri: JWKS_URI, fetch: mockFetch, now: clock })
+
+    const signId = async (extra: Record<string, unknown>) =>
+      new SignJWT({ ...extra })
+        .setProtectedHeader({ alg: 'EdDSA', kid: 'step-up-key-1', typ: 'JWT' })
+        .setIssuer(ISSUER)
+        .setSubject('user-step-up')
+        .setAudience(AUDIENCE)
+        .setIssuedAt(nowSec - 5)
+        .setExpirationTime(nowSec + 600)
+        .sign(key.privateKey)
+
+    const strongFresh = await signId({ auth_time: nowSec - 10, acr: 'urn:idwick:aal:2' })
+    const claims = await verifyIdToken(strongFresh, {
+      issuer: ISSUER,
+      audience: AUDIENCE,
+      jwksCache: cache,
+      now: clock,
+      maxAgeSeconds: 60,
+      requiredAcrValues: ['urn:idwick:aal:2'],
+    })
+    expect(claims.acr).toBe('urn:idwick:aal:2')
+    expect(claims.auth_time).toBe(nowSec - 10)
+
+    const stale = await signId({ auth_time: nowSec - 400, acr: 'urn:idwick:aal:2' })
+    await expect(
+      verifyIdToken(stale, {
+        issuer: ISSUER,
+        audience: AUDIENCE,
+        jwksCache: cache,
+        now: clock,
+        maxAgeSeconds: 300,
+      }),
+    ).rejects.toMatchObject({ code: 'max_age_exceeded' })
+
+    const missingAuthTime = await signId({ acr: 'urn:idwick:aal:2' })
+    await expect(
+      verifyIdToken(missingAuthTime, {
+        issuer: ISSUER,
+        audience: AUDIENCE,
+        jwksCache: cache,
+        now: clock,
+        maxAgeSeconds: 300,
+      }),
+    ).rejects.toMatchObject({ code: 'max_age_exceeded' })
+
+    const weakAcr = await signId({ auth_time: nowSec - 5, acr: 'urn:idwick:aal:1' })
+    await expect(
+      verifyIdToken(weakAcr, {
+        issuer: ISSUER,
+        audience: AUDIENCE,
+        jwksCache: cache,
+        now: clock,
+        requiredAcrValues: ['urn:idwick:aal:2'],
+      }),
+    ).rejects.toMatchObject({ code: 'invalid_acr' })
+  })
 })

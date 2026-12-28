@@ -182,7 +182,7 @@ impl IdentityProvider for GitHubOAuthProvider {
         req: &ProviderAuthStartRequest,
     ) -> Result<ProviderAuthStart, CoreError> {
         let scope = self.config.scopes.join(" ");
-        let params = [
+        let mut params = vec![
             ("client_id", self.config.client_id.as_str()),
             ("redirect_uri", req.redirect_uri.as_str()),
             ("scope", scope.as_str()),
@@ -190,6 +190,9 @@ impl IdentityProvider for GitHubOAuthProvider {
             ("code_challenge", req.code_challenge.as_str()),
             ("code_challenge_method", "S256"),
         ];
+        if let Some(prompt) = req.prompt.as_deref() {
+            params.push(("prompt", prompt));
+        }
         Ok(ProviderAuthStart {
             authorization_url: build_authorize_url(&self.config.authorize_url, &params, true)?,
         })

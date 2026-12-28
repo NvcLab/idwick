@@ -220,6 +220,9 @@ impl IdentityProvider for AppleOidcProvider {
         if self.uses_form_post() {
             params.push(("response_mode", "form_post"));
         }
+        if let Some(prompt) = req.prompt.as_deref() {
+            params.push(("prompt", prompt));
+        }
 
         Ok(ProviderAuthStart {
             authorization_url: build_authorize_url(

@@ -375,6 +375,12 @@ pub async fn create_client(
         idwick_core::domain::validate_custom_claims_config(cfg)
             .map_err(|err| ApiProblem::from_core_error(&err))?;
     }
+    let default_max_age_secs =
+        idwick_core::domain::validate_default_max_age_secs(req.default_max_age_secs)
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+    let default_acr_values =
+        idwick_core::domain::validate_default_acr_values(&req.default_acr_values)
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
 
     let domain_client = OAuthClient {
         client_id: client_id.clone(),
@@ -389,6 +395,8 @@ pub async fn create_client(
         backchannel_logout_uri,
         backchannel_logout_session_required: req.backchannel_logout_session_required,
         custom_claims_config,
+        default_max_age_secs,
+        default_acr_values,
         created_at: now,
         updated_at: now,
     };
@@ -537,6 +545,15 @@ pub async fn update_client(
                 .map_err(|err| ApiProblem::from_core_error(&err))?;
         }
         client.custom_claims_config = converted;
+    }
+    if let Some(max_age_opt) = req.default_max_age_secs {
+        client.default_max_age_secs =
+            idwick_core::domain::validate_default_max_age_secs(max_age_opt)
+                .map_err(|err| ApiProblem::from_core_error(&err))?;
+    }
+    if let Some(acr_values) = req.default_acr_values {
+        client.default_acr_values = idwick_core::domain::validate_default_acr_values(&acr_values)
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
     }
     client.updated_at = now;
 

@@ -26,6 +26,7 @@ pub struct EffectiveRegistrationPolicy {
     pub registration_mode: RegistrationMode,
     pub allowed_email_domains: Vec<String>,
     pub allow_existing_users_outside_domains: bool,
+    pub sensitive_action_max_age_secs: u64,
     pub updated_at: Option<OffsetDateTime>,
 }
 
@@ -44,6 +45,7 @@ pub async fn resolve_effective_registration_policy_in_tx(
             registration_mode: db.registration_mode,
             allowed_email_domains: db.allowed_email_domains,
             allow_existing_users_outside_domains: db.allow_existing_users_outside_domains,
+            sensitive_action_max_age_secs: db.sensitive_action_max_age_secs,
             updated_at: Some(db.updated_at),
         });
     }
@@ -56,6 +58,7 @@ pub async fn resolve_effective_registration_policy_in_tx(
         allow_existing_users_outside_domains: runtime
             .registration
             .allow_existing_users_outside_domains,
+        sensitive_action_max_age_secs: runtime.security.sensitive_action_max_age_secs,
         updated_at: None,
     })
 }

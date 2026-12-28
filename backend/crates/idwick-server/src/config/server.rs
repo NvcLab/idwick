@@ -392,6 +392,10 @@ pub struct DeclarativeOAuthClientConfig {
     pub backchannel_logout_session_required: bool,
     #[serde(default)]
     pub custom_claims_config: Option<idwick_core::domain::CustomClaimsConfig>,
+    #[serde(default)]
+    pub default_max_age_secs: Option<u64>,
+    #[serde(default)]
+    pub default_acr_values: Vec<String>,
 }
 
 impl DeclarativeOAuthClientConfig {
@@ -521,6 +525,22 @@ impl DeclarativeOAuthClientConfig {
                 )
             })?;
         }
+        let default_max_age_secs =
+            idwick_core::domain::validate_default_max_age_secs(self.default_max_age_secs)
+                .with_context(|| {
+                    format!(
+                        "invalid default_max_age_secs for oauth client '{}'",
+                        id.as_str()
+                    )
+                })?;
+        let default_acr_values =
+            idwick_core::domain::validate_default_acr_values(&self.default_acr_values)
+                .with_context(|| {
+                    format!(
+                        "invalid default_acr_values for oauth client '{}'",
+                        id.as_str()
+                    )
+                })?;
 
         Ok(OAuthClient {
             client_id: id,
@@ -535,6 +555,8 @@ impl DeclarativeOAuthClientConfig {
             backchannel_logout_uri: self.backchannel_logout_uri.clone(),
             backchannel_logout_session_required: self.backchannel_logout_session_required,
             custom_claims_config: self.custom_claims_config.clone(),
+            default_max_age_secs,
+            default_acr_values,
             created_at: now,
             updated_at: now,
         })

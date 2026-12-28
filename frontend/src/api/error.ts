@@ -5,6 +5,12 @@ export interface NormalizedApiError {
   detail: string
   suspendedUntil?: string | null
   suspendedReason?: string | null
+  requiredAcr?: string | null
+  maxAgeSecs?: number | null
+}
+
+export function isStepUpRequiredError(error: NormalizedApiError | null | undefined): boolean {
+  return Boolean(error && error.status === 403 && error.code === 'step_up_required')
 }
 
 export function normalizeApiError(error: unknown, fallbackStatus = 500): NormalizedApiError {
@@ -27,6 +33,16 @@ export function normalizeApiError(error: unknown, fallbackStatus = 500): Normali
       ...(typeof rec.suspended_reason === 'string'
         ? { suspendedReason: rec.suspended_reason }
         : {}),
+      ...(typeof rec.required_acr === 'string'
+        ? { requiredAcr: rec.required_acr }
+        : typeof rec.requiredAcr === 'string'
+          ? { requiredAcr: rec.requiredAcr }
+          : {}),
+      ...(typeof rec.max_age_secs === 'number'
+        ? { maxAgeSecs: rec.max_age_secs }
+        : typeof rec.maxAgeSecs === 'number'
+          ? { maxAgeSecs: rec.maxAgeSecs }
+          : {}),
     }
   }
   return {

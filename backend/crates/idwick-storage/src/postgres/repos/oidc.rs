@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use idwick_core::CoreError;
 use idwick_core::domain::{
     ClientRoleAssignment, OAuthClient, RefreshToken, validate_client_role,
-    validate_custom_claims_config,
+    validate_custom_claims_config, validate_default_acr_values, validate_default_max_age_secs,
 };
 use idwick_core::ids::{ClientId, RefreshTokenId, TokenFamilyId, UserId};
 use idwick_core::ports::{OAuthClientRepo, RefreshTokenRepo, UserClientRoleRepo};
@@ -17,9 +17,10 @@ pub(crate) const UPSERT_OAUTH_CLIENT_SQL: &str = r#"
 INSERT INTO oauth_clients (
     client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris, allowed_scopes,
     allowed_grants, signing_algorithm, is_public, backchannel_logout_uri,
-    backchannel_logout_session_required, custom_claims_config, created_at, updated_at
+    backchannel_logout_session_required, custom_claims_config,
+    default_max_age_secs, default_acr_values, created_at, updated_at
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 ON CONFLICT (client_id) DO UPDATE SET
     name = EXCLUDED.name,
     client_secret_hash = EXCLUDED.client_secret_hash,
@@ -32,12 +33,25 @@ ON CONFLICT (client_id) DO UPDATE SET
     backchannel_logout_uri = EXCLUDED.backchannel_logout_uri,
     backchannel_logout_session_required = EXCLUDED.backchannel_logout_session_required,
     custom_claims_config = EXCLUDED.custom_claims_config,
+    default_max_age_secs = EXCLUDED.default_max_age_secs,
+    default_acr_values = EXCLUDED.default_acr_values,
     updated_at = EXCLUDED.updated_at
 RETURNING
     client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris, allowed_scopes,
     allowed_grants, signing_algorithm, is_public, backchannel_logout_uri,
-    backchannel_logout_session_required, custom_claims_config, created_at, updated_at
+    backchannel_logout_session_required, custom_claims_config,
+    default_max_age_secs, default_acr_values, created_at, updated_at
 "#;
+
+fn default_max_age_to_i32(secs: Option<u64>) -> Result<Option<i32>, CoreError> {
+    validate_default_max_age_secs(secs)?;
+    secs.map(|v| {
+        i32::try_from(v).map_err(|_| {
+            CoreError::InvalidInput("default_max_age_secs exceeds PostgreSQL integer range".into())
+        })
+    })
+    .transpose()
+}
 
 #[async_trait]
 impl OAuthClientRepo for PostgresUnitOfWork {
@@ -48,6 +62,8 @@ impl OAuthClientRepo for PostgresUnitOfWork {
         if let Some(cfg) = &client.custom_claims_config {
             validate_custom_claims_config(cfg)?;
         }
+        let default_max_age_i32 = default_max_age_to_i32(client.default_max_age_secs)?;
+        validate_default_acr_values(&client.default_acr_values)?;
         let secret_hash = client
             .client_secret_hash
             .as_ref()
@@ -59,14 +75,14 @@ impl OAuthClientRepo for PostgresUnitOfWork {
                 client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris,
                 allowed_scopes, allowed_grants, signing_algorithm, is_public,
                 backchannel_logout_uri, backchannel_logout_session_required, custom_claims_config,
-                created_at, updated_at
+                default_max_age_secs, default_acr_values, created_at, updated_at
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
             RETURNING
                 client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris,
                 allowed_scopes, allowed_grants, signing_algorithm, is_public,
                 backchannel_logout_uri, backchannel_logout_session_required, custom_claims_config,
-                created_at, updated_at
+                default_max_age_secs, default_acr_values, created_at, updated_at
             "#,
         )
         .bind(client.client_id.as_str())
@@ -81,6 +97,8 @@ impl OAuthClientRepo for PostgresUnitOfWork {
         .bind(&client.backchannel_logout_uri)
         .bind(client.backchannel_logout_session_required)
         .bind(client.custom_claims_config.as_ref().map(Json))
+        .bind(default_max_age_i32)
+        .bind(&client.default_acr_values)
         .bind(client.created_at)
         .bind(client.updated_at)
         .fetch_one(self.conn())
@@ -97,6 +115,8 @@ impl OAuthClientRepo for PostgresUnitOfWork {
         if let Some(cfg) = &client.custom_claims_config {
             validate_custom_claims_config(cfg)?;
         }
+        let default_max_age_i32 = default_max_age_to_i32(client.default_max_age_secs)?;
+        validate_default_acr_values(&client.default_acr_values)?;
         let secret_hash = client
             .client_secret_hash
             .as_ref()
@@ -115,6 +135,8 @@ impl OAuthClientRepo for PostgresUnitOfWork {
             .bind(&client.backchannel_logout_uri)
             .bind(client.backchannel_logout_session_required)
             .bind(client.custom_claims_config.as_ref().map(Json))
+            .bind(default_max_age_i32)
+            .bind(&client.default_acr_values)
             .bind(client.created_at)
             .bind(client.updated_at)
             .fetch_one(self.conn())
@@ -131,6 +153,8 @@ impl OAuthClientRepo for PostgresUnitOfWork {
         if let Some(cfg) = &client.custom_claims_config {
             validate_custom_claims_config(cfg)?;
         }
+        let default_max_age_i32 = default_max_age_to_i32(client.default_max_age_secs)?;
+        validate_default_acr_values(&client.default_acr_values)?;
         let secret_hash = client
             .client_secret_hash
             .as_ref()
@@ -151,13 +175,15 @@ impl OAuthClientRepo for PostgresUnitOfWork {
                 backchannel_logout_uri = $10,
                 backchannel_logout_session_required = $11,
                 custom_claims_config = $12,
-                updated_at = $13
+                default_max_age_secs = $13,
+                default_acr_values = $14,
+                updated_at = $15
             WHERE client_id = $1
             RETURNING
                 client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris,
                 allowed_scopes, allowed_grants, signing_algorithm, is_public,
                 backchannel_logout_uri, backchannel_logout_session_required, custom_claims_config,
-                created_at, updated_at
+                default_max_age_secs, default_acr_values, created_at, updated_at
             "#,
         )
         .bind(client.client_id.as_str())
@@ -172,6 +198,8 @@ impl OAuthClientRepo for PostgresUnitOfWork {
         .bind(&client.backchannel_logout_uri)
         .bind(client.backchannel_logout_session_required)
         .bind(client.custom_claims_config.as_ref().map(Json))
+        .bind(default_max_age_i32)
+        .bind(&client.default_acr_values)
         .bind(client.updated_at)
         .fetch_optional(self.conn())
         .await
@@ -191,7 +219,7 @@ impl OAuthClientRepo for PostgresUnitOfWork {
                 client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris,
                 allowed_scopes, allowed_grants, signing_algorithm, is_public,
                 backchannel_logout_uri, backchannel_logout_session_required, custom_claims_config,
-                created_at, updated_at
+                default_max_age_secs, default_acr_values, created_at, updated_at
             FROM oauth_clients
             WHERE client_id = $1
             "#,
@@ -214,7 +242,7 @@ impl OAuthClientRepo for PostgresUnitOfWork {
                 client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris,
                 allowed_scopes, allowed_grants, signing_algorithm, is_public,
                 backchannel_logout_uri, backchannel_logout_session_required, custom_claims_config,
-                created_at, updated_at
+                default_max_age_secs, default_acr_values, created_at, updated_at
             FROM oauth_clients
             WHERE client_id = $1
             FOR UPDATE
@@ -235,7 +263,7 @@ impl OAuthClientRepo for PostgresUnitOfWork {
                 client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris,
                 allowed_scopes, allowed_grants, signing_algorithm, is_public,
                 backchannel_logout_uri, backchannel_logout_session_required, custom_claims_config,
-                created_at, updated_at
+                default_max_age_secs, default_acr_values, created_at, updated_at
             FROM oauth_clients
             ORDER BY client_id ASC
             "#,

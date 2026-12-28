@@ -31,11 +31,12 @@ pub use jwks::{
 };
 pub use jwt::DEFAULT_ALLOWED_ALGORITHMS;
 pub use models::{
-    ActiveImpersonationBanner, ActorClaim, AntiAbuseUiConfig, Audience,
-    DeviceAuthorizationResponse, DiscoveryDocument, IdwickClaims, InternalPublicUser,
-    InternalTelegramMiniAppResponse, InternalUsersBatchResponse, IntrospectResponse,
-    LanguageOption, LinkedIdentity, ProviderInfo, ProvidersListResponse, TelegramUiConfig,
-    TokenExchangeRequest, TokenResponse, UiConfigResponse, UserInfoResponse, UserProfile,
+    ActiveImpersonationBanner, ActorClaim, AntiAbuseUiConfig, Audience, AuthorizeUrlOptions,
+    DeviceAuthorizationResponse, DiscoveryDocument, IdTokenVerifyOptions, IdwickClaims,
+    InternalPublicUser, InternalTelegramMiniAppResponse, InternalUsersBatchResponse,
+    IntrospectResponse, LanguageOption, LinkedIdentity, ProviderInfo, ProvidersListResponse,
+    TelegramUiConfig, TokenExchangeRequest, TokenResponse, UiConfigResponse, UserInfoResponse,
+    UserProfile,
 };
 pub use pkce::{
     PKCE_METHOD_S256, PkceChallenge, compute_pkce_s256_challenge, generate_pkce, verify_pkce_s256,

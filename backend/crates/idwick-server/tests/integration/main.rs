@@ -24,6 +24,8 @@ mod providers_and_linking;
 mod rbac_impersonation_security;
 mod registration_governance_security;
 mod session_kickout_security;
+#[cfg(feature = "provider-password")]
+mod step_up_security;
 #[cfg(feature = "provider-telegram")]
 mod telegram_security;
 mod ui_and_consent;

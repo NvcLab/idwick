@@ -16,7 +16,9 @@ use axum::Json;
 use axum::body::Bytes;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::HeaderMap;
+#[cfg(feature = "provider-webauthn")]
+use axum::http::StatusCode;
 #[cfg(feature = "provider-webauthn")]
 use axum::response::IntoResponse;
 use axum::response::Response;
@@ -47,7 +49,9 @@ use crate::http::extract_ip_and_ua;
 use crate::http::problem::ApiProblem;
 use crate::http::session::{AuthenticatedSession, verify_csrf};
 #[cfg(feature = "provider-webauthn")]
-use crate::http::session::{build_sso_json_response, validate_return_to};
+use crate::http::session::{
+    build_session_json_response, build_sso_json_response, validate_return_to,
+};
 use crate::routes::oidc::OptionalPeerIp;
 #[cfg(feature = "provider-webauthn")]
 use crate::routes::v1::dto::ProfileResponse;
@@ -303,7 +307,7 @@ pub async fn register_passkey_finish(
     auth: AuthenticatedSession,
     headers: HeaderMap,
     payload: Result<Json<PasskeyRegisterFinishRequest>, JsonRejection>,
-) -> Result<(StatusCode, Json<PasskeyDto>), ApiProblem> {
+) -> Result<Response, ApiProblem> {
     verify_csrf(&state, &headers)?;
     crate::http::session::reject_if_impersonated(&auth.session)?;
 
@@ -403,6 +407,31 @@ pub async fn register_passkey_finish(
             .await
             .map_err(|err| ApiProblem::from_core_error(&err))?;
 
+        let existing_creds = tx
+            .list_credentials_for_user(auth.user.id)
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+        let existing_mfa = tx
+            .get_mfa_settings(auth.user.id)
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+        let has_existing_passkey = existing_creds
+            .iter()
+            .any(|c| c.kind == CREDENTIAL_KIND_PASSKEY);
+        let has_existing_mfa = existing_mfa.as_ref().is_some_and(|s| s.any_enabled());
+
+        // Require fresh step-up when adding an additional passkey or when 2FA is already configured.
+        // First-time AAL2 passkey enrollment is exempted so on-the-fly `/step-up` enrollment works
+        // without a chicken-and-egg deadlock.
+        if (has_existing_passkey || has_existing_mfa)
+            && let Err(problem) =
+                crate::http::session::require_fresh_step_up(&state, tx.as_mut(), &auth.session)
+                    .await
+        {
+            let _ = tx.rollback().await;
+            return Err(problem);
+        }
+
         let created = match tx.create_credential(&cred).await {
             Ok(saved) => saved,
             Err(idwick_core::CoreError::Conflict(_)) => {
@@ -435,11 +464,45 @@ pub async fn register_passkey_finish(
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
 
+        let rotated_token = if !has_existing_passkey {
+            let raw_token =
+                generate_opaque_token(32).map_err(|err| ApiProblem::from_core_error(&err))?;
+            let rotated_hash = sha256_hex(raw_token.expose_secret());
+            let mut elevated_amr = auth.session.amr.clone();
+            for factor in ["hwk", "user"] {
+                if !elevated_amr.iter().any(|m| m == factor) {
+                    elevated_amr.push(factor.to_owned());
+                }
+            }
+            tx.rotate_session_step_up(
+                auth.session.id,
+                &rotated_hash,
+                now,
+                now,
+                idwick_core::domain::ACR_AAL2,
+                &elevated_amr,
+            )
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+            Some(raw_token)
+        } else {
+            None
+        };
+
         tx.commit()
             .await
             .map_err(|err| ApiProblem::from_core_error(&err))?;
 
-        Ok((StatusCode::CREATED, Json(PasskeyDto::from(&created))))
+        if let Some(raw_token) = rotated_token {
+            build_session_json_response(
+                &state,
+                StatusCode::CREATED,
+                &raw_token,
+                PasskeyDto::from(&created),
+            )
+        } else {
+            Ok((StatusCode::CREATED, Json(PasskeyDto::from(&created))).into_response())
+        }
     }
 }
 
@@ -564,6 +627,7 @@ pub async fn delete_passkey(
 ) -> Result<Json<DeletePasskeyResponse>, ApiProblem> {
     verify_csrf(&state, &headers)?;
     crate::http::session::reject_if_impersonated(&auth.session)?;
+    crate::http::session::require_fresh_step_up_read_only(&state, &auth.session).await?;
 
     let (client_ip, user_agent) = extract_ip_and_ua(&state, peer_ip, &headers);
     let target_id = CredentialId::from_uuid(credential_id);
@@ -1100,6 +1164,9 @@ pub async fn login_passkey_finish(
             user_agent: idwick_core::domain::sanitize_user_agent(user_agent.as_deref()),
             ip_address: Some(client_ip.to_string()),
             amr: vec!["hwk".to_owned(), "user".to_owned()],
+            auth_time: now,
+            acr: idwick_core::domain::ACR_AAL2.to_owned(),
+            step_up_at: None,
             impersonated_by: None,
             impersonation_reason: None,
             last_seen_at: now,

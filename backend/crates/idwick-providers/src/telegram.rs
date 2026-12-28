@@ -579,7 +579,7 @@ impl IdentityProvider for TelegramOidcProvider {
     ) -> Result<ProviderAuthStart, CoreError> {
         let discovery = self.oidc.get_discovery().await?;
         let scope_param = self.config.scopes.join(" ");
-        let params = [
+        let mut params = vec![
             ("response_type", "code"),
             ("client_id", self.config.client_id.as_str()),
             ("redirect_uri", req.redirect_uri.as_str()),
@@ -589,6 +589,9 @@ impl IdentityProvider for TelegramOidcProvider {
             ("code_challenge", req.code_challenge.as_str()),
             ("code_challenge_method", "S256"),
         ];
+        if let Some(prompt) = req.prompt.as_deref() {
+            params.push(("prompt", prompt));
+        }
 
         Ok(ProviderAuthStart {
             authorization_url: build_authorize_url(
