@@ -95,6 +95,7 @@ pub async fn revoke_session(
     headers: HeaderMap,
 ) -> Result<Response, ApiProblem> {
     verify_csrf(&state, &headers)?;
+    crate::http::session::reject_if_impersonated(&auth.session)?;
 
     let Path(raw_id) = raw_id.map_err(|_| {
         ApiProblem::bad_request("invalid_session_id", "session id must be a valid UUID")
@@ -251,6 +252,7 @@ pub async fn revoke_other_sessions(
     headers: HeaderMap,
 ) -> Result<Json<RevokeOtherSessionsResponse>, ApiProblem> {
     verify_csrf(&state, &headers)?;
+    crate::http::session::reject_if_impersonated(&auth.session)?;
 
     let runtime = state.runtime_config.load();
     let client_ip = extract_client_ip(

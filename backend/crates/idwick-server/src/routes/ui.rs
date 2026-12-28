@@ -51,6 +51,9 @@ pub const UI_CSP_HEADER_TELEGRAM_WIDGET: &str = "default-src 'self'; \
 /// A typical Vite production bundle contains 20-80 files; this bound prevents unbounded growth.
 const MAX_UI_CACHE_ENTRIES: usize = 256;
 
+/// Maximum total uncompressed + compressed bytes retained in RAM by `UiAssetCache` (32 MiB).
+const MAX_UI_CACHE_BYTES: usize = 32 * 1024 * 1024;
+
 struct CachedVariant {
     bytes: Bytes,
     etag: String,
@@ -66,6 +69,14 @@ struct CachedUiAsset {
 }
 
 impl CachedUiAsset {
+    fn byte_size(&self) -> usize {
+        self.plain
+            .bytes
+            .len()
+            .saturating_add(self.br.as_ref().map_or(0, |v| v.bytes.len()))
+            .saturating_add(self.gz.as_ref().map_or(0, |v| v.bytes.len()))
+    }
+
     fn select(&self, request_headers: &HeaderMap) -> &CachedVariant {
         for encoding in preferred_encodings(request_headers).into_iter().flatten() {
             match encoding {
@@ -86,28 +97,54 @@ impl CachedUiAsset {
 }
 
 #[derive(Default)]
+struct UiAssetCacheInner {
+    entries: HashMap<PathBuf, Arc<CachedUiAsset>>,
+    total_bytes: usize,
+}
+
 struct UiAssetCache {
-    entries: RwLock<HashMap<(PathBuf, String), Arc<CachedUiAsset>>>,
+    inner: RwLock<UiAssetCacheInner>,
+    max_entries: usize,
+    max_bytes: usize,
+}
+
+impl Default for UiAssetCache {
+    fn default() -> Self {
+        Self::with_limits(MAX_UI_CACHE_ENTRIES, MAX_UI_CACHE_BYTES)
+    }
 }
 
 impl UiAssetCache {
-    fn get(&self, ui_dir: &Path, rel_path: &str) -> Option<Arc<CachedUiAsset>> {
-        let guard = self
-            .entries
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard
-            .get(&(ui_dir.to_path_buf(), rel_path.to_owned()))
-            .map(Arc::clone)
+    fn with_limits(max_entries: usize, max_bytes: usize) -> Self {
+        Self {
+            inner: RwLock::new(UiAssetCacheInner::default()),
+            max_entries,
+            max_bytes,
+        }
     }
 
-    fn insert(&self, ui_dir: PathBuf, rel_path: String, asset: Arc<CachedUiAsset>) {
+    fn get(&self, canonical_path: &Path) -> Option<Arc<CachedUiAsset>> {
+        let guard = self
+            .inner
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard.entries.get(canonical_path).map(Arc::clone)
+    }
+
+    fn insert(&self, canonical_path: PathBuf, asset: Arc<CachedUiAsset>) {
         let mut guard = self
-            .entries
+            .inner
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if guard.len() < MAX_UI_CACHE_ENTRIES {
-            guard.insert((ui_dir, rel_path), asset);
+        if guard.entries.contains_key(&canonical_path) {
+            return;
+        }
+        let asset_bytes = asset.byte_size();
+        if guard.entries.len() < self.max_entries
+            && guard.total_bytes.saturating_add(asset_bytes) <= self.max_bytes
+        {
+            guard.total_bytes = guard.total_bytes.saturating_add(asset_bytes);
+            guard.entries.insert(canonical_path, asset);
         }
     }
 }
@@ -365,10 +402,17 @@ fn if_none_match_matches(headers: &HeaderMap, etag: &str) -> bool {
 }
 
 /// Validates that a URI path is a safe relative path without traversal (`..`, `.`, root/prefix,
-/// NUL, backslashes) or direct requests for precompressed `.br` / `.gz` sidecars.
+/// consecutive slashes `//`, NUL, backslashes) or direct requests for precompressed `.br` / `.gz` sidecars.
 fn validate_relative_asset_path(uri_path: &str) -> Option<&str> {
+    if uri_path.contains("//") {
+        return None;
+    }
     let trimmed = uri_path.trim_start_matches('/');
-    if trimmed.is_empty() || trimmed.contains('\0') || trimmed.contains('\\') {
+    if trimmed.is_empty()
+        || trimmed.contains("//")
+        || trimmed.contains('\0')
+        || trimmed.contains('\\')
+    {
         return None;
     }
 
@@ -454,11 +498,17 @@ async fn load_or_get_cached_asset(
     uri_path: &str,
 ) -> Option<Arc<CachedUiAsset>> {
     let rel_path = validate_relative_asset_path(uri_path)?;
-    if let Some(cached) = cache.get(ui_dir, rel_path) {
+    let canonical_root = tokio::fs::canonicalize(ui_dir).await.ok()?;
+    let direct_canonical_key = canonical_root.join(rel_path);
+    if let Some(cached) = cache.get(&direct_canonical_key) {
         return Some(cached);
     }
 
     let (canonical_root, asset_path) = resolve_safe_asset_path(ui_dir, rel_path).await?;
+    if let Some(cached) = cache.get(&asset_path) {
+        return Some(cached);
+    }
+
     let plain_bytes = tokio::fs::read(&asset_path).await.ok()?;
     let content_type = content_type_for_path(&asset_path);
     let plain = build_cached_variant(plain_bytes, None);
@@ -486,11 +536,7 @@ async fn load_or_get_cached_asset(
         br,
         gz,
     });
-    cache.insert(
-        ui_dir.to_path_buf(),
-        rel_path.to_owned(),
-        Arc::clone(&asset),
-    );
+    cache.insert(asset_path, Arc::clone(&asset));
     Some(asset)
 }
 
@@ -691,6 +737,58 @@ mod tests {
                 .await
                 .is_none()
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn asset_cache_rejects_double_slashes_deduplicates_keys_and_enforces_byte_budget() {
+        assert!(super::validate_relative_asset_path("/assets//app.js").is_none());
+        assert!(super::validate_relative_asset_path("//index.html").is_none());
+        assert!(super::validate_relative_asset_path("assets//app.js").is_none());
+        assert_eq!(
+            super::validate_relative_asset_path("/assets/app.js"),
+            Some("assets/app.js")
+        );
+
+        let dir = std::env::temp_dir().join(format!(
+            "idwick-ui-cache-budget-test-{}",
+            uuid::Uuid::now_v7()
+        ));
+        assert!(std::fs::create_dir_all(dir.join("assets")).is_ok());
+        assert!(std::fs::write(dir.join("assets/small.js"), b"1234567890").is_ok()); // 10 bytes
+        assert!(std::fs::write(dir.join("assets/large.js"), vec![b'x'; 24]).is_ok()); // 24 bytes
+
+        // Cache budget of 20 bytes: small.js (10 bytes) fits, large.js (24 bytes) is served without caching.
+        let cache = super::UiAssetCache::with_limits(256, 20);
+        let first = super::load_or_get_cached_asset(&cache, &dir, "/assets/small.js").await;
+        assert!(first.is_some());
+        let dup = super::load_or_get_cached_asset(&cache, &dir, "assets/small.js").await;
+        assert!(dup.is_some());
+
+        // Consecutive slashes must be rejected.
+        assert!(
+            super::load_or_get_cached_asset(&cache, &dir, "/assets//small.js")
+                .await
+                .is_none()
+        );
+
+        // Large file is still served, but NOT stored in cache because it exceeds the 20-byte budget.
+        let large = super::load_or_get_cached_asset(&cache, &dir, "/assets/large.js").await;
+        assert!(large.is_some());
+
+        let (entry_count, total_bytes) = {
+            let guard = cache
+                .inner
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            (guard.entries.len(), guard.total_bytes)
+        };
+        assert_eq!(
+            entry_count, 1,
+            "only small.js should be cached and deduplicated"
+        );
+        assert_eq!(total_bytes, 10, "cached byte total must stay within budget");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

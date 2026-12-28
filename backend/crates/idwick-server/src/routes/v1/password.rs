@@ -31,6 +31,7 @@ use idwick_core::ids::{AuditLogId, CredentialId, SessionId, UserId};
 use idwick_core::ports::{AntiAbuseGuard, AntiAbuseVerificationRequest, EmailMessage};
 use idwick_core::secrets::{ExposeSecret, SecretBox, SecretString};
 use idwick_crypto::{generate_opaque_token, hash_password, sha256_hex, verify_password};
+use idwick_oidc::enqueue_backchannel_logout_outbox_events;
 #[cfg(feature = "provider-password")]
 use idwick_providers::HibpCheckOutcome;
 use idwick_providers::{EmailLocale, render_password_recovery};
@@ -54,7 +55,7 @@ use crate::routes::v1::dto::{
     ProfilePasswordResponse, ProfileResponse,
 };
 use crate::routes::v1::email::{
-    MAGIC_LINK_CACHE_PREFIX, StoredMagicLink, resolve_effective_email,
+    MAGIC_LINK_CACHE_PREFIX, StoredMagicLink, resolve_effective_email, resolve_email_capabilities,
     send_verification_email_if_enabled,
 };
 use crate::routes::v1::mfa::{MfaTriggerContext, maybe_start_mfa_challenge};
@@ -437,13 +438,16 @@ pub async fn password_register(
     {
         let _ = tx.rollback().await;
         if runtime.password.require_email_verification {
+            let email_verification_sent = resolve_email_capabilities(&state)
+                .await
+                .verification_enabled;
             return Ok((
                 StatusCode::ACCEPTED,
                 Json(PasswordRegisterResponse {
                     status: "verification_required".to_owned(),
                     user: None,
                     redirect_to: None,
-                    email_verification_sent: false,
+                    email_verification_sent,
                 }),
             )
                 .into_response());
@@ -513,7 +517,10 @@ pub async fn password_register(
             .await
             .map_err(|err| ApiProblem::from_core_error(&err))?;
 
-        let sent = send_verification_email_if_enabled(
+        let email_verification_sent = resolve_email_capabilities(&state)
+            .await
+            .verification_enabled;
+        if let Err(err) = send_verification_email_if_enabled(
             &state,
             created_user.id,
             &email,
@@ -521,7 +528,9 @@ pub async fn password_register(
             &headers,
         )
         .await
-        .unwrap_or(false);
+        {
+            tracing::warn!(error = ?err, "failed to dispatch verification email during registration");
+        }
 
         return Ok((
             StatusCode::ACCEPTED,
@@ -529,7 +538,7 @@ pub async fn password_register(
                 status: "verification_required".to_owned(),
                 user: None,
                 redirect_to: None,
-                email_verification_sent: sent,
+                email_verification_sent,
             }),
         )
             .into_response());
@@ -885,7 +894,7 @@ pub async fn password_reset_start(
     let effective_email = resolve_effective_email(&state).await?;
 
     if effective_email.capabilities.verification_enabled {
-        let (cred, has_unique_verified_user) = {
+        let (cred, has_email_identity) = {
             let mut tx = state
                 .storage
                 .begin()
@@ -895,23 +904,15 @@ pub async fn password_reset_start(
                 .find_credential_by_external_id(CREDENTIAL_KIND_PASSWORD, &email)
                 .await
                 .map_err(|err| ApiProblem::from_core_error(&err))?;
-            let has_verified = if cred.is_none() {
-                let matching = tx
-                    .find_users_by_email(&email)
-                    .await
-                    .map_err(|err| ApiProblem::from_core_error(&err))?;
-                matching
-                    .iter()
-                    .filter(|u| u.email_verified_at.is_some())
-                    .count()
-                    == 1
-            } else {
-                true
-            };
+            let has_email_identity = tx
+                .find_identity_by_provider("email", &email)
+                .await
+                .map_err(|err| ApiProblem::from_core_error(&err))?
+                .is_some();
             tx.commit()
                 .await
                 .map_err(|err| ApiProblem::from_core_error(&err))?;
-            (cred, has_verified)
+            (cred, has_email_identity)
         };
 
         let mut reset_cache_key: Option<String> = None;
@@ -950,7 +951,7 @@ pub async fn password_reset_start(
 
         let mut magic_cache_key: Option<String> = None;
         let mut magic_link_url: Option<String> = None;
-        if has_unique_verified_user && effective_email.capabilities.magic_link_enabled {
+        if has_email_identity && effective_email.capabilities.magic_link_enabled {
             let magic_ttl_secs = runtime.email.magic_link_ttl_secs.min(ttl_secs).max(60);
             let raw_magic =
                 generate_opaque_token(32).map_err(|err| ApiProblem::from_core_error(&err))?;
@@ -1162,6 +1163,13 @@ pub async fn password_reset_finish(
         .revoke_all_user_refresh_tokens(stored.user_id, now)
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
+    let revoked_client_sessions = tx
+        .revoke_client_sessions_for_user(stored.user_id, now)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+    enqueue_backchannel_logout_outbox_events(tx.as_mut(), &revoked_client_sessions, now)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
 
     tx.insert_audit_log(&AuditLogEntry {
         id: AuditLogId::new_at(now),
@@ -1359,6 +1367,17 @@ pub async fn set_or_change_password(
         .revoke_other_user_sessions(user.id, auth.session.id, now)
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
+    let revoked_refresh_tokens = tx
+        .revoke_all_user_refresh_tokens(user.id, now)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+    let revoked_client_sessions = tx
+        .revoke_other_client_sessions_for_user(user.id, auth.session.id, now)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+    enqueue_backchannel_logout_outbox_events(tx.as_mut(), &revoked_client_sessions, now)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
 
     tx.insert_audit_log(&AuditLogEntry {
         id: AuditLogId::new_at(now),
@@ -1368,6 +1387,7 @@ pub async fn set_or_change_password(
         user_agent,
         metadata: json!({
             "revoked_other_sessions": revoked_other_sessions,
+            "revoked_refresh_tokens": revoked_refresh_tokens,
         }),
         created_at: now,
     })

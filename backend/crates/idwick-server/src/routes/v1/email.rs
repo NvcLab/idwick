@@ -21,8 +21,8 @@ use axum::http::header::{ACCEPT_LANGUAGE, CACHE_CONTROL, PRAGMA, SET_COOKIE, USE
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use idwick_core::domain::{
-    AuditLogEntry, Session, StoredEmailSmtpConfig, User, UserIdentity, UserRole,
-    is_disposable_email_domain, normalize_and_validate_email,
+    AuditLogEntry, CREDENTIAL_KIND_PASSWORD, Session, StoredEmailSmtpConfig, User, UserIdentity,
+    UserRole, is_disposable_email_domain, normalize_and_validate_email,
 };
 use idwick_core::events::DomainEvent;
 use idwick_core::ids::{AuditLogId, IdentityId, SessionId, UserId};
@@ -47,9 +47,10 @@ use crate::http::session::{
 use crate::routes::oidc::OptionalPeerIp;
 use crate::routes::v1::auth::ResolvedUserSession;
 use crate::routes::v1::dto::{
-    EmailActionAcceptedResponse, EmailAuthResponse, EmailAuthStartRequest,
-    EmailMagicLinkVerifyRequest, EmailOtpVerifyRequest, EmailVerifyConfirmRequest,
-    EmailVerifyConfirmResponse, EmailVerifyStartRequest, ProfileResponse,
+    ConfirmEmailIdentityLinkRequest, EmailActionAcceptedResponse, EmailAuthResponse,
+    EmailAuthStartRequest, EmailMagicLinkVerifyRequest, EmailOtpVerifyRequest,
+    EmailVerifyConfirmRequest, EmailVerifyConfirmResponse, EmailVerifyStartRequest,
+    ProfileResponse, StartEmailIdentityLinkRequest, StartEmailIdentityLinkResponse,
 };
 use crate::routes::v1::mfa::{MfaTriggerContext, maybe_start_mfa_challenge};
 use crate::state::AppState;
@@ -60,6 +61,8 @@ pub(crate) const MAGIC_LINK_CACHE_PREFIX: &str = "email:magic:";
 const EMAIL_OTP_CACHE_PREFIX: &str = "email:otp:";
 const EMAIL_OTP_ATTEMPTS_PREFIX: &str = "email:otp:attempts:";
 const EMAIL_VERIFY_CACHE_PREFIX: &str = "email:verify:";
+const EMAIL_LINK_CACHE_PREFIX: &str = "email:link:";
+const EMAIL_LINK_ATTEMPTS_PREFIX: &str = "email:link:attempts:";
 
 /// Effective email feature flags exposed by `/api/v1/ui/config` and enforced by handlers.
 #[derive(Debug, Clone, Copy, Default)]
@@ -97,6 +100,14 @@ struct StoredEmailVerification {
     expires_at_unix: i64,
 }
 
+#[derive(Serialize, Deserialize)]
+struct StoredEmailIdentityLink {
+    user_id: UserId,
+    email: String,
+    code_hash: String,
+    expires_at_unix: i64,
+}
+
 fn extract_ip_and_ua(
     state: &AppState,
     peer_ip: Option<IpAddr>,
@@ -129,6 +140,10 @@ fn resolve_locale(explicit: Option<&str>, headers: &HeaderMap) -> EmailLocale {
 
 fn otp_code_hash(challenge_id: &str, code: &str) -> String {
     sha256_hex(&format!("email-otp:v1:{challenge_id}:{code}"))
+}
+
+fn email_link_code_hash(challenge_id: &str, code: &str) -> String {
+    sha256_hex(&format!("email-link:v1:{challenge_id}:{code}"))
 }
 
 async fn check_email_rate_limit(
@@ -361,93 +376,50 @@ async fn resolve_or_create_email_user_session(
             }
             (user, false)
         } else {
-            // Match a unique existing user whose email is ALREADY verified (`email_verified_at IS NOT NULL`).
-            // Never merge into unverified OAuth/Telegram accounts (anti-pre-hijacking invariant).
-            let matching_users = tx
-                .find_users_by_email(normalized_email)
+            // Strict no-silent-account-merging invariant: match strictly by ("email", normalized_email)
+            // in user_identities. Existing accounts must link an email identity explicitly via the
+            // authenticated `/api/v1/profile/identities/email/*` flow.
+            let new_user = User {
+                id: UserId::new_at(now),
+                username: None,
+                display_name: None,
+                avatar_url: None,
+                email: Some(normalized_email.to_owned()),
+                email_verified_at: Some(now),
+                role: UserRole::User,
+                locale: None,
+                zoneinfo: None,
+                preferences: json!({}),
+                created_at: now,
+                updated_at: now,
+            };
+            let created_user = tx
+                .create_user(&new_user)
                 .await
                 .map_err(|err| ApiProblem::from_core_error(&err))?;
-            let verified_matches: Vec<User> = matching_users
-                .into_iter()
-                .filter(|u| u.email_verified_at.is_some())
-                .collect();
 
-            if verified_matches.len() == 1 {
-                let target_id = verified_matches[0].id;
-                let user = tx
-                    .find_user_by_id_for_update(target_id)
-                    .await
-                    .map_err(|err| ApiProblem::from_core_error(&err))?
-                    .ok_or_else(|| ApiProblem::internal("matched user disappeared"))?;
-
-                let link_result = tx
-                    .create_identity(&UserIdentity {
-                        id: IdentityId::new_at(now),
-                        user_id: user.id,
-                        provider: EMAIL_PROVIDER_ID.to_owned(),
-                        provider_user_id: normalized_email.to_owned(),
-                        metadata: json!({
-                            "method": method,
-                            "matched_verified_email": true,
-                        }),
-                        linked_at: now,
-                    })
-                    .await;
-                if let Err(idwick_core::CoreError::Conflict(_)) = link_result {
-                    let _ = tx.rollback().await;
-                    if attempt == 0 {
-                        continue;
-                    }
-                    return Err(ApiProblem::conflict(
-                        "identity_conflict",
-                        "concurrent email login conflict; please retry",
-                    ));
+            let identity_res = tx
+                .create_identity(&UserIdentity {
+                    id: IdentityId::new_at(now),
+                    user_id: created_user.id,
+                    provider: EMAIL_PROVIDER_ID.to_owned(),
+                    provider_user_id: normalized_email.to_owned(),
+                    metadata: json!({ "method": method }),
+                    linked_at: now,
+                })
+                .await;
+            if let Err(idwick_core::CoreError::Conflict(_)) = identity_res {
+                let _ = tx.rollback().await;
+                if attempt == 0 {
+                    continue;
                 }
-                link_result.map_err(|err| ApiProblem::from_core_error(&err))?;
-                (user, false)
-            } else {
-                let new_user = User {
-                    id: UserId::new_at(now),
-                    username: None,
-                    display_name: None,
-                    avatar_url: None,
-                    email: Some(normalized_email.to_owned()),
-                    email_verified_at: Some(now),
-                    role: UserRole::User,
-                    locale: None,
-                    zoneinfo: None,
-                    preferences: json!({}),
-                    created_at: now,
-                    updated_at: now,
-                };
-                let created_user = tx
-                    .create_user(&new_user)
-                    .await
-                    .map_err(|err| ApiProblem::from_core_error(&err))?;
-
-                let identity_res = tx
-                    .create_identity(&UserIdentity {
-                        id: IdentityId::new_at(now),
-                        user_id: created_user.id,
-                        provider: EMAIL_PROVIDER_ID.to_owned(),
-                        provider_user_id: normalized_email.to_owned(),
-                        metadata: json!({ "method": method }),
-                        linked_at: now,
-                    })
-                    .await;
-                if let Err(idwick_core::CoreError::Conflict(_)) = identity_res {
-                    let _ = tx.rollback().await;
-                    if attempt == 0 {
-                        continue;
-                    }
-                    return Err(ApiProblem::conflict(
-                        "identity_conflict",
-                        "concurrent email login conflict; please retry",
-                    ));
-                }
-                identity_res.map_err(|err| ApiProblem::from_core_error(&err))?;
-                (created_user, true)
+                return Err(ApiProblem::conflict(
+                    "identity_conflict",
+                    "concurrent email login conflict; please retry",
+                ));
             }
+            identity_res.map_err(|err| ApiProblem::from_core_error(&err))?;
+            (created_user, true)
         };
 
         if !created {
@@ -1478,4 +1450,424 @@ pub async fn email_verify_confirm(
         verified: true,
         email: stored.email,
     }))
+}
+
+/// Starts an explicit authenticated email identity linking flow by sending a 6-digit OTP
+/// to prove mailbox ownership (CSRF-protected; forbidden while impersonating).
+#[utoipa::path(
+    post,
+    path = "/api/v1/profile/identities/email/start",
+    tag = "Profile",
+    security(("cookie_auth" = [], "csrf_token" = [])),
+    request_body = StartEmailIdentityLinkRequest,
+    responses(
+        (status = 202, description = "Email identity linking OTP dispatched", body = StartEmailIdentityLinkResponse),
+        (status = 400, description = "Invalid or disposable email address", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 403, description = "CSRF verification failed or impersonated session blocked", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 404, description = "Email delivery is not enabled", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 409, description = "Email identity is already linked to an account", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 429, description = "Rate limit exceeded", body = ApiProblem, content_type = "application/problem+json"),
+    )
+)]
+pub async fn profile_email_identity_link_start(
+    State(state): State<AppState>,
+    OptionalPeerIp(peer_ip): OptionalPeerIp,
+    auth: AuthenticatedSession,
+    headers: HeaderMap,
+    payload: Result<Json<StartEmailIdentityLinkRequest>, JsonRejection>,
+) -> Result<(StatusCode, Json<StartEmailIdentityLinkResponse>), ApiProblem> {
+    verify_csrf(&state, &headers)?;
+    crate::http::session::reject_if_impersonated(&auth.session)?;
+
+    let effective = resolve_effective_email(&state).await?;
+    if !effective.capabilities.verification_enabled {
+        return Err(ApiProblem::not_found(
+            "email_disabled",
+            "transactional email delivery is not enabled",
+        ));
+    }
+
+    let Json(req) = payload
+        .map_err(|_| ApiProblem::bad_request("invalid_json", "request body must be valid JSON"))?;
+    let email = normalize_and_validate_email(&req.email)
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    let runtime = state.runtime_config.load();
+    if runtime.anti_abuse.disposable_email_blocking
+        && is_disposable_email_domain(
+            &email,
+            runtime.anti_abuse.disposable_email_use_builtin,
+            &runtime.anti_abuse.disposable_email_domains,
+        )
+    {
+        return Err(ApiProblem::bad_request(
+            "disposable_email_blocked",
+            "disposable or temporary email addresses are not permitted",
+        ));
+    }
+
+    let (client_ip, _) = extract_ip_and_ua(&state, peer_ip, &headers);
+    let norm_ip = normalize_rate_limit_ip(client_ip);
+    let email_hash = sha256_hex(&email);
+
+    check_email_rate_limit(
+        &state,
+        &format!("rl:email:link:start:ip:{norm_ip}"),
+        runtime.email.rate_limit_max_requests,
+        runtime.email.rate_limit_window_secs,
+    )
+    .await?;
+    check_email_rate_limit(
+        &state,
+        &format!("rl:email:link:start:user:{}", auth.user.id.as_uuid()),
+        runtime.email.rate_limit_max_requests,
+        runtime.email.rate_limit_window_secs,
+    )
+    .await?;
+    check_email_rate_limit(
+        &state,
+        &format!("rl:email:link:start:email:{email_hash}"),
+        runtime.email.rate_limit_max_requests,
+        runtime.email.rate_limit_window_secs,
+    )
+    .await?;
+
+    {
+        let mut tx = state
+            .storage
+            .begin()
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+        let existing = tx
+            .find_identity_by_provider(EMAIL_PROVIDER_ID, &email)
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+        tx.commit()
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+        if existing.is_some() {
+            return Err(ApiProblem::conflict(
+                "email_identity_already_linked",
+                "this email address is already linked to an account",
+            ));
+        }
+    }
+
+    let otp_code =
+        generate_numeric_otp(EMAIL_OTP_DIGITS).map_err(|err| ApiProblem::from_core_error(&err))?;
+    let challenge_id = generate_opaque_token(24)
+        .map_err(|err| ApiProblem::from_core_error(&err))?
+        .expose_secret()
+        .to_owned();
+    let challenge_hash = sha256_hex(&challenge_id);
+    let cache_key = format!("{EMAIL_LINK_CACHE_PREFIX}{challenge_hash}");
+
+    let ttl_secs = runtime.email.otp_ttl_secs;
+    let expires_at_unix = state
+        .clock
+        .now()
+        .unix_timestamp()
+        .saturating_add(i64::try_from(ttl_secs).unwrap_or(600));
+    let stored = StoredEmailIdentityLink {
+        user_id: auth.user.id,
+        email: email.clone(),
+        code_hash: email_link_code_hash(&challenge_id, otp_code.expose_secret()),
+        expires_at_unix,
+    };
+    let serialized = serde_json::to_string(&stored)
+        .map_err(|_| ApiProblem::internal("failed to serialize email link challenge"))?;
+    state
+        .cache
+        .set_ex(&cache_key, &serialized, Duration::from_secs(ttl_secs))
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    let locale = resolve_locale(
+        req.locale.as_deref().or(auth.user.locale.as_deref()),
+        &headers,
+    );
+    let rendered = render_email_otp(
+        locale,
+        &runtime.branding.name,
+        otp_code.expose_secret(),
+        (ttl_secs / 60).max(1),
+    );
+
+    if let Err(err) = effective
+        .sender
+        .send(EmailMessage {
+            to: email,
+            subject: rendered.subject,
+            text_body: rendered.text_body,
+            html_body: Some(rendered.html_body),
+        })
+        .await
+    {
+        let _ = state.cache.delete(&cache_key).await;
+        return Err(ApiProblem::from_core_error(&err));
+    }
+
+    Ok((
+        StatusCode::ACCEPTED,
+        Json(StartEmailIdentityLinkResponse {
+            challenge_id,
+            expires_in_secs: ttl_secs,
+        }),
+    ))
+}
+
+/// Confirms an explicit authenticated email identity linking challenge with its 6-digit OTP code,
+/// linking `("email", normalized_email)` to the authenticated user (CSRF-protected; forbidden while impersonating).
+#[utoipa::path(
+    post,
+    path = "/api/v1/profile/identities/email/confirm",
+    tag = "Profile",
+    security(("cookie_auth" = [], "csrf_token" = [])),
+    request_body = ConfirmEmailIdentityLinkRequest,
+    responses(
+        (status = 200, description = "Email identity linked and updated user profile returned", body = ProfileResponse),
+        (status = 400, description = "Malformed request, challenge_id, or OTP code", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated or invalid/expired OTP challenge", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 403, description = "CSRF verification failed or impersonated session blocked", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 409, description = "Email identity is already linked to an account", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 429, description = "Rate limit or max OTP attempts exceeded", body = ApiProblem, content_type = "application/problem+json"),
+    )
+)]
+pub async fn profile_email_identity_link_confirm(
+    State(state): State<AppState>,
+    OptionalPeerIp(peer_ip): OptionalPeerIp,
+    auth: AuthenticatedSession,
+    headers: HeaderMap,
+    payload: Result<Json<ConfirmEmailIdentityLinkRequest>, JsonRejection>,
+) -> Result<Json<ProfileResponse>, ApiProblem> {
+    verify_csrf(&state, &headers)?;
+    crate::http::session::reject_if_impersonated(&auth.session)?;
+
+    let Json(req) = payload
+        .map_err(|_| ApiProblem::bad_request("invalid_json", "request body must be valid JSON"))?;
+    let challenge_id = req.challenge_id.trim();
+    if challenge_id.is_empty() || challenge_id.len() > 256 {
+        return Err(ApiProblem::bad_request(
+            "invalid_challenge_id",
+            "challenge_id must be a non-empty string",
+        ));
+    }
+    let code = req.code.trim();
+    if code.len() != EMAIL_OTP_DIGITS || !code.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(ApiProblem::bad_request(
+            "invalid_otp_code",
+            "code must be a 6-digit numeric string",
+        ));
+    }
+
+    let runtime = state.runtime_config.load();
+    let (client_ip, user_agent) = extract_ip_and_ua(&state, peer_ip, &headers);
+    let norm_ip = normalize_rate_limit_ip(client_ip);
+
+    check_email_rate_limit(
+        &state,
+        &format!("rl:email:link:confirm:ip:{norm_ip}"),
+        runtime.email.rate_limit_max_requests.saturating_mul(3),
+        runtime.email.rate_limit_window_secs,
+    )
+    .await?;
+    check_email_rate_limit(
+        &state,
+        &format!("rl:email:link:confirm:user:{}", auth.user.id.as_uuid()),
+        runtime.email.rate_limit_max_requests.saturating_mul(2),
+        runtime.email.rate_limit_window_secs,
+    )
+    .await?;
+
+    let challenge_hash = sha256_hex(challenge_id);
+    let cache_key = format!("{EMAIL_LINK_CACHE_PREFIX}{challenge_hash}");
+    let raw_stored = state
+        .cache
+        .get(&cache_key)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?
+        .ok_or_else(|| {
+            ApiProblem::unauthorized(
+                "email_link_invalid",
+                "email link challenge is invalid, expired, or already used",
+            )
+        })?;
+    let stored: StoredEmailIdentityLink = serde_json::from_str(&raw_stored)
+        .map_err(|_| ApiProblem::internal("corrupted email link challenge cache entry"))?;
+
+    let now = state.clock.now();
+    if now.unix_timestamp() > stored.expires_at_unix {
+        let _ = state.cache.delete(&cache_key).await;
+        return Err(ApiProblem::unauthorized(
+            "email_link_invalid",
+            "email link challenge is invalid, expired, or already used",
+        ));
+    }
+
+    // Strictly bind challenge ownership to the authenticated user (never delete another user's challenge).
+    if stored.user_id != auth.user.id {
+        return Err(ApiProblem::unauthorized(
+            "email_link_invalid",
+            "email link challenge is invalid, expired, or already used",
+        ));
+    }
+
+    // Atomic per-challenge attempt counter (max `otp_max_attempts`, default 5).
+    let attempts_key = format!("{EMAIL_LINK_ATTEMPTS_PREFIX}{challenge_hash}");
+    let attempt_outcome = state
+        .cache
+        .check_rate_limit(
+            &attempts_key,
+            runtime.email.otp_max_attempts.max(1),
+            Duration::from_secs(runtime.email.otp_ttl_secs.max(60)),
+            now,
+        )
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    if !attempt_outcome.allowed {
+        let _ = state.cache.delete(&cache_key).await;
+        return Err(ApiProblem::too_many_requests(
+            attempt_outcome.reset_after_secs,
+        ));
+    }
+
+    let provided_hash = email_link_code_hash(challenge_id, code);
+    if !constant_time_eq(provided_hash.as_bytes(), stored.code_hash.as_bytes()) {
+        if attempt_outcome.remaining == 0 {
+            let _ = state.cache.delete(&cache_key).await;
+        }
+        return Err(ApiProblem::unauthorized(
+            "email_link_invalid",
+            "email link challenge is invalid, expired, or already used",
+        ));
+    }
+
+    // Atomic single-use consumption via GETDEL.
+    let consumed_raw = state
+        .cache
+        .get_del(&cache_key)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?
+        .ok_or_else(|| {
+            ApiProblem::unauthorized(
+                "email_link_invalid",
+                "email link challenge is invalid, expired, or already used",
+            )
+        })?;
+    let consumed: StoredEmailIdentityLink = serde_json::from_str(&consumed_raw)
+        .map_err(|_| ApiProblem::internal("corrupted email link challenge cache entry"))?;
+    if consumed.user_id != auth.user.id || consumed.email != stored.email {
+        return Err(ApiProblem::unauthorized(
+            "email_link_invalid",
+            "email link challenge is invalid, expired, or already used",
+        ));
+    }
+    let _ = state.cache.delete(&attempts_key).await;
+
+    let mut tx = state
+        .storage
+        .begin()
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    let Some(mut user) = tx
+        .find_user_by_id_for_update(auth.user.id)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?
+    else {
+        let _ = tx.rollback().await;
+        return Err(ApiProblem::unauthorized(
+            "session_invalid",
+            "authenticated user no longer exists",
+        ));
+    };
+
+    if tx
+        .find_identity_by_provider(EMAIL_PROVIDER_ID, &consumed.email)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?
+        .is_some()
+    {
+        let _ = tx.rollback().await;
+        return Err(ApiProblem::conflict(
+            "email_identity_already_linked",
+            "this email address is already linked to an account",
+        ));
+    }
+
+    let identity_id = IdentityId::new_at(now);
+    let create_res = tx
+        .create_identity(&UserIdentity {
+            id: identity_id,
+            user_id: user.id,
+            provider: EMAIL_PROVIDER_ID.to_owned(),
+            provider_user_id: consumed.email.clone(),
+            metadata: json!({ "method": "email_otp_link" }),
+            linked_at: now,
+        })
+        .await;
+    if let Err(idwick_core::CoreError::Conflict(_)) = create_res {
+        let _ = tx.rollback().await;
+        return Err(ApiProblem::conflict(
+            "email_identity_already_linked",
+            "this email address is already linked to an account",
+        ));
+    }
+    create_res.map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    if user.email.is_none() {
+        user.email = Some(consumed.email.clone());
+        user.email_verified_at = Some(now);
+        user.updated_at = now;
+        user = tx
+            .update_user(&user)
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+    } else if user.email.as_deref() == Some(consumed.email.as_str())
+        && user.email_verified_at.is_none()
+    {
+        user.email_verified_at = Some(now);
+        user.updated_at = now;
+        user = tx
+            .update_user(&user)
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+    }
+
+    tx.insert_audit_log(&AuditLogEntry {
+        id: AuditLogId::new_at(now),
+        user_id: Some(user.id),
+        event_type: "identity.linked".to_owned(),
+        ip_address: Some(client_ip.to_string()),
+        user_agent,
+        metadata: json!({
+            "identity_id": identity_id.as_uuid(),
+            "provider": EMAIL_PROVIDER_ID,
+        }),
+        created_at: now,
+    })
+    .await
+    .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    let identities = tx
+        .list_identities_for_user(user.id)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+    let credentials = tx
+        .list_credentials_for_user(user.id)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+    let has_password = credentials
+        .iter()
+        .any(|c| c.kind == CREDENTIAL_KIND_PASSWORD);
+
+    tx.commit()
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    Ok(Json(
+        ProfileResponse::from_domain(&user, &identities).with_has_password(has_password),
+    ))
 }

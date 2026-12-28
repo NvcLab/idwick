@@ -1494,8 +1494,8 @@ impl OidcService {
         caller: IntrospectCaller<'_>,
         req: IntrospectRequest,
     ) -> Result<IntrospectResponse, OidcError> {
-        match caller {
-            IntrospectCaller::InternalService => {}
+        let caller_client_id = match caller {
+            IntrospectCaller::InternalService => None,
             IntrospectCaller::Client(client_auth) => {
                 let client = self.authenticate_client(client_auth).await?;
                 if client.is_public {
@@ -1503,8 +1503,9 @@ impl OidcService {
                         "public clients cannot use the introspection endpoint".into(),
                     ));
                 }
+                Some(client.client_id)
             }
-        }
+        };
 
         let raw_token = req.token.expose_secret().trim();
         if raw_token.is_empty() {
@@ -1512,17 +1513,29 @@ impl OidcService {
         }
 
         if req.token_type_hint.as_deref() == Some("refresh_token") {
-            if let Some(resp) = self.introspect_refresh_token(config, raw_token).await? {
+            if let Some(resp) = self
+                .introspect_refresh_token(config, raw_token, caller_client_id.as_ref())
+                .await?
+            {
                 return Ok(resp);
             }
-            if let Some(resp) = self.introspect_access_token(config, raw_token).await {
+            if let Some(resp) = self
+                .introspect_access_token(config, raw_token, caller_client_id.as_ref())
+                .await
+            {
                 return Ok(resp);
             }
         } else {
-            if let Some(resp) = self.introspect_access_token(config, raw_token).await {
+            if let Some(resp) = self
+                .introspect_access_token(config, raw_token, caller_client_id.as_ref())
+                .await
+            {
                 return Ok(resp);
             }
-            if let Some(resp) = self.introspect_refresh_token(config, raw_token).await? {
+            if let Some(resp) = self
+                .introspect_refresh_token(config, raw_token, caller_client_id.as_ref())
+                .await?
+            {
                 return Ok(resp);
             }
         }
@@ -1534,6 +1547,7 @@ impl OidcService {
         &self,
         config: &OidcConfig,
         raw_token: &str,
+        caller_client_id: Option<&ClientId>,
     ) -> Option<IntrospectResponse> {
         let claims = verify_access_token(
             &self.key_manager,
@@ -1543,6 +1557,13 @@ impl OidcService {
         )
         .await
         .ok()?;
+
+        if let Some(cid) = caller_client_id
+            && claims.client_id.as_deref() != Some(cid.as_str())
+            && claims.aud != cid.as_str()
+        {
+            return None;
+        }
 
         let scope = (!claims.scope.is_empty()).then_some(claims.scope);
         let client_id = claims.client_id.or_else(|| Some(claims.aud.clone()));
@@ -1566,6 +1587,7 @@ impl OidcService {
         &self,
         config: &OidcConfig,
         raw_token: &str,
+        caller_client_id: Option<&ClientId>,
     ) -> Result<Option<IntrospectResponse>, OidcError> {
         let token_hash = sha256_hex(raw_token);
         let now = self.clock.now();
@@ -1577,6 +1599,11 @@ impl OidcService {
         let Some(stored) = stored else {
             return Ok(None);
         };
+        if let Some(cid) = caller_client_id
+            && stored.client_id != *cid
+        {
+            return Ok(None);
+        }
         if stored.revoked_at.is_some() || stored.used_at.is_some() || stored.expires_at <= now {
             return Ok(None);
         }

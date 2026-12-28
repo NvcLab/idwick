@@ -7,9 +7,11 @@ use axum::http::header::{CONTENT_TYPE, COOKIE, ORIGIN};
 use axum::http::{Method, Request, StatusCode};
 use http_body_util::BodyExt;
 use idwick_core::clock::{Clock, FakeClock};
-use idwick_core::domain::{Session, User, UserIdentity, UserRole};
+use idwick_core::domain::{
+    DEFAULT_OAUTH_GRANTS, OAuthClient, RefreshToken, Session, User, UserIdentity, UserRole,
+};
 use idwick_core::events::RecordingEventBus;
-use idwick_core::ids::{ClientId, IdentityId, SessionId, UserId};
+use idwick_core::ids::{ClientId, IdentityId, RefreshTokenId, SessionId, TokenFamilyId, UserId};
 use idwick_core::ports::Storage;
 use idwick_core::secrets::SecretString;
 use idwick_crypto::{
@@ -553,6 +555,49 @@ async fn admin_users_role_protection_and_force_revoke_sessions() {
     assert_eq!(detail["user"]["identities"].as_array().unwrap().len(), 1);
     assert_eq!(detail["sessions"].as_array().unwrap().len(), 1);
 
+    // Seed an active refresh token for bob to confirm admin force-revoke revokes refresh tokens too.
+    let now = harness.clock.now();
+    {
+        let mut tx = harness.storage.begin().await.unwrap();
+        let cid = ClientId::new("admin-revoke-rt-client").unwrap();
+        tx.create_oauth_client(&OAuthClient {
+            client_id: cid.clone(),
+            name: "Revoke RT Client".into(),
+            client_secret_hash: None,
+            redirect_uris: vec!["https://app.example.com/cb".into()],
+            post_logout_redirect_uris: vec![],
+            allowed_scopes: vec!["openid".into()],
+            allowed_grants: DEFAULT_OAUTH_GRANTS
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect(),
+            signing_algorithm: SigningAlgorithm::EdDsa,
+            is_public: true,
+            backchannel_logout_uri: None,
+            backchannel_logout_session_required: false,
+            custom_claims_config: None,
+            created_at: now,
+            updated_at: now,
+        })
+        .await
+        .unwrap();
+        tx.create_refresh_token(&RefreshToken {
+            id: RefreshTokenId::new_at(now),
+            family_id: TokenFamilyId::new_at(now),
+            user_id: bob.id,
+            client_id: cid,
+            token_hash: SecretString::from("bob-active-rt-hash".to_owned()),
+            scopes: vec!["openid".into()],
+            expires_at: now + Duration::hours(1),
+            used_at: None,
+            revoked_at: None,
+            created_at: now,
+        })
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
     // Force-revoke bob's sessions
     let (status, revoked) = send_json(
         &harness.app,
@@ -565,6 +610,21 @@ async fn admin_users_role_protection_and_force_revoke_sessions() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(revoked["revoked_count"], 1);
+
+    // Bob's refresh token must also be revoked in the same transaction.
+    {
+        let mut tx = harness.storage.begin().await.unwrap();
+        let rt = tx
+            .find_refresh_token_by_hash("bob-active-rt-hash")
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            rt.revoked_at.is_some(),
+            "admin force-revoke must revoke all user refresh tokens"
+        );
+        tx.commit().await.unwrap();
+    }
 
     // Bob's session is now rejected on /api/v1/profile
     let (status, _) = send_json(
@@ -592,6 +652,7 @@ async fn openapi_schema_documents_admin_forward_auth_and_internal_routes() {
     )
     .await;
     assert_eq!(status, StatusCode::OK);
+    assert_eq!(spec["info"]["version"], env!("CARGO_PKG_VERSION"));
 
     let paths = spec["paths"].as_object().unwrap();
     for expected in [
@@ -604,6 +665,8 @@ async fn openapi_schema_documents_admin_forward_auth_and_internal_routes() {
         "/api/v1/admin/users/{id}/revoke-sessions",
         "/api/v1/admin/audit-logs",
         "/api/v1/auth/forward",
+        "/api/v1/profile/identities/email/start",
+        "/api/v1/profile/identities/email/confirm",
         "/internal/users/batch",
     ] {
         assert!(
@@ -870,4 +933,81 @@ async fn admin_client_allowed_grants_and_signing_algorithm_validation() {
     .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "body: {body}");
     assert_eq!(body["code"], "invalid_grants");
+}
+
+#[tokio::test]
+async fn admin_client_backchannel_logout_uri_enforces_ssrf_policy() {
+    let harness = setup_harness().await;
+    seed_user_with_session(
+        &harness,
+        "admin-bcl-ssrf",
+        "admin-bcl-ssrf@example.com",
+        UserRole::Admin,
+        "admin-bcl-ssrf-session",
+    )
+    .await;
+
+    // Blocked private/loopback/metadata/NAT64/HTTP backchannel_logout_uri rejected on create.
+    for blocked in [
+        "http://127.0.0.1:8080/bcl",
+        "https://169.254.169.254/latest/meta-data/",
+        "https://localhost/bcl",
+        "https://[64:ff9b::169.254.169.254]/bcl",
+        "http://rp.example.com/bcl",
+    ] {
+        let (status, body) = send_json(
+            &harness.app,
+            Method::POST,
+            "/api/v1/admin/clients",
+            Some("admin-bcl-ssrf-session"),
+            true,
+            Some(json!({
+                "client_id": "ssrf-bcl-client",
+                "name": "SSRF BCL Client",
+                "redirect_uris": ["https://rp.example.com/cb"],
+                "backchannel_logout_uri": blocked,
+                "is_public": true
+            })),
+        )
+        .await;
+        assert_eq!(
+            status,
+            StatusCode::BAD_REQUEST,
+            "expected 400 for blocked backchannel_logout_uri '{blocked}', got {body}"
+        );
+        assert_eq!(body["code"], "invalid_backchannel_logout_uri");
+    }
+
+    // Valid public HTTPS backchannel_logout_uri succeeds on create.
+    let (status, created) = send_json(
+        &harness.app,
+        Method::POST,
+        "/api/v1/admin/clients",
+        Some("admin-bcl-ssrf-session"),
+        true,
+        Some(json!({
+            "client_id": "valid-bcl-client",
+            "name": "Valid BCL Client",
+            "redirect_uris": ["https://rp.example.com/cb"],
+            "backchannel_logout_uri": "https://rp.example.com/backchannel-logout",
+            "is_public": true
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "body: {created}");
+
+    // Updating backchannel_logout_uri to a blocked internal IP fails fast with 400.
+    let (status, body) = send_json(
+        &harness.app,
+        Method::PATCH,
+        "/api/v1/admin/clients/valid-bcl-client",
+        Some("admin-bcl-ssrf-session"),
+        true,
+        Some(json!({
+            "backchannel_logout_uri": "https://10.0.0.1/bcl"
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "body: {body}");
+    assert_eq!(body["code"], "invalid_backchannel_logout_uri");
 }

@@ -26,7 +26,9 @@ use uuid::Uuid;
 use crate::http::client_ip::extract_client_ip;
 use crate::http::problem::ApiProblem;
 use crate::http::session::{AdminSession, verify_csrf};
-use crate::outbox::{enqueue_audit_export_if_enabled, enqueue_webhook_event};
+use crate::outbox::{
+    enqueue_audit_export_if_enabled, enqueue_webhook_event, validate_outbound_url,
+};
 use crate::routes::oidc::OptionalPeerIp;
 use crate::routes::v1::dto::{
     AdminClientDto, AdminClientsListResponse, AdminRevokeUserSessionsResponse, AdminSessionDto,
@@ -357,10 +359,16 @@ pub async fn create_client(
         "post_logout_redirect_uris",
         false,
     )?;
+    let runtime = state.runtime_config.load();
     let backchannel_logout_uri = validate_optional_uri(
         req.backchannel_logout_uri.as_deref(),
         "backchannel_logout_uri",
     )?;
+    if let Some(ref bcl_uri) = backchannel_logout_uri {
+        validate_outbound_url(bcl_uri, runtime.outbound.allow_private_ips).map_err(|err| {
+            ApiProblem::bad_request("invalid_backchannel_logout_uri", err.to_string())
+        })?;
+    }
     let allowed_scopes = validate_scopes(&req.allowed_scopes, has_auth_code)?;
 
     let (plaintext_secret, secret_hash) = if req.is_public {
@@ -530,9 +538,15 @@ pub async fn update_client(
     if let Some(scopes) = req.allowed_scopes {
         client.allowed_scopes = validate_scopes(&scopes, has_auth_code)?;
     }
+    let runtime = state.runtime_config.load();
     if let Some(bcl_opt) = req.backchannel_logout_uri {
-        client.backchannel_logout_uri =
-            validate_optional_uri(bcl_opt.as_deref(), "backchannel_logout_uri")?;
+        let validated = validate_optional_uri(bcl_opt.as_deref(), "backchannel_logout_uri")?;
+        if let Some(ref bcl_uri) = validated {
+            validate_outbound_url(bcl_uri, runtime.outbound.allow_private_ips).map_err(|err| {
+                ApiProblem::bad_request("invalid_backchannel_logout_uri", err.to_string())
+            })?;
+        }
+        client.backchannel_logout_uri = validated;
     }
     if let Some(bcl_session_req) = req.backchannel_logout_session_required {
         client.backchannel_logout_session_required = bcl_session_req;
@@ -579,7 +593,6 @@ pub async fn update_client(
     tx.insert_audit_log(&audit)
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
-    let runtime = state.runtime_config.load();
     enqueue_audit_export_if_enabled(tx.as_mut(), &runtime.audit_export, &audit, now)
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
@@ -1073,6 +1086,10 @@ pub async fn revoke_user_sessions(
         .revoke_all_user_sessions(target_id, now)
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
+    let revoked_refresh_tokens = tx
+        .revoke_all_user_refresh_tokens(target_id, now)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
 
     let revoked_client_sessions = tx
         .revoke_client_sessions_for_user(target_id, now)
@@ -1087,6 +1104,7 @@ pub async fn revoke_user_sessions(
         json!({
             "user_id": target_id.as_uuid(),
             "revoked_count": revoked_count,
+            "revoked_refresh_tokens": revoked_refresh_tokens,
             "actor_user_id": admin.user.id.as_uuid(),
             "source": "admin.revoke_sessions",
         }),
@@ -1104,6 +1122,7 @@ pub async fn revoke_user_sessions(
         metadata: json!({
             "target_user_id": target_id.as_uuid(),
             "revoked_count": revoked_count,
+            "revoked_refresh_tokens": revoked_refresh_tokens,
         }),
         created_at: now,
     };

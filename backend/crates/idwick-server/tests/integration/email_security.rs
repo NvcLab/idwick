@@ -24,7 +24,8 @@ use idwick_server::config::{
 use idwick_server::http::rate_limit::HybridRateLimiter;
 use idwick_server::observability::Metrics;
 use idwick_server::routes::v1::dto::{
-    EmailMagicLinkVerifyRequest, EmailOtpVerifyRequest, UpsertAdminEmailSmtpRequest,
+    ConfirmEmailIdentityLinkRequest, EmailMagicLinkVerifyRequest, EmailOtpVerifyRequest,
+    UpsertAdminEmailSmtpRequest,
 };
 use idwick_server::state::AppState;
 use idwick_storage::{MemoryCache, MemoryStorage};
@@ -498,7 +499,7 @@ async fn no_silent_account_merging_with_existing_oauth_user() {
 }
 
 #[tokio::test]
-async fn verified_oauth_user_signs_in_via_email_otp_without_duplicate_account() {
+async fn verified_oauth_user_never_silently_auto_merges_on_email_otp() {
     let h = setup_email_app(true, 10).await;
 
     // Seed an existing Google OAuth user whose email IS ALREADY verified.
@@ -533,7 +534,7 @@ async fn verified_oauth_user_signs_in_via_email_otp_without_duplicate_account() 
     .unwrap();
     tx.commit().await.unwrap();
 
-    // Sign in via Email OTP for the same verified email.
+    // Sign in via Email OTP for the same email: MUST NOT silently merge into the OAuth admin account.
     let (s, _, _) = send_json(
         &h.app,
         Method::POST,
@@ -556,21 +557,276 @@ async fn verified_oauth_user_signs_in_via_email_otp_without_duplicate_account() 
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(body["created"], false);
-    assert_eq!(
+    assert_eq!(body["created"], true);
+    assert_ne!(
         body["user"]["id"].as_str().unwrap(),
         oauth_user_id.as_uuid().to_string(),
-        "Verified email OTP sign-in should resolve into the unique verified existing account"
+        "Email OTP sign-in MUST NEVER silently merge into an existing OAuth account by email"
     );
-    assert_eq!(body["user"]["role"], "admin");
+    assert_eq!(body["user"]["role"], "user");
     let providers: Vec<&str> = body["user"]["identities"]
         .as_array()
         .unwrap()
         .iter()
         .filter_map(|i| i["provider"].as_str())
         .collect();
-    assert!(providers.contains(&"google"));
+    assert_eq!(providers, vec!["email"]);
+}
+
+#[tokio::test]
+async fn explicit_email_identity_linking_flow_and_security_guards() {
+    let h = setup_email_app(true, 20).await;
+
+    // Seed User A (Google OAuth user with no email yet) and User B (another user).
+    let (user_a, cookie_a, csrf_a) =
+        create_authenticated_user(&h.storage, &h.clock, None, false, UserRole::User).await;
+    let (_user_b, cookie_b, csrf_b) = create_authenticated_user(
+        &h.storage,
+        &h.clock,
+        Some("other@example.com"),
+        true,
+        UserRole::User,
+    )
+    .await;
+
+    // 1. Missing CSRF on start -> 403 Forbidden.
+    let (status, _, _) = send_json(
+        &h.app,
+        Method::POST,
+        "/api/v1/profile/identities/email/start",
+        json!({ "email": "alice.link@example.com" }),
+        Some(&cookie_a),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    // 2. Impersonated session is blocked on both /start and /confirm -> 403 Forbidden.
+    let now = h.clock.now();
+    let imp_raw = "impersonated-email-link-session-token";
+    {
+        let mut tx = h.storage.begin().await.unwrap();
+        let admin_id = UserId::new_at(now + Duration::milliseconds(1));
+        tx.create_user(&User {
+            id: admin_id,
+            username: Some("imp_admin".into()),
+            display_name: None,
+            avatar_url: None,
+            email: None,
+            email_verified_at: None,
+            role: UserRole::Admin,
+            locale: None,
+            zoneinfo: None,
+            preferences: json!({}),
+            created_at: now,
+            updated_at: now,
+        })
+        .await
+        .unwrap();
+        tx.create_session(&Session {
+            id: SessionId::new_at(now + Duration::milliseconds(2)),
+            user_id: user_a.id,
+            session_hash: SecretString::from(sha256_hex(imp_raw)),
+            user_agent: None,
+            ip_address: None,
+            amr: vec!["impersonation".into()],
+            impersonated_by: Some(admin_id),
+            impersonation_reason: Some("Support".into()),
+            last_seen_at: now,
+            expires_at: now + Duration::minutes(15),
+            revoked_at: None,
+            created_at: now,
+        })
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+    let imp_cookie = format!("idwick_session={imp_raw}; idwick_csrf={csrf_a}");
+    let (st_imp_start, _, body_imp_start) = send_json(
+        &h.app,
+        Method::POST,
+        "/api/v1/profile/identities/email/start",
+        json!({ "email": "alice.link@example.com" }),
+        Some(&imp_cookie),
+        Some(&csrf_a),
+    )
+    .await;
+    assert_eq!(st_imp_start, StatusCode::FORBIDDEN);
+    assert_eq!(body_imp_start["code"], "impersonation_forbidden");
+
+    let (st_imp_confirm, _, body_imp_confirm) = send_json(
+        &h.app,
+        Method::POST,
+        "/api/v1/profile/identities/email/confirm",
+        json!({ "challenge_id": "dummy", "code": "123456" }),
+        Some(&imp_cookie),
+        Some(&csrf_a),
+    )
+    .await;
+    assert_eq!(st_imp_confirm, StatusCode::FORBIDDEN);
+    assert_eq!(body_imp_confirm["code"], "impersonation_forbidden");
+
+    // 3. User A starts explicit email linking -> 202 Accepted with challenge_id & OTP email.
+    h.email_sender.clear();
+    let (status, _, start_body) = send_json(
+        &h.app,
+        Method::POST,
+        "/api/v1/profile/identities/email/start",
+        json!({ "email": "Alice.Link@Example.com" }),
+        Some(&cookie_a),
+        Some(&csrf_a),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    let challenge_id = start_body["challenge_id"].as_str().unwrap().to_owned();
+    assert!(!challenge_id.is_empty());
+    assert_eq!(start_body["expires_in_secs"], 600);
+    let otp_code = extract_6digit_otp(&h.email_sender.last_message().unwrap().text_body);
+
+    // 4. Cross-user challenge theft: User B tries to confirm User A's challenge with valid OTP -> 401
+    //    AND User A's challenge must remain intact!
+    let (st_theft, _, _) = send_json(
+        &h.app,
+        Method::POST,
+        "/api/v1/profile/identities/email/confirm",
+        json!({ "challenge_id": challenge_id, "code": otp_code }),
+        Some(&cookie_b),
+        Some(&csrf_b),
+    )
+    .await;
+    assert_eq!(st_theft, StatusCode::UNAUTHORIZED);
+
+    // 5. Happy path: User A confirms with valid OTP -> 200 OK updated ProfileResponse + audit log.
+    let (st_ok, _, profile_body) = send_json(
+        &h.app,
+        Method::POST,
+        "/api/v1/profile/identities/email/confirm",
+        json!({ "challenge_id": challenge_id, "code": otp_code }),
+        Some(&cookie_a),
+        Some(&csrf_a),
+    )
+    .await;
+    assert_eq!(st_ok, StatusCode::OK);
+    assert_eq!(profile_body["id"], user_a.id.as_uuid().to_string());
+    assert_eq!(profile_body["email"], "alice.link@example.com");
+    assert_eq!(profile_body["email_verified"], true);
+    let providers: Vec<&str> = profile_body["identities"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|i| i["provider"].as_str())
+        .collect();
     assert!(providers.contains(&"email"));
+
+    // Replay of consumed challenge must fail with 401.
+    let (st_replay, _, _) = send_json(
+        &h.app,
+        Method::POST,
+        "/api/v1/profile/identities/email/confirm",
+        json!({ "challenge_id": challenge_id, "code": otp_code }),
+        Some(&cookie_a),
+        Some(&csrf_a),
+    )
+    .await;
+    assert_eq!(st_replay, StatusCode::UNAUTHORIZED);
+
+    // Verify `identity.linked` audit log was recorded for User A.
+    {
+        let mut tx = h.storage.begin().await.unwrap();
+        let logs = tx
+            .list_audit_logs(&AuditLogFilter {
+                user_id: Some(user_a.id),
+                event_type: Some("identity.linked".into()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(logs.total, 1);
+        tx.commit().await.unwrap();
+    }
+
+    // 6. Now that ("email", "alice.link@example.com") is explicitly linked, Email OTP login resolves
+    //    to User A (`created == false`)!
+    h.email_sender.clear();
+    let (s_login_start, _, _) = send_json(
+        &h.app,
+        Method::POST,
+        "/api/v1/auth/email/otp/start",
+        json!({ "email": "alice.link@example.com" }),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(s_login_start, StatusCode::ACCEPTED);
+    let login_code = extract_6digit_otp(&h.email_sender.last_message().unwrap().text_body);
+    let (s_login_ok, _, login_body) = send_json(
+        &h.app,
+        Method::POST,
+        "/api/v1/auth/email/otp/verify",
+        json!({ "email": "alice.link@example.com", "code": login_code }),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(s_login_ok, StatusCode::OK);
+    assert_eq!(login_body["created"], false);
+    assert_eq!(login_body["user"]["id"], user_a.id.as_uuid().to_string());
+
+    // 7. Already-linked email rejected with 409 Conflict for User B (and User A).
+    let (st_conflict, _, conflict_body) = send_json(
+        &h.app,
+        Method::POST,
+        "/api/v1/profile/identities/email/start",
+        json!({ "email": "alice.link@example.com" }),
+        Some(&cookie_b),
+        Some(&csrf_b),
+    )
+    .await;
+    assert_eq!(st_conflict, StatusCode::CONFLICT);
+    assert_eq!(conflict_body["code"], "email_identity_already_linked");
+
+    // 8. Wrong OTP code + 5-attempt lockout deletes challenge after 5 failed tries.
+    h.email_sender.clear();
+    let (st_b_start, _, b_start_body) = send_json(
+        &h.app,
+        Method::POST,
+        "/api/v1/profile/identities/email/start",
+        json!({ "email": "bob.lockout@example.com" }),
+        Some(&cookie_b),
+        Some(&csrf_b),
+    )
+    .await;
+    assert_eq!(st_b_start, StatusCode::ACCEPTED);
+    let b_challenge_id = b_start_body["challenge_id"].as_str().unwrap().to_owned();
+    let b_valid_code = extract_6digit_otp(&h.email_sender.last_message().unwrap().text_body);
+    let wrong_code = if b_valid_code == "000000" {
+        "111111"
+    } else {
+        "000000"
+    };
+    for _ in 0..5 {
+        let (st_wrong, _, _) = send_json(
+            &h.app,
+            Method::POST,
+            "/api/v1/profile/identities/email/confirm",
+            json!({ "challenge_id": b_challenge_id, "code": wrong_code }),
+            Some(&cookie_b),
+            Some(&csrf_b),
+        )
+        .await;
+        assert_eq!(st_wrong, StatusCode::UNAUTHORIZED);
+    }
+    // 6th attempt even with valid code must fail because challenge was purged on the 5th failure.
+    let (st_after_lockout, _, _) = send_json(
+        &h.app,
+        Method::POST,
+        "/api/v1/profile/identities/email/confirm",
+        json!({ "challenge_id": b_challenge_id, "code": b_valid_code }),
+        Some(&cookie_b),
+        Some(&csrf_b),
+    )
+    .await;
+    assert_eq!(st_after_lockout, StatusCode::UNAUTHORIZED);
 }
 
 #[tokio::test]
@@ -687,18 +943,48 @@ async fn admin_smtp_crud_encryption_ui_config_and_rbac() {
     assert_eq!(ui_before["email_otp_enabled"], false);
     assert_eq!(ui_before["email_verification_enabled"], false);
 
-    // Admin saves SMTP config with password (encrypted via KEK, never returned in response).
+    // Private/loopback/metadata SMTP hosts are blocked by default SSRF policy (allow_private_ips=false).
+    for blocked_host in [
+        "127.0.0.1",
+        "localhost",
+        "169.254.169.254",
+        "[64:ff9b::10.0.0.1]",
+    ] {
+        let (st_ssrf, _, body_ssrf) = send_json(
+            &h.app,
+            Method::PUT,
+            "/api/v1/admin/email/smtp",
+            json!({
+                "enabled": true,
+                "host": blocked_host,
+                "port": 1025,
+                "tls_mode": "none",
+                "from_address": "noreply@example.com"
+            }),
+            Some(&admin_cookie),
+            Some(&admin_csrf),
+        )
+        .await;
+        assert_eq!(
+            st_ssrf,
+            StatusCode::BAD_REQUEST,
+            "expected SSRF block for SMTP host '{blocked_host}'"
+        );
+        assert_eq!(body_ssrf["code"], "invalid_smtp_host");
+    }
+
+    // Admin saves SMTP config with public host & password (encrypted via KEK, never returned in response).
     let (status, _, saved) = send_json(
         &h.app,
         Method::PUT,
         "/api/v1/admin/email/smtp",
         json!({
             "enabled": true,
-            "host": "127.0.0.1",
-            "port": 1025,
+            "host": "smtp.example.com",
+            "port": 587,
             "username": "resend",
             "password": "super-secret-smtp-password",
-            "tls_mode": "none",
+            "tls_mode": "starttls",
             "from_address": "noreply@example.com",
             "from_name": "idwick",
             "magic_link_enabled": true,
@@ -796,6 +1082,14 @@ fn zero_secret_leakage_in_debug_outputs() {
         return_to: None,
     };
     assert!(!format!("{otp_req:?}").contains("987654"));
+
+    let link_confirm_req = ConfirmEmailIdentityLinkRequest {
+        challenge_id: "secret-challenge-id-777".into(),
+        code: "777888".into(),
+    };
+    let link_dbg = format!("{link_confirm_req:?}");
+    assert!(!link_dbg.contains("secret-challenge-id-777"));
+    assert!(!link_dbg.contains("777888"));
 
     let smtp_req = UpsertAdminEmailSmtpRequest {
         enabled: true,

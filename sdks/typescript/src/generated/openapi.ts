@@ -3,7 +3,7 @@
  * Do not edit manually.
  * idwick Headless API
  * Headless REST API for authentication, user profile, and SSO session management.
- * OpenAPI spec version: 0.3.0
+ * OpenAPI spec version: 0.6.0
  */
 /**
  * Banner metadata embedded in `GET /api/v1/profile` when the current session is an impersonation session.
@@ -517,6 +517,14 @@ export interface AuthCallbackResponse {
   /** @nullable */
   session_id?: string | null;
   user?: ProfileResponse | null;
+}
+
+/**
+ * Request body for `POST /api/v1/profile/identities/email/confirm`.
+ */
+export interface ConfirmEmailIdentityLinkRequest {
+  challenge_id: string;
+  code: string;
 }
 
 /**
@@ -1569,6 +1577,32 @@ export interface SessionDto {
  */
 export interface SessionsListResponse {
   sessions: SessionDto[];
+}
+
+/**
+ * Request body for `POST /api/v1/profile/identities/email/start`.
+ */
+export interface StartEmailIdentityLinkRequest {
+  /** Email address to link as an `"email"` login identity on the authenticated account. */
+  email: string;
+  /**
+     * Optional BCP-47 locale hint for the OTP email template.
+     * @nullable
+     */
+  locale?: string | null;
+}
+
+/**
+ * Response body for `POST /api/v1/profile/identities/email/start`.
+ */
+export interface StartEmailIdentityLinkResponse {
+  /** Opaque challenge identifier to submit alongside the 6-digit OTP code. */
+  challenge_id: string;
+  /**
+     * Challenge lifetime in seconds.
+     * @minimum 0
+     */
+  expires_in_secs: number;
 }
 
 /**

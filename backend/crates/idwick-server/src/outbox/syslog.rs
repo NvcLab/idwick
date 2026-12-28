@@ -1,18 +1,16 @@
 //! RFC 5424 Syslog formatter and async UDP / TCP / TLS transport for optional `audit_logs` export.
 
-use std::sync::Arc;
 use std::time::Duration;
 
 use idwick_core::CoreError;
 use idwick_core::domain::AuditLogEntry;
-use rustls::ClientConfig;
 use rustls_pki_types::ServerName;
 use tokio::io::AsyncWriteExt;
 use tokio::net::{TcpStream, UdpSocket};
 use tokio_rustls::TlsConnector;
 
 use crate::config::{AuditExportSyslogConfig, SyslogTransport};
-use crate::outbox::ssrf::is_blocked_ip;
+use crate::outbox::ssrf::{is_blocked_ip, shared_outbound_tls_config};
 
 /// Sanitizes an RFC 5424 header token (printable ASCII without whitespace, max `max_len`).
 fn sanitize_token(raw: &str, max_len: usize) -> String {
@@ -115,18 +113,8 @@ pub async fn send_rfc5424_syslog(
             Ok(())
         }
         SyslogTransport::Tls => {
-            let mut root_store = rustls::RootCertStore::empty();
-            root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-            let tls_cfg = ClientConfig::builder_with_provider(Arc::new(
-                rustls::crypto::aws_lc_rs::default_provider(),
-            ))
-            .with_safe_default_protocol_versions()
-            .map_err(|err| {
-                CoreError::Internal(format!("failed to initialize syslog TLS config: {err}"))
-            })?
-            .with_root_certificates(root_store)
-            .with_no_client_auth();
-            let connector = TlsConnector::from(Arc::new(tls_cfg));
+            let tls_cfg = shared_outbound_tls_config()?;
+            let connector = TlsConnector::from(tls_cfg);
 
             let server_name_raw = cfg
                 .tls_server_name

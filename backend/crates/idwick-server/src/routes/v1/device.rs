@@ -9,7 +9,7 @@ use serde::Deserialize;
 
 use crate::http::client_ip::extract_client_ip;
 use crate::http::problem::ApiProblem;
-use crate::http::session::{AuthenticatedSession, verify_csrf};
+use crate::http::session::{AuthenticatedSession, reject_if_impersonated, verify_csrf};
 use crate::routes::oidc::OptionalPeerIp;
 use crate::routes::v1::dto::{
     DeviceDecisionRequest, DeviceDecisionResponse, DeviceVerificationInfoResponse,
@@ -43,6 +43,7 @@ fn map_device_error(err: &OidcError) -> ApiProblem {
         (status = 200, description = "Pending device authorization details", body = DeviceVerificationInfoResponse),
         (status = 400, description = "Missing or malformed user_code query parameter", body = ApiProblem, content_type = "application/problem+json"),
         (status = 401, description = "Not authenticated", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 403, description = "Impersonated sessions cannot authorize devices", body = ApiProblem, content_type = "application/problem+json"),
         (status = 404, description = "Device user_code invalid, expired, or already resolved", body = ApiProblem, content_type = "application/problem+json"),
         (status = 429, description = "Rate limit exceeded", body = ApiProblem, content_type = "application/problem+json"),
     )
@@ -52,6 +53,8 @@ pub async fn get_device_verification(
     auth: AuthenticatedSession,
     query: Result<Query<DeviceVerificationQuery>, QueryRejection>,
 ) -> Result<Json<DeviceVerificationInfoResponse>, ApiProblem> {
+    reject_if_impersonated(&auth.session)?;
+
     let Query(params) = query.map_err(|_| {
         ApiProblem::bad_request("invalid_user_code", "malformed device verification query")
     })?;
@@ -104,6 +107,7 @@ pub async fn submit_device_decision(
     payload: Result<Json<DeviceDecisionRequest>, JsonRejection>,
 ) -> Result<Json<DeviceDecisionResponse>, ApiProblem> {
     verify_csrf(&state, &headers)?;
+    reject_if_impersonated(&auth.session)?;
 
     let Json(req) = payload
         .map_err(|_| ApiProblem::bad_request("invalid_json", "malformed JSON request body"))?;

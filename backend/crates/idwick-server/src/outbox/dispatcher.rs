@@ -19,9 +19,19 @@ use idwick_oidc::{build_logout_token_claims, sign_logout_token};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::watch;
-use tokio::task::JoinHandle;
+use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::MissedTickBehavior;
 use uuid::Uuid;
+
+/// Maximum number of outbox events delivered concurrently within a single dispatcher batch.
+const OUTBOX_DISPATCH_CONCURRENCY: usize = 8;
+
+#[derive(Debug, Clone, Copy)]
+enum DispatchEventOutcome {
+    Delivered,
+    Retried,
+    DeadLettered,
+}
 
 use crate::config::{AuditExportSink, OutboundConfig, RuntimeConfig};
 use crate::observability::Metrics;
@@ -121,9 +131,9 @@ impl OutboxDispatcher {
     }
 
     /// Claims up to `outbound.outbox_batch_size` due events via `SELECT ... FOR UPDATE SKIP LOCKED`
-    /// and delivers each one outside the database transaction.
+    /// and delivers them outside the database transaction with bounded concurrency.
     pub async fn process_batch(&self) -> Result<DispatchBatchReport, CoreError> {
-        let runtime = self.runtime_config.load();
+        let runtime = self.runtime_config.load_full();
         let now = self.clock.now();
         let batch_size = runtime.outbound.outbox_batch_size.clamp(1, 200);
 
@@ -139,62 +149,22 @@ impl OutboxDispatcher {
             ..Default::default()
         };
 
+        let mut join_set = JoinSet::new();
+        let mut first_error: Option<CoreError> = None;
+
         for event in claimed {
-            let delivery_result = self.deliver_event(&event, &runtime).await;
-            let finish_now = self.clock.now();
-
-            match delivery_result {
-                Ok(()) => {
-                    let mut tx = self.storage.begin().await?;
-                    tx.mark_outbox_delivered(event.id, finish_now).await?;
-                    tx.commit().await?;
-                    self.metrics
-                        .record_outbox_delivery(&event.topic, OutboxDeliveryStatusLabel::Delivered);
-                    report.delivered += 1;
-                }
-                Err(err_msg) => {
-                    let next_attempts = event.attempts.saturating_add(1);
-                    let dead_letter = next_attempts >= event.max_attempts.max(1);
-                    let delay =
-                        compute_backoff_delay(&runtime.outbound, event.id.as_uuid(), next_attempts);
-                    let next_attempt_at = finish_now + delay;
-
-                    let mut tx = self.storage.begin().await?;
-                    tx.mark_outbox_failed(
-                        event.id,
-                        next_attempts,
-                        next_attempt_at,
-                        dead_letter,
-                        &err_msg,
-                    )
-                    .await?;
-                    tx.commit().await?;
-
-                    if dead_letter {
-                        self.metrics.record_outbox_delivery(
-                            &event.topic,
-                            OutboxDeliveryStatusLabel::DeadLetter,
-                        );
-                        tracing::warn!(
-                            outbox_id = %event.id,
-                            topic = %event.topic,
-                            attempts = next_attempts,
-                            "outbox event moved to dead_letter"
-                        );
-                        report.dead_lettered += 1;
-                    } else {
-                        self.metrics
-                            .record_outbox_delivery(&event.topic, OutboxDeliveryStatusLabel::Retry);
-                        tracing::debug!(
-                            outbox_id = %event.id,
-                            topic = %event.topic,
-                            attempts = next_attempts,
-                            "outbox event scheduled for retry"
-                        );
-                        report.retried += 1;
-                    }
-                }
+            if join_set.len() >= OUTBOX_DISPATCH_CONCURRENCY
+                && let Some(joined) = join_set.join_next().await
+            {
+                record_joined_outcome(joined, &mut report, &mut first_error);
             }
+            let dispatcher = self.clone();
+            let rt = Arc::clone(&runtime);
+            join_set.spawn(async move { dispatcher.process_claimed_event(event, &rt).await });
+        }
+
+        while let Some(joined) = join_set.join_next().await {
+            record_joined_outcome(joined, &mut report, &mut first_error);
         }
 
         // Update queue depth gauge.
@@ -205,7 +175,73 @@ impl OutboxDispatcher {
             let _ = tx.commit().await;
         }
 
+        if let Some(err) = first_error {
+            return Err(err);
+        }
+
         Ok(report)
+    }
+
+    async fn process_claimed_event(
+        &self,
+        event: OutboxEvent,
+        runtime: &RuntimeConfig,
+    ) -> Result<DispatchEventOutcome, CoreError> {
+        let delivery_result = self.deliver_event(&event, runtime).await;
+        let finish_now = self.clock.now();
+
+        match delivery_result {
+            Ok(()) => {
+                let mut tx = self.storage.begin().await?;
+                tx.mark_outbox_delivered(event.id, finish_now).await?;
+                tx.commit().await?;
+                self.metrics
+                    .record_outbox_delivery(&event.topic, OutboxDeliveryStatusLabel::Delivered);
+                Ok(DispatchEventOutcome::Delivered)
+            }
+            Err(err_msg) => {
+                let next_attempts = event.attempts.saturating_add(1);
+                let dead_letter = next_attempts >= event.max_attempts.max(1);
+                let delay =
+                    compute_backoff_delay(&runtime.outbound, event.id.as_uuid(), next_attempts);
+                let next_attempt_at = finish_now + delay;
+
+                let mut tx = self.storage.begin().await?;
+                tx.mark_outbox_failed(
+                    event.id,
+                    next_attempts,
+                    next_attempt_at,
+                    dead_letter,
+                    &err_msg,
+                )
+                .await?;
+                tx.commit().await?;
+
+                if dead_letter {
+                    self.metrics.record_outbox_delivery(
+                        &event.topic,
+                        OutboxDeliveryStatusLabel::DeadLetter,
+                    );
+                    tracing::warn!(
+                        outbox_id = %event.id,
+                        topic = %event.topic,
+                        attempts = next_attempts,
+                        "outbox event moved to dead_letter"
+                    );
+                    Ok(DispatchEventOutcome::DeadLettered)
+                } else {
+                    self.metrics
+                        .record_outbox_delivery(&event.topic, OutboxDeliveryStatusLabel::Retry);
+                    tracing::debug!(
+                        outbox_id = %event.id,
+                        topic = %event.topic,
+                        attempts = next_attempts,
+                        "outbox event scheduled for retry"
+                    );
+                    Ok(DispatchEventOutcome::Retried)
+                }
+            }
+        }
     }
 
     async fn deliver_event(
@@ -474,6 +510,31 @@ impl OutboxDispatcher {
                 )
                 .await
                 .map_err(|err| err.to_string())
+            }
+        }
+    }
+}
+
+fn record_joined_outcome(
+    joined: Result<Result<DispatchEventOutcome, CoreError>, tokio::task::JoinError>,
+    report: &mut DispatchBatchReport,
+    first_error: &mut Option<CoreError>,
+) {
+    match joined {
+        Ok(Ok(DispatchEventOutcome::Delivered)) => report.delivered += 1,
+        Ok(Ok(DispatchEventOutcome::Retried)) => report.retried += 1,
+        Ok(Ok(DispatchEventOutcome::DeadLettered)) => report.dead_lettered += 1,
+        Ok(Err(err)) => {
+            if first_error.is_none() {
+                *first_error = Some(err);
+            }
+        }
+        Err(join_err) => {
+            tracing::warn!(error = %join_err, "outbox delivery task failed to join");
+            if first_error.is_none() {
+                *first_error = Some(CoreError::Internal(format!(
+                    "outbox delivery task join error: {join_err}"
+                )));
             }
         }
     }

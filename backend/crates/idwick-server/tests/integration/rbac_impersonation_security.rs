@@ -7,10 +7,11 @@ use axum::http::{Method, Request, StatusCode};
 use http_body_util::BodyExt;
 use idwick_core::clock::{Clock, FakeClock};
 use idwick_core::domain::{
-    DEFAULT_OAUTH_GRANTS, OAuthClient, Session, SigningAlgorithm, User, UserRole,
+    DEFAULT_OAUTH_GRANTS, OAuthClient, OUTBOX_TOPIC_BACKCHANNEL_LOGOUT, OidcClientSession, Session,
+    SigningAlgorithm, User, UserRole,
 };
 use idwick_core::events::NoopEventBus;
-use idwick_core::ids::{ClientId, SessionId, UserId};
+use idwick_core::ids::{ClientId, ClientSessionId, SessionId, UserId};
 use idwick_core::ports::{AuthPolicy, CacheStore, ClaimsEnricher, NoopAuthPolicy, Storage};
 use idwick_core::secrets::SecretString;
 use idwick_crypto::{
@@ -516,9 +517,35 @@ async fn admin_request_flow_enforces_consent_lockout_guards_and_stop_restores_ad
     );
     assert_eq!(prof["impersonation"]["reason"], "Investigate billing UI");
 
-    // Sensitive mutations & admin endpoints are BLOCKED during impersonation.
+    // Sensitive mutations, profile/session edits, device flow, email link & admin endpoints
+    // are ALL BLOCKED during impersonation.
+    let random_sid = uuid::Uuid::now_v7();
+    let delete_session_path = format!("/api/v1/sessions/{random_sid}");
     for (method, path, body) in [
         (Method::GET, "/api/v1/admin/users", None),
+        (
+            Method::PATCH,
+            "/api/v1/profile",
+            Some(json!({"display_name": "Impersonated Edit"})),
+        ),
+        (Method::DELETE, "/api/v1/sessions", None),
+        (Method::DELETE, delete_session_path.as_str(), None),
+        (Method::GET, "/api/v1/oidc/device?user_code=ABCD-EFGH", None),
+        (
+            Method::POST,
+            "/api/v1/oidc/device",
+            Some(json!({"user_code": "ABCD-EFGH", "decision": "approve"})),
+        ),
+        (
+            Method::POST,
+            "/api/v1/profile/identities/email/start",
+            Some(json!({"email": "attacker@example.com"})),
+        ),
+        (
+            Method::POST,
+            "/api/v1/profile/identities/email/confirm",
+            Some(json!({"challenge_id": "abc", "code": "123456"})),
+        ),
         (
             Method::POST,
             "/api/v1/profile/password",
@@ -715,4 +742,149 @@ async fn admin_only_mode_works_and_requires_reason() {
     assert_eq!(st_ok, StatusCode::OK);
     assert_eq!(body["actor_user_id"], env.admin_user.id.to_string());
     assert_eq!(body["target_user_id"], env.target_user.id.to_string());
+}
+
+#[tokio::test]
+async fn impersonation_stop_and_terminate_enqueue_backchannel_logout_events() {
+    let env = setup_env(ImpersonationMode::AdminOnly, false).await;
+    let now = env.clock.now();
+    let bcl_client_id = ClientId::new("bcl-impersonation-rp").unwrap();
+
+    // Seed an OAuth client with a backchannel_logout_uri.
+    {
+        let mut tx = env.storage.begin().await.unwrap();
+        tx.create_oauth_client(&OAuthClient {
+            client_id: bcl_client_id.clone(),
+            name: "BCL Impersonation RP".into(),
+            client_secret_hash: None,
+            redirect_uris: vec!["https://rp.example.com/cb".into()],
+            post_logout_redirect_uris: vec![],
+            allowed_scopes: vec!["openid".into()],
+            allowed_grants: DEFAULT_OAUTH_GRANTS
+                .iter()
+                .map(|s| (*s).to_owned())
+                .collect(),
+            signing_algorithm: SigningAlgorithm::EdDsa,
+            is_public: true,
+            backchannel_logout_uri: Some("https://rp.example.com/bcl".into()),
+            backchannel_logout_session_required: true,
+            custom_claims_config: None,
+            created_at: now,
+            updated_at: now,
+        })
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    // 1. Start impersonation session #1 -> bind OIDC client session -> actor calls /stop.
+    let (st1, body1, cookies1) = json_req(
+        &env.app,
+        Method::POST,
+        "/api/v1/admin/impersonation/start",
+        &env.admin_cookie,
+        Some(json!({"target_user_id": env.target_user.id.as_uuid(), "reason": "BCL stop test"})),
+    )
+    .await;
+    assert_eq!(st1, StatusCode::OK);
+    let imp_sid_1 =
+        SessionId::from_uuid(uuid::Uuid::parse_str(body1["session_id"].as_str().unwrap()).unwrap());
+    let imp_cookie_1 = format!(
+        "{}; {}; idwick_csrf={CSRF}",
+        extract_cookie_pair(&cookies1, "idwick_session").unwrap(),
+        extract_cookie_pair(&cookies1, "idwick_impersonator_session").unwrap()
+    );
+
+    {
+        let mut tx = env.storage.begin().await.unwrap();
+        tx.create_client_session(&OidcClientSession {
+            sid: ClientSessionId::new_at(now),
+            session_id: imp_sid_1,
+            user_id: env.target_user.id,
+            client_id: bcl_client_id.clone(),
+            created_at: now,
+            revoked_at: None,
+        })
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    let (st_stop, _, _) = json_req(
+        &env.app,
+        Method::POST,
+        "/api/v1/auth/impersonation/stop",
+        &imp_cookie_1,
+        None,
+    )
+    .await;
+    assert_eq!(st_stop, StatusCode::OK);
+
+    {
+        let mut tx = env.storage.begin().await.unwrap();
+        let events = tx
+            .claim_due_outbox_events(now + Duration::seconds(1), 10)
+            .await
+            .unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].topic, OUTBOX_TOPIC_BACKCHANNEL_LOGOUT);
+        assert_eq!(events[0].payload["client_id"], "bcl-impersonation-rp");
+        tx.mark_outbox_delivered(events[0].id, now + Duration::seconds(1))
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    // 2. Start impersonation session #2 -> bind OIDC client session -> target user calls terminate.
+    let (st2, body2, _) = json_req(
+        &env.app,
+        Method::POST,
+        "/api/v1/admin/impersonation/start",
+        &env.admin_cookie,
+        Some(
+            json!({"target_user_id": env.target_user.id.as_uuid(), "reason": "BCL terminate test"}),
+        ),
+    )
+    .await;
+    assert_eq!(st2, StatusCode::OK);
+    let imp_sid_2_str = body2["session_id"].as_str().unwrap();
+    let imp_sid_2 = SessionId::from_uuid(uuid::Uuid::parse_str(imp_sid_2_str).unwrap());
+
+    {
+        let mut tx = env.storage.begin().await.unwrap();
+        tx.create_client_session(&OidcClientSession {
+            sid: ClientSessionId::new_at(now + Duration::seconds(2)),
+            session_id: imp_sid_2,
+            user_id: env.target_user.id,
+            client_id: bcl_client_id.clone(),
+            created_at: now + Duration::seconds(2),
+            revoked_at: None,
+        })
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    let (st_term, term_body, _) = json_req(
+        &env.app,
+        Method::POST,
+        &format!("/api/v1/profile/impersonation/sessions/{imp_sid_2_str}/terminate"),
+        &env.target_cookie,
+        None,
+    )
+    .await;
+    assert_eq!(st_term, StatusCode::OK);
+    assert_eq!(term_body["revoked"], true);
+
+    {
+        let mut tx = env.storage.begin().await.unwrap();
+        let events = tx
+            .claim_due_outbox_events(now + Duration::seconds(5), 10)
+            .await
+            .unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].topic, OUTBOX_TOPIC_BACKCHANNEL_LOGOUT);
+        assert_eq!(events[0].payload["client_id"], "bcl-impersonation-rp");
+        tx.commit().await.unwrap();
+    }
 }

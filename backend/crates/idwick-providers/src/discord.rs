@@ -112,10 +112,10 @@ impl DiscordOAuthProvider {
                 "discord provider client_secret must not be empty".into(),
             ));
         }
-        validate_upstream_endpoint_url(&config.authorize_url, "authorize_url")?;
-        validate_upstream_endpoint_url(&config.token_url, "token_url")?;
-        validate_upstream_endpoint_url(&config.api_base_url, "api_base_url")?;
-        validate_upstream_endpoint_url(&config.cdn_base_url, "cdn_base_url")?;
+        validate_upstream_endpoint_url(&config.authorize_url, "authorize_url", true)?;
+        validate_upstream_endpoint_url(&config.token_url, "token_url", true)?;
+        validate_upstream_endpoint_url(&config.api_base_url, "api_base_url", true)?;
+        validate_upstream_endpoint_url(&config.cdn_base_url, "cdn_base_url", true)?;
         config.api_base_url = config.api_base_url.trim_end_matches('/').to_owned();
         config.cdn_base_url = config.cdn_base_url.trim_end_matches('/').to_owned();
 
@@ -153,7 +153,7 @@ impl IdentityProvider for DiscordOAuthProvider {
             ("code_challenge_method", "S256"),
         ];
         Ok(ProviderAuthStart {
-            authorization_url: build_authorize_url(&self.config.authorize_url, &params)?,
+            authorization_url: build_authorize_url(&self.config.authorize_url, &params, true)?,
         })
     }
 

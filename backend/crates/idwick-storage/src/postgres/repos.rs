@@ -2050,19 +2050,23 @@ impl OutboxRepo for PostgresUnitOfWork {
         now: OffsetDateTime,
         limit: u32,
     ) -> Result<Vec<OutboxEvent>, CoreError> {
+        const OUTBOX_LEASE_SECS: i64 = 120;
         let limit_i64 = i64::from(limit.clamp(1, 500));
+        let lease_until = now + time::Duration::seconds(OUTBOX_LEASE_SECS);
         let rows = sqlx::query_as::<_, OutboxEventRow>(
             r#"
             WITH claimed AS (
                 SELECT id
                 FROM outbox_events
-                WHERE status = 'pending' AND next_attempt_at <= $1
+                WHERE (status = 'pending' AND next_attempt_at <= $1)
+                   OR (status = 'processing' AND next_attempt_at <= $1)
                 ORDER BY next_attempt_at ASC, created_at ASC
                 LIMIT $2
                 FOR UPDATE SKIP LOCKED
             )
             UPDATE outbox_events o
-            SET status = 'processing'
+            SET status = 'processing',
+                next_attempt_at = $3
             FROM claimed
             WHERE o.id = claimed.id
             RETURNING
@@ -2072,6 +2076,7 @@ impl OutboxRepo for PostgresUnitOfWork {
         )
         .bind(now)
         .bind(limit_i64)
+        .bind(lease_until)
         .fetch_all(self.conn())
         .await
         .map_err(|err| map_sqlx_error(&err, "claim_due_outbox_events"))?;

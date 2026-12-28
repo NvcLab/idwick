@@ -399,7 +399,9 @@ pub trait OutboxRepo: Send {
     async fn enqueue_outbox_event(&mut self, event: &OutboxEvent)
     -> Result<OutboxEvent, CoreError>;
     /// Atomically claims up to `limit` due pending outbox events (`next_attempt_at <= now`)
-    /// using `SELECT ... FOR UPDATE SKIP LOCKED` and transitions them to `processing`.
+    /// or expired `processing` leases (`status = 'processing' AND next_attempt_at <= now`)
+    /// using `SELECT ... FOR UPDATE SKIP LOCKED`, transitions them to `processing`, and sets
+    /// `next_attempt_at = now + lease_ttl` for automatic crash recovery.
     async fn claim_due_outbox_events(
         &mut self,
         now: OffsetDateTime,

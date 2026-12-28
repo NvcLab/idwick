@@ -1451,6 +1451,41 @@ pub struct EmailVerifyConfirmResponse {
     pub email: String,
 }
 
+/// Request body for `POST /api/v1/profile/identities/email/start`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct StartEmailIdentityLinkRequest {
+    /// Email address to link as an `"email"` login identity on the authenticated account.
+    pub email: String,
+    /// Optional BCP-47 locale hint for the OTP email template.
+    #[serde(default)]
+    pub locale: Option<String>,
+}
+
+/// Response body for `POST /api/v1/profile/identities/email/start`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct StartEmailIdentityLinkResponse {
+    /// Opaque challenge identifier to submit alongside the 6-digit OTP code.
+    pub challenge_id: String,
+    /// Challenge lifetime in seconds.
+    pub expires_in_secs: u64,
+}
+
+/// Request body for `POST /api/v1/profile/identities/email/confirm`.
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
+pub struct ConfirmEmailIdentityLinkRequest {
+    pub challenge_id: String,
+    pub code: String,
+}
+
+impl std::fmt::Debug for ConfirmEmailIdentityLinkRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConfirmEmailIdentityLinkRequest")
+            .field("challenge_id", &"[REDACTED]")
+            .field("code", &"[REDACTED]")
+            .finish()
+    }
+}
+
 /// Admin view of the effective SMTP configuration (`GET /api/v1/admin/email/smtp`).
 /// Never exposes plaintext SMTP passwords.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]

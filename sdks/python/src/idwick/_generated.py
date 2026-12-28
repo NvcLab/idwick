@@ -2,10 +2,12 @@
 #   filename:  idwick-openapi.json
 
 from __future__ import annotations
-from uuid import UUID
-from pydantic import AwareDatetime, BaseModel, Field, conint
-from typing import Any
+
 from enum import StrEnum
+from typing import Any
+from uuid import UUID
+
+from pydantic import AwareDatetime, BaseModel, Field, conint
 
 
 class ActiveImpersonationBannerDto(BaseModel):
@@ -47,7 +49,8 @@ class AdminEmailSmtpConfigResponse(BaseModel):
     )
     timeout_secs: conint(ge=0)
     tls_mode: str = Field(
-        ..., description='Transport security mode: `"starttls"`, `"smtps"`, or `"none"`.'
+        ...,
+        description='Transport security mode: `"starttls"`, `"smtps"`, or `"none"`.',
     )
     updated_at: AwareDatetime | None = None
     username: str | None = None
@@ -141,10 +144,12 @@ class AntiAbusePayloadDto(BaseModel):
 
 class AntiAbuseUiConfigDto(BaseModel):
     provider: str = Field(
-        ..., description='Active provider: `"none"`, `"turnstile"`, `"hcaptcha"`, or `"pow"`.'
+        ...,
+        description='Active provider: `"none"`, `"turnstile"`, `"hcaptcha"`, or `"pow"`.',
     )
     site_key: str | None = Field(
-        None, description="Public site key for Turnstile / hCaptcha (never the secret key)."
+        None,
+        description="Public site key for Turnstile / hCaptcha (never the secret key).",
     )
 
 
@@ -154,7 +159,8 @@ class ApiProblem(BaseModel):
         description="Stable machine-readable error code for headless clients and UI localization.",
     )
     detail: str = Field(
-        ..., description="Human-readable explanation specific to this occurrence of the problem."
+        ...,
+        description="Human-readable explanation specific to this occurrence of the problem.",
     )
     instance: str | None = Field(
         None,
@@ -202,6 +208,11 @@ class ClientRoleAssignmentOverviewDto(BaseModel):
     role: str
     user_id: UUID
     username: str | None = None
+
+
+class ConfirmEmailIdentityLinkRequest(BaseModel):
+    challenge_id: str
+    code: str
 
 
 class ConsentChallengeResponse(BaseModel):
@@ -390,7 +401,8 @@ class EmailActionAcceptedResponse(BaseModel):
 class EmailAuthStartRequest(BaseModel):
     email: str
     locale: str | None = Field(
-        None, description="Optional locale hint (`en`, `ru`) for the outgoing email template."
+        None,
+        description="Optional locale hint (`en`, `ru`) for the outgoing email template.",
     )
     return_to: str | None = Field(
         None,
@@ -488,7 +500,8 @@ class InternalTelegramMiniAppRequest(BaseModel):
         description="Registered Telegram bot identifier matching the bot that issued `init_data`.",
     )
     init_data: str = Field(
-        ..., description="Raw URL-encoded `window.Telegram.WebApp.initData` query string."
+        ...,
+        description="Raw URL-encoded `window.Telegram.WebApp.initData` query string.",
     )
 
 
@@ -679,7 +692,8 @@ class PasskeyRegisterFinishRequest(BaseModel):
 
 class PasskeyRegisterStartRequest(BaseModel):
     label: str | None = Field(
-        None, description="Optional friendly label for this passkey (1..=64 printable characters)."
+        None,
+        description="Optional friendly label for this passkey (1..=64 printable characters).",
     )
 
 
@@ -774,7 +788,8 @@ class ProfilePasswordDeleteResponse(BaseModel):
 
 class ProfilePasswordRequest(BaseModel):
     current_password: str | None = Field(
-        None, description="Required when the user already has a password credential set."
+        None,
+        description="Required when the user already has a password credential set.",
     )
     new_password: str
 
@@ -864,6 +879,24 @@ class SessionDto(BaseModel):
 
 class SessionsListResponse(BaseModel):
     sessions: list[SessionDto]
+
+
+class StartEmailIdentityLinkRequest(BaseModel):
+    email: str = Field(
+        ...,
+        description='Email address to link as an `"email"` login identity on the authenticated account.',
+    )
+    locale: str | None = Field(
+        None, description="Optional BCP-47 locale hint for the OTP email template."
+    )
+
+
+class StartEmailIdentityLinkResponse(BaseModel):
+    challenge_id: str = Field(
+        ...,
+        description="Opaque challenge identifier to submit alongside the 6-digit OTP code.",
+    )
+    expires_in_secs: conint(ge=0) = Field(..., description="Challenge lifetime in seconds.")
 
 
 class TelegramAuthResponse(BaseModel):
@@ -1008,7 +1041,8 @@ class UpdateMfaPreferencesResponse(BaseModel):
 
 class UpdatePasskeyLabelRequest(BaseModel):
     label: str = Field(
-        ..., description="New friendly label for the passkey (1..=64 printable characters)."
+        ...,
+        description="New friendly label for the passkey (1..=64 printable characters).",
     )
 
 
@@ -1038,7 +1072,8 @@ class UpsertAdminEmailSmtpRequest(BaseModel):
     port: conint(ge=0)
     timeout_secs: conint(ge=0) | None = None
     tls_mode: str = Field(
-        ..., description='Transport security mode: `"starttls"`, `"smtps"`, or `"none"`.'
+        ...,
+        description='Transport security mode: `"starttls"`, `"smtps"`, or `"none"`.',
     )
     username: str | None = None
 
@@ -1102,7 +1137,10 @@ class CustomClaimMappingDto(BaseModel):
         | CustomClaimSourceDto6
         | CustomClaimSourceDto7
         | CustomClaimSourceDto8
-    ) = Field(..., description="Safe allowlisted user attribute source for a custom claim mapping.")
+    ) = Field(
+        ...,
+        description="Safe allowlisted user attribute source for a custom claim mapping.",
+    )
     targets: list[ClaimTargetDto]
 
 

@@ -156,7 +156,11 @@ impl IdentityProvider for GoogleOidcProvider {
         }
 
         Ok(ProviderAuthStart {
-            authorization_url: build_authorize_url(&discovery.authorization_endpoint, &params)?,
+            authorization_url: build_authorize_url(
+                &discovery.authorization_endpoint,
+                &params,
+                self.oidc.allow_loopback_http(),
+            )?,
         })
     }
 

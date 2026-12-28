@@ -21,6 +21,7 @@ use crate::config::{DEFAULT_SMTP_PORT, DEFAULT_SMTP_TIMEOUT_SECS, EmailProviderK
 use crate::http::client_ip::extract_client_ip;
 use crate::http::problem::ApiProblem;
 use crate::http::session::{AdminSession, verify_csrf};
+use crate::outbox::{resolve_and_validate_outbound_host, validate_outbound_host};
 use crate::routes::oidc::OptionalPeerIp;
 use crate::routes::v1::dto::{
     AdminEmailSmtpConfigResponse, DeleteAdminEmailSmtpResponse, TestAdminEmailSmtpRequest,
@@ -206,6 +207,9 @@ pub async fn upsert_admin_email_smtp(
             "host must be a valid non-empty hostname without whitespace",
         ));
     }
+    let runtime = state.runtime_config.load();
+    validate_outbound_host(host, runtime.outbound.allow_private_ips)
+        .map_err(|err| ApiProblem::bad_request("invalid_smtp_host", err.to_string()))?;
     if req.port == 0 {
         return Err(ApiProblem::bad_request(
             "invalid_smtp_port",
@@ -434,6 +438,44 @@ pub async fn test_admin_email_smtp(
     }
 
     let runtime = state.runtime_config.load();
+
+    // Enforce outbound SSRF policy against the active SMTP host (including DNS resolution)
+    // before opening an outbound SMTP connection.
+    let active_smtp_target: Option<(String, u16)> = {
+        let mut tx = state
+            .storage
+            .begin()
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+        let db_cfg = tx
+            .get_email_smtp_config()
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+        tx.commit()
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+        if let Some(cfg) = db_cfg {
+            cfg.enabled.then_some((cfg.host, cfg.port))
+        } else if runtime.email.provider == EmailProviderKind::Smtp {
+            runtime
+                .email
+                .smtp_summary
+                .as_ref()
+                .map(|s| (s.host.clone(), s.port))
+        } else {
+            None
+        }
+    };
+    if let Some((ref smtp_host, smtp_port)) = active_smtp_target {
+        resolve_and_validate_outbound_host(
+            smtp_host,
+            smtp_port,
+            runtime.outbound.allow_private_ips,
+        )
+        .await
+        .map_err(|err| ApiProblem::bad_request("invalid_smtp_host", err.to_string()))?;
+    }
+
     let locale = EmailLocale::from_hint(req.locale.as_deref());
     let rendered = render_smtp_test(locale, &runtime.branding.name);
 

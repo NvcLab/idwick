@@ -2206,8 +2206,10 @@ async fn introspect_validates_jwt_and_refresh_tokens_with_confidential_client_an
     let app = build_router(h.state.clone());
     let rs_basic = BASE64_STANDARD.encode("resource-server:rs-secret-2026");
 
-    // 1. Active JWTs across EdDSA, ES256, and RS256 introspected by another confidential client
-    //    (Variant A cross-client introspection) AND by INTERNAL_API_KEY.
+    // 1. Active JWTs across EdDSA, ES256, and RS256:
+    //    - Cross-client confidential client (`resource-server`) MUST get `active: false`.
+    //    - Same-client confidential client (`cid`) MUST get `active: true`.
+    //    - Internal service (`INTERNAL_API_KEY`) MUST get `active: true`.
     let mut eddsa_token = String::new();
     for (cid, secret) in [
         ("m2m-eddsa", "secret-eddsa"),
@@ -2232,14 +2234,26 @@ async fn introspect_validates_jwt_and_refresh_tokens_with_confidential_client_an
             eddsa_token = token.clone();
         }
 
-        // Cross-client introspection via confidential client (Basic).
+        // Cross-client introspection via another confidential client MUST return active: false.
+        let mut cross_req = form_request(
+            "/oauth/introspect",
+            &[("token", &token), ("token_type_hint", "access_token")],
+        );
+        cross_req
+            .headers_mut()
+            .insert(AUTHORIZATION, format!("Basic {rs_basic}").parse().unwrap());
+        let cross_resp = app.clone().oneshot(cross_req).await.unwrap();
+        assert_eq!(cross_resp.status(), StatusCode::OK);
+        assert_eq!(read_json(cross_resp).await, json!({"active": false}));
+
+        // Same-client introspection via owning confidential client (Basic) succeeds.
         let mut intr_req = form_request(
             "/oauth/introspect",
             &[("token", &token), ("token_type_hint", "access_token")],
         );
         intr_req
             .headers_mut()
-            .insert(AUTHORIZATION, format!("Basic {rs_basic}").parse().unwrap());
+            .insert(AUTHORIZATION, format!("Basic {basic}").parse().unwrap());
         let intr_resp = app.clone().oneshot(intr_req).await.unwrap();
         assert_eq!(intr_resp.status(), StatusCode::OK);
         assert_eq!(
@@ -2268,7 +2282,7 @@ async fn introspect_validates_jwt_and_refresh_tokens_with_confidential_client_an
         assert!(body["nbf"].as_i64().is_some());
         assert!(body["jti"].as_str().is_some());
 
-        // Introspection via Bearer INTERNAL_API_KEY.
+        // Introspection via Bearer INTERNAL_API_KEY succeeds across all clients.
         let mut internal_req = form_request("/oauth/introspect", &[("token", &token)]);
         internal_req.headers_mut().insert(
             AUTHORIZATION,
@@ -2359,6 +2373,31 @@ async fn introspect_validates_jwt_and_refresh_tokens_with_confidential_client_an
         .as_str()
         .unwrap()
         .to_owned();
+
+    // Cross-client introspection of CONF_CLIENT_ID's active refresh token MUST return active: false.
+    let mut rt_cross_req = form_request(
+        "/oauth/introspect",
+        &[("token", &rt1), ("token_type_hint", "refresh_token")],
+    );
+    rt_cross_req
+        .headers_mut()
+        .insert(AUTHORIZATION, format!("Basic {rs_basic}").parse().unwrap());
+    let rt_cross_resp = app.clone().oneshot(rt_cross_req).await.unwrap();
+    assert_eq!(rt_cross_resp.status(), StatusCode::OK);
+    assert_eq!(read_json(rt_cross_resp).await, json!({"active": false}));
+
+    // Same-client introspection of CONF_CLIENT_ID's own active refresh token succeeds.
+    let mut rt_owner_req = form_request(
+        "/oauth/introspect",
+        &[("token", &rt1), ("token_type_hint", "refresh_token")],
+    );
+    rt_owner_req.headers_mut().insert(
+        AUTHORIZATION,
+        format!("Basic {basic_conf}").parse().unwrap(),
+    );
+    let rt_owner_resp = app.clone().oneshot(rt_owner_req).await.unwrap();
+    assert_eq!(rt_owner_resp.status(), StatusCode::OK);
+    assert_eq!(read_json(rt_owner_resp).await["active"], true);
 
     // Introspect active refresh token via Bearer INTERNAL_API_KEY and hint.
     let mut rt_intr = form_request(
