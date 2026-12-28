@@ -154,7 +154,7 @@ export default defineConfig({
           groups: [
             {
               name: 'vendor-react',
-              test: /[\\/]node_modules[\\/](react|react-dom|scheduler|react-router)[\\/]/,
+              test: /[\\/]node_modules[\\/](react|react-dom|scheduler|react-router|use-sync-external-store)[\\/]/,
               priority: 30,
             },
             {
@@ -171,6 +171,7 @@ export default defineConfig({
               name: 'vendor-table',
               test: /[\\/]node_modules[\\/]@tanstack[\\/](react-table|table-core)[\\/]/,
               priority: 20,
+              includeDependenciesRecursively: false,
             },
             {
               name: 'vendor-webauthn',
@@ -188,8 +189,13 @@ export default defineConfig({
               priority: 10,
             },
             {
-              name: 'vendor-data',
-              test: /[\\/]node_modules[\\/](@tanstack[\\/](react-query|query-core)|zod|react-hook-form|@hookform[\\/]resolvers)[\\/]/,
+              name: 'vendor-query',
+              test: /[\\/]node_modules[\\/]@tanstack[\\/](react-query|query-core)[\\/]/,
+              priority: 10,
+            },
+            {
+              name: 'vendor-forms',
+              test: /[\\/]node_modules[\\/](zod|react-hook-form|@hookform[\\/]resolvers)[\\/]/,
               priority: 10,
             },
           ],

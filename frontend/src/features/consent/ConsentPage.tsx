@@ -6,6 +6,7 @@ import { normalizeApiError } from '@/api/client'
 import { getConsent, submitConsent } from '@/api/generated'
 import { AuthSplitShell } from '@/components/layout/AuthSplitShell'
 import { StaggerGroup, StaggerItem } from '@/components/motion/MotionPrimitives'
+import { MotionProvider } from '@/components/motion/MotionProvider'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -22,7 +23,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { useBranding } from '@/lib/branding-context'
 import { formatRedirectHost } from '@/lib/security'
 
-export function ConsentPage() {
+function ConsentContent() {
   const { t, i18n } = useTranslation()
   const { config } = useBranding()
   const [searchParams] = useSearchParams()
@@ -230,5 +231,13 @@ export function ConsentPage() {
         <span className="text-pretty">{t('login.securityCaption')}</span>
       </p>
     </AuthSplitShell>
+  )
+}
+
+export function ConsentPage() {
+  return (
+    <MotionProvider>
+      <ConsentContent />
+    </MotionProvider>
   )
 }

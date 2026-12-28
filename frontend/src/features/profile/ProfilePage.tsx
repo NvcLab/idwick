@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
@@ -6,6 +6,7 @@ import { toast } from '@/components/ui/toast'
 import { normalizeApiError, type NormalizedApiError, type ProfileResponse } from '@/api/client'
 import { listSessions } from '@/api/generated'
 import { isPasskeysEnabled, listPasskeys, PASSKEYS_QUERY_KEY } from '@/api/passkeys'
+import { PageSkeleton } from '@/components/feedback/PageSkeleton'
 import {
   getActiveProfileSection,
   ProfileShell,
@@ -14,14 +15,27 @@ import {
 import { ProtectedRoute } from '@/components/layout/ProtectedRoute'
 import { FadeIn } from '@/components/motion/MotionPrimitives'
 import { ConnectedAccountsSection } from '@/features/profile/ConnectedAccountsSection'
-import { MfaSection } from '@/features/profile/MfaSection'
-import { PasskeysSection } from '@/features/profile/PasskeysSection'
 import { PasswordSection } from '@/features/profile/PasswordSection'
 import { ProfileDetailsSection } from '@/features/profile/ProfileDetailsSection'
-import { SecuritySessionsSection } from '@/features/profile/SecuritySessionsSection'
-import { SupportAccessSection } from '@/features/profile/SupportAccessSection'
 import { PROFILE_QUERY_KEY } from '@/hooks/useProfile'
 import { useBranding } from '@/lib/branding-context'
+
+const MfaSection = lazy(() =>
+  import('@/features/profile/MfaSection').then((m) => ({ default: m.MfaSection })),
+)
+const PasskeysSection = lazy(() =>
+  import('@/features/profile/PasskeysSection').then((m) => ({ default: m.PasskeysSection })),
+)
+const SecuritySessionsSection = lazy(() =>
+  import('@/features/profile/SecuritySessionsSection').then((m) => ({
+    default: m.SecuritySessionsSection,
+  })),
+)
+const SupportAccessSection = lazy(() =>
+  import('@/features/profile/SupportAccessSection').then((m) => ({
+    default: m.SupportAccessSection,
+  })),
+)
 
 const SECTION_PATH: Record<ProfileSectionId, string> = {
   general: '/profile',
@@ -58,6 +72,7 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
 
   const sessionsQuery = useQuery({
     queryKey: ['sessions'],
+    enabled: activeSection === 'general' || activeSection === 'sessions',
     queryFn: async () => {
       const res = await listSessions()
       if (res.status !== 200) {
@@ -69,7 +84,8 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
 
   const passkeysQuery = useQuery({
     queryKey: PASSKEYS_QUERY_KEY,
-    enabled: passkeysEnabled,
+    enabled:
+      passkeysEnabled && (activeSection === 'security' || activeSection === 'connections'),
     queryFn: listPasskeys,
   })
 
@@ -150,37 +166,45 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
           <p className="mt-1 text-sm text-muted-foreground text-pretty">{currentHeader.subtitle}</p>
         </div>
 
-        <SupportAccessSection alertsOnly isImpersonated={Boolean(profile.impersonation)} />
+        {config.impersonation_mode &&
+        config.impersonation_mode !== 'disabled' &&
+        !profile.impersonation ? (
+          <Suspense fallback={null}>
+            <SupportAccessSection alertsOnly isImpersonated={false} />
+          </Suspense>
+        ) : null}
 
-        {activeSection === 'general' ? (
-          <ProfileDetailsSection
-            profile={profile}
-            sessionsCount={sessionsQuery.data?.length}
-            onNavigateSection={handleNavigateSection}
-          />
-        ) : activeSection === 'connections' ? (
-          <ConnectedAccountsSection
-            profile={profile}
-            initialError={linkError}
-            passkeysCount={passkeysQuery.data?.length ?? 0}
-          />
-        ) : activeSection === 'security' ? (
-          <div className="flex flex-col gap-6">
-            {passkeysEnabled ? (
-              <PasskeysSection
-                passkeys={passkeysQuery.data}
-                isLoading={passkeysQuery.isLoading}
-                error={passkeysQuery.error ? normalizeApiError(passkeysQuery.error) : null}
-                linkedIdentitiesCount={profile.identities.length}
-              />
-            ) : null}
-            <MfaSection />
-            {config.password_enabled ? <PasswordSection profile={profile} /> : null}
-            <SupportAccessSection isImpersonated={Boolean(profile.impersonation)} />
-          </div>
-        ) : (
-          <SecuritySessionsSection />
-        )}
+        <Suspense fallback={<PageSkeleton />}>
+          {activeSection === 'general' ? (
+            <ProfileDetailsSection
+              profile={profile}
+              sessionsCount={sessionsQuery.data?.length}
+              onNavigateSection={handleNavigateSection}
+            />
+          ) : activeSection === 'connections' ? (
+            <ConnectedAccountsSection
+              profile={profile}
+              initialError={linkError}
+              passkeysCount={passkeysQuery.data?.length ?? 0}
+            />
+          ) : activeSection === 'security' ? (
+            <div className="flex flex-col gap-6">
+              {passkeysEnabled ? (
+                <PasskeysSection
+                  passkeys={passkeysQuery.data}
+                  isLoading={passkeysQuery.isLoading}
+                  error={passkeysQuery.error ? normalizeApiError(passkeysQuery.error) : null}
+                  linkedIdentitiesCount={profile.identities.length}
+                />
+              ) : null}
+              <MfaSection />
+              {config.password_enabled ? <PasswordSection profile={profile} /> : null}
+              <SupportAccessSection isImpersonated={Boolean(profile.impersonation)} />
+            </div>
+          ) : (
+            <SecuritySessionsSection />
+          )}
+        </Suspense>
       </FadeIn>
     </ProfileShell>
   )

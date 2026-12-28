@@ -1,3 +1,4 @@
+import '@/lib/zod-config'
 import { useEffect } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { Globe, Server } from 'lucide-react'

@@ -2,7 +2,6 @@ import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { BrandMark } from '@/components/branding/BrandMark'
 import { ThemeLangMenu } from '@/components/layout/ThemeLangMenu'
-import { FadeIn } from '@/components/motion/MotionPrimitives'
 import { useBranding } from '@/lib/branding-context'
 
 interface AuthSplitShellProps {
@@ -64,7 +63,7 @@ export function AuthSplitShell({
         id="main-content"
         className="relative z-10 flex flex-1 flex-col items-center justify-center px-4 py-4 sm:px-6 sm:py-6"
       >
-        <FadeIn className="w-full max-w-[432px] min-w-0" y={8}>
+        <div className="animate-idwick-fade-in-up w-full max-w-[432px] min-w-0">
           {framed ? (
             <div className="relative overflow-hidden rounded-2xl border border-border/90 bg-card/95 backdrop-blur-md p-5 sm:p-8 shadow-[0_14px_42px_-18px_rgba(15,23,42,0.14),0_1px_3px_rgba(15,23,42,0.06)] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_28px_72px_-24px_rgba(0,0,0,0.88)]">
               <div
@@ -76,7 +75,7 @@ export function AuthSplitShell({
           ) : (
             children
           )}
-        </FadeIn>
+        </div>
       </main>
 
       {/* Minimal Protocol Status Footer */}
