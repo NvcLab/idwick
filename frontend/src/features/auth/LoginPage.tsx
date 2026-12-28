@@ -13,7 +13,14 @@ import {
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate, useSearchParams } from 'react-router'
-import { api, normalizeApiError, type NormalizedApiError } from '@/api/client'
+import { normalizeApiError, type NormalizedApiError } from '@/api/client'
+import {
+  createPowChallenge,
+  mfaChallengeInfo,
+  passwordLogin,
+  passwordRegister,
+  passwordResetStart,
+} from '@/api/generated'
 import { finishPasskeyLogin, isPasskeysEnabled, startPasskeyLogin } from '@/api/passkeys'
 import { ProviderIcon } from '@/components/branding/ProviderIcon'
 import { AuthSplitShell } from '@/components/layout/AuthSplitShell'
@@ -132,11 +139,9 @@ export function LoginPage() {
     }
 
     void (async () => {
-      const res = await api.POST('/api/v1/auth/mfa/challenge/info', {
-        body: { mfa_challenge: urlChallenge },
-      })
-      if (res.error || !res.data) {
-        setFormError(normalizeApiError(res.error, res.response.status))
+      const res = await mfaChallengeInfo({ mfa_challenge: urlChallenge })
+      if (res.status !== 200) {
+        setFormError(normalizeApiError(res.data, res.status))
         return
       }
       enterMfaStep(urlChallenge, res.data.mfa_methods, res.data.redirect_to ?? returnTo)
@@ -202,9 +207,9 @@ export function LoginPage() {
       return undefined
     }
     if (antiAbuseProvider === 'pow') {
-      const challengeRes = await api.POST('/api/v1/auth/anti-abuse/pow/challenge')
-      if (challengeRes.error || !challengeRes.data) {
-        throw normalizeApiError(challengeRes.error, challengeRes.response.status)
+      const challengeRes = await createPowChallenge()
+      if (challengeRes.status !== 200) {
+        throw normalizeApiError(challengeRes.data, challengeRes.status)
       }
       const nonce = await solvePowChallenge(
         challengeRes.data.challenge,
@@ -222,15 +227,13 @@ export function LoginPage() {
 
   const loginMutation = useMutation({
     mutationFn: async () => {
-      const res = await api.POST('/api/v1/auth/password/login', {
-        body: {
-          email: email.trim(),
-          password,
-          return_to: returnTo ?? undefined,
-        },
+      const res = await passwordLogin({
+        email: email.trim(),
+        password,
+        return_to: returnTo ?? undefined,
       })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -284,18 +287,16 @@ export function LoginPage() {
   const registerMutation = useMutation({
     mutationFn: async () => {
       const antiAbuse = await resolveAntiAbusePayload()
-      const res = await api.POST('/api/v1/auth/password/register', {
-        body: {
-          email: email.trim(),
-          password,
-          display_name: displayName.trim() || undefined,
-          return_to: returnTo ?? undefined,
-          locale: i18n.language,
-          anti_abuse: antiAbuse,
-        },
+      const res = await passwordRegister({
+        email: email.trim(),
+        password,
+        display_name: displayName.trim() || undefined,
+        return_to: returnTo ?? undefined,
+        locale: i18n.language,
+        anti_abuse: antiAbuse,
       })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      if (res.status !== 201 && res.status !== 202) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -314,16 +315,14 @@ export function LoginPage() {
   const resetMutation = useMutation({
     mutationFn: async () => {
       const antiAbuse = await resolveAntiAbusePayload()
-      const res = await api.POST('/api/v1/auth/password/reset/start', {
-        body: {
-          email: email.trim(),
-          locale: i18n.language,
-          return_to: returnTo ?? undefined,
-          anti_abuse: antiAbuse,
-        },
+      const res = await passwordResetStart({
+        email: email.trim(),
+        locale: i18n.language,
+        return_to: returnTo ?? undefined,
+        anti_abuse: antiAbuse,
       })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      if (res.status !== 202) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },

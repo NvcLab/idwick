@@ -9,7 +9,8 @@ import {
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Link, useSearchParams } from 'react-router'
-import { api, normalizeApiError, type ProfileResponse } from '@/api/client'
+import { normalizeApiError, type ProfileResponse } from '@/api/client'
+import { getDeviceVerification, submitDeviceDecision } from '@/api/generated'
 import { AuthSplitShell } from '@/components/layout/AuthSplitShell'
 import { ProtectedRoute } from '@/components/layout/ProtectedRoute'
 import { StaggerGroup, StaggerItem } from '@/components/motion/MotionPrimitives'
@@ -46,11 +47,9 @@ function DeviceVerifyContent({ profile }: { profile: ProfileResponse }) {
     enabled: Boolean(submittedCode) && resolution === null,
     retry: false,
     queryFn: async () => {
-      const res = await api.GET('/api/v1/oidc/device', {
-        params: { query: { user_code: submittedCode } },
-      })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await getDeviceVerification({ user_code: submittedCode })
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -59,11 +58,9 @@ function DeviceVerifyContent({ profile }: { profile: ProfileResponse }) {
   const decisionMutation = useMutation({
     mutationFn: async (decision: 'approve' | 'deny') => {
       const activeCode = deviceQuery.data?.user_code ?? submittedCode
-      const res = await api.POST('/api/v1/oidc/device', {
-        body: { user_code: activeCode, decision },
-      })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await submitDeviceDecision({ user_code: activeCode, decision })
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },

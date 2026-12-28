@@ -10,7 +10,7 @@
     "lint": "oxlint",
     "test": "node --test src/lib/inAppBrowser.test.ts src/features/admin/clients/client-utils.test.ts",
     "preview": "vite preview",
-    "api:generate": "openapi-typescript ../openapi.json -o src/api/schema.d.ts"
+    "api:generate": "orval --config orval.config.ts && node -e \"const fs=require('node:fs');const p='src/api/generated.ts';fs.writeFileSync(p,fs.readFileSync(p,'utf8').trimEnd()+'\\n')\""
   },
   "dependencies": {
     "@base-ui/react": "^1.9.0",
@@ -30,7 +30,6 @@
     "lucide-react": "^1.92.0",
     "motion": "^15.0.3",
     "next-themes": "^0.4.6",
-    "openapi-fetch": "^0.17.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-hook-form": "^7.93.0",
@@ -47,9 +46,9 @@
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
-    "openapi-typescript": "^7.13.0",
+    "orval": "^8.57.0",
     "oxlint": "^1.97.0",
-    "typescript": "^5.9.0",
+    "typescript": "^7.1.2",
     "vite": "^8.4.3"
   }
 }

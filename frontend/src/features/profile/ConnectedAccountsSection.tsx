@@ -3,7 +3,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2, Link2, Plus, Unlink } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { api, normalizeApiError, type NormalizedApiError, type ProfileResponse } from '@/api/client'
+import { normalizeApiError, type NormalizedApiError, type ProfileResponse } from '@/api/client'
+import { startLinkIdentity, unlinkIdentity } from '@/api/generated'
 import { authProvidersQueryOptions } from '@/lib/bootstrap-queries'
 import { ProviderIcon } from '@/components/branding/ProviderIcon'
 import { ConfirmDialog } from '@/components/feedback/ConfirmDialog'
@@ -40,11 +41,9 @@ export function ConnectedAccountsSection({
 
   const linkMutation = useMutation({
     mutationFn: async (provider: string) => {
-      const res = await api.POST('/api/v1/profile/identities/{provider}/link', {
-        params: { path: { provider } },
-      })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await startLinkIdentity(provider)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -57,11 +56,9 @@ export function ConnectedAccountsSection({
 
   const unlinkMutation = useMutation({
     mutationFn: async (identityId: string) => {
-      const res = await api.DELETE('/api/v1/profile/identities/{identity_id}', {
-        params: { path: { identity_id: identityId } },
-      })
-      if (res.error) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await unlinkIdentity(identityId)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
     },
     onSuccess: () => {

@@ -10,7 +10,8 @@ import {
   Smartphone,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { api, normalizeApiError, type NormalizedApiError } from '@/api/client'
+import { normalizeApiError, type NormalizedApiError } from '@/api/client'
+import { mfaEmailSend, mfaVerify, mfaWebauthnStart } from '@/api/generated'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -70,14 +71,12 @@ export function MfaVerifyStep({
 
   const sendEmailMutation = useMutation({
     mutationFn: async () => {
-      const res = await api.POST('/api/v1/auth/mfa/email/send', {
-        body: {
-          mfa_challenge: challenge,
-          locale: i18n.language,
-        },
+      const res = await mfaEmailSend({
+        mfa_challenge: challenge,
+        locale: i18n.language,
       })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -90,15 +89,13 @@ export function MfaVerifyStep({
 
   const verifyCodeMutation = useMutation({
     mutationFn: async () => {
-      const res = await api.POST('/api/v1/auth/mfa/verify', {
-        body: {
-          mfa_challenge: challenge,
-          method: activeMethod,
-          code: code.trim(),
-        },
+      const res = await mfaVerify({
+        mfa_challenge: challenge,
+        method: activeMethod,
+        code: code.trim(),
       })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -122,24 +119,20 @@ export function MfaVerifyStep({
 
   const verifyPasskeyMutation = useMutation({
     mutationFn: async () => {
-      const startRes = await api.POST('/api/v1/auth/mfa/webauthn/start', {
-        body: { mfa_challenge: challenge },
-      })
-      if (startRes.error || !startRes.data) {
-        throw normalizeApiError(startRes.error, startRes.response.status)
+      const startRes = await mfaWebauthnStart({ mfa_challenge: challenge })
+      if (startRes.status !== 200) {
+        throw normalizeApiError(startRes.data, startRes.status)
       }
       const assertion = await performPasskeyAuthentication(
         startRes.data.options as Parameters<typeof performPasskeyAuthentication>[0],
       )
-      const verifyRes = await api.POST('/api/v1/auth/mfa/verify', {
-        body: {
-          mfa_challenge: challenge,
-          method: 'webauthn',
-          credential: assertion as unknown as Record<string, never>,
-        },
+      const verifyRes = await mfaVerify({
+        mfa_challenge: challenge,
+        method: 'webauthn',
+        credential: assertion,
       })
-      if (verifyRes.error || !verifyRes.data) {
-        throw normalizeApiError(verifyRes.error, verifyRes.response.status)
+      if (verifyRes.status !== 200) {
+        throw normalizeApiError(verifyRes.data, verifyRes.status)
       }
       return verifyRes.data
     },

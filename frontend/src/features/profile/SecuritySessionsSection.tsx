@@ -17,7 +17,8 @@ import {
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { api, normalizeApiError, type NormalizedApiError, type SessionDto } from '@/api/client'
+import { normalizeApiError, type NormalizedApiError, type SessionDto } from '@/api/client'
+import { listSessions, revokeOtherSessionsAlias, revokeSession } from '@/api/generated'
 import { ConfirmDialog } from '@/components/feedback/ConfirmDialog'
 import { EmptyState } from '@/components/feedback/EmptyState'
 import { CopyButton } from '@/components/motion/MotionPrimitives'
@@ -105,9 +106,9 @@ export function SecuritySessionsSection() {
   const sessionsQuery = useQuery({
     queryKey: ['sessions'],
     queryFn: async () => {
-      const res = await api.GET('/api/v1/sessions')
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await listSessions()
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data.sessions
     },
@@ -115,11 +116,9 @@ export function SecuritySessionsSection() {
 
   const revokeMutation = useMutation({
     mutationFn: async (sessionId: string) => {
-      const res = await api.DELETE('/api/v1/sessions/{id}', {
-        params: { path: { id: sessionId } },
-      })
-      if (res.error) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await revokeSession(sessionId)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
     },
     onSuccess: () => {
@@ -136,9 +135,9 @@ export function SecuritySessionsSection() {
 
   const revokeOthersMutation = useMutation({
     mutationFn: async () => {
-      const res = await api.DELETE('/api/v1/sessions/others')
-      if (res.error) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await revokeOtherSessionsAlias()
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
     },
     onSuccess: () => {

@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { CheckCircle2, Loader2, XCircle } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate, useSearchParams } from 'react-router'
-import { api, normalizeApiError, type NormalizedApiError } from '@/api/client'
+import { normalizeApiError, type NormalizedApiError } from '@/api/client'
+import { emailMagicLinkVerify, emailVerifyConfirm } from '@/api/generated'
 import { AuthSplitShell } from '@/components/layout/AuthSplitShell'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { Button } from '@/components/ui/button'
@@ -46,11 +47,9 @@ export function EmailVerifyPage({ mode }: EmailVerifyPageProps) {
     void (async () => {
       try {
         if (mode === 'magic-link') {
-          const res = await api.POST('/api/v1/auth/email/magic-link/verify', {
-            body: { token },
-          })
-          if (res.error || !res.data) {
-            throw normalizeApiError(res.error, res.response.status)
+          const res = await emailMagicLinkVerify({ token })
+          if (res.status !== 200) {
+            throw normalizeApiError(res.data, res.status)
           }
           if (res.data.mfa_required && res.data.mfa_challenge) {
             const params = new URLSearchParams()
@@ -70,11 +69,9 @@ export function EmailVerifyPage({ mode }: EmailVerifyPageProps) {
             void navigate('/profile', { replace: true })
           }
         } else {
-          const res = await api.POST('/api/v1/email/verify/confirm', {
-            body: { token },
-          })
-          if (res.error || !res.data) {
-            throw normalizeApiError(res.error, res.response.status)
+          const res = await emailVerifyConfirm({ token })
+          if (res.status !== 200) {
+            throw normalizeApiError(res.data, res.status)
           }
           setVerifiedEmail(res.data.email)
           setStatus('success')

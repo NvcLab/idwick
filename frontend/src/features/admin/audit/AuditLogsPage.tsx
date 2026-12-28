@@ -6,7 +6,8 @@ import * as m from 'motion/react-m'
 import { Activity, ChevronRight, Filter, RefreshCw, UserSearch, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router'
-import { api, normalizeApiError, type AuditLogEntryDto } from '@/api/client'
+import { normalizeApiError, type AuditLogEntryDto } from '@/api/client'
+import { listAuditLogs } from '@/api/generated'
 import { DataTable } from '@/components/data-table/DataTable'
 import { DataTablePagination } from '@/components/data-table/DataTablePagination'
 import { AuditEventBadge } from '@/components/feedback/AuditEventBadge'
@@ -69,18 +70,14 @@ export function AuditLogsPage() {
   const auditQuery = useQuery({
     queryKey: ['admin-audit-logs', urlEventType, urlUserId, offset],
     queryFn: async () => {
-      const res = await api.GET('/api/v1/admin/audit-logs', {
-        params: {
-          query: {
-            event_type: urlEventType || undefined,
-            user_id: urlUserId || undefined,
-            limit: PAGE_LIMIT,
-            offset,
-          },
-        },
+      const res = await listAuditLogs({
+        event_type: urlEventType || undefined,
+        user_id: urlUserId || undefined,
+        limit: PAGE_LIMIT,
+        offset,
       })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },

@@ -52,7 +52,7 @@ idwick/
 │
 ├── frontend/                         # Optional React + Vite TypeScript SPA (bundled when SERVE_UI=true)
 │   └── src/
-│       ├── api/                      # Auto-generated TypeScript types from OpenAPI 3.1 (openapi-typescript)
+│       ├── api/                      # Auto-generated TypeScript types and Fetch client from OpenAPI 3.1 (orval)
 │       ├── pages/                    # /login, /consent, /profile, /admin
 │       └── ...
 │
@@ -76,7 +76,7 @@ idwick/
 5. **Shared contract tests for ports.** Each core port (`CacheStore`, `Storage`, `KeyCipher`, `IdentityProvider`) has a contract test suite that runs against both `memory` adapters and real PostgreSQL/Valkey containers in CI.
 6. **Cargo feature flags and extension hooks (`ClaimsEnricher`, `AuthPolicy`).** Providers (`provider-google`, `provider-telegram`, `provider-webauthn`, `provider-password`) and integrations (`obs-sentry`, `obs-otlp`, `bundled-ui`) sit behind Cargo features (enabled by default in standard builds) to keep module boundaries clear. `idwick-core` defines `ClaimsEnricher` and `AuthPolicy` traits (wired to `Noop` defaults in `v0.1`) so per-client RBAC claims, Adaptive MFA, Organizations, or CEL/Lua/Wasm policies can plug in without changing `idwick-oidc`.
 7. **Injectable `Clock` trait.** Do not call `Utc::now()` in domain logic. Inject `Clock` (`SystemClock` in production, `FakeClock` in tests) so token expiration, JWKS rotation, and rate-limit tests are deterministic.
-8. **OpenAPI contract and error format.** `utoipa` generates OpenAPI 3.1 (`/openapi.json`, `/docs`), and the frontend generates TypeScript types via `openapi-typescript`. `/oauth/*` returns standard OAuth2 errors (`{"error", "error_description"}`). `/api/v1/*` returns RFC 9457 Problem Details (`application/problem+json`) with stable error `code` values for UI localization.
+8. **OpenAPI contract and error format.** `utoipa` generates OpenAPI 3.1 (`/openapi.json`, `/docs`), and the frontend and TypeScript SDK generate TypeScript types/clients via `orval`. `/oauth/*` returns standard OAuth2 errors (`{"error", "error_description"}`). `/api/v1/*` returns RFC 9457 Problem Details (`application/problem+json`) with stable error `code` values for UI localization.
 9. **Versioned key encryption (`kek_version`) and graceful shutdown.** Encrypted private keys in `signing_keys` store `kek_version` (`SMALLINT`) for zero-downtime `MASTER_ENCRYPTION_KEY` rotation. `idwick-server` handles `SIGTERM` and `SIGINT` by draining HTTP connections and closing pools cleanly.
 
 ---

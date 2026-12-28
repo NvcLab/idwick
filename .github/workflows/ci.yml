@@ -169,8 +169,8 @@ jobs:
         run: |
           set -euo pipefail
           cargo run --locked --manifest-path backend/Cargo.toml --bin idwick -- openapi > /tmp/idwick-openapi.json
-          ./frontend/node_modules/.bin/openapi-typescript /tmp/idwick-openapi.json -o frontend/src/api/schema.d.ts
-          git diff --exit-code frontend/src/api/schema.d.ts
+          (cd frontend && npm run api:generate)
+          git diff --exit-code frontend/src/api/generated.ts
 
       - name: Lint frontend
         working-directory: frontend
@@ -233,7 +233,7 @@ jobs:
           set -euo pipefail
           cargo run --locked --manifest-path backend/Cargo.toml --bin idwick -- openapi > /tmp/idwick-openapi.json
           (cd sdks/typescript && npm run api:generate)
-          git diff --exit-code sdks/typescript/src/generated/openapi.d.ts
+          git diff --exit-code sdks/typescript/src/generated/openapi.ts
 
       - name: Typecheck TypeScript SDK
         working-directory: sdks/typescript

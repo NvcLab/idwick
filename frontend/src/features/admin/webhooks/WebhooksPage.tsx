@@ -15,12 +15,21 @@ import {
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 import {
-  api,
   normalizeApiError,
   type AdminOutboxEventDto,
   type AdminWebhookEndpointDto,
   type NormalizedApiError,
 } from '@/api/client'
+import {
+  createWebhook,
+  deleteWebhook,
+  listOutboxEvents,
+  listWebhooks,
+  retryOutboxEvent,
+  rotateWebhookSecret,
+  testWebhook,
+  updateWebhook,
+} from '@/api/generated'
 import { ConfirmDialog } from '@/components/feedback/ConfirmDialog'
 import { EmptyState } from '@/components/feedback/EmptyState'
 import { FadeIn } from '@/components/motion/MotionPrimitives'
@@ -104,9 +113,9 @@ export function WebhooksPage() {
   const webhooksQuery = useQuery({
     queryKey: ['admin-webhooks'],
     queryFn: async () => {
-      const res = await api.GET('/api/v1/admin/webhooks')
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await listWebhooks()
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -115,17 +124,13 @@ export function WebhooksPage() {
   const outboxQuery = useQuery({
     queryKey: ['admin-outbox', outboxStatusFilter],
     queryFn: async () => {
-      const res = await api.GET('/api/v1/admin/outbox', {
-        params: {
-          query: {
-            status: outboxStatusFilter === 'all' ? undefined : outboxStatusFilter,
-            limit: 50,
-            offset: 0,
-          },
-        },
+      const res = await listOutboxEvents({
+        status: outboxStatusFilter === 'all' ? undefined : outboxStatusFilter,
+        limit: 50,
+        offset: 0,
       })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -135,15 +140,13 @@ export function WebhooksPage() {
 
   const createMutation = useMutation({
     mutationFn: async () => {
-      const res = await api.POST('/api/v1/admin/webhooks', {
-        body: {
-          url: urlInput.trim(),
-          events: selectedEvents,
-          enabled: enabledInput,
-        },
+      const res = await createWebhook({
+        url: urlInput.trim(),
+        events: selectedEvents,
+        enabled: enabledInput,
       })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      if (res.status !== 201) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -160,16 +163,13 @@ export function WebhooksPage() {
 
   const updateMutation = useMutation({
     mutationFn: async (id: string) => {
-      const res = await api.PATCH('/api/v1/admin/webhooks/{id}', {
-        params: { path: { id } },
-        body: {
-          url: urlInput.trim(),
-          events: selectedEvents,
-          enabled: enabledInput,
-        },
+      const res = await updateWebhook(id, {
+        url: urlInput.trim(),
+        events: selectedEvents,
+        enabled: enabledInput,
       })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -185,11 +185,9 @@ export function WebhooksPage() {
 
   const rotateMutation = useMutation({
     mutationFn: async (id: string) => {
-      const res = await api.POST('/api/v1/admin/webhooks/{id}/rotate-secret', {
-        params: { path: { id } },
-      })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await rotateWebhookSecret(id)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -208,11 +206,9 @@ export function WebhooksPage() {
 
   const testMutation = useMutation({
     mutationFn: async (id: string) => {
-      const res = await api.POST('/api/v1/admin/webhooks/{id}/test', {
-        params: { path: { id } },
-      })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await testWebhook(id)
+      if (res.status !== 202) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -225,11 +221,9 @@ export function WebhooksPage() {
 
   const deleteMutation = useMutation({
     mutationFn: async (id: string) => {
-      const res = await api.DELETE('/api/v1/admin/webhooks/{id}', {
-        params: { path: { id } },
-      })
-      if (res.error) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await deleteWebhook(id)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
     },
     onSuccess: () => {
@@ -245,11 +239,9 @@ export function WebhooksPage() {
 
   const retryOutboxMutation = useMutation({
     mutationFn: async (id: string) => {
-      const res = await api.POST('/api/v1/admin/outbox/{id}/retry', {
-        params: { path: { id } },
-      })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await retryOutboxEvent(id)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },

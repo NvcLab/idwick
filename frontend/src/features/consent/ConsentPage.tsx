@@ -2,7 +2,8 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import { CheckCircle2, ExternalLink, ShieldAlert, ShieldCheck, XCircle } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router'
-import { api, normalizeApiError } from '@/api/client'
+import { normalizeApiError } from '@/api/client'
+import { getConsent, submitConsent } from '@/api/generated'
 import { AuthSplitShell } from '@/components/layout/AuthSplitShell'
 import { StaggerGroup, StaggerItem } from '@/components/motion/MotionPrimitives'
 import { ProblemAlert } from '@/components/ProblemAlert'
@@ -32,11 +33,9 @@ export function ConsentPage() {
     enabled: Boolean(challenge),
     retry: false,
     queryFn: async () => {
-      const res = await api.GET('/api/v1/oidc/consent/{challenge}', {
-        params: { path: { challenge } },
-      })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await getConsent(challenge)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -44,12 +43,9 @@ export function ConsentPage() {
 
   const decisionMutation = useMutation({
     mutationFn: async (decision: 'approve' | 'deny') => {
-      const res = await api.POST('/api/v1/oidc/consent/{challenge}', {
-        params: { path: { challenge } },
-        body: { decision },
-      })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await submitConsent(challenge, { decision })
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },

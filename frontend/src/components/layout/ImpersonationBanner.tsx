@@ -3,7 +3,8 @@ import { AlertTriangle, LogOut } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router'
 import { toast } from 'sonner'
-import { api, normalizeApiError, type ProfileResponse } from '@/api/client'
+import { normalizeApiError, type ProfileResponse } from '@/api/client'
+import { stopImpersonation } from '@/api/generated'
 import { Button } from '@/components/ui/button'
 import { PROFILE_QUERY_KEY } from '@/hooks/useProfile'
 import { formatDateTime } from '@/lib/format'
@@ -20,9 +21,9 @@ export function ImpersonationBanner({ profile }: ImpersonationBannerProps) {
 
   const stopMutation = useMutation({
     mutationFn: async () => {
-      const res = await api.POST('/api/v1/auth/impersonation/stop')
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await stopImpersonation()
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },

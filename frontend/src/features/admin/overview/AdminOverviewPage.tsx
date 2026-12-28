@@ -4,7 +4,8 @@ import * as m from 'motion/react-m'
 import { Activity, AppWindow, ArrowRight, Bot, ChevronRight, Eye, Users } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Link, useNavigate } from 'react-router'
-import { api, normalizeApiError, type AuditLogEntryDto } from '@/api/client'
+import { normalizeApiError, type AuditLogEntryDto } from '@/api/client'
+import { listAuditLogs, listClients, listTelegramBots, listUsers } from '@/api/generated'
 import { AuditEventBadge } from '@/components/feedback/AuditEventBadge'
 import { EmptyState } from '@/components/feedback/EmptyState'
 import { FadeIn, StaggerGroup, StaggerItem } from '@/components/motion/MotionPrimitives'
@@ -45,8 +46,8 @@ export function AdminOverviewPage() {
   const clientsQuery = useQuery({
     queryKey: ['admin-clients'],
     queryFn: async () => {
-      const res = await api.GET('/api/v1/admin/clients')
-      if (res.error || !res.data) throw normalizeApiError(res.error, res.response.status)
+      const res = await listClients()
+      if (res.status !== 200) throw normalizeApiError(res.data, res.status)
       return res.data.clients
     },
   })
@@ -54,10 +55,8 @@ export function AdminOverviewPage() {
   const usersQuery = useQuery({
     queryKey: ['admin-users-count'],
     queryFn: async () => {
-      const res = await api.GET('/api/v1/admin/users', {
-        params: { query: { limit: 1, offset: 0 } },
-      })
-      if (res.error || !res.data) throw normalizeApiError(res.error, res.response.status)
+      const res = await listUsers({ limit: 1, offset: 0 })
+      if (res.status !== 200) throw normalizeApiError(res.data, res.status)
       return res.data.total
     },
   })
@@ -65,8 +64,8 @@ export function AdminOverviewPage() {
   const botsQuery = useQuery({
     queryKey: ['admin-telegram-bots'],
     queryFn: async () => {
-      const res = await api.GET('/api/v1/admin/telegram-bots')
-      if (res.error || !res.data) throw normalizeApiError(res.error, res.response.status)
+      const res = await listTelegramBots()
+      if (res.status !== 200) throw normalizeApiError(res.data, res.status)
       return res.data.bots
     },
   })
@@ -74,10 +73,8 @@ export function AdminOverviewPage() {
   const recentAuditQuery = useQuery({
     queryKey: ['admin-audit-recent'],
     queryFn: async () => {
-      const res = await api.GET('/api/v1/admin/audit-logs', {
-        params: { query: { limit: 12, offset: 0 } },
-      })
-      if (res.error || !res.data) throw normalizeApiError(res.error, res.response.status)
+      const res = await listAuditLogs({ limit: 12, offset: 0 })
+      if (res.status !== 200) throw normalizeApiError(res.data, res.status)
       return res.data
     },
   })

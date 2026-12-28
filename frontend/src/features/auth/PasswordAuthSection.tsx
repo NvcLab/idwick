@@ -2,7 +2,13 @@ import { useState, type FormEvent } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { CheckCircle2, KeyRound, Loader2, Lock, Mail, UserPlus } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { api, normalizeApiError, type NormalizedApiError } from '@/api/client'
+import { normalizeApiError, type NormalizedApiError } from '@/api/client'
+import {
+  createPowChallenge,
+  passwordLogin,
+  passwordRegister,
+  passwordResetStart,
+} from '@/api/generated'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -43,9 +49,9 @@ export function PasswordAuthSection({
       return undefined
     }
     if (antiAbuseProvider === 'pow') {
-      const challengeRes = await api.POST('/api/v1/auth/anti-abuse/pow/challenge')
-      if (challengeRes.error || !challengeRes.data) {
-        throw normalizeApiError(challengeRes.error, challengeRes.response.status)
+      const challengeRes = await createPowChallenge()
+      if (challengeRes.status !== 200) {
+        throw normalizeApiError(challengeRes.data, challengeRes.status)
       }
       const nonce = await solvePowChallenge(
         challengeRes.data.challenge,
@@ -63,15 +69,13 @@ export function PasswordAuthSection({
 
   const loginMutation = useMutation({
     mutationFn: async () => {
-      const res = await api.POST('/api/v1/auth/password/login', {
-        body: {
-          email: email.trim(),
-          password,
-          return_to: returnTo ?? undefined,
-        },
+      const res = await passwordLogin({
+        email: email.trim(),
+        password,
+        return_to: returnTo ?? undefined,
       })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -85,18 +89,16 @@ export function PasswordAuthSection({
   const registerMutation = useMutation({
     mutationFn: async () => {
       const antiAbuse = await resolveAntiAbusePayload()
-      const res = await api.POST('/api/v1/auth/password/register', {
-        body: {
-          email: email.trim(),
-          password,
-          display_name: displayName.trim() || undefined,
-          return_to: returnTo ?? undefined,
-          locale: i18n.language,
-          anti_abuse: antiAbuse,
-        },
+      const res = await passwordRegister({
+        email: email.trim(),
+        password,
+        display_name: displayName.trim() || undefined,
+        return_to: returnTo ?? undefined,
+        locale: i18n.language,
+        anti_abuse: antiAbuse,
       })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      if (res.status !== 201 && res.status !== 202) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -114,15 +116,13 @@ export function PasswordAuthSection({
   const resetMutation = useMutation({
     mutationFn: async () => {
       const antiAbuse = await resolveAntiAbusePayload()
-      const res = await api.POST('/api/v1/auth/password/reset/start', {
-        body: {
-          email: email.trim(),
-          locale: i18n.language,
-          anti_abuse: antiAbuse,
-        },
+      const res = await passwordResetStart({
+        email: email.trim(),
+        locale: i18n.language,
+        anti_abuse: antiAbuse,
       })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      if (res.status !== 202) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },

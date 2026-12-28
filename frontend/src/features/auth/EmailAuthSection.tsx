@@ -2,7 +2,8 @@ import { useState, type FormEvent } from 'react'
 import { useMutation } from '@tanstack/react-query'
 import { CheckCircle2, KeyRound, Loader2, Mail, RotateCcw } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { api, normalizeApiError, type NormalizedApiError } from '@/api/client'
+import { normalizeApiError, type NormalizedApiError } from '@/api/client'
+import { emailMagicLinkStart, emailOtpStart, emailOtpVerify } from '@/api/generated'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -34,15 +35,13 @@ export function EmailAuthSection({
 
   const magicStartMutation = useMutation({
     mutationFn: async (targetEmail: string) => {
-      const res = await api.POST('/api/v1/auth/email/magic-link/start', {
-        body: {
-          email: targetEmail.trim(),
-          return_to: returnTo ?? undefined,
-          locale: i18n.language,
-        },
+      const res = await emailMagicLinkStart({
+        email: targetEmail.trim(),
+        return_to: returnTo ?? undefined,
+        locale: i18n.language,
       })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      if (res.status !== 202) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -57,15 +56,13 @@ export function EmailAuthSection({
 
   const otpStartMutation = useMutation({
     mutationFn: async (targetEmail: string) => {
-      const res = await api.POST('/api/v1/auth/email/otp/start', {
-        body: {
-          email: targetEmail.trim(),
-          return_to: returnTo ?? undefined,
-          locale: i18n.language,
-        },
+      const res = await emailOtpStart({
+        email: targetEmail.trim(),
+        return_to: returnTo ?? undefined,
+        locale: i18n.language,
       })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      if (res.status !== 202) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -80,15 +77,13 @@ export function EmailAuthSection({
 
   const otpVerifyMutation = useMutation({
     mutationFn: async ({ targetEmail, code }: { targetEmail: string; code: string }) => {
-      const res = await api.POST('/api/v1/auth/email/otp/verify', {
-        body: {
-          email: targetEmail.trim(),
-          code: code.trim(),
-          return_to: returnTo ?? undefined,
-        },
+      const res = await emailOtpVerify({
+        email: targetEmail.trim(),
+        code: code.trim(),
+        return_to: returnTo ?? undefined,
       })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },

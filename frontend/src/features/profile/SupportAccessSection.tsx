@@ -3,7 +3,15 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, Copy, KeyRound, ShieldAlert, Trash2, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
-import { api, normalizeApiError, type NormalizedApiError } from '@/api/client'
+import { normalizeApiError, type NormalizedApiError } from '@/api/client'
+import {
+  approveImpersonationRequest,
+  denyImpersonationRequest,
+  generateUserSupportCode,
+  getProfileImpersonationStatus,
+  revokeUserSupportCode,
+  terminateImpersonationSession,
+} from '@/api/generated'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -53,9 +61,9 @@ export function SupportAccessSection({
     enabled: mode !== 'disabled' && !isImpersonated,
     refetchInterval: 10_000,
     queryFn: async () => {
-      const res = await api.GET('/api/v1/profile/impersonation')
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await getProfileImpersonationStatus()
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -63,12 +71,11 @@ export function SupportAccessSection({
 
   const approveMutation = useMutation({
     mutationFn: async ({ requestId, code }: { requestId: string; code: string }) => {
-      const res = await api.POST('/api/v1/profile/impersonation/requests/{request_id}/approve', {
-        params: { path: { request_id: requestId } },
-        body: { verification_code: code.trim() },
+      const res = await approveImpersonationRequest(requestId, {
+        verification_code: code.trim(),
       })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -82,11 +89,9 @@ export function SupportAccessSection({
 
   const denyMutation = useMutation({
     mutationFn: async (requestId: string) => {
-      const res = await api.POST('/api/v1/profile/impersonation/requests/{request_id}/deny', {
-        params: { path: { request_id: requestId } },
-      })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await denyImpersonationRequest(requestId)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -100,11 +105,9 @@ export function SupportAccessSection({
 
   const generateCodeMutation = useMutation({
     mutationFn: async (mins: number) => {
-      const res = await api.POST('/api/v1/profile/impersonation/support-code', {
-        body: { duration_minutes: mins },
-      })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await generateUserSupportCode({ duration_minutes: mins })
+      if (res.status !== 201) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -123,9 +126,9 @@ export function SupportAccessSection({
 
   const revokeCodeMutation = useMutation({
     mutationFn: async () => {
-      const res = await api.DELETE('/api/v1/profile/impersonation/support-code')
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await revokeUserSupportCode()
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },
@@ -140,11 +143,9 @@ export function SupportAccessSection({
 
   const terminateMutation = useMutation({
     mutationFn: async (sessionId: string) => {
-      const res = await api.POST('/api/v1/profile/impersonation/sessions/{session_id}/terminate', {
-        params: { path: { session_id: sessionId } },
-      })
-      if (res.error || !res.data) {
-        throw normalizeApiError(res.error, res.response.status)
+      const res = await terminateImpersonationSession(sessionId)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
       }
       return res.data
     },

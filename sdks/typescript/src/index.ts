@@ -32,7 +32,7 @@ export {
   IdwickTokenError,
   type IdwickTokenErrorCode,
 } from './errors.js'
-export type { components, operations, paths } from './generated/openapi.js'
+export type * as OpenApiModels from './generated/openapi.js'
 export { JwksCache, type FetchLike, type GetKeySetOptions, type JwksCacheOptions } from './jwks.js'
 export {
   DEFAULT_ALLOWED_ALGORITHMS,

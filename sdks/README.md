@@ -4,7 +4,7 @@ Stateless, OpenAPI 3.1-backed SDKs for **[idwick](../README.md)**.
 
 | SDK | Package | Directory | Contents |
 | :--- | :--- | :--- | :--- |
-| TypeScript / JavaScript | `@idwick/sdk` | [`sdks/typescript/`](./typescript/) | OpenAPI 3.1 types (`openapi-typescript`), Web `fetch` + Web Crypto PKCE `S256`, `jose` `EdDSA` JWT/JWKS verifier with `ETag`/`Cache-Control` caching, internal batch and Telegram Mini App helpers |
+| TypeScript / JavaScript | `@idwick/sdk` | [`sdks/typescript/`](./typescript/) | OpenAPI 3.1 types (`orval`), Web `fetch` + Web Crypto PKCE `S256`, `jose` `EdDSA` JWT/JWKS verifier with `ETag`/`Cache-Control` caching, internal batch and Telegram Mini App helpers |
 | Python and FastAPI | `idwick` / `idwick[fastapi]` | [`sdks/python/`](./python/) | OpenAPI 3.1 Pydantic v2 models, sync and async `httpx` clients, `PyJWT` + `cryptography` `EdDSA` verifier with `ETag` caching, `IdwickAuth` FastAPI dependencies (`require_user()`, `require_admin()`, `require_scopes()`) |
 | Rust and Axum | `idwick-sdk` | [`sdks/rust/idwick-sdk/`](./rust/) | Async `reqwest` client with strict timeouts and `SecretString`, `jsonwebtoken` (`aws-lc-rs`) `EdDSA`/`ES256`/`RS256` verifier with JWKS `ETag` caching & rate-limited `kid`-miss refresh, PKCE `S256`, optional `axum` `IdwickClaims` extractor |
 
