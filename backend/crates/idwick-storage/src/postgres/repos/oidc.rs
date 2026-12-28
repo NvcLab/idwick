@@ -1,0 +1,483 @@
+use async_trait::async_trait;
+use idwick_core::CoreError;
+use idwick_core::domain::{
+    ClientRoleAssignment, OAuthClient, RefreshToken, validate_client_role,
+    validate_custom_claims_config,
+};
+use idwick_core::ids::{ClientId, RefreshTokenId, TokenFamilyId, UserId};
+use idwick_core::ports::{OAuthClientRepo, RefreshTokenRepo, UserClientRoleRepo};
+use idwick_core::secrets::ExposeSecret;
+use sqlx::types::Json;
+use time::OffsetDateTime;
+
+use crate::postgres::PostgresUnitOfWork;
+use crate::postgres::rows::{OAuthClientRow, RefreshTokenRow, UserClientRoleRow, map_sqlx_error};
+
+pub(crate) const UPSERT_OAUTH_CLIENT_SQL: &str = r#"
+INSERT INTO oauth_clients (
+    client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris, allowed_scopes,
+    allowed_grants, signing_algorithm, is_public, backchannel_logout_uri,
+    backchannel_logout_session_required, custom_claims_config, created_at, updated_at
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+ON CONFLICT (client_id) DO UPDATE SET
+    name = EXCLUDED.name,
+    client_secret_hash = EXCLUDED.client_secret_hash,
+    redirect_uris = EXCLUDED.redirect_uris,
+    post_logout_redirect_uris = EXCLUDED.post_logout_redirect_uris,
+    allowed_scopes = EXCLUDED.allowed_scopes,
+    allowed_grants = EXCLUDED.allowed_grants,
+    signing_algorithm = EXCLUDED.signing_algorithm,
+    is_public = EXCLUDED.is_public,
+    backchannel_logout_uri = EXCLUDED.backchannel_logout_uri,
+    backchannel_logout_session_required = EXCLUDED.backchannel_logout_session_required,
+    custom_claims_config = EXCLUDED.custom_claims_config,
+    updated_at = EXCLUDED.updated_at
+RETURNING
+    client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris, allowed_scopes,
+    allowed_grants, signing_algorithm, is_public, backchannel_logout_uri,
+    backchannel_logout_session_required, custom_claims_config, created_at, updated_at
+"#;
+
+#[async_trait]
+impl OAuthClientRepo for PostgresUnitOfWork {
+    async fn create_oauth_client(
+        &mut self,
+        client: &OAuthClient,
+    ) -> Result<OAuthClient, CoreError> {
+        if let Some(cfg) = &client.custom_claims_config {
+            validate_custom_claims_config(cfg)?;
+        }
+        let secret_hash = client
+            .client_secret_hash
+            .as_ref()
+            .map(ExposeSecret::expose_secret);
+
+        let row = sqlx::query_as::<_, OAuthClientRow>(
+            r#"
+            INSERT INTO oauth_clients (
+                client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris,
+                allowed_scopes, allowed_grants, signing_algorithm, is_public,
+                backchannel_logout_uri, backchannel_logout_session_required, custom_claims_config,
+                created_at, updated_at
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
+            RETURNING
+                client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris,
+                allowed_scopes, allowed_grants, signing_algorithm, is_public,
+                backchannel_logout_uri, backchannel_logout_session_required, custom_claims_config,
+                created_at, updated_at
+            "#,
+        )
+        .bind(client.client_id.as_str())
+        .bind(&client.name)
+        .bind(secret_hash)
+        .bind(&client.redirect_uris)
+        .bind(&client.post_logout_redirect_uris)
+        .bind(&client.allowed_scopes)
+        .bind(&client.allowed_grants)
+        .bind(client.signing_algorithm.as_str())
+        .bind(client.is_public)
+        .bind(&client.backchannel_logout_uri)
+        .bind(client.backchannel_logout_session_required)
+        .bind(client.custom_claims_config.as_ref().map(Json))
+        .bind(client.created_at)
+        .bind(client.updated_at)
+        .fetch_one(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "create_oauth_client"))?;
+
+        OAuthClient::try_from(row)
+    }
+
+    async fn upsert_oauth_client(
+        &mut self,
+        client: &OAuthClient,
+    ) -> Result<OAuthClient, CoreError> {
+        if let Some(cfg) = &client.custom_claims_config {
+            validate_custom_claims_config(cfg)?;
+        }
+        let secret_hash = client
+            .client_secret_hash
+            .as_ref()
+            .map(ExposeSecret::expose_secret);
+
+        let row = sqlx::query_as::<_, OAuthClientRow>(UPSERT_OAUTH_CLIENT_SQL)
+            .bind(client.client_id.as_str())
+            .bind(&client.name)
+            .bind(secret_hash)
+            .bind(&client.redirect_uris)
+            .bind(&client.post_logout_redirect_uris)
+            .bind(&client.allowed_scopes)
+            .bind(&client.allowed_grants)
+            .bind(client.signing_algorithm.as_str())
+            .bind(client.is_public)
+            .bind(&client.backchannel_logout_uri)
+            .bind(client.backchannel_logout_session_required)
+            .bind(client.custom_claims_config.as_ref().map(Json))
+            .bind(client.created_at)
+            .bind(client.updated_at)
+            .fetch_one(self.conn())
+            .await
+            .map_err(|err| map_sqlx_error(&err, "upsert_oauth_client"))?;
+
+        OAuthClient::try_from(row)
+    }
+
+    async fn update_oauth_client(
+        &mut self,
+        client: &OAuthClient,
+    ) -> Result<OAuthClient, CoreError> {
+        if let Some(cfg) = &client.custom_claims_config {
+            validate_custom_claims_config(cfg)?;
+        }
+        let secret_hash = client
+            .client_secret_hash
+            .as_ref()
+            .map(ExposeSecret::expose_secret);
+
+        let row = sqlx::query_as::<_, OAuthClientRow>(
+            r#"
+            UPDATE oauth_clients
+            SET
+                name = $2,
+                client_secret_hash = $3,
+                redirect_uris = $4,
+                post_logout_redirect_uris = $5,
+                allowed_scopes = $6,
+                allowed_grants = $7,
+                signing_algorithm = $8,
+                is_public = $9,
+                backchannel_logout_uri = $10,
+                backchannel_logout_session_required = $11,
+                custom_claims_config = $12,
+                updated_at = $13
+            WHERE client_id = $1
+            RETURNING
+                client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris,
+                allowed_scopes, allowed_grants, signing_algorithm, is_public,
+                backchannel_logout_uri, backchannel_logout_session_required, custom_claims_config,
+                created_at, updated_at
+            "#,
+        )
+        .bind(client.client_id.as_str())
+        .bind(&client.name)
+        .bind(secret_hash)
+        .bind(&client.redirect_uris)
+        .bind(&client.post_logout_redirect_uris)
+        .bind(&client.allowed_scopes)
+        .bind(&client.allowed_grants)
+        .bind(client.signing_algorithm.as_str())
+        .bind(client.is_public)
+        .bind(&client.backchannel_logout_uri)
+        .bind(client.backchannel_logout_session_required)
+        .bind(client.custom_claims_config.as_ref().map(Json))
+        .bind(client.updated_at)
+        .fetch_optional(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "update_oauth_client"))?
+        .ok_or_else(|| CoreError::NotFound(format!("oauth client {}", client.client_id)))?;
+
+        OAuthClient::try_from(row)
+    }
+
+    async fn find_oauth_client(
+        &mut self,
+        client_id: &ClientId,
+    ) -> Result<Option<OAuthClient>, CoreError> {
+        let row = sqlx::query_as::<_, OAuthClientRow>(
+            r#"
+            SELECT
+                client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris,
+                allowed_scopes, allowed_grants, signing_algorithm, is_public,
+                backchannel_logout_uri, backchannel_logout_session_required, custom_claims_config,
+                created_at, updated_at
+            FROM oauth_clients
+            WHERE client_id = $1
+            "#,
+        )
+        .bind(client_id.as_str())
+        .fetch_optional(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "find_oauth_client"))?;
+
+        row.map(OAuthClient::try_from).transpose()
+    }
+
+    async fn find_oauth_client_for_update(
+        &mut self,
+        client_id: &ClientId,
+    ) -> Result<Option<OAuthClient>, CoreError> {
+        let row = sqlx::query_as::<_, OAuthClientRow>(
+            r#"
+            SELECT
+                client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris,
+                allowed_scopes, allowed_grants, signing_algorithm, is_public,
+                backchannel_logout_uri, backchannel_logout_session_required, custom_claims_config,
+                created_at, updated_at
+            FROM oauth_clients
+            WHERE client_id = $1
+            FOR UPDATE
+            "#,
+        )
+        .bind(client_id.as_str())
+        .fetch_optional(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "find_oauth_client_for_update"))?;
+
+        row.map(OAuthClient::try_from).transpose()
+    }
+
+    async fn list_oauth_clients(&mut self) -> Result<Vec<OAuthClient>, CoreError> {
+        let rows = sqlx::query_as::<_, OAuthClientRow>(
+            r#"
+            SELECT
+                client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris,
+                allowed_scopes, allowed_grants, signing_algorithm, is_public,
+                backchannel_logout_uri, backchannel_logout_session_required, custom_claims_config,
+                created_at, updated_at
+            FROM oauth_clients
+            ORDER BY client_id ASC
+            "#,
+        )
+        .fetch_all(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "list_oauth_clients"))?;
+
+        rows.into_iter().map(OAuthClient::try_from).collect()
+    }
+
+    async fn delete_oauth_client(&mut self, client_id: &ClientId) -> Result<bool, CoreError> {
+        let res = sqlx::query("DELETE FROM oauth_clients WHERE client_id = $1")
+            .bind(client_id.as_str())
+            .execute(self.conn())
+            .await
+            .map_err(|err| map_sqlx_error(&err, "delete_oauth_client"))?;
+
+        Ok(res.rows_affected() > 0)
+    }
+}
+
+#[async_trait]
+impl RefreshTokenRepo for PostgresUnitOfWork {
+    async fn create_refresh_token(
+        &mut self,
+        token: &RefreshToken,
+    ) -> Result<RefreshToken, CoreError> {
+        let row = sqlx::query_as::<_, RefreshTokenRow>(
+            r#"
+            INSERT INTO refresh_tokens (
+                id, family_id, user_id, client_id, token_hash, scopes,
+                expires_at, used_at, revoked_at, created_at
+            )
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            RETURNING
+                id, family_id, user_id, client_id, token_hash, scopes,
+                expires_at, used_at, revoked_at, created_at
+            "#,
+        )
+        .bind(token.id.as_uuid())
+        .bind(token.family_id.as_uuid())
+        .bind(token.user_id.as_uuid())
+        .bind(token.client_id.as_str())
+        .bind(token.token_hash.expose_secret())
+        .bind(&token.scopes)
+        .bind(token.expires_at)
+        .bind(token.used_at)
+        .bind(token.revoked_at)
+        .bind(token.created_at)
+        .fetch_one(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "create_refresh_token"))?;
+
+        RefreshToken::try_from(row)
+    }
+
+    async fn find_refresh_token_by_hash(
+        &mut self,
+        token_hash: &str,
+    ) -> Result<Option<RefreshToken>, CoreError> {
+        let row = sqlx::query_as::<_, RefreshTokenRow>(
+            r#"
+            SELECT
+                id, family_id, user_id, client_id, token_hash, scopes,
+                expires_at, used_at, revoked_at, created_at
+            FROM refresh_tokens
+            WHERE token_hash = $1
+            "#,
+        )
+        .bind(token_hash)
+        .fetch_optional(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "find_refresh_token_by_hash"))?;
+
+        row.map(RefreshToken::try_from).transpose()
+    }
+
+    async fn consume_refresh_token(
+        &mut self,
+        id: RefreshTokenId,
+        used_at: OffsetDateTime,
+    ) -> Result<Option<RefreshToken>, CoreError> {
+        let row = sqlx::query_as::<_, RefreshTokenRow>(
+            r#"
+            UPDATE refresh_tokens
+            SET used_at = $2
+            WHERE id = $1
+              AND used_at IS NULL
+              AND revoked_at IS NULL
+              AND expires_at > $2
+            RETURNING
+                id, family_id, user_id, client_id, token_hash, scopes,
+                expires_at, used_at, revoked_at, created_at
+            "#,
+        )
+        .bind(id.as_uuid())
+        .bind(used_at)
+        .fetch_optional(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "consume_refresh_token"))?;
+
+        row.map(RefreshToken::try_from).transpose()
+    }
+
+    async fn revoke_refresh_token_family(
+        &mut self,
+        family_id: TokenFamilyId,
+        revoked_at: OffsetDateTime,
+    ) -> Result<u64, CoreError> {
+        let res = sqlx::query(
+            "UPDATE refresh_tokens SET revoked_at = $2 WHERE family_id = $1 AND revoked_at IS NULL",
+        )
+        .bind(family_id.as_uuid())
+        .bind(revoked_at)
+        .execute(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "revoke_refresh_token_family"))?;
+
+        Ok(res.rows_affected())
+    }
+
+    async fn revoke_all_user_refresh_tokens(
+        &mut self,
+        user_id: UserId,
+        revoked_at: OffsetDateTime,
+    ) -> Result<u64, CoreError> {
+        let res = sqlx::query(
+            "UPDATE refresh_tokens SET revoked_at = $2 WHERE user_id = $1 AND revoked_at IS NULL",
+        )
+        .bind(user_id.as_uuid())
+        .bind(revoked_at)
+        .execute(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "revoke_all_user_refresh_tokens"))?;
+
+        Ok(res.rows_affected())
+    }
+}
+
+#[async_trait]
+impl UserClientRoleRepo for PostgresUnitOfWork {
+    async fn grant_user_client_role(
+        &mut self,
+        assignment: &ClientRoleAssignment,
+    ) -> Result<ClientRoleAssignment, CoreError> {
+        let validated_role = validate_client_role(&assignment.role)?;
+        let row = sqlx::query_as::<_, UserClientRoleRow>(
+            r#"
+            INSERT INTO user_client_roles (user_id, client_id, role, granted_by, created_at)
+            VALUES ($1, $2, $3, $4, $5)
+            RETURNING user_id, client_id, role, granted_by, created_at
+            "#,
+        )
+        .bind(assignment.user_id.as_uuid())
+        .bind(assignment.client_id.as_str())
+        .bind(validated_role)
+        .bind(assignment.granted_by.as_ref().map(UserId::as_uuid))
+        .bind(assignment.created_at)
+        .fetch_one(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "grant_user_client_role"))?;
+
+        ClientRoleAssignment::try_from(row)
+    }
+
+    async fn revoke_user_client_role(
+        &mut self,
+        user_id: UserId,
+        client_id: &ClientId,
+        role: &str,
+    ) -> Result<bool, CoreError> {
+        let res = sqlx::query(
+            "DELETE FROM user_client_roles WHERE user_id = $1 AND client_id = $2 AND role = $3",
+        )
+        .bind(user_id.as_uuid())
+        .bind(client_id.as_str())
+        .bind(role)
+        .execute(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "revoke_user_client_role"))?;
+
+        Ok(res.rows_affected() > 0)
+    }
+
+    async fn list_user_client_roles(
+        &mut self,
+        user_id: UserId,
+        client_id: Option<&ClientId>,
+    ) -> Result<Vec<ClientRoleAssignment>, CoreError> {
+        let rows = match client_id {
+            Some(cid) => sqlx::query_as::<_, UserClientRoleRow>(
+                r#"
+                SELECT user_id, client_id, role, granted_by, created_at
+                FROM user_client_roles
+                WHERE user_id = $1 AND client_id = $2
+                ORDER BY client_id ASC, role ASC
+                "#,
+            )
+            .bind(user_id.as_uuid())
+            .bind(cid.as_str())
+            .fetch_all(self.conn())
+            .await
+            .map_err(|err| map_sqlx_error(&err, "list_user_client_roles"))?,
+            None => sqlx::query_as::<_, UserClientRoleRow>(
+                r#"
+                SELECT user_id, client_id, role, granted_by, created_at
+                FROM user_client_roles
+                WHERE user_id = $1
+                ORDER BY client_id ASC, role ASC
+                "#,
+            )
+            .bind(user_id.as_uuid())
+            .fetch_all(self.conn())
+            .await
+            .map_err(|err| map_sqlx_error(&err, "list_user_client_roles"))?,
+        };
+
+        rows.into_iter()
+            .map(ClientRoleAssignment::try_from)
+            .collect()
+    }
+
+    async fn list_client_role_assignments(
+        &mut self,
+        client_id: &ClientId,
+    ) -> Result<Vec<ClientRoleAssignment>, CoreError> {
+        let rows = sqlx::query_as::<_, UserClientRoleRow>(
+            r#"
+            SELECT user_id, client_id, role, granted_by, created_at
+            FROM user_client_roles
+            WHERE client_id = $1
+            ORDER BY role ASC, created_at DESC, user_id ASC
+            "#,
+        )
+        .bind(client_id.as_str())
+        .fetch_all(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "list_client_role_assignments"))?;
+
+        rows.into_iter()
+            .map(ClientRoleAssignment::try_from)
+            .collect()
+    }
+}

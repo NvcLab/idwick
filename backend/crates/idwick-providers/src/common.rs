@@ -218,7 +218,8 @@ impl AudienceClaim {
     }
 }
 
-/// Normalized OIDC ID token claims covering standard OIDC, Google (`hd`), and Apple (`is_private_email`).
+/// Normalized OIDC ID token claims covering standard OIDC, Google (`hd`), Apple (`is_private_email`),
+/// and Telegram (`preferred_username`, `phone_number`).
 #[derive(Debug, Deserialize)]
 pub struct StandardOidcIdTokenClaims {
     pub sub: String,
@@ -239,9 +240,13 @@ pub struct StandardOidcIdTokenClaims {
     #[serde(default)]
     pub name: Option<String>,
     #[serde(default)]
+    pub preferred_username: Option<String>,
+    #[serde(default)]
     pub picture: Option<String>,
     #[serde(default)]
     pub locale: Option<String>,
+    #[serde(default)]
+    pub phone_number: Option<String>,
     #[serde(default)]
     pub hd: Option<String>,
 }

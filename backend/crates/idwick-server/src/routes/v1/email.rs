@@ -17,8 +17,7 @@ use std::time::Duration;
 use axum::Json;
 use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
-use axum::http::header::{ACCEPT_LANGUAGE, CACHE_CONTROL, PRAGMA, SET_COOKIE, USER_AGENT};
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use idwick_core::domain::{
     AuditLogEntry, CREDENTIAL_KIND_PASSWORD, Session, StoredEmailSmtpConfig, User, UserIdentity,
@@ -29,21 +28,17 @@ use idwick_core::ids::{AuditLogId, IdentityId, SessionId, UserId};
 use idwick_core::ports::{EmailMessage, EmailSender};
 use idwick_core::secrets::{ExposeSecret, SecretString};
 use idwick_crypto::{constant_time_eq, generate_numeric_otp, generate_opaque_token, sha256_hex};
-use idwick_providers::{
-    EmailLocale, render_email_otp, render_email_verification, render_magic_link,
-};
 #[cfg(feature = "email-smtp")]
 use idwick_providers::{SmtpEmailConfig, SmtpEmailSender};
+use idwick_providers::{render_email_otp, render_email_verification, render_magic_link};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::config::EmailProviderKind;
-use crate::http::client_ip::extract_client_ip;
 use crate::http::problem::ApiProblem;
 use crate::http::rate_limit::normalize_rate_limit_ip;
-use crate::http::session::{
-    AuthenticatedSession, build_csrf_cookie, build_session_cookie, validate_return_to, verify_csrf,
-};
+use crate::http::session::{AuthenticatedSession, validate_return_to, verify_csrf};
+use crate::http::{build_sso_json_response, extract_ip_and_ua, resolve_locale};
 use crate::routes::oidc::OptionalPeerIp;
 use crate::routes::v1::auth::ResolvedUserSession;
 use crate::routes::v1::dto::{
@@ -106,36 +101,6 @@ struct StoredEmailIdentityLink {
     email: String,
     code_hash: String,
     expires_at_unix: i64,
-}
-
-fn extract_ip_and_ua(
-    state: &AppState,
-    peer_ip: Option<IpAddr>,
-    headers: &HeaderMap,
-) -> (IpAddr, Option<String>) {
-    let runtime = state.runtime_config.load();
-    let client_ip = extract_client_ip(
-        peer_ip,
-        headers,
-        &runtime.trusted_proxies,
-        &runtime.client_ip_header,
-    );
-    let user_agent = headers
-        .get(USER_AGENT)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned);
-    (client_ip, user_agent)
-}
-
-fn resolve_locale(explicit: Option<&str>, headers: &HeaderMap) -> EmailLocale {
-    if let Some(hint) = explicit.filter(|s| !s.trim().is_empty()) {
-        return EmailLocale::from_hint(Some(hint));
-    }
-    let header_lang = headers
-        .get(ACCEPT_LANGUAGE)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|raw| raw.split(',').next());
-    EmailLocale::from_hint(header_lang)
 }
 
 fn otp_code_hash(challenge_id: &str, code: &str) -> String {
@@ -295,40 +260,6 @@ pub(crate) async fn resolve_effective_email(
             sender: Arc::clone(&runtime.email.sender),
         }),
     }
-}
-
-fn build_sso_json_response(
-    state: &AppState,
-    raw_session_token: &idwick_core::SecretString,
-    body: EmailAuthResponse,
-) -> Result<Response, ApiProblem> {
-    let runtime = state.runtime_config.load();
-    let csrf_token = generate_opaque_token(32).map_err(|err| ApiProblem::from_core_error(&err))?;
-    let max_age = runtime.session_ttl.whole_seconds().max(1);
-
-    let session_cookie = build_session_cookie(
-        &runtime.session_cookie_name,
-        raw_session_token,
-        max_age,
-        &runtime.oidc.issuer,
-    )?;
-    let csrf_cookie = build_csrf_cookie(
-        &runtime.csrf_cookie_name,
-        &csrf_token,
-        max_age,
-        &runtime.oidc.issuer,
-    )?;
-
-    let mut response = (StatusCode::OK, Json(body)).into_response();
-    response
-        .headers_mut()
-        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
-        .headers_mut()
-        .insert(PRAGMA, HeaderValue::from_static("no-cache"));
-    response.headers_mut().append(SET_COOKIE, session_cookie);
-    response.headers_mut().append(SET_COOKIE, csrf_cookie);
-    Ok(response)
 }
 
 #[allow(clippy::too_many_arguments)]

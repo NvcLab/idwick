@@ -7,7 +7,6 @@
 //! - `POST /api/v1/auth/passkey/login/start`
 //! - `POST /api/v1/auth/passkey/login/finish`
 
-use std::net::IpAddr;
 #[cfg(feature = "provider-webauthn")]
 use std::sync::Arc;
 #[cfg(feature = "provider-webauthn")]
@@ -17,11 +16,6 @@ use axum::Json;
 use axum::body::Bytes;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
-#[cfg(feature = "provider-webauthn")]
-use axum::http::HeaderValue;
-use axum::http::header::USER_AGENT;
-#[cfg(feature = "provider-webauthn")]
-use axum::http::header::{CACHE_CONTROL, PRAGMA, SET_COOKIE};
 use axum::http::{HeaderMap, StatusCode};
 #[cfg(feature = "provider-webauthn")]
 use axum::response::IntoResponse;
@@ -49,11 +43,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::http::client_ip::extract_client_ip;
+use crate::http::extract_ip_and_ua;
 use crate::http::problem::ApiProblem;
 use crate::http::session::{AuthenticatedSession, verify_csrf};
 #[cfg(feature = "provider-webauthn")]
-use crate::http::session::{build_csrf_cookie, build_session_cookie, validate_return_to};
+use crate::http::session::{build_sso_json_response, validate_return_to};
 use crate::routes::oidc::OptionalPeerIp;
 #[cfg(feature = "provider-webauthn")]
 use crate::routes::v1::dto::ProfileResponse;
@@ -96,25 +90,6 @@ enum StoredPasskeyAuthChallenge {
     },
 }
 
-fn extract_ip_and_ua(
-    state: &AppState,
-    peer_ip: Option<IpAddr>,
-    headers: &HeaderMap,
-) -> (IpAddr, Option<String>) {
-    let runtime = state.runtime_config.load();
-    let client_ip = extract_client_ip(
-        peer_ip,
-        headers,
-        &runtime.trusted_proxies,
-        &runtime.client_ip_header,
-    );
-    let user_agent = headers
-        .get(USER_AGENT)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned);
-    (client_ip, user_agent)
-}
-
 #[cfg(feature = "provider-webauthn")]
 pub(crate) fn resolve_webauthn_provider(
     state: &AppState,
@@ -137,41 +112,6 @@ pub(crate) fn resolve_webauthn_provider(
             )
         })?;
     Ok((provider, runtime.webauthn.challenge_ttl_secs))
-}
-
-#[cfg(feature = "provider-webauthn")]
-fn build_sso_json_response(
-    state: &AppState,
-    raw_session_token: &SecretString,
-    body: PasskeyAuthResponse,
-) -> Result<Response, ApiProblem> {
-    let runtime = state.runtime_config.load();
-    let csrf_token = generate_opaque_token(32).map_err(|err| ApiProblem::from_core_error(&err))?;
-    let max_age = runtime.session_ttl.whole_seconds().max(1);
-
-    let session_cookie = build_session_cookie(
-        &runtime.session_cookie_name,
-        raw_session_token,
-        max_age,
-        &runtime.oidc.issuer,
-    )?;
-    let csrf_cookie = build_csrf_cookie(
-        &runtime.csrf_cookie_name,
-        &csrf_token,
-        max_age,
-        &runtime.oidc.issuer,
-    )?;
-
-    let mut response = (StatusCode::OK, Json(body)).into_response();
-    response.headers_mut().append(SET_COOKIE, session_cookie);
-    response.headers_mut().append(SET_COOKIE, csrf_cookie);
-    response
-        .headers_mut()
-        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
-        .headers_mut()
-        .insert(PRAGMA, HeaderValue::from_static("no-cache"));
-    Ok(response)
 }
 
 /// Lists all Passkeys registered to the authenticated user (never returns raw credential blobs).

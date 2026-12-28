@@ -19,8 +19,7 @@ use std::time::Duration;
 use axum::Json;
 use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
-use axum::http::header::{ACCEPT_LANGUAGE, CACHE_CONTROL, PRAGMA, SET_COOKIE, USER_AGENT};
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use idwick_core::domain::{
     AuditLogEntry, CREDENTIAL_KIND_PASSWORD, MAX_DISPLAY_NAME_LEN, PASSWORD_MAX_BYTES, Session,
@@ -34,18 +33,16 @@ use idwick_crypto::{generate_opaque_token, hash_password, sha256_hex, verify_pas
 use idwick_oidc::enqueue_backchannel_logout_outbox_events;
 #[cfg(feature = "provider-password")]
 use idwick_providers::HibpCheckOutcome;
-use idwick_providers::{EmailLocale, render_password_recovery};
+use idwick_providers::render_password_recovery;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::config::AntiAbuseProviderKind;
 use crate::http::anti_abuse::{PowAntiAbuseGuard, issue_pow_challenge};
-use crate::http::client_ip::extract_client_ip;
 use crate::http::problem::ApiProblem;
 use crate::http::rate_limit::normalize_rate_limit_ip;
-use crate::http::session::{
-    AuthenticatedSession, build_csrf_cookie, build_session_cookie, validate_return_to, verify_csrf,
-};
+use crate::http::session::{AuthenticatedSession, validate_return_to, verify_csrf};
+use crate::http::{build_session_json_response, extract_ip_and_ua, resolve_locale};
 use crate::routes::oidc::OptionalPeerIp;
 use crate::routes::v1::dto::{
     AntiAbusePayloadDto, PasswordLoginRequest, PasswordLoginResponse, PasswordRegisterRequest,
@@ -77,36 +74,6 @@ struct StoredPasswordReset {
 struct BackoffState {
     failures: u64,
     blocked_until_unix: i64,
-}
-
-fn extract_ip_and_ua(
-    state: &AppState,
-    peer_ip: Option<IpAddr>,
-    headers: &HeaderMap,
-) -> (IpAddr, Option<String>) {
-    let runtime = state.runtime_config.load();
-    let client_ip = extract_client_ip(
-        peer_ip,
-        headers,
-        &runtime.trusted_proxies,
-        &runtime.client_ip_header,
-    );
-    let user_agent = headers
-        .get(USER_AGENT)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned);
-    (client_ip, user_agent)
-}
-
-fn resolve_locale(explicit: Option<&str>, headers: &HeaderMap) -> EmailLocale {
-    if let Some(hint) = explicit.filter(|s| !s.trim().is_empty()) {
-        return EmailLocale::from_hint(Some(hint));
-    }
-    let header_lang = headers
-        .get(ACCEPT_LANGUAGE)
-        .and_then(|v| v.to_str().ok())
-        .and_then(|raw| raw.split(',').next());
-    EmailLocale::from_hint(header_lang)
 }
 
 fn ensure_password_enabled(state: &AppState) -> Result<(), ApiProblem> {
@@ -253,41 +220,6 @@ async fn record_login_failure(state: &AppState, key: &str) {
             .set_ex(key, &serialized, Duration::from_secs(window_secs))
             .await;
     }
-}
-
-fn build_session_json_response<T: Serialize>(
-    state: &AppState,
-    status: StatusCode,
-    raw_session_token: &SecretString,
-    body: T,
-) -> Result<Response, ApiProblem> {
-    let runtime = state.runtime_config.load();
-    let csrf_token = generate_opaque_token(32).map_err(|err| ApiProblem::from_core_error(&err))?;
-    let max_age = runtime.session_ttl.whole_seconds().max(1);
-
-    let session_cookie = build_session_cookie(
-        &runtime.session_cookie_name,
-        raw_session_token,
-        max_age,
-        &runtime.oidc.issuer,
-    )?;
-    let csrf_cookie = build_csrf_cookie(
-        &runtime.csrf_cookie_name,
-        &csrf_token,
-        max_age,
-        &runtime.oidc.issuer,
-    )?;
-
-    let mut response = (status, Json(body)).into_response();
-    response
-        .headers_mut()
-        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
-        .headers_mut()
-        .insert(PRAGMA, HeaderValue::from_static("no-cache"));
-    response.headers_mut().append(SET_COOKIE, session_cookie);
-    response.headers_mut().append(SET_COOKIE, csrf_cookie);
-    Ok(response)
 }
 
 /// Issues a single-use SHA-256 Proof-of-Work challenge when `anti_abuse.provider = "pow"`.

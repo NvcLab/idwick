@@ -1,10 +1,8 @@
-use std::net::IpAddr;
 use std::str::FromStr;
 
 use axum::Json;
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
-use axum::http::header::USER_AGENT;
 use axum::http::{HeaderMap, StatusCode};
 use idwick_core::domain::{
     AuditLogEntry, DEFAULT_OAUTH_GRANTS, GRANT_AUTHORIZATION_CODE, GRANT_CLIENT_CREDENTIALS,
@@ -23,7 +21,7 @@ use time::format_description::well_known::Rfc3339;
 use utoipa::IntoParams;
 use uuid::Uuid;
 
-use crate::http::client_ip::extract_client_ip;
+use crate::http::extract_ip_and_ua;
 use crate::http::problem::ApiProblem;
 use crate::http::session::{AdminSession, verify_csrf};
 use crate::outbox::{
@@ -45,25 +43,6 @@ const MAX_ALLOWED_SCOPES: usize = 50;
 const DEFAULT_USERS_LIMIT: u32 = 20;
 const DEFAULT_AUDIT_LIMIT: u32 = 50;
 const MAX_PAGE_LIMIT: u32 = 100;
-
-fn extract_ip_and_ua(
-    state: &AppState,
-    peer_ip: Option<IpAddr>,
-    headers: &HeaderMap,
-) -> (IpAddr, Option<String>) {
-    let runtime = state.runtime_config.load();
-    let client_ip = extract_client_ip(
-        peer_ip,
-        headers,
-        &runtime.trusted_proxies,
-        &runtime.client_ip_header,
-    );
-    let user_agent = headers
-        .get(USER_AGENT)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned);
-    (client_ip, user_agent)
-}
 
 fn validate_client_name(raw: &str) -> Result<String, ApiProblem> {
     let trimmed = raw.trim();

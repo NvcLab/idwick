@@ -3,31 +3,29 @@
 //! - `POST /api/v1/auth/telegram/otp/start` (single-use OTP dispatched via Telegram Bot API)
 //! - `POST /api/v1/auth/telegram/otp/verify` (atomic `GETDEL` OTP verification + SSO cookie issuance)
 
-use std::net::IpAddr;
 use std::time::Duration;
 
 use axum::Json;
 use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
-use axum::http::header::{CACHE_CONTROL, PRAGMA, SET_COOKIE, USER_AGENT};
-use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use idwick_core::TelegramBotId;
 use idwick_core::domain::TelegramBot;
 use idwick_core::ports::ExternalIdentity;
 use idwick_core::secrets::{ExposeSecret, SecretString};
+use idwick_crypto::{constant_time_eq, sha256_hex};
 #[cfg(feature = "provider-telegram")]
-use idwick_crypto::generate_numeric_otp;
-use idwick_crypto::{constant_time_eq, generate_opaque_token, sha256_hex};
+use idwick_crypto::{generate_numeric_otp, generate_opaque_token};
 #[cfg(feature = "provider-telegram")]
 use idwick_providers::{TelegramLoginWidgetPayload, verify_login_widget};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-use crate::http::client_ip::extract_client_ip;
 use crate::http::problem::ApiProblem;
 use crate::http::rate_limit::normalize_rate_limit_ip;
-use crate::http::session::{build_csrf_cookie, build_session_cookie, validate_return_to};
+use crate::http::session::validate_return_to;
+use crate::http::{build_sso_json_response, extract_ip_and_ua};
 use crate::routes::oidc::OptionalPeerIp;
 use crate::routes::v1::auth::{ResolvedUserSession, resolve_or_create_user_session};
 use crate::routes::v1::dto::{
@@ -45,25 +43,6 @@ struct StoredTelegramOtp {
     bot_id: String,
     telegram_user_id: i64,
     code_hash: String,
-}
-
-fn extract_ip_and_ua(
-    state: &AppState,
-    peer_ip: Option<IpAddr>,
-    headers: &HeaderMap,
-) -> (IpAddr, Option<String>) {
-    let runtime = state.runtime_config.load();
-    let client_ip = extract_client_ip(
-        peer_ip,
-        headers,
-        &runtime.trusted_proxies,
-        &runtime.client_ip_header,
-    );
-    let user_agent = headers
-        .get(USER_AGENT)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned);
-    (client_ip, user_agent)
 }
 
 /// Resolves an enabled `TelegramBot` by explicit `bot_id`, or falls back to
@@ -153,40 +132,6 @@ async fn check_otp_rate_limit(
         return Err(ApiProblem::too_many_requests(outcome.reset_after_secs));
     }
     Ok(())
-}
-
-fn build_sso_json_response(
-    state: &AppState,
-    raw_session_token: &SecretString,
-    body: TelegramAuthResponse,
-) -> Result<Response, ApiProblem> {
-    let runtime = state.runtime_config.load();
-    let csrf_token = generate_opaque_token(32).map_err(|err| ApiProblem::from_core_error(&err))?;
-    let max_age = runtime.session_ttl.whole_seconds().max(1);
-
-    let session_cookie = build_session_cookie(
-        &runtime.session_cookie_name,
-        raw_session_token,
-        max_age,
-        &runtime.oidc.issuer,
-    )?;
-    let csrf_cookie = build_csrf_cookie(
-        &runtime.csrf_cookie_name,
-        &csrf_token,
-        max_age,
-        &runtime.oidc.issuer,
-    )?;
-
-    let mut response = (StatusCode::OK, Json(body)).into_response();
-    response
-        .headers_mut()
-        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
-    response
-        .headers_mut()
-        .insert(PRAGMA, HeaderValue::from_static("no-cache"));
-    response.headers_mut().append(SET_COOKIE, session_cookie);
-    response.headers_mut().append(SET_COOKIE, csrf_cookie);
-    Ok(response)
 }
 
 /// Verifies a Telegram Login Widget payload, issues an SSO session cookie, and preserves OIDC `return_to`.

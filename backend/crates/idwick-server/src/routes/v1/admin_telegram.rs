@@ -1,12 +1,9 @@
 //! RBAC-protected Admin CRUD routes for the multi-bot encrypted Telegram registry
 //! (`/api/v1/admin/telegram-bots`), with CSRF validation and transactional `audit_logs`.
 
-use std::net::IpAddr;
-
 use axum::Json;
 use axum::extract::rejection::{JsonRejection, PathRejection};
 use axum::extract::{Path, State};
-use axum::http::header::USER_AGENT;
 use axum::http::{HeaderMap, StatusCode};
 use idwick_core::TelegramBotId;
 use idwick_core::domain::{
@@ -15,7 +12,7 @@ use idwick_core::domain::{
 use idwick_core::ids::AuditLogId;
 use serde_json::json;
 
-use crate::http::client_ip::extract_client_ip;
+use crate::http::extract_ip_and_ua;
 use crate::http::problem::ApiProblem;
 use crate::http::session::{AdminSession, verify_csrf};
 use crate::routes::oidc::OptionalPeerIp;
@@ -24,25 +21,6 @@ use crate::routes::v1::dto::{
     DeleteAdminTelegramBotResponse, UpdateAdminTelegramBotRequest,
 };
 use crate::state::AppState;
-
-fn extract_ip_and_ua(
-    state: &AppState,
-    peer_ip: Option<IpAddr>,
-    headers: &HeaderMap,
-) -> (IpAddr, Option<String>) {
-    let runtime = state.runtime_config.load();
-    let client_ip = extract_client_ip(
-        peer_ip,
-        headers,
-        &runtime.trusted_proxies,
-        &runtime.client_ip_header,
-    );
-    let user_agent = headers
-        .get(USER_AGENT)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned);
-    (client_ip, user_agent)
-}
 
 /// Lists all registered Telegram bots (metadata only, never exposes tokens).
 #[utoipa::path(
