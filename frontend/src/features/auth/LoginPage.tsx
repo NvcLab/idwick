@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowLeft,
@@ -26,7 +26,6 @@ import { ProviderIcon } from '@/components/branding/ProviderIcon'
 import { AuthSplitShell } from '@/components/layout/AuthSplitShell'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { Button } from '@/components/ui/button'
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Separator } from '@/components/ui/separator'
@@ -35,7 +34,6 @@ import { AlreadySignedInCard } from '@/features/auth/AlreadySignedInCard'
 import { AntiAbuseWidget } from '@/features/auth/AntiAbuseWidget'
 import { InAppBrowserBanner } from '@/features/auth/InAppBrowserBanner'
 import { MfaVerifyStep } from '@/features/auth/MfaVerifyStep'
-import { TelegramAuthSection } from '@/features/auth/TelegramAuthSection'
 import { PROFILE_QUERY_KEY, useOptionalProfile } from '@/hooks/useProfile'
 import { authProvidersQueryOptions } from '@/lib/bootstrap-queries'
 import { useBranding } from '@/lib/branding-context'
@@ -53,6 +51,10 @@ import {
   isWebAuthnSupported,
   performPasskeyAuthentication,
 } from '@/lib/webauthn'
+
+const TelegramAuthDialog = lazy(() =>
+  import('@/features/auth/TelegramAuthDialog').then((m) => ({ default: m.TelegramAuthDialog })),
+)
 
 type LoginView = 'signin' | 'register' | 'forgot' | 'mfa'
 
@@ -838,27 +840,20 @@ export function LoginPage() {
         </p>
       </div>
 
-      {/* Compact Telegram Modal Dialog */}
-      {hasTelegram ? (
-        <Dialog open={telegramModalOpen} onOpenChange={setTelegramModalOpen}>
-          <DialogContent className="sm:max-w-md">
-            <DialogHeader>
-              <DialogTitle className="flex items-center gap-2">
-                <ProviderIcon provider="telegram" className="size-4 shrink-0" />
-                {t('login.telegramModalTitle')}
-              </DialogTitle>
-            </DialogHeader>
-            <TelegramAuthSection
-              compact
-              returnTo={returnTo}
-              onAuthenticated={(target) => {
-                setTelegramModalOpen(false)
-                completeRedirect(target)
-              }}
-              onMfaRequired={enterMfaStep}
-            />
-          </DialogContent>
-        </Dialog>
+      {/* Compact Telegram Modal Dialog (lazy-loaded only when opened) */}
+      {hasTelegram && telegramModalOpen ? (
+        <Suspense fallback={null}>
+          <TelegramAuthDialog
+            open={telegramModalOpen}
+            onOpenChange={setTelegramModalOpen}
+            returnTo={returnTo}
+            onAuthenticated={(target) => {
+              setTelegramModalOpen(false)
+              completeRedirect(target)
+            }}
+            onMfaRequired={enterMfaStep}
+          />
+        </Suspense>
       ) : null}
     </AuthSplitShell>
   )

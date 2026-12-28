@@ -17,6 +17,7 @@ import type { ProfileResponse } from '@/api/client'
 import { BrandMark } from '@/components/branding/BrandMark'
 import { ImpersonationBanner } from '@/components/layout/ImpersonationBanner'
 import { ThemeLangMenu } from '@/components/layout/ThemeLangMenu'
+import { MotionProvider } from '@/components/motion/MotionProvider'
 import { SPRING_SNAPPY } from '@/components/motion/motion-tokens'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
@@ -29,7 +30,7 @@ import {
   SheetTitle,
   SheetTrigger,
 } from '@/components/ui/sheet'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { useLogout } from '@/hooks/useProfile'
 import { safeHttpsUrl } from '@/lib/security'
 import { cn } from '@/lib/utils'
@@ -386,7 +387,9 @@ export function WorkspaceShell({
   )
 
   return (
-    <div className="min-h-[100dvh] flex bg-background">
+    <MotionProvider>
+      <TooltipProvider>
+        <div className="min-h-[100dvh] flex bg-background">
       <a
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-background focus:px-3 focus:py-2 focus:text-sm focus:ring-2 focus:ring-ring"
@@ -517,6 +520,8 @@ export function WorkspaceShell({
           {children}
         </main>
       </div>
-    </div>
+      </div>
+      </TooltipProvider>
+    </MotionProvider>
   )
 }

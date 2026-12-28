@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, type ReactNode } from 'react'
+import { Fragment, useCallback, useMemo, useRef, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   Activity,
@@ -57,17 +57,6 @@ export function AdminCommandPalette({ open, onOpenChange }: AdminCommandPaletteP
   const { config, setTheme } = useBranding()
   const clipboard = useClipboard()
   const inputRef = useRef<HTMLInputElement>(null)
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
-        event.preventDefault()
-        onOpenChange(!open)
-      }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-  }, [open, onOpenChange])
 
   const clientsQuery = useQuery({
     queryKey: ['admin-clients'],

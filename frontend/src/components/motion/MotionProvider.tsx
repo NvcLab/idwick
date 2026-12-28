@@ -1,9 +1,11 @@
 import type { ReactNode } from 'react'
-import { domAnimation, LazyMotion, MotionConfig } from 'motion/react'
+import { LazyMotion, MotionConfig } from 'motion/react'
+
+const loadMotionFeatures = () => import('motion/react').then((m) => m.domAnimation)
 
 export function MotionProvider({ children }: { children: ReactNode }) {
   return (
-    <LazyMotion features={domAnimation} strict>
+    <LazyMotion features={loadMotionFeatures} strict>
       <MotionConfig reducedMotion="user">{children}</MotionConfig>
     </LazyMotion>
   )

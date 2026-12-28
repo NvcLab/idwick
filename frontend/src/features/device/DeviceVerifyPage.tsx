@@ -14,6 +14,7 @@ import { getDeviceVerification, submitDeviceDecision } from '@/api/generated'
 import { AuthSplitShell } from '@/components/layout/AuthSplitShell'
 import { ProtectedRoute } from '@/components/layout/ProtectedRoute'
 import { StaggerGroup, StaggerItem } from '@/components/motion/MotionPrimitives'
+import { MotionProvider } from '@/components/motion/MotionProvider'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
@@ -339,5 +340,9 @@ function DeviceVerifyContent({ profile }: { profile: ProfileResponse }) {
 }
 
 export function DeviceVerifyPage() {
-  return <ProtectedRoute>{(profile) => <DeviceVerifyContent profile={profile} />}</ProtectedRoute>
+  return (
+    <MotionProvider>
+      <ProtectedRoute>{(profile) => <DeviceVerifyContent profile={profile} />}</ProtectedRoute>
+    </MotionProvider>
+  )
 }

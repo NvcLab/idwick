@@ -3,9 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router'
 import { ErrorBoundary } from '@/components/feedback/ErrorBoundary'
 import { PageSkeleton } from '@/components/feedback/PageSkeleton'
-import { MotionProvider } from '@/components/motion/MotionProvider'
 import { Toaster } from '@/components/ui/toast'
-import { TooltipProvider } from '@/components/ui/tooltip'
 import { LoginPage } from '@/features/auth/LoginPage'
 import { BrandingProvider } from '@/lib/branding'
 import { prefetchPublicBootstrap } from '@/lib/bootstrap-queries'
@@ -32,6 +30,7 @@ const AdminRoutes = lazy(() =>
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
+      staleTime: 30_000,
       refetchOnWindowFocus: false,
       retry: (failureCount, error) => {
         const status =
@@ -63,36 +62,32 @@ export function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <BrandingProvider>
-        <MotionProvider>
-          <TooltipProvider>
-            <BrowserRouter>
-              <ScrollToTopOnRouteChange />
-              <ErrorBoundary>
-                <Suspense fallback={<PageSkeleton />}>
-                  <Routes>
-                    <Route path="/" element={<Navigate to="/profile" replace />} />
-                    <Route path="/login" element={<LoginPage />} />
-                    <Route
-                      path="/login/magic-link"
-                      element={<EmailVerifyPage mode="magic-link" />}
-                    />
-                    <Route
-                      path="/verify-email"
-                      element={<EmailVerifyPage mode="verify-email" />}
-                    />
-                    <Route path="/reset-password" element={<ResetPasswordPage />} />
-                    <Route path="/consent" element={<ConsentPage />} />
-                    <Route path="/device" element={<DeviceVerifyPage />} />
-                    <Route path="/profile/*" element={<ProfilePage />} />
-                    <Route path="/admin/*" element={<AdminRoutes />} />
-                    <Route path="*" element={<Navigate to="/login" replace />} />
-                  </Routes>
-                </Suspense>
-              </ErrorBoundary>
-            </BrowserRouter>
-            <Toaster />
-          </TooltipProvider>
-        </MotionProvider>
+        <BrowserRouter>
+          <ScrollToTopOnRouteChange />
+          <ErrorBoundary>
+            <Suspense fallback={<PageSkeleton />}>
+              <Routes>
+                <Route path="/" element={<Navigate to="/profile" replace />} />
+                <Route path="/login" element={<LoginPage />} />
+                <Route
+                  path="/login/magic-link"
+                  element={<EmailVerifyPage mode="magic-link" />}
+                />
+                <Route
+                  path="/verify-email"
+                  element={<EmailVerifyPage mode="verify-email" />}
+                />
+                <Route path="/reset-password" element={<ResetPasswordPage />} />
+                <Route path="/consent" element={<ConsentPage />} />
+                <Route path="/device" element={<DeviceVerifyPage />} />
+                <Route path="/profile/*" element={<ProfilePage />} />
+                <Route path="/admin/*" element={<AdminRoutes />} />
+                <Route path="*" element={<Navigate to="/login" replace />} />
+              </Routes>
+            </Suspense>
+          </ErrorBoundary>
+        </BrowserRouter>
+        <Toaster />
       </BrandingProvider>
     </QueryClientProvider>
   )

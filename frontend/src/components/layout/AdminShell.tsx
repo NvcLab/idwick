@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
   Activity,
   AppWindow,
@@ -13,12 +13,17 @@ import {
 import { useTranslation } from 'react-i18next'
 import { useLocation } from 'react-router'
 import type { ProfileResponse } from '@/api/client'
-import { AdminCommandPalette } from '@/components/command/AdminCommandPalette'
 import {
   WorkspaceShell,
   type WorkspaceNavGroup,
 } from '@/components/layout/WorkspaceShell'
 import { Button } from '@/components/ui/button'
+
+const AdminCommandPalette = lazy(() =>
+  import('@/components/command/AdminCommandPalette').then((m) => ({
+    default: m.AdminCommandPalette,
+  })),
+)
 
 interface AdminNavItemConfig {
   id: string
@@ -116,6 +121,17 @@ export function AdminShell({ profile, children }: AdminShellProps) {
   const location = useLocation()
   const [commandOpen, setCommandOpen] = useState(false)
 
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        setCommandOpen((prev) => !prev)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
+
   const activeId = getActiveNavId(location.pathname)
   const activeItem = ADMIN_NAV_ITEMS.find((item) => item.id === activeId) ?? ADMIN_NAV_ITEMS[0]
 
@@ -173,7 +189,11 @@ export function AdminShell({ profile, children }: AdminShellProps) {
       >
         {children}
       </WorkspaceShell>
-      <AdminCommandPalette open={commandOpen} onOpenChange={setCommandOpen} />
+      {commandOpen ? (
+        <Suspense fallback={null}>
+          <AdminCommandPalette open={commandOpen} onOpenChange={setCommandOpen} />
+        </Suspense>
+      ) : null}
     </>
   )
 }

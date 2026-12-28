@@ -1,20 +1,5 @@
-import { Check, Globe, Monitor, Moon, Sun } from 'lucide-react'
+import { ChevronDown, Globe, Monitor, Moon, Sun } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Button } from '@/components/ui/button'
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from '@/components/ui/dropdown-menu'
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { DEFAULT_UI_CONFIG, useBranding, type ThemeMode } from '@/lib/branding-context'
 
 function resolveSelectedLanguageCode(
@@ -30,11 +15,7 @@ function resolveSelectedLanguageCode(
   return availableCodes[0] ?? 'en'
 }
 
-const THEME_OPTIONS: readonly { mode: ThemeMode; icon: typeof Monitor }[] = [
-  { mode: 'system', icon: Monitor },
-  { mode: 'light', icon: Sun },
-  { mode: 'dark', icon: Moon },
-]
+const THEME_CYCLE: readonly ThemeMode[] = ['system', 'light', 'dark']
 
 export function ThemeLangMenu() {
   const { i18n, t } = useTranslation()
@@ -53,75 +34,55 @@ export function ThemeLangMenu() {
   const CurrentThemeIcon =
     theme === 'light' ? Sun : theme === 'dark' ? Moon : Monitor
 
+  const handleCycleTheme = () => {
+    const idx = THEME_CYCLE.indexOf(theme)
+    const nextTheme = THEME_CYCLE[(idx + 1) % THEME_CYCLE.length] ?? 'system'
+    setTheme(nextTheme)
+  }
+
   return (
     <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-      <Select
-        value={selectedCode}
-        onValueChange={(value) => {
-          if (value) {
-            void i18n.changeLanguage(value)
-          }
-        }}
-      >
-        <SelectTrigger
-          size="sm"
+      <div className="relative inline-flex h-9 sm:h-8 items-center rounded-md px-1.5 sm:px-2 text-xs font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-within:ring-2 focus-within:ring-ring/50">
+        <Globe className="size-3.5 text-muted-foreground shrink-0 pointer-events-none" aria-hidden="true" />
+        <span className="ml-1 sm:ml-1.5 pointer-events-none select-none">
+          <span className="sm:hidden uppercase font-mono text-[11px]">{selectedCode}</span>
+          <span className="hidden sm:inline">
+            {selectedLang?.label ?? selectedCode.toUpperCase()}
+          </span>
+        </span>
+        <ChevronDown
+          className="ml-0.5 sm:ml-1 size-3 text-muted-foreground shrink-0 pointer-events-none"
+          aria-hidden="true"
+        />
+        <select
           aria-label={t('common.language')}
           title={t('common.language')}
-          className="h-9 sm:h-8 gap-1 sm:gap-1.5 border-transparent bg-transparent px-1.5 sm:px-2 text-xs font-medium shadow-none hover:bg-accent hover:text-accent-foreground"
+          value={selectedCode}
+          onChange={(event) => {
+            const value = event.target.value
+            if (value) {
+              void i18n.changeLanguage(value)
+            }
+          }}
+          className="absolute inset-0 size-full cursor-pointer opacity-0"
         >
-          <Globe className="size-3.5 text-muted-foreground shrink-0" aria-hidden="true" />
-          <SelectValue>
-            <span className="sm:hidden uppercase font-mono text-[11px]">{selectedCode}</span>
-            <span className="hidden sm:inline">
-              {selectedLang?.label ?? selectedCode.toUpperCase()}
-            </span>
-          </SelectValue>
-        </SelectTrigger>
-        <SelectContent align="end" alignItemWithTrigger={false}>
-          <SelectGroup>
-            {languages.map((lang) => (
-              <SelectItem key={lang.code} value={lang.code}>
-                {lang.label}
-              </SelectItem>
-            ))}
-          </SelectGroup>
-        </SelectContent>
-      </Select>
+          {languages.map((lang) => (
+            <option key={lang.code} value={lang.code} className="bg-popover text-popover-foreground">
+              {lang.label}
+            </option>
+          ))}
+        </select>
+      </div>
 
-      <DropdownMenu>
-        <DropdownMenuTrigger
-          render={
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              aria-label={t(`common.theme.${theme}`)}
-              title={t(`common.theme.${theme}`)}
-              className="size-9 sm:size-8"
-            />
-          }
-        >
-          <CurrentThemeIcon className="size-4" aria-hidden="true" />
-        </DropdownMenuTrigger>
-        <DropdownMenuContent align="end" className="min-w-[144px]">
-          {THEME_OPTIONS.map(({ mode, icon: Icon }) => {
-            const active = theme === mode
-            return (
-              <DropdownMenuItem
-                key={mode}
-                onClick={() => setTheme(mode)}
-                className="flex items-center justify-between gap-2"
-              >
-                <span className="flex items-center gap-2">
-                  <Icon className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                  {t(`common.theme.${mode}`)}
-                </span>
-                {active ? <Check className="size-3.5 text-primary" aria-hidden="true" /> : null}
-              </DropdownMenuItem>
-            )
-          })}
-        </DropdownMenuContent>
-      </DropdownMenu>
+      <button
+        type="button"
+        onClick={handleCycleTheme}
+        aria-label={t(`common.theme.${theme}`)}
+        title={t(`common.theme.${theme}`)}
+        className="inline-flex size-9 sm:size-8 items-center justify-center rounded-md text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/50 cursor-pointer"
+      >
+        <CurrentThemeIcon className="size-4" aria-hidden="true" />
+      </button>
     </div>
   )
 }

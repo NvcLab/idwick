@@ -22,12 +22,15 @@ export function useProfile(options?: { enabled?: boolean }) {
 }
 
 export function useOptionalProfile() {
+  const queryClient = useQueryClient()
+
   return useQuery<ProfileResponse | null>({
     queryKey: ['profile-check'],
     retry: false,
     queryFn: async () => {
       const res = await getProfile()
       if (res.status !== 200) return null
+      queryClient.setQueryData(PROFILE_QUERY_KEY, res.data)
       return res.data
     },
   })
