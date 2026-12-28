@@ -26,7 +26,8 @@ pub const TOTP_SKEW_STEPS: u8 = 1;
 /// Number of single-use backup codes generated per enrollment/regeneration.
 pub const BACKUP_CODE_COUNT: usize = 10;
 
-/// Unambiguous 32-character alphabet (no 0/O, 1/I/L) for human-readable backup codes.
+/// 32-character uppercase alphanumeric alphabet excluding easily confused `1`/`I`/`L` and `O`
+/// (`0` is included to provide 32 symbols for uniform 5-bit indexing).
 const BACKUP_CODE_ALPHABET: &[u8; 32] = b"ABCDEFGHJKMNPQRSTUVWXYZ234567890";
 
 const BACKUP_CODE_HASH_PREFIX: &str = "idwick:mfa:backup:v1:";

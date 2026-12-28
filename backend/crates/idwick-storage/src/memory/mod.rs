@@ -1446,12 +1446,17 @@ impl OutboxRepo for MemoryUnitOfWork {
         now: OffsetDateTime,
         limit: u32,
     ) -> Result<Vec<OutboxEvent>, CoreError> {
+        const OUTBOX_LEASE_SECS: i64 = 120;
         let max_items = usize::try_from(limit.clamp(1, 500)).unwrap_or(100);
+        let lease_until = now + time::Duration::seconds(OUTBOX_LEASE_SECS);
         let mut due_ids: Vec<(OffsetDateTime, OffsetDateTime, OutboxEventId)> = self
             .staging
             .outbox_events
             .values()
-            .filter(|e| e.status == OutboxStatus::Pending && e.next_attempt_at <= now)
+            .filter(|e| {
+                matches!(e.status, OutboxStatus::Pending | OutboxStatus::Processing)
+                    && e.next_attempt_at <= now
+            })
             .map(|e| (e.next_attempt_at, e.created_at, e.id))
             .collect();
         due_ids.sort();
@@ -1461,6 +1466,7 @@ impl OutboxRepo for MemoryUnitOfWork {
         for (_, _, id) in due_ids {
             if let Some(ev) = self.staging.outbox_events.get_mut(&id) {
                 ev.status = OutboxStatus::Processing;
+                ev.next_attempt_at = lease_until;
                 claimed.push(ev.clone());
             }
         }

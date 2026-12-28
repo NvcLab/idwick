@@ -10,10 +10,13 @@ use axum::routing::{get, post};
 use http_body_util::BodyExt;
 use idwick_core::clock::{Clock, FakeClock};
 use idwick_core::domain::{
-    CREDENTIAL_KIND_PASSWORD, OAuthClient, RefreshToken, Session, User, UserIdentity, UserRole,
+    CREDENTIAL_KIND_PASSWORD, OAuthClient, OUTBOX_TOPIC_BACKCHANNEL_LOGOUT, OidcClientSession,
+    RefreshToken, Session, User, UserIdentity, UserRole,
 };
 use idwick_core::events::RecordingEventBus;
-use idwick_core::ids::{ClientId, IdentityId, RefreshTokenId, SessionId, TokenFamilyId, UserId};
+use idwick_core::ids::{
+    ClientId, ClientSessionId, IdentityId, RefreshTokenId, SessionId, TokenFamilyId, UserId,
+};
 use idwick_core::ports::{AuditLogFilter, Storage};
 use idwick_core::secrets::{ExposeSecret, SecretString};
 use idwick_crypto::{
@@ -632,11 +635,28 @@ async fn password_reset_getdel_replay_rejected_and_revokes_all_sessions_and_refr
                 .collect(),
             signing_algorithm: idwick_core::domain::SigningAlgorithm::EdDsa,
             is_public: true,
-            backchannel_logout_uri: None,
-            backchannel_logout_session_required: false,
+            backchannel_logout_uri: Some("https://rp.example.com/backchannel-logout".into()),
+            backchannel_logout_session_required: true,
             custom_claims_config: None,
             created_at: now,
             updated_at: now,
+        })
+        .await
+        .unwrap();
+        let active_sessions: Vec<_> = tx
+            .list_sessions_for_user(user_id)
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|s| s.revoked_at.is_none())
+            .collect();
+        tx.create_client_session(&OidcClientSession {
+            sid: ClientSessionId::new_at(now),
+            session_id: active_sessions[0].id,
+            user_id,
+            client_id: client_id.clone(),
+            created_at: now,
+            revoked_at: None,
         })
         .await
         .unwrap();
@@ -906,6 +926,248 @@ async fn profile_password_set_change_delete_and_lockout_protection() {
     .await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(body["code"], "last_login_method");
+}
+
+#[tokio::test]
+async fn password_reset_and_change_revoke_refresh_tokens_and_enqueue_backchannel_logout() {
+    let h = setup_app_with(|cfg, sender| {
+        cfg.password.enabled = true;
+        cfg.email.provider = EmailProviderKind::Smtp;
+        cfg.email.sender = Arc::new(sender);
+    })
+    .await;
+
+    // 1. Register user and establish a second SSO session + refresh token + OIDC client sessions.
+    let (st_reg, headers_reg, reg_body) = send_json(
+        &h.app,
+        Method::POST,
+        "/api/v1/auth/password/register",
+        json!({ "email": "bcl-pw@example.com", "password": "initial-strong-password-123" }),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st_reg, StatusCode::CREATED);
+    let user_id =
+        UserId::from_uuid(uuid::Uuid::parse_str(reg_body["user"]["id"].as_str().unwrap()).unwrap());
+    let (cookie_1, csrf_1) = extract_cookies(&headers_reg);
+
+    let now = h.clock.now();
+    let other_sso_id = SessionId::new_at(now + Duration::milliseconds(10));
+    let client_id = ClientId::new("pw-bcl-client").unwrap();
+    {
+        let mut tx = h.storage.begin().await.unwrap();
+        tx.create_oauth_client(&OAuthClient {
+            client_id: client_id.clone(),
+            name: "Password BCL Client".into(),
+            client_secret_hash: None,
+            redirect_uris: vec!["https://rp.example.com/cb".into()],
+            post_logout_redirect_uris: vec![],
+            allowed_scopes: vec!["openid".into()],
+            allowed_grants: idwick_core::domain::DEFAULT_OAUTH_GRANTS
+                .iter()
+                .map(|g| (*g).to_owned())
+                .collect(),
+            signing_algorithm: idwick_core::domain::SigningAlgorithm::EdDsa,
+            is_public: true,
+            backchannel_logout_uri: Some("https://rp.example.com/bcl".into()),
+            backchannel_logout_session_required: true,
+            custom_claims_config: None,
+            created_at: now,
+            updated_at: now,
+        })
+        .await
+        .unwrap();
+        tx.create_session(&Session {
+            id: other_sso_id,
+            user_id,
+            session_hash: SecretString::from(sha256_hex("pw-other-sso-token")),
+            user_agent: None,
+            ip_address: None,
+            amr: vec!["pwd".into()],
+            impersonated_by: None,
+            impersonation_reason: None,
+            last_seen_at: now,
+            expires_at: now + Duration::hours(1),
+            revoked_at: None,
+            created_at: now,
+        })
+        .await
+        .unwrap();
+        tx.create_client_session(&OidcClientSession {
+            sid: ClientSessionId::new_at(now + Duration::milliseconds(11)),
+            session_id: other_sso_id,
+            user_id,
+            client_id: client_id.clone(),
+            created_at: now,
+            revoked_at: None,
+        })
+        .await
+        .unwrap();
+        tx.create_refresh_token(&RefreshToken {
+            id: RefreshTokenId::new_at(now + Duration::milliseconds(12)),
+            family_id: TokenFamilyId::new_at(now),
+            user_id,
+            client_id: client_id.clone(),
+            token_hash: SecretString::from("pw-change-rt-hash".to_owned()),
+            scopes: vec!["openid".into()],
+            expires_at: now + Duration::hours(1),
+            used_at: None,
+            revoked_at: None,
+            created_at: now,
+        })
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    // 2. Change password -> must revoke refresh token + other OIDC client session + enqueue BCL outbox event.
+    let (st_chg, _, chg_body) = send_json(
+        &h.app,
+        Method::POST,
+        "/api/v1/profile/password",
+        json!({
+            "current_password": "initial-strong-password-123",
+            "new_password": "rotated-strong-password-456"
+        }),
+        Some(&cookie_1),
+        Some(&csrf_1),
+    )
+    .await;
+    assert_eq!(st_chg, StatusCode::OK);
+    assert_eq!(chg_body["revoked_other_sessions"], 1);
+
+    {
+        let mut tx = h.storage.begin().await.unwrap();
+        let rt = tx
+            .find_refresh_token_by_hash("pw-change-rt-hash")
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            rt.revoked_at.is_some(),
+            "password change must revoke all user refresh tokens"
+        );
+        let events = tx
+            .claim_due_outbox_events(now + Duration::seconds(1), 10)
+            .await
+            .unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].topic, OUTBOX_TOPIC_BACKCHANNEL_LOGOUT);
+        assert_eq!(events[0].payload["client_id"], "pw-bcl-client");
+        tx.mark_outbox_delivered(events[0].id, now + Duration::seconds(1))
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    // 3. Bind an OIDC client session to the remaining active SSO session and finish password reset ->
+    //    must revoke it and enqueue a BCL outbox event.
+    {
+        let mut tx = h.storage.begin().await.unwrap();
+        let active: Vec<_> = tx
+            .list_sessions_for_user(user_id)
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|s| s.revoked_at.is_none())
+            .collect();
+        assert_eq!(active.len(), 1);
+        tx.create_client_session(&OidcClientSession {
+            sid: ClientSessionId::new_at(now + Duration::milliseconds(20)),
+            session_id: active[0].id,
+            user_id,
+            client_id: client_id.clone(),
+            created_at: now,
+            revoked_at: None,
+        })
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    h.email_sender.clear();
+    let (st_rs, _, _) = send_json(
+        &h.app,
+        Method::POST,
+        "/api/v1/auth/password/reset/start",
+        json!({ "email": "bcl-pw@example.com" }),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st_rs, StatusCode::ACCEPTED);
+    let token = h.email_sender.sent_messages()[0]
+        .text_body
+        .split("?token=")
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_owned();
+
+    let (st_rf, _, _) = send_json(
+        &h.app,
+        Method::POST,
+        "/api/v1/auth/password/reset/finish",
+        json!({ "token": token, "new_password": "final-strong-password-789" }),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st_rf, StatusCode::OK);
+
+    {
+        let mut tx = h.storage.begin().await.unwrap();
+        let events = tx
+            .claim_due_outbox_events(now + Duration::seconds(5), 10)
+            .await
+            .unwrap();
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].topic, OUTBOX_TOPIC_BACKCHANNEL_LOGOUT);
+        assert_eq!(events[0].payload["client_id"], "pw-bcl-client");
+        tx.commit().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn password_registration_verification_required_has_no_existence_oracle() {
+    let h = setup_app_with(|cfg, sender| {
+        cfg.password.enabled = true;
+        cfg.password.require_email_verification = true;
+        cfg.email.provider = EmailProviderKind::Smtp;
+        cfg.email.sender = Arc::new(sender);
+    })
+    .await;
+
+    // 1. Register a brand-new email -> 202 Accepted with email_verification_sent: true.
+    let (st_new, _, body_new) = send_json(
+        &h.app,
+        Method::POST,
+        "/api/v1/auth/password/register",
+        json!({ "email": "oracle@example.com", "password": "correct horse battery staple 1" }),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st_new, StatusCode::ACCEPTED);
+    assert_eq!(body_new["status"], "verification_required");
+    assert_eq!(body_new["email_verification_sent"], true);
+
+    // 2. Register the SAME already-existing email -> MUST return an identical 202 Accepted body
+    //    (zero account-existence oracle!).
+    let (st_dup, _, body_dup) = send_json(
+        &h.app,
+        Method::POST,
+        "/api/v1/auth/password/register",
+        json!({ "email": "oracle@example.com", "password": "correct horse battery staple 2" }),
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(st_dup, StatusCode::ACCEPTED);
+    assert_eq!(body_dup, body_new);
 }
 
 #[test]

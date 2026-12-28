@@ -39,20 +39,32 @@ pub fn build_upstream_http_client(provider_id: &str) -> Result<reqwest::Client, 
         })
 }
 
-/// Ensures upstream URLs use `https://`, permitting `http://` only for loopback hosts
-/// (`localhost`, `127.0.0.1`, `::1`) during local development and automated tests,
+/// Returns `true` if `url` is a plain `http://` URL targeting a loopback host
+/// (`localhost`, `127.0.0.1`, `[::1]` / `::1`).
+#[must_use]
+pub fn is_loopback_http_url(url: &Url) -> bool {
+    url.scheme() == "http"
+        && matches!(
+            url.host_str(),
+            Some("localhost" | "127.0.0.1" | "[::1]" | "::1")
+        )
+}
+
+/// Ensures upstream URLs use `https://`, permitting `http://` for loopback hosts
+/// (`localhost`, `127.0.0.1`, `::1`) ONLY when `allow_loopback_http` is `true`
+/// (e.g., when the operator-configured `discovery_url` itself uses loopback `http://`),
 /// and rejects embedded credentials.
-pub fn validate_upstream_endpoint_url(raw: &str, label: &str) -> Result<Url, CoreError> {
+pub fn validate_upstream_endpoint_url(
+    raw: &str,
+    label: &str,
+    allow_loopback_http: bool,
+) -> Result<Url, CoreError> {
     let parsed = Url::parse(raw)
         .map_err(|_| CoreError::InvalidInput(format!("upstream {label} must be a valid URL")))?;
-    let is_loopback_http = parsed.scheme() == "http"
-        && matches!(
-            parsed.host_str(),
-            Some("localhost" | "127.0.0.1" | "[::1]" | "::1")
-        );
-    if parsed.scheme() != "https" && !is_loopback_http {
+    let permitted_loopback = allow_loopback_http && is_loopback_http_url(&parsed);
+    if parsed.scheme() != "https" && !permitted_loopback {
         return Err(CoreError::InvalidInput(format!(
-            "upstream {label} must use https:// (http:// is only permitted for loopback)"
+            "upstream {label} must use https://"
         )));
     }
     if !parsed.username().is_empty() || parsed.password().is_some() {
@@ -98,8 +110,13 @@ pub async fn read_bounded_json<T: DeserializeOwned>(
 pub fn build_authorize_url(
     authorization_endpoint: &str,
     params: &[(&str, &str)],
+    allow_loopback_http: bool,
 ) -> Result<String, CoreError> {
-    let mut url = validate_upstream_endpoint_url(authorization_endpoint, "authorization_endpoint")?;
+    let mut url = validate_upstream_endpoint_url(
+        authorization_endpoint,
+        "authorization_endpoint",
+        allow_loopback_http,
+    )?;
     {
         let mut pairs = url.query_pairs_mut();
         for (k, v) in params {
@@ -238,6 +255,7 @@ pub struct OidcDiscoveryJwksClient {
     jwks_cache_ttl: Duration,
     http: reqwest::Client,
     clock: Arc<dyn Clock>,
+    allow_loopback_http: bool,
     discovery_cache: RwLock<Option<CachedDiscovery>>,
     jwks_cache: RwLock<Option<CachedJwks>>,
     discovery_reload_lock: tokio::sync::Mutex<()>,
@@ -254,7 +272,9 @@ impl OidcDiscoveryJwksClient {
     ) -> Result<Self, CoreError> {
         let provider_id = provider_id.into();
         let discovery_url = discovery_url.into();
-        validate_upstream_endpoint_url(&discovery_url, "discovery_url")?;
+        let parsed_discovery =
+            validate_upstream_endpoint_url(&discovery_url, "discovery_url", true)?;
+        let allow_loopback_http = is_loopback_http_url(&parsed_discovery);
         let http = build_upstream_http_client(&provider_id)?;
 
         Ok(Self {
@@ -264,11 +284,17 @@ impl OidcDiscoveryJwksClient {
             jwks_cache_ttl,
             http,
             clock,
+            allow_loopback_http,
             discovery_cache: RwLock::new(None),
             jwks_cache: RwLock::new(None),
             discovery_reload_lock: tokio::sync::Mutex::new(()),
             jwks_reload_lock: tokio::sync::Mutex::new(()),
         })
+    }
+
+    #[must_use]
+    pub const fn allow_loopback_http(&self) -> bool {
+        self.allow_loopback_http
     }
 
     #[must_use]
@@ -331,11 +357,23 @@ impl OidcDiscoveryJwksClient {
 
         let document: UpstreamDiscoveryDocument =
             read_bounded_json(resp, &self.provider_id, "discovery").await?;
-        validate_upstream_endpoint_url(&document.authorization_endpoint, "authorization_endpoint")?;
-        validate_upstream_endpoint_url(&document.token_endpoint, "token_endpoint")?;
-        validate_upstream_endpoint_url(&document.jwks_uri, "jwks_uri")?;
+        validate_upstream_endpoint_url(
+            &document.authorization_endpoint,
+            "authorization_endpoint",
+            self.allow_loopback_http,
+        )?;
+        validate_upstream_endpoint_url(
+            &document.token_endpoint,
+            "token_endpoint",
+            self.allow_loopback_http,
+        )?;
+        validate_upstream_endpoint_url(&document.jwks_uri, "jwks_uri", self.allow_loopback_http)?;
         if let Some(userinfo) = document.userinfo_endpoint.as_deref() {
-            validate_upstream_endpoint_url(userinfo, "userinfo_endpoint")?;
+            validate_upstream_endpoint_url(
+                userinfo,
+                "userinfo_endpoint",
+                self.allow_loopback_http,
+            )?;
         }
 
         let ttl =
@@ -584,5 +622,52 @@ mod tests {
         assert_eq!(jwks.keys[0].kty, "RSA");
         assert_eq!(jwks.keys[0].kid.as_deref(), Some("oidc-1"));
         Ok(())
+    }
+
+    #[test]
+    fn validate_upstream_endpoint_url_restricts_loopback_http_to_discovery_opt_in() {
+        // HTTPS is always allowed regardless of allow_loopback_http.
+        assert!(
+            validate_upstream_endpoint_url("https://idp.example.com/jwks", "jwks_uri", false)
+                .is_ok()
+        );
+        assert!(
+            validate_upstream_endpoint_url("https://idp.example.com/jwks", "jwks_uri", true)
+                .is_ok()
+        );
+
+        // Plain HTTP to loopback is REJECTED when discovery_url was HTTPS (allow_loopback_http = false).
+        for loopback in [
+            "http://127.0.0.1:8080/jwks",
+            "http://localhost:8080/token",
+            "http://[::1]:8080/userinfo",
+        ] {
+            assert!(
+                validate_upstream_endpoint_url(loopback, "jwks_uri", false).is_err(),
+                "expected '{loopback}' to be rejected when allow_loopback_http=false"
+            );
+            assert!(
+                validate_upstream_endpoint_url(loopback, "jwks_uri", true).is_ok(),
+                "expected '{loopback}' to be allowed when allow_loopback_http=true"
+            );
+        }
+
+        // Plain HTTP to non-loopback and embedded credentials are ALWAYS rejected.
+        assert!(
+            validate_upstream_endpoint_url("http://169.254.169.254/latest", "jwks_uri", true)
+                .is_err()
+        );
+        assert!(
+            validate_upstream_endpoint_url("http://idp.example.com/jwks", "jwks_uri", true)
+                .is_err()
+        );
+        assert!(
+            validate_upstream_endpoint_url(
+                "https://user:pass@idp.example.com/jwks",
+                "jwks_uri",
+                true
+            )
+            .is_err()
+        );
     }
 }

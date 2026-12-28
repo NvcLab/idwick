@@ -195,6 +195,18 @@ async fn seed_user_with_password_and_session(
     let mut tx = h.storage.begin().await.unwrap();
     tx.create_user(&user).await.unwrap();
     tx.create_credential(&pw_cred).await.unwrap();
+    if verified {
+        tx.create_identity(&idwick_core::domain::UserIdentity {
+            id: idwick_core::ids::IdentityId::new_at(now),
+            user_id,
+            provider: "email".to_owned(),
+            provider_user_id: email.to_owned(),
+            metadata: json!({ "verified_via": "seed" }),
+            linked_at: now,
+        })
+        .await
+        .unwrap();
+    }
     tx.create_session(&session).await.unwrap();
     tx.commit().await.unwrap();
 

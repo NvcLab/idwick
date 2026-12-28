@@ -138,6 +138,7 @@ pub async fn patch_profile(
     payload: Result<Json<PatchProfileRequest>, JsonRejection>,
 ) -> Result<Json<ProfileResponse>, ApiProblem> {
     verify_csrf(&state, &headers)?;
+    crate::http::session::reject_if_impersonated(&auth.session)?;
 
     let runtime = state.runtime_config.load();
     let client_ip = extract_client_ip(

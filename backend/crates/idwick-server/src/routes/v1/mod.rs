@@ -273,6 +273,14 @@ pub fn router(state: AppState) -> Router<AppState> {
             post(email::profile_email_verify_start),
         )
         .route(
+            "/api/v1/profile/identities/email/start",
+            post(email::profile_email_identity_link_start),
+        )
+        .route(
+            "/api/v1/profile/identities/email/confirm",
+            post(email::profile_email_identity_link_confirm),
+        )
+        .route(
             "/api/v1/profile/password",
             post(password::set_or_change_password).delete(password::delete_password),
         )

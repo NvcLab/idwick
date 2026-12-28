@@ -140,6 +140,7 @@ pub struct KeyManager {
     jwks_cache: Arc<ArcSwapOption<CachedJwks>>,
     active_key_cache: Arc<RwLock<HashMap<SigningAlgorithm, CachedActiveKey>>>,
     reload_lock: Arc<Mutex<()>>,
+    cache_invalidation_gen: AtomicU64,
     jwks_cache_hits: AtomicU64,
     jwks_reloads: AtomicU64,
 }
@@ -166,6 +167,7 @@ impl KeyManager {
             jwks_cache: Arc::new(ArcSwapOption::empty()),
             active_key_cache: Arc::new(RwLock::new(HashMap::new())),
             reload_lock: Arc::new(Mutex::new(())),
+            cache_invalidation_gen: AtomicU64::new(0),
             jwks_cache_hits: AtomicU64::new(0),
             jwks_reloads: AtomicU64::new(0),
         }
@@ -338,6 +340,7 @@ impl KeyManager {
     }
 
     fn invalidate_caches(&self) {
+        self.cache_invalidation_gen.fetch_add(1, Ordering::SeqCst);
         self.jwks_cache.store(None);
         {
             let mut guard = self
@@ -448,6 +451,7 @@ impl KeyManager {
         if let Some(cached) = self.read_fresh_active_key(algorithm, now) {
             return Ok(cached);
         }
+        let gen_before = self.cache_invalidation_gen.load(Ordering::SeqCst);
 
         let mut tx = self.storage.begin().await?;
         let active = tx
@@ -481,17 +485,19 @@ impl KeyManager {
             .active_key_cache
             .write()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        guard.insert(
-            algorithm,
-            CachedActiveKey {
-                material: ActiveSigningMaterial {
-                    kid: material.kid.clone(),
-                    algorithm: material.algorithm,
-                    encoding_key: Arc::clone(&material.encoding_key),
+        if self.cache_invalidation_gen.load(Ordering::SeqCst) == gen_before {
+            guard.insert(
+                algorithm,
+                CachedActiveKey {
+                    material: ActiveSigningMaterial {
+                        kid: material.kid.clone(),
+                        algorithm: material.algorithm,
+                        encoding_key: Arc::clone(&material.encoding_key),
+                    },
+                    cached_at: now,
                 },
-                cached_at: now,
-            },
-        );
+            );
+        }
 
         Ok(material)
     }
@@ -549,6 +555,7 @@ impl KeyManager {
             ReloadMode::Unconditional => {}
         }
 
+        let gen_before = self.cache_invalidation_gen.load(Ordering::SeqCst);
         let mut tx = self.storage.begin().await?;
         let all_keys = tx.list_signing_keys().await?;
         tx.commit().await?;
@@ -590,7 +597,9 @@ impl KeyManager {
             decoding_keys,
         });
 
-        self.jwks_cache.store(Some(Arc::clone(&cached)));
+        if self.cache_invalidation_gen.load(Ordering::SeqCst) == gen_before {
+            self.jwks_cache.store(Some(Arc::clone(&cached)));
+        }
 
         Ok(cached)
     }

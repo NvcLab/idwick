@@ -204,6 +204,11 @@ class ClientRoleAssignmentOverviewDto(BaseModel):
     username: str | None = None
 
 
+class ConfirmEmailIdentityLinkRequest(BaseModel):
+    challenge_id: str
+    code: str
+
+
 class ConsentChallengeResponse(BaseModel):
     client_id: str
     client_name: str
@@ -864,6 +869,23 @@ class SessionDto(BaseModel):
 
 class SessionsListResponse(BaseModel):
     sessions: list[SessionDto]
+
+
+class StartEmailIdentityLinkRequest(BaseModel):
+    email: str = Field(
+        ...,
+        description='Email address to link as an `"email"` login identity on the authenticated account.',
+    )
+    locale: str | None = Field(
+        None, description="Optional BCP-47 locale hint for the OTP email template."
+    )
+
+
+class StartEmailIdentityLinkResponse(BaseModel):
+    challenge_id: str = Field(
+        ..., description="Opaque challenge identifier to submit alongside the 6-digit OTP code."
+    )
+    expires_in_secs: conint(ge=0) = Field(..., description="Challenge lifetime in seconds.")
 
 
 class TelegramAuthResponse(BaseModel):

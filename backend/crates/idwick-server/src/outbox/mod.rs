@@ -7,8 +7,8 @@ pub mod syslog;
 
 pub use dispatcher::{DispatchBatchReport, OutboxDispatcher, spawn_outbox_dispatcher_task};
 pub use ssrf::{
-    build_ssrf_safe_http_client, is_blocked_ip, resolve_and_validate_outbound_url,
-    validate_outbound_url,
+    build_ssrf_safe_http_client, is_blocked_ip, resolve_and_validate_outbound_host,
+    resolve_and_validate_outbound_url, validate_outbound_host, validate_outbound_url,
 };
 pub use syslog::{format_rfc5424_syslog, send_rfc5424_syslog};
 

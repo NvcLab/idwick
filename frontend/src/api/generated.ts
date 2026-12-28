@@ -3,7 +3,7 @@
  * Do not edit manually.
  * idwick Headless API
  * Headless REST API for authentication, user profile, and SSO session management.
- * OpenAPI spec version: 0.3.0
+ * OpenAPI spec version: 0.6.0
  */
 import { customFetch } from './mutator';
 /**
@@ -518,6 +518,14 @@ export interface AuthCallbackResponse {
   /** @nullable */
   session_id?: string | null;
   user?: ProfileResponse | null;
+}
+
+/**
+ * Request body for `POST /api/v1/profile/identities/email/confirm`.
+ */
+export interface ConfirmEmailIdentityLinkRequest {
+  challenge_id: string;
+  code: string;
 }
 
 /**
@@ -1570,6 +1578,32 @@ export interface SessionDto {
  */
 export interface SessionsListResponse {
   sessions: SessionDto[];
+}
+
+/**
+ * Request body for `POST /api/v1/profile/identities/email/start`.
+ */
+export interface StartEmailIdentityLinkRequest {
+  /** Email address to link as an `"email"` login identity on the authenticated account. */
+  email: string;
+  /**
+     * Optional BCP-47 locale hint for the OTP email template.
+     * @nullable
+     */
+  locale?: string | null;
+}
+
+/**
+ * Response body for `POST /api/v1/profile/identities/email/start`.
+ */
+export interface StartEmailIdentityLinkResponse {
+  /** Opaque challenge identifier to submit alongside the 6-digit OTP code. */
+  challenge_id: string;
+  /**
+     * Challenge lifetime in seconds.
+     * @minimum 0
+     */
+  expires_in_secs: number;
 }
 
 /**
@@ -5723,6 +5757,11 @@ export type getDeviceVerificationResponse401 = {
   status: 401
 }
 
+export type getDeviceVerificationResponse403 = {
+  data: ApiProblem
+  status: 403
+}
+
 export type getDeviceVerificationResponse404 = {
   data: ApiProblem
   status: 404
@@ -5736,7 +5775,7 @@ export type getDeviceVerificationResponse429 = {
 export type getDeviceVerificationResponseSuccess = (getDeviceVerificationResponse200) & {
   headers: Headers;
 };
-export type getDeviceVerificationResponseError = (getDeviceVerificationResponse400 | getDeviceVerificationResponse401 | getDeviceVerificationResponse404 | getDeviceVerificationResponse429) & {
+export type getDeviceVerificationResponseError = (getDeviceVerificationResponse400 | getDeviceVerificationResponse401 | getDeviceVerificationResponse403 | getDeviceVerificationResponse404 | getDeviceVerificationResponse429) & {
   headers: Headers;
 };
 
@@ -6005,6 +6044,135 @@ export const profileEmailVerifyStart = async (emailVerifyStartRequest: EmailVeri
   {
     ...options,
     ...jsonRequestOptions('POST', emailVerifyStartRequest, options?.headers)
+  }
+);}
+
+
+
+export type profileEmailIdentityLinkConfirmResponse200 = {
+  data: ProfileResponse
+  status: 200
+}
+
+export type profileEmailIdentityLinkConfirmResponse400 = {
+  data: ApiProblem
+  status: 400
+}
+
+export type profileEmailIdentityLinkConfirmResponse401 = {
+  data: ApiProblem
+  status: 401
+}
+
+export type profileEmailIdentityLinkConfirmResponse403 = {
+  data: ApiProblem
+  status: 403
+}
+
+export type profileEmailIdentityLinkConfirmResponse409 = {
+  data: ApiProblem
+  status: 409
+}
+
+export type profileEmailIdentityLinkConfirmResponse429 = {
+  data: ApiProblem
+  status: 429
+}
+
+export type profileEmailIdentityLinkConfirmResponseSuccess = (profileEmailIdentityLinkConfirmResponse200) & {
+  headers: Headers;
+};
+export type profileEmailIdentityLinkConfirmResponseError = (profileEmailIdentityLinkConfirmResponse400 | profileEmailIdentityLinkConfirmResponse401 | profileEmailIdentityLinkConfirmResponse403 | profileEmailIdentityLinkConfirmResponse409 | profileEmailIdentityLinkConfirmResponse429) & {
+  headers: Headers;
+};
+
+export type profileEmailIdentityLinkConfirmResponse = (profileEmailIdentityLinkConfirmResponseSuccess | profileEmailIdentityLinkConfirmResponseError)
+
+export const getProfileEmailIdentityLinkConfirmUrl = () => {
+
+
+
+
+  return `/api/v1/profile/identities/email/confirm`
+}
+
+/**
+ * @summary Confirms an explicit authenticated email identity linking challenge with its 6-digit OTP code,
+linking `("email", normalized_email)` to the authenticated user (CSRF-protected; forbidden while impersonating).
+ */
+export const profileEmailIdentityLinkConfirm = async (confirmEmailIdentityLinkRequest: ConfirmEmailIdentityLinkRequest, options?: Parameters<typeof customFetch>[1]): Promise<profileEmailIdentityLinkConfirmResponse> => {
+
+  return customFetch<profileEmailIdentityLinkConfirmResponse>(getProfileEmailIdentityLinkConfirmUrl(),
+  {
+    ...options,
+    ...jsonRequestOptions('POST', confirmEmailIdentityLinkRequest, options?.headers)
+  }
+);}
+
+
+
+export type profileEmailIdentityLinkStartResponse202 = {
+  data: StartEmailIdentityLinkResponse
+  status: 202
+}
+
+export type profileEmailIdentityLinkStartResponse400 = {
+  data: ApiProblem
+  status: 400
+}
+
+export type profileEmailIdentityLinkStartResponse401 = {
+  data: ApiProblem
+  status: 401
+}
+
+export type profileEmailIdentityLinkStartResponse403 = {
+  data: ApiProblem
+  status: 403
+}
+
+export type profileEmailIdentityLinkStartResponse404 = {
+  data: ApiProblem
+  status: 404
+}
+
+export type profileEmailIdentityLinkStartResponse409 = {
+  data: ApiProblem
+  status: 409
+}
+
+export type profileEmailIdentityLinkStartResponse429 = {
+  data: ApiProblem
+  status: 429
+}
+
+export type profileEmailIdentityLinkStartResponseSuccess = (profileEmailIdentityLinkStartResponse202) & {
+  headers: Headers;
+};
+export type profileEmailIdentityLinkStartResponseError = (profileEmailIdentityLinkStartResponse400 | profileEmailIdentityLinkStartResponse401 | profileEmailIdentityLinkStartResponse403 | profileEmailIdentityLinkStartResponse404 | profileEmailIdentityLinkStartResponse409 | profileEmailIdentityLinkStartResponse429) & {
+  headers: Headers;
+};
+
+export type profileEmailIdentityLinkStartResponse = (profileEmailIdentityLinkStartResponseSuccess | profileEmailIdentityLinkStartResponseError)
+
+export const getProfileEmailIdentityLinkStartUrl = () => {
+
+
+
+
+  return `/api/v1/profile/identities/email/start`
+}
+
+/**
+ * @summary Starts an explicit authenticated email identity linking flow by sending a 6-digit OTP
+to prove mailbox ownership (CSRF-protected; forbidden while impersonating).
+ */
+export const profileEmailIdentityLinkStart = async (startEmailIdentityLinkRequest: StartEmailIdentityLinkRequest, options?: Parameters<typeof customFetch>[1]): Promise<profileEmailIdentityLinkStartResponse> => {
+
+  return customFetch<profileEmailIdentityLinkStartResponse>(getProfileEmailIdentityLinkStartUrl(),
+  {
+    ...options,
+    ...jsonRequestOptions('POST', startEmailIdentityLinkRequest, options?.headers)
   }
 );}
 

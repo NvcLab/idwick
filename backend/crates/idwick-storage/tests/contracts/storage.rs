@@ -1238,4 +1238,73 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
         );
         tx.commit().await.unwrap();
     }
+
+    // 10. Outbox lease recovery contract: claiming moves to Processing with a 120s lease;
+    //     expired Processing leases are automatically reclaimed.
+    {
+        let outbox_id = idwick_core::ids::OutboxEventId::new_at(now + Duration::seconds(70));
+        let event = idwick_core::domain::OutboxEvent {
+            id: outbox_id,
+            topic: idwick_core::domain::OUTBOX_TOPIC_WEBHOOK.to_owned(),
+            payload: json!({"event": "lease.test"}),
+            status: idwick_core::domain::OutboxStatus::Pending,
+            attempts: 0,
+            max_attempts: 5,
+            next_attempt_at: now,
+            last_error: None,
+            created_at: now,
+            delivered_at: None,
+        };
+
+        let mut tx = storage.begin().await.unwrap();
+        tx.enqueue_outbox_event(&event).await.unwrap();
+        tx.commit().await.unwrap();
+
+        // First claim acquires lease until now + 120s.
+        let mut tx = storage.begin().await.unwrap();
+        let claimed = tx.claim_due_outbox_events(now, 10).await.unwrap();
+        assert_eq!(claimed.len(), 1);
+        assert_eq!(claimed[0].id, outbox_id);
+        assert_eq!(
+            claimed[0].status,
+            idwick_core::domain::OutboxStatus::Processing
+        );
+        assert_eq!(claimed[0].next_attempt_at, now + Duration::seconds(120));
+        tx.commit().await.unwrap();
+
+        // While lease is active (now + 60s), another worker cannot reclaim it.
+        let mut tx = storage.begin().await.unwrap();
+        let premature = tx
+            .claim_due_outbox_events(now + Duration::seconds(60), 10)
+            .await
+            .unwrap();
+        assert!(
+            premature.iter().all(|e| e.id != outbox_id),
+            "active processing lease must not be reclaimed prematurely"
+        );
+        tx.commit().await.unwrap();
+
+        // Once lease expires (now + 121s), a surviving worker reclaims the abandoned row.
+        let mut tx = storage.begin().await.unwrap();
+        let reclaimed = tx
+            .claim_due_outbox_events(now + Duration::seconds(121), 10)
+            .await
+            .unwrap();
+        let reclaimed_event = reclaimed
+            .iter()
+            .find(|e| e.id == outbox_id)
+            .expect("expired processing lease must be reclaimed");
+        assert_eq!(
+            reclaimed_event.status,
+            idwick_core::domain::OutboxStatus::Processing
+        );
+        assert_eq!(
+            reclaimed_event.next_attempt_at,
+            now + Duration::seconds(241)
+        );
+        tx.mark_outbox_delivered(outbox_id, now + Duration::seconds(122))
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
 }

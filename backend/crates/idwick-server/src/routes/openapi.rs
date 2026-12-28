@@ -43,7 +43,7 @@ impl Modify for SecurityAddon {
 #[openapi(
     info(
         title = "idwick Headless API",
-        version = "0.3.0",
+        version = env!("CARGO_PKG_VERSION"),
         description = "Headless REST API for authentication, user profile, and SSO session management.",
         license(name = "MPL-2.0", identifier = "MPL-2.0")
     ),
@@ -70,6 +70,8 @@ impl Modify for SecurityAddon {
         email::email_otp_verify,
         email::profile_email_verify_start,
         email::email_verify_confirm,
+        email::profile_email_identity_link_start,
+        email::profile_email_identity_link_confirm,
         password::create_pow_challenge,
         password::password_register,
         password::password_login,
@@ -226,6 +228,9 @@ impl Modify for SecurityAddon {
             dto::EmailVerifyStartRequest,
             dto::EmailVerifyConfirmRequest,
             dto::EmailVerifyConfirmResponse,
+            dto::StartEmailIdentityLinkRequest,
+            dto::StartEmailIdentityLinkResponse,
+            dto::ConfirmEmailIdentityLinkRequest,
             dto::AdminEmailSmtpConfigResponse,
             dto::UpsertAdminEmailSmtpRequest,
             dto::DeleteAdminEmailSmtpResponse,

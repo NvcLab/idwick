@@ -13,6 +13,7 @@ use idwick_core::secrets::{ExposeSecret, SecretString};
 use idwick_crypto::{
     constant_time_eq, generate_numeric_otp, generate_opaque_token, sha256_bytes, sha256_hex,
 };
+use idwick_oidc::enqueue_backchannel_logout_outbox_events;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use time::{Duration, OffsetDateTime};
@@ -828,6 +829,14 @@ pub async fn stop_impersonation(
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
 
+    let revoked_client_sessions = tx
+        .revoke_client_sessions_for_sso_session(auth.session.id, now)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+    enqueue_backchannel_logout_outbox_events(tx.as_mut(), &revoked_client_sessions, now)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+
     tx.insert_audit_log(&AuditLogEntry {
         id: AuditLogId::new_at(now),
         user_id: Some(actor_id),
@@ -1512,6 +1521,14 @@ pub async fn terminate_impersonation_session(
         .map_err(|err| ApiProblem::from_core_error(&err))?;
 
     if revoked {
+        let revoked_client_sessions = tx
+            .revoke_client_sessions_for_sso_session(session_id, now)
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+        enqueue_backchannel_logout_outbox_events(tx.as_mut(), &revoked_client_sessions, now)
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+
         tx.insert_audit_log(&AuditLogEntry {
             id: AuditLogId::new_at(now),
             user_id: Some(auth.user.id),
