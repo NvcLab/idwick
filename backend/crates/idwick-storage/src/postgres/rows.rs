@@ -203,6 +203,8 @@ pub(crate) struct OAuthClientRow {
     pub backchannel_logout_uri: Option<String>,
     pub backchannel_logout_session_required: bool,
     pub custom_claims_config: Option<Json<CustomClaimsConfig>>,
+    pub default_max_age_secs: Option<i32>,
+    pub default_acr_values: Vec<String>,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
 }
@@ -211,6 +213,14 @@ impl TryFrom<OAuthClientRow> for OAuthClient {
     type Error = CoreError;
 
     fn try_from(row: OAuthClientRow) -> Result<Self, Self::Error> {
+        let default_max_age_secs = row
+            .default_max_age_secs
+            .map(|v| {
+                u64::try_from(v).map_err(|_| {
+                    CoreError::Storage("oauth_clients.default_max_age_secs is negative".into())
+                })
+            })
+            .transpose()?;
         Ok(Self {
             client_id: ClientId::new(row.client_id)?,
             name: row.name,
@@ -224,6 +234,8 @@ impl TryFrom<OAuthClientRow> for OAuthClient {
             backchannel_logout_uri: row.backchannel_logout_uri,
             backchannel_logout_session_required: row.backchannel_logout_session_required,
             custom_claims_config: row.custom_claims_config.map(|j| j.0),
+            default_max_age_secs,
+            default_acr_values: row.default_acr_values,
             created_at: row.created_at,
             updated_at: row.updated_at,
         })
@@ -261,6 +273,9 @@ pub(crate) struct SessionRow {
     pub user_agent: Option<String>,
     pub ip_address: Option<String>,
     pub amr: Vec<String>,
+    pub auth_time: OffsetDateTime,
+    pub acr: String,
+    pub step_up_at: Option<OffsetDateTime>,
     pub impersonated_by: Option<Uuid>,
     pub impersonation_reason: Option<String>,
     pub last_seen_at: OffsetDateTime,
@@ -278,6 +293,9 @@ impl From<SessionRow> for Session {
             user_agent: row.user_agent,
             ip_address: row.ip_address,
             amr: row.amr,
+            auth_time: row.auth_time,
+            acr: row.acr,
+            step_up_at: row.step_up_at,
             impersonated_by: row.impersonated_by.map(UserId::from_uuid),
             impersonation_reason: row.impersonation_reason,
             last_seen_at: row.last_seen_at,
@@ -296,6 +314,9 @@ pub(crate) struct ActiveSessionWithUserRow {
     pub s_user_agent: Option<String>,
     pub s_ip_address: Option<String>,
     pub s_amr: Vec<String>,
+    pub s_auth_time: OffsetDateTime,
+    pub s_acr: String,
+    pub s_step_up_at: Option<OffsetDateTime>,
     pub s_impersonated_by: Option<Uuid>,
     pub s_impersonation_reason: Option<String>,
     pub s_last_seen_at: OffsetDateTime,
@@ -333,6 +354,9 @@ impl TryFrom<ActiveSessionWithUserRow> for (Session, User) {
             user_agent: row.s_user_agent,
             ip_address: row.s_ip_address,
             amr: row.s_amr,
+            auth_time: row.s_auth_time,
+            acr: row.s_acr,
+            step_up_at: row.s_step_up_at,
             impersonated_by: row.s_impersonated_by.map(UserId::from_uuid),
             impersonation_reason: row.s_impersonation_reason,
             last_seen_at: row.s_last_seen_at,
@@ -643,6 +667,7 @@ pub(crate) struct GovernanceSettingsRow {
     pub registration_mode: String,
     pub allowed_email_domains: Vec<String>,
     pub allow_existing_users_outside_domains: bool,
+    pub sensitive_action_max_age_secs: i32,
     pub updated_at: OffsetDateTime,
 }
 
@@ -650,10 +675,17 @@ impl TryFrom<GovernanceSettingsRow> for StoredGovernanceSettings {
     type Error = CoreError;
 
     fn try_from(row: GovernanceSettingsRow) -> Result<Self, Self::Error> {
+        let sensitive_action_max_age_secs = u64::try_from(row.sensitive_action_max_age_secs)
+            .map_err(|_| {
+                CoreError::Storage(
+                    "governance_settings.sensitive_action_max_age_secs is negative".into(),
+                )
+            })?;
         Ok(Self {
             registration_mode: RegistrationMode::from_str(&row.registration_mode)?,
             allowed_email_domains: row.allowed_email_domains,
             allow_existing_users_outside_domains: row.allow_existing_users_outside_domains,
+            sensitive_action_max_age_secs,
             updated_at: row.updated_at,
         })
     }

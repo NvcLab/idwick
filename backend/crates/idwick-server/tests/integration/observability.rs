@@ -131,6 +131,8 @@ async fn build_test_state() -> (AppState, UserId) {
         backchannel_logout_uri: None,
         backchannel_logout_session_required: false,
         custom_claims_config: None,
+        default_max_age_secs: None,
+        default_acr_values: Vec::new(),
         created_at: now,
         updated_at: now,
     };
@@ -142,6 +144,9 @@ async fn build_test_state() -> (AppState, UserId) {
         user_agent: Some("observability-test".to_owned()),
         created_at: now,
         amr: Vec::new(),
+        auth_time: now,
+        acr: idwick_core::domain::ACR_AAL1.to_owned(),
+        step_up_at: None,
         impersonated_by: None,
         impersonation_reason: None,
         last_seen_at: now,

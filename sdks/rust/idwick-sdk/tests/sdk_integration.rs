@@ -1156,3 +1156,104 @@ async fn axum_rejects_duplicate_authorization_headers() {
         .unwrap();
     assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
 }
+
+#[tokio::test]
+async fn step_up_authorize_url_and_id_token_max_age_acr_verification() {
+    use idwick_sdk::{AuthorizeUrlOptions, IdTokenVerifyOptions};
+
+    let key1 = TestKey::generate_ed25519("kid-step-up");
+    let (issuer, _state) = start_mock_idwick(vec![key1.jwk_json.clone()]).await;
+    let client = IdwickClient::new(IdwickClientConfig::new(&issuer, "my-app")).unwrap();
+
+    let pkce = generate_pkce().unwrap();
+    let url = client
+        .build_authorization_url_with_options(
+            "https://app.example.com/cb",
+            &["openid", "profile"],
+            "st-step-up",
+            &pkce,
+            Some("nonce-step-up"),
+            &AuthorizeUrlOptions {
+                prompt: None,
+                acr_values: Some(vec![
+                    "urn:idwick:aal:2".to_owned(),
+                    "urn:idwick:aal:1".to_owned(),
+                ]),
+                max_age: Some(0),
+            },
+        )
+        .unwrap();
+    let pairs: std::collections::HashMap<_, _> = url.query_pairs().into_owned().collect();
+    assert_eq!(
+        pairs.get("acr_values").map(String::as_str),
+        Some("urn:idwick:aal:2 urn:idwick:aal:1")
+    );
+    assert_eq!(pairs.get("max_age").map(String::as_str), Some("0"));
+
+    let now = now_unix();
+    let fresh_aal2 = key1.sign(&json!({
+        "iss": issuer,
+        "sub": "user-step-up",
+        "aud": "my-app",
+        "exp": now + 600,
+        "iat": now - 5,
+        "auth_time": now - 10,
+        "acr": "urn:idwick:aal:2",
+        "nonce": "nonce-step-up"
+    }));
+    let verified = client
+        .verify_id_token_with_options(
+            &fresh_aal2,
+            &IdTokenVerifyOptions {
+                expected_nonce: Some("nonce-step-up"),
+                authorized_party: None,
+                max_age_secs: Some(60),
+                required_acr_values: Some(&["urn:idwick:aal:2"]),
+            },
+        )
+        .await
+        .expect("fresh AAL2 ID token should verify");
+    assert_eq!(verified.acr.as_deref(), Some("urn:idwick:aal:2"));
+
+    let stale_aal2 = key1.sign(&json!({
+        "iss": issuer,
+        "sub": "user-step-up",
+        "aud": "my-app",
+        "exp": now + 600,
+        "iat": now - 5,
+        "auth_time": now - 400,
+        "acr": "urn:idwick:aal:2"
+    }));
+    let err = client
+        .verify_id_token_with_options(
+            &stale_aal2,
+            &IdTokenVerifyOptions {
+                max_age_secs: Some(300),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(err, IdwickError::MaxAgeExceeded));
+
+    let weak_acr = key1.sign(&json!({
+        "iss": issuer,
+        "sub": "user-step-up",
+        "aud": "my-app",
+        "exp": now + 600,
+        "iat": now - 5,
+        "auth_time": now - 5,
+        "acr": "urn:idwick:aal:1"
+    }));
+    let err = client
+        .verify_id_token_with_options(
+            &weak_acr,
+            &IdTokenVerifyOptions {
+                required_acr_values: Some(&["urn:idwick:aal:2"]),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(err, IdwickError::InvalidAcr));
+}

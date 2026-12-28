@@ -1,4 +1,4 @@
-export { normalizeApiError, type NormalizedApiError } from './error'
+export { isStepUpRequiredError, normalizeApiError, type NormalizedApiError } from './error'
 export { readCookie, setCsrfCookieName } from './mutator'
 export type {
   AdminClientDto,

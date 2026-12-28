@@ -135,6 +135,9 @@ async fn seed_user_with_session(
         user_agent: Some("test-browser".to_owned()),
         ip_address: Some("127.0.0.1".to_owned()),
         amr: Vec::new(),
+        auth_time: now,
+        acr: idwick_core::domain::ACR_AAL1.to_owned(),
+        step_up_at: None,
         impersonated_by: None,
         impersonation_reason: None,
         last_seen_at: now,
@@ -584,6 +587,8 @@ async fn admin_users_role_protection_and_force_revoke_sessions() {
             backchannel_logout_uri: None,
             backchannel_logout_session_required: false,
             custom_claims_config: None,
+            default_max_age_secs: None,
+            default_acr_values: Vec::new(),
             created_at: now,
             updated_at: now,
         })

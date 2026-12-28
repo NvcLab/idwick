@@ -37,6 +37,9 @@ pub enum OidcError {
     #[error("consent_required: {0}")]
     ConsentRequired(String),
 
+    #[error("unmet_authentication_requirements: {0}")]
+    UnmetAuthenticationRequirements(String),
+
     #[error("authorization_pending: {0}")]
     AuthorizationPending(String),
 
@@ -66,6 +69,7 @@ impl OidcError {
             Self::InvalidToken(_) => "invalid_token",
             Self::LoginRequired(_) => "login_required",
             Self::ConsentRequired(_) => "consent_required",
+            Self::UnmetAuthenticationRequirements(_) => "unmet_authentication_requirements",
             Self::AuthorizationPending(_) => "authorization_pending",
             Self::SlowDown(_) => "slow_down",
             Self::ExpiredToken(_) => "expired_token",
@@ -88,6 +92,7 @@ impl OidcError {
             | Self::InvalidToken(msg)
             | Self::LoginRequired(msg)
             | Self::ConsentRequired(msg)
+            | Self::UnmetAuthenticationRequirements(msg)
             | Self::AuthorizationPending(msg)
             | Self::SlowDown(msg)
             | Self::ExpiredToken(msg) => msg.as_str(),

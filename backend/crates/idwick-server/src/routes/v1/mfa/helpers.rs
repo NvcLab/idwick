@@ -149,7 +149,7 @@ pub(super) fn build_backup_code_records(
     Ok((plaintext, records))
 }
 
-pub(super) async fn effective_last_totp_step(
+pub(crate) async fn effective_last_totp_step(
     state: &AppState,
     user_id: UserId,
     db_last_step: Option<i64>,
@@ -170,7 +170,7 @@ pub(super) async fn effective_last_totp_step(
     }
 }
 
-pub(super) async fn record_last_totp_step_in_cache(state: &AppState, user_id: UserId, step: i64) {
+pub(crate) async fn record_last_totp_step_in_cache(state: &AppState, user_id: UserId, step: i64) {
     let cache_key = format!("{MFA_TOTP_STEP_CACHE_PREFIX}{user_id}");
     let _ = state
         .cache

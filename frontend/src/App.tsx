@@ -27,6 +27,9 @@ const ConsentPage = lazy(() =>
 const DeviceVerifyPage = lazy(() =>
   import('@/features/device/DeviceVerifyPage').then((m) => ({ default: m.DeviceVerifyPage })),
 )
+const StepUpPage = lazy(() =>
+  import('@/features/auth/StepUpPage').then((m) => ({ default: m.StepUpPage })),
+)
 const ProfilePage = lazy(() =>
   import('@/features/profile/ProfilePage').then((m) => ({ default: m.ProfilePage })),
 )
@@ -150,6 +153,7 @@ export function App() {
                 <Route path="/reset-password" element={<ResetPasswordPage />} />
                 <Route path="/consent" element={<ConsentPage />} />
                 <Route path="/device" element={<DeviceVerifyPage />} />
+                <Route path="/step-up" element={<StepUpPage />} />
                 <Route path="/profile/*" element={<ProfilePage />} />
                 <Route path="/admin/*" element={<AdminRoutes />} />
                 <Route path="*" element={<Navigate to="/login" replace />} />

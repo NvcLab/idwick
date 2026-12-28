@@ -102,6 +102,11 @@ export function ClientsPage() {
         allowed_scopes: parseScopes(values.allowed_scopes),
         backchannel_logout_uri: values.backchannel_logout_uri?.trim() || null,
         backchannel_logout_session_required: values.backchannel_logout_session_required,
+        default_max_age_secs: values.default_max_age_secs?.trim()
+          ? Number(values.default_max_age_secs.trim())
+          : null,
+        default_acr_values:
+          values.default_acr_value === 'none' ? [] : [values.default_acr_value],
       })
       if (res.status !== 201) {
         throw normalizeApiError(res.data, res.status)
@@ -131,6 +136,11 @@ export function ClientsPage() {
         allowed_scopes: parseScopes(values.allowed_scopes),
         backchannel_logout_uri: values.backchannel_logout_uri?.trim() || null,
         backchannel_logout_session_required: values.backchannel_logout_session_required,
+        default_max_age_secs: values.default_max_age_secs?.trim()
+          ? Number(values.default_max_age_secs.trim())
+          : null,
+        default_acr_values:
+          values.default_acr_value === 'none' ? [] : [values.default_acr_value],
       })
       if (res.status !== 200) {
         throw normalizeApiError(res.data, res.status)

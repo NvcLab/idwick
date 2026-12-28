@@ -29,6 +29,7 @@ export interface DiscoveryDocument {
   introspection_endpoint_auth_methods_supported?: string[]
   grant_types_supported: string[]
   code_challenge_methods_supported: string[]
+  acr_values_supported?: string[]
   claims_supported: string[]
   backchannel_logout_supported?: boolean
   backchannel_logout_session_supported?: boolean
@@ -49,6 +50,8 @@ export interface BuildAuthorizationUrlParams {
   nonce?: string
   codeChallenge: string
   prompt?: string
+  acrValues?: string | string[]
+  maxAge?: number
 }
 
 export interface ExchangeAuthorizationCodeParams {
@@ -104,6 +107,7 @@ export interface IntrospectResponse {
   aud?: string | string[]
   iss?: string
   jti?: string
+  acr?: string
   act?: ActorClaim
 }
 
@@ -240,6 +244,23 @@ export function buildAuthorizationUrl(params: BuildAuthorizationUrlParams): stri
   }
   if (params.prompt) {
     url.searchParams.set('prompt', params.prompt)
+  }
+  if (params.acrValues !== undefined) {
+    const rawAcr = Array.isArray(params.acrValues)
+      ? params.acrValues
+          .map((v) => v.trim())
+          .filter((v) => v.length > 0)
+          .join(' ')
+      : params.acrValues.trim()
+    if (rawAcr.length > 0) {
+      url.searchParams.set('acr_values', rawAcr)
+    }
+  }
+  if (params.maxAge !== undefined) {
+    if (!Number.isInteger(params.maxAge) || params.maxAge < 0) {
+      throw new IdwickConfigError('maxAge must be a non-negative integer')
+    }
+    url.searchParams.set('max_age', String(params.maxAge))
   }
   return url.toString()
 }

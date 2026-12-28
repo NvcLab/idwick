@@ -16,11 +16,13 @@ impl SessionRepo for PostgresUnitOfWork {
             r#"
             INSERT INTO sessions (
                 id, user_id, session_hash, user_agent, ip_address, amr,
+                auth_time, acr, step_up_at,
                 impersonated_by, impersonation_reason, last_seen_at, expires_at, revoked_at, created_at
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
             RETURNING
                 id, user_id, session_hash, user_agent, ip_address, amr,
+                auth_time, acr, step_up_at,
                 impersonated_by, impersonation_reason, last_seen_at, expires_at, revoked_at, created_at
             "#,
         )
@@ -30,6 +32,9 @@ impl SessionRepo for PostgresUnitOfWork {
         .bind(&session.user_agent)
         .bind(&session.ip_address)
         .bind(&session.amr)
+        .bind(session.auth_time)
+        .bind(&session.acr)
+        .bind(session.step_up_at)
         .bind(session.impersonated_by.as_ref().map(UserId::as_uuid))
         .bind(&session.impersonation_reason)
         .bind(session.last_seen_at)
@@ -48,6 +53,7 @@ impl SessionRepo for PostgresUnitOfWork {
             r#"
             SELECT
                 id, user_id, session_hash, user_agent, ip_address, amr,
+                auth_time, acr, step_up_at,
                 impersonated_by, impersonation_reason, last_seen_at, expires_at, revoked_at, created_at
             FROM sessions
             WHERE id = $1
@@ -69,6 +75,7 @@ impl SessionRepo for PostgresUnitOfWork {
             r#"
             SELECT
                 id, user_id, session_hash, user_agent, ip_address, amr,
+                auth_time, acr, step_up_at,
                 impersonated_by, impersonation_reason, last_seen_at, expires_at, revoked_at, created_at
             FROM sessions
             WHERE session_hash = $1
@@ -87,6 +94,7 @@ impl SessionRepo for PostgresUnitOfWork {
             r#"
             SELECT
                 id, user_id, session_hash, user_agent, ip_address, amr,
+                auth_time, acr, step_up_at,
                 impersonated_by, impersonation_reason, last_seen_at, expires_at, revoked_at, created_at
             FROM sessions
             WHERE user_id = $1
@@ -111,6 +119,7 @@ impl SessionRepo for PostgresUnitOfWork {
             r#"
             SELECT
                 id, user_id, session_hash, user_agent, ip_address, amr,
+                auth_time, acr, step_up_at,
                 impersonated_by, impersonation_reason, last_seen_at, expires_at, revoked_at, created_at
             FROM sessions
             WHERE user_id = $1
@@ -145,6 +154,47 @@ impl SessionRepo for PostgresUnitOfWork {
         .map_err(|err| map_sqlx_error(&err, "touch_session_last_seen"))?;
 
         Ok(res.rows_affected() > 0)
+    }
+
+    async fn rotate_session_step_up(
+        &mut self,
+        session_id: SessionId,
+        new_session_hash: &str,
+        auth_time: OffsetDateTime,
+        step_up_at: OffsetDateTime,
+        acr: &str,
+        amr: &[String],
+    ) -> Result<Option<Session>, CoreError> {
+        let row = sqlx::query_as::<_, SessionRow>(
+            r#"
+            UPDATE sessions
+            SET
+                session_hash = $2,
+                auth_time = $3,
+                step_up_at = $4,
+                acr = $5,
+                amr = $6,
+                last_seen_at = $4
+            WHERE id = $1
+              AND revoked_at IS NULL
+              AND expires_at > $4
+            RETURNING
+                id, user_id, session_hash, user_agent, ip_address, amr,
+                auth_time, acr, step_up_at,
+                impersonated_by, impersonation_reason, last_seen_at, expires_at, revoked_at, created_at
+            "#,
+        )
+        .bind(session_id.as_uuid())
+        .bind(new_session_hash)
+        .bind(auth_time)
+        .bind(step_up_at)
+        .bind(acr)
+        .bind(amr)
+        .fetch_optional(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "rotate_session_step_up"))?;
+
+        Ok(row.map(Session::from))
     }
 
     async fn revoke_session(

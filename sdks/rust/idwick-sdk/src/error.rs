@@ -72,6 +72,14 @@ pub enum IdwickError {
     #[error("invalid ID token nonce")]
     InvalidNonce,
 
+    /// ID token `auth_time` is missing or exceeds the requested `max_age` freshness window.
+    #[error("ID token authentication age exceeded max_age")]
+    MaxAgeExceeded,
+
+    /// ID token `acr` claim is missing or does not satisfy any required ACR value.
+    #[error("ID token acr claim does not satisfy required assurance level")]
+    InvalidAcr,
+
     /// Missing required credential (e.g. `client_secret` or `internal_api_key`).
     #[error("missing required credential: {0}")]
     MissingCredential(&'static str),

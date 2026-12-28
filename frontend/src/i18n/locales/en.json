@@ -118,7 +118,49 @@
     "invite_email_mismatch": "This invite code is bound to a different email address.",
     "bound_email_required": "Enter a bound email address to send an invite email.",
     "email_not_configured": "Email delivery is not configured on this server.",
-    "invite_not_found": "Registration invite was not found."
+    "invite_not_found": "Registration invite was not found.",
+    "step_up_required": "Recent verification is required before completing this sensitive action.",
+    "step_up_identity_mismatch": "The account you re-authenticated with does not match your signed-in account.",
+    "step_up_session_mismatch": "Your session changed during verification. Please try again.",
+    "step_up_challenge_invalid": "This verification challenge is invalid or has expired. Please request a new code.",
+    "unmet_authentication_requirements": "This application requires stronger authentication (Passkey or Authenticator App 2FA).",
+    "unsupported_step_up_method": "The selected verification method is not supported.",
+    "provider_not_linked": "This provider is not linked to your account."
+  },
+  "stepUp": {
+    "title": "Verify your identity",
+    "subtitle": "Please confirm your identity to continue with this sensitive action.",
+    "dialogTitle": "Confirm your identity",
+    "dialogSubtitle": "For your security, please re-verify your session before continuing.",
+    "showcaseTitle": "Step-Up Security",
+    "showcaseSubtitle": "{{brand}} verifies fresh authentication and strong assurance before sensitive actions.",
+    "badgeAal1": "Fresh verification (AAL1)",
+    "badgeAal2": "Strong 2FA required (AAL2)",
+    "maxAgeImmediate": "Fresh verification required now",
+    "maxAgeWindow": "Auth must be within {{seconds}}s",
+    "methods": {
+      "passkey": "Passkey",
+      "totp": "Authenticator",
+      "password": "Password",
+      "email_otp": "Email code",
+      "oauth": "Provider"
+    },
+    "passkeyPrompt": "Use your registered passkey or security key to confirm your identity.",
+    "passkeyButton": "Verify with Passkey",
+    "totpCodeLabel": "6-digit authenticator code",
+    "passwordLabel": "Current password",
+    "emailOtpPrompt": "Send a one-time 6-digit verification code to your verified email address.",
+    "sendEmailCodeButton": "Send verification code",
+    "emailOtpCodeLabel": "Email verification code",
+    "resendCodeButton": "Resend",
+    "oauthPrompt": "Re-authenticate with your linked identity provider to confirm your session.",
+    "reauthWithProvider": "Re-verify with {{provider}}",
+    "verifyButton": "Verify & Continue",
+    "enrollAal2Title": "Set up strong verification (AAL2)",
+    "enrollAal2Desc": "This request requires a Passkey or Authenticator App (TOTP). Set one up now to continue.",
+    "enrollPasskeyButton": "Register a Passkey",
+    "enrollTotpButton": "Set up Authenticator App (TOTP)",
+    "enrollTotpConfirmButton": "Activate & Continue"
   },
   "login": {
     "title": "Sign in to {{brand}}",
@@ -565,7 +607,21 @@
       "resetConfirmTitle": "Reset governance settings to config defaults?",
       "resetConfirmDesc": "This deletes the database override and immediately restores your YAML and environment variable defaults.",
       "tabs": {
-        "registration": "Registration"
+        "registration": "Registration",
+        "security": "Security & Step-Up"
+      },
+      "security": {
+        "sensitiveMaxAgeLabel": "Sensitive profile action re-authentication window",
+        "sensitiveMaxAgeHint": "Require recent authentication before changing/removing passwords, disabling 2FA, regenerating backup codes, or managing passkeys. Set to 0 to disable.",
+        "secondsUnit": "seconds",
+        "invalidRange": "Enter a whole number between 0 and 86400 seconds.",
+        "saved": "Security & step-up settings saved.",
+        "presets": {
+          "0": "Disabled (0s)",
+          "300": "5 min",
+          "900": "15 min",
+          "3600": "1 hour"
+        }
       },
       "registration": {
         "modeLabel": "Registration mode",
@@ -737,6 +793,14 @@
       "allowedScopes": "Allowed Scopes (space or comma separated)",
       "backchannelLogoutUri": "Back-Channel Logout URI (optional)",
       "backchannelLogoutSessionRequired": "Require session ID (sid) in Back-Channel Logout tokens",
+      "defaultMaxAgeSecs": "Default max_age (seconds, optional)",
+      "defaultMaxAgePlaceholder": "e.g. 300",
+      "defaultAcrValues": "Default ACR Requirement",
+      "defaultAcrOptions": {
+        "none": "None (default)",
+        "aal1": "AAL1 (urn:idwick:aal:1)",
+        "aal2": "AAL2 (urn:idwick:aal:2)"
+      },
       "rotateSecret": "Rotate Secret",
       "snippets": "Integration Snippets",
       "snippetsTitle": "Integration Snippets",
@@ -757,7 +821,8 @@
         "nameRequired": "Display name is required.",
         "grantsRequired": "Select at least one allowed grant type.",
         "redirectUrisRequired": "At least one exact redirect URI is required.",
-        "scopesRequired": "Specify at least one allowed scope."
+        "scopesRequired": "Specify at least one allowed scope.",
+        "invalidMaxAge": "Enter a non-negative integer in seconds."
       }
     },
     "users": {

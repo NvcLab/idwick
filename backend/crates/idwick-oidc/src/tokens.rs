@@ -50,6 +50,8 @@ pub struct AccessTokenClaims {
     pub client_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sid: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub acr: Option<String>,
     pub scope: String,
     pub token_use: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -68,6 +70,8 @@ pub struct IdTokenClaims {
     pub iat: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auth_time: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub acr: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub amr: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -109,6 +113,7 @@ pub fn build_access_token_claims(
     now: OffsetDateTime,
     ttl: Duration,
     sid: Option<String>,
+    acr: Option<String>,
     act: Option<ActorClaim>,
     enriched_claims: BTreeMap<String, Value>,
 ) -> AccessTokenClaims {
@@ -129,6 +134,7 @@ pub fn build_access_token_claims(
         jti,
         client_id: Some(client_id.as_str().to_owned()),
         sid,
+        acr,
         scope: scopes.join(" "),
         token_use: "access".to_owned(),
         act,
@@ -160,6 +166,7 @@ pub fn build_client_credentials_access_token_claims(
         jti,
         client_id: Some(client_id.as_str().to_owned()),
         sid: None,
+        acr: None,
         scope: scopes.join(" "),
         token_use: "access".to_owned(),
         act: None,
@@ -178,6 +185,7 @@ pub fn build_id_token_claims(
     now: OffsetDateTime,
     ttl: Duration,
     auth_time: Option<OffsetDateTime>,
+    acr: Option<String>,
     amr: Option<Vec<String>>,
     sid: Option<String>,
     nonce: Option<String>,
@@ -220,6 +228,7 @@ pub fn build_id_token_claims(
         exp: now.unix_timestamp().saturating_add(ttl.whole_seconds()),
         iat: now.unix_timestamp(),
         auth_time: auth_time.map(OffsetDateTime::unix_timestamp),
+        acr,
         amr,
         sid,
         nonce,

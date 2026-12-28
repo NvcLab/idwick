@@ -1,6 +1,13 @@
+pub mod acr;
 pub mod governance;
 pub mod user_agent;
 
+pub use acr::{
+    ACR_AAL1, ACR_AAL2, AuthAssuranceLevel, DEFAULT_SENSITIVE_ACTION_MAX_AGE_SECS,
+    MAX_SENSITIVE_ACTION_MAX_AGE_SECS, SUPPORTED_ACR_VALUES, acr_for_amr, parse_requested_acr,
+    validate_default_acr_values, validate_default_max_age_secs,
+    validate_sensitive_action_max_age_secs,
+};
 pub use governance::{
     InviteStatus, MAX_ALLOWED_EMAIL_DOMAINS, MAX_EMAIL_DOMAIN_LEN, MAX_INVITE_CODE_LEN,
     MAX_INVITE_NOTE_LEN, MAX_INVITE_PREFIX_LEN, MAX_INVITE_USES, MIN_INVITE_CODE_LEN,
@@ -781,6 +788,7 @@ pub const RESERVED_JWT_CLAIMS: &[&str] = &[
     "jti",
     "nonce",
     "auth_time",
+    "acr",
     "amr",
     "at_hash",
     "scope",
@@ -1007,6 +1015,8 @@ pub struct OAuthClient {
     pub backchannel_logout_uri: Option<String>,
     pub backchannel_logout_session_required: bool,
     pub custom_claims_config: Option<CustomClaimsConfig>,
+    pub default_max_age_secs: Option<u64>,
+    pub default_acr_values: Vec<String>,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
 }
@@ -1020,6 +1030,9 @@ pub struct Session {
     pub user_agent: Option<String>,
     pub ip_address: Option<String>,
     pub amr: Vec<String>,
+    pub auth_time: OffsetDateTime,
+    pub acr: String,
+    pub step_up_at: Option<OffsetDateTime>,
     pub impersonated_by: Option<UserId>,
     pub impersonation_reason: Option<String>,
     pub last_seen_at: OffsetDateTime,

@@ -205,6 +205,8 @@ pub async fn seed_dev_sandbox(storage: &dyn Storage, clock: &dyn Clock) -> anyho
         backchannel_logout_uri: None,
         backchannel_logout_session_required: false,
         custom_claims_config: None,
+        default_max_age_secs: None,
+        default_acr_values: Vec::new(),
         created_at: now,
         updated_at: now,
     };

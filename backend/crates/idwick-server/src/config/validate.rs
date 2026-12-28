@@ -14,7 +14,7 @@ use super::security::validate_impersonation_config;
 use super::{
     AppConfig, RuntimeConfig, TelegramRuntimeConfig, default_ui_dir, validate_anti_abuse_config,
     validate_branding, validate_email_config, validate_password_config,
-    validate_registration_config, validate_webauthn_config,
+    validate_registration_config, validate_security_config, validate_webauthn_config,
 };
 
 impl AppConfig {
@@ -490,6 +490,7 @@ impl AppConfig {
         let anti_abuse_runtime = validate_anti_abuse_config(&self.anti_abuse, self.dev_mode)?;
         let impersonation_runtime = validate_impersonation_config(&self.impersonation)?;
         let registration_runtime = validate_registration_config(&self.registration)?;
+        let security_runtime = validate_security_config(&self.security)?;
 
         Ok(RuntimeConfig {
             oidc,
@@ -513,6 +514,7 @@ impl AppConfig {
             anti_abuse: anti_abuse_runtime,
             impersonation: impersonation_runtime,
             registration: registration_runtime,
+            security: security_runtime,
             outbound: self.outbound.clone(),
             audit_export: self.audit_export.clone(),
         })

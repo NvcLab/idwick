@@ -6,6 +6,56 @@ use serde::{Deserialize, Serialize};
 
 use super::providers::default_true;
 
+fn default_sensitive_action_max_age_secs() -> u64 {
+    idwick_core::domain::DEFAULT_SENSITIVE_ACTION_MAX_AGE_SECS
+}
+
+/// Declarative YAML/env security defaults (`security.*` / `SECURITY_*`).
+///
+/// `sensitive_action_max_age_secs` may be overridden at runtime via PostgreSQL
+/// `governance_settings` (`/admin/settings`). Setting `0` disables the built-in `/profile` guard.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SecurityServerConfig {
+    #[serde(default = "default_sensitive_action_max_age_secs")]
+    pub sensitive_action_max_age_secs: u64,
+}
+
+impl Default for SecurityServerConfig {
+    fn default() -> Self {
+        Self {
+            sensitive_action_max_age_secs: default_sensitive_action_max_age_secs(),
+        }
+    }
+}
+
+/// Validated hot-reloadable security defaults stored in `RuntimeConfig`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SecurityRuntimeConfig {
+    pub sensitive_action_max_age_secs: u64,
+}
+
+impl Default for SecurityRuntimeConfig {
+    fn default() -> Self {
+        Self {
+            sensitive_action_max_age_secs: default_sensitive_action_max_age_secs(),
+        }
+    }
+}
+
+/// Validates declarative `security.*` configuration.
+pub fn validate_security_config(
+    cfg: &SecurityServerConfig,
+) -> anyhow::Result<SecurityRuntimeConfig> {
+    let sensitive_action_max_age_secs =
+        idwick_core::domain::validate_sensitive_action_max_age_secs(
+            cfg.sensitive_action_max_age_secs,
+        )
+        .map_err(|err| anyhow::anyhow!("invalid security.sensitive_action_max_age_secs: {err}"))?;
+    Ok(SecurityRuntimeConfig {
+        sensitive_action_max_age_secs,
+    })
+}
+
 fn default_outbound_connect_timeout_secs() -> u64 {
     3
 }

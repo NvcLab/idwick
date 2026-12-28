@@ -269,6 +269,13 @@ registration:
   allowed_email_domains: []
   # Whether existing users outside `allowed_email_domains` may still sign in (default: true).
   allow_existing_users_outside_domains: true
+
+# Security & Step-Up Authentication defaults (may be overridden at runtime via /admin/settings).
+# Overridden by SECURITY_SENSITIVE_ACTION_MAX_AGE_SECS.
+security:
+  # Maximum elapsed seconds since last active authentication before sensitive /profile actions
+  # require fresh step-up re-authentication (default: 300 = 5 minutes; 0 disables built-in guard).
+  sensitive_action_max_age_secs: 300
   support_code_ttl_secs: 600
   max_code_attempts: 5
   allow_admin_target: false
@@ -313,4 +320,6 @@ audit_export:
 #   signing_algorithm: "EdDSA"                              # "EdDSA" | "ES256" | "RS256"
 #   backchannel_logout_uri: "https://app.example.com/oidc/backchannel-logout"
 #   backchannel_logout_session_required: false
+#   default_max_age_secs: 300
+#   default_acr_values: ["urn:idwick:aal:2"]
 oauth_clients: []

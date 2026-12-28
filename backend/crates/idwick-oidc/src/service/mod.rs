@@ -77,6 +77,7 @@ pub struct DiscoveryDocument {
     pub introspection_endpoint_auth_methods_supported: Vec<String>,
     pub grant_types_supported: Vec<String>,
     pub code_challenge_methods_supported: Vec<String>,
+    pub acr_values_supported: Vec<String>,
     pub claims_supported: Vec<String>,
     pub backchannel_logout_supported: bool,
     pub backchannel_logout_session_supported: bool,
@@ -94,6 +95,13 @@ pub struct AuthorizeRequest {
     pub code_challenge: Option<String>,
     pub code_challenge_method: Option<String>,
     pub prompt: Option<String>,
+    /// Optional OIDC Core 1.0 `max_age` (maximum elapsed seconds since last active authentication).
+    pub max_age: Option<u64>,
+    /// Set by HTTP layer when the raw `max_age` query parameter was negative or non-numeric so
+    /// `authorize` can return `error=invalid_request` after exact `redirect_uri` validation.
+    pub max_age_malformed: bool,
+    /// Optional OIDC Core 1.0 space-separated `acr_values` parameter.
+    pub acr_values: Option<String>,
     /// When `true`, pauses after authentication and policy evaluation to require explicit user consent.
     pub require_consent: bool,
 }
@@ -121,6 +129,11 @@ pub enum AuthorizeOutcome {
     Redirect(String),
     /// No valid authenticated session exists and `prompt != "none"`.
     LoginRequired,
+    /// Session exists but is stale (`max_age`) or has insufficient assurance (`acr_values`), and `prompt != "none"`.
+    StepUpRequired {
+        required_acr: Option<String>,
+        max_age: Option<u64>,
+    },
     /// User must explicitly approve or deny the authorization request using the opaque challenge token.
     ConsentRequired { challenge_token: String },
 }
@@ -254,6 +267,8 @@ pub struct IntrospectResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub jti: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub acr: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub act: Option<ActorClaim>,
 }
 
@@ -273,6 +288,7 @@ impl IntrospectResponse {
             aud: None,
             iss: None,
             jti: None,
+            acr: None,
             act: None,
         }
     }
@@ -323,6 +339,8 @@ struct AuthCodeRecord {
     nonce: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     auth_time: OffsetDateTime,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    acr: Option<String>,
     #[serde(default)]
     amr: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -348,6 +366,8 @@ struct ConsentChallengeRecord {
     state: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     auth_time: OffsetDateTime,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    acr: Option<String>,
     #[serde(default)]
     amr: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -467,6 +487,10 @@ impl OidcService {
                 .map(|grant| (*grant).to_owned())
                 .collect(),
             code_challenge_methods_supported: vec!["S256".to_owned()],
+            acr_values_supported: idwick_core::domain::SUPPORTED_ACR_VALUES
+                .iter()
+                .map(|acr| (*acr).to_owned())
+                .collect(),
             claims_supported: vec![
                 "sub".to_owned(),
                 "iss".to_owned(),
@@ -475,6 +499,7 @@ impl OidcService {
                 "iat".to_owned(),
                 "nonce".to_owned(),
                 "auth_time".to_owned(),
+                "acr".to_owned(),
                 "amr".to_owned(),
                 "at_hash".to_owned(),
                 "preferred_username".to_owned(),

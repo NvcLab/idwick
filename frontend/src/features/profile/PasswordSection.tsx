@@ -3,9 +3,15 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { KeyRound, Loader2, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from '@/components/ui/toast'
-import { normalizeApiError, type NormalizedApiError, type ProfileResponse } from '@/api/client'
+import {
+  isStepUpRequiredError,
+  normalizeApiError,
+  type NormalizedApiError,
+  type ProfileResponse,
+} from '@/api/client'
 import { deletePassword, setOrChangePassword } from '@/api/generated'
 import { ProblemAlert } from '@/components/ProblemAlert'
+import { StepUpDialog } from '@/components/security/StepUpDialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -25,6 +31,11 @@ export function PasswordSection({ profile }: PasswordSectionProps) {
   const [removePassword, setRemovePassword] = useState('')
   const [showRemoveForm, setShowRemoveForm] = useState(false)
   const [error, setError] = useState<NormalizedApiError | null>(null)
+  const [stepUpPrompt, setStepUpPrompt] = useState<{
+    action: 'save' | 'delete'
+    requiredAcr?: string | null
+    maxAgeSecs?: number | null
+  } | null>(null)
 
   const saveMutation = useMutation({
     mutationFn: async () => {
@@ -50,7 +61,18 @@ export function PasswordSection({ profile }: PasswordSectionProps) {
       void queryClient.invalidateQueries({ queryKey: PROFILE_QUERY_KEY })
       void queryClient.invalidateQueries({ queryKey: ['sessions'] })
     },
-    onError: (err) => setError(normalizeApiError(err)),
+    onError: (err) => {
+      const normalized = normalizeApiError(err)
+      if (isStepUpRequiredError(normalized)) {
+        setStepUpPrompt({
+          action: 'save',
+          requiredAcr: normalized.requiredAcr,
+          maxAgeSecs: normalized.maxAgeSecs,
+        })
+        return
+      }
+      setError(normalized)
+    },
   })
 
   const deleteMutation = useMutation({
@@ -70,7 +92,18 @@ export function PasswordSection({ profile }: PasswordSectionProps) {
       toast.success(t('profile.password.removedSuccess'))
       void queryClient.invalidateQueries({ queryKey: PROFILE_QUERY_KEY })
     },
-    onError: (err) => setError(normalizeApiError(err)),
+    onError: (err) => {
+      const normalized = normalizeApiError(err)
+      if (isStepUpRequiredError(normalized)) {
+        setStepUpPrompt({
+          action: 'delete',
+          requiredAcr: normalized.requiredAcr,
+          maxAgeSecs: normalized.maxAgeSecs,
+        })
+        return
+      }
+      setError(normalized)
+    },
   })
 
   const handleSave = (e: FormEvent) => {
@@ -226,6 +259,25 @@ export function PasswordSection({ profile }: PasswordSectionProps) {
           </form>
         ) : null}
       </div>
+
+      <StepUpDialog
+        open={Boolean(stepUpPrompt)}
+        requiredAcr={stepUpPrompt?.requiredAcr}
+        maxAgeSecs={stepUpPrompt?.maxAgeSecs}
+        returnTo="/profile/security"
+        onOpenChange={(open) => {
+          if (!open) setStepUpPrompt(null)
+        }}
+        onSuccess={() => {
+          const action = stepUpPrompt?.action
+          setStepUpPrompt(null)
+          if (action === 'save') {
+            saveMutation.mutate()
+          } else if (action === 'delete') {
+            deleteMutation.mutate()
+          }
+        }}
+      />
     </section>
   )
 }

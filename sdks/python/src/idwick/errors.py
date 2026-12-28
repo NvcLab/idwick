@@ -11,6 +11,8 @@ TokenErrorCode = Literal[
     "invalid_audience",
     "invalid_token_use",
     "invalid_nonce",
+    "max_age_exceeded",
+    "invalid_acr",
     "token_expired",
     "token_not_yet_valid",
     "unknown_kid",

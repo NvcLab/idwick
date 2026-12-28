@@ -396,7 +396,7 @@ pub async fn totp_enroll_confirm(
     auth: AuthenticatedSession,
     headers: HeaderMap,
     payload: Result<Json<MfaTotpEnrollConfirmRequest>, JsonRejection>,
-) -> Result<Json<MfaTotpEnrollConfirmResponse>, ApiProblem> {
+) -> Result<axum::response::Response, ApiProblem> {
     verify_csrf(&state, &headers)?;
     crate::http::session::reject_if_impersonated(&auth.session)?;
     let Json(req) = payload
@@ -561,6 +561,29 @@ pub async fn totp_enroll_confirm(
         .list_credentials_for_user(auth.user.id)
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    // On-the-fly AAL2 elevation: rotate session_hash and mark session as AAL2 so a pending
+    // OIDC `acr_values=urn:idwick:aal:2` flow succeeds immediately after inline TOTP enrollment.
+    let raw_rotated_token =
+        generate_opaque_token(32).map_err(|err| ApiProblem::from_core_error(&err))?;
+    let rotated_hash = sha256_hex(raw_rotated_token.expose_secret());
+    let mut elevated_amr = auth.session.amr.clone();
+    for factor in ["otp", "mfa"] {
+        if !elevated_amr.iter().any(|m| m == factor) {
+            elevated_amr.push(factor.to_owned());
+        }
+    }
+    tx.rotate_session_step_up(
+        auth.session.id,
+        &rotated_hash,
+        now,
+        now,
+        idwick_core::domain::ACR_AAL2,
+        &elevated_amr,
+    )
+    .await
+    .map_err(|err| ApiProblem::from_core_error(&err))?;
+
     tx.commit()
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
@@ -576,10 +599,14 @@ pub async fn totp_enroll_confirm(
     )
     .await?;
 
-    Ok(Json(MfaTotpEnrollConfirmResponse {
-        mfa,
-        backup_codes: plaintext_codes,
-    }))
+    crate::http::build_sso_json_response(
+        &state,
+        &raw_rotated_token,
+        MfaTotpEnrollConfirmResponse {
+            mfa,
+            backup_codes: plaintext_codes,
+        },
+    )
 }
 
 /// Disables TOTP 2FA after verifying a valid TOTP code or single-use backup code.
@@ -606,6 +633,7 @@ pub async fn disable_totp(
 ) -> Result<Json<MfaStatusResponse>, ApiProblem> {
     verify_csrf(&state, &headers)?;
     crate::http::session::reject_if_impersonated(&auth.session)?;
+    crate::http::session::require_fresh_step_up_read_only(&state, &auth.session).await?;
     let req: MfaDisableTotpRequest = if raw_body.is_empty() {
         MfaDisableTotpRequest::default()
     } else {

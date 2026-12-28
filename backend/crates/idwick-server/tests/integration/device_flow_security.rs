@@ -101,6 +101,9 @@ async fn make_harness(runtime_cfg: RuntimeConfig) -> TestHarness {
         user_agent: Some("DeviceTestBrowser/1.0".into()),
         ip_address: Some("198.51.100.10".into()),
         amr: vec!["pwd".into(), "otp".into()],
+        auth_time: base_now,
+        acr: idwick_core::domain::ACR_AAL1.to_owned(),
+        step_up_at: None,
         impersonated_by: None,
         impersonation_reason: None,
         last_seen_at: base_now,
@@ -127,6 +130,8 @@ async fn make_harness(runtime_cfg: RuntimeConfig) -> TestHarness {
         backchannel_logout_uri: None,
         backchannel_logout_session_required: false,
         custom_claims_config: None,
+        default_max_age_secs: None,
+        default_acr_values: Vec::new(),
         created_at: base_now,
         updated_at: base_now,
     };
@@ -146,6 +151,8 @@ async fn make_harness(runtime_cfg: RuntimeConfig) -> TestHarness {
         backchannel_logout_uri: None,
         backchannel_logout_session_required: false,
         custom_claims_config: None,
+        default_max_age_secs: None,
+        default_acr_values: Vec::new(),
         created_at: base_now,
         updated_at: base_now,
     };
@@ -163,6 +170,8 @@ async fn make_harness(runtime_cfg: RuntimeConfig) -> TestHarness {
         backchannel_logout_uri: None,
         backchannel_logout_session_required: false,
         custom_claims_config: None,
+        default_max_age_secs: None,
+        default_acr_values: Vec::new(),
         created_at: base_now,
         updated_at: base_now,
     };

@@ -602,3 +602,69 @@ def test_jwks_excludes_non_sig_kids_caps_size_and_enforces_https() -> None:
 
     with SyncJwksCache("http://127.0.0.1:8080/.well-known/jwks.json") as lb_cache:
         assert lb_cache.jwks_uri == "http://127.0.0.1:8080/.well-known/jwks.json"
+
+
+def test_verify_id_token_enforces_max_age_and_required_acr() -> None:
+    priv, jwk = _make_ed25519_key("step-up-1")
+    state = {"keys": [jwk], "etag": '"etag-step-up"'}
+    handler, _ = _make_jwks_handler(state)
+    now = int(time.time())
+
+    def sign_id(extra: dict[str, Any]) -> str:
+        payload: dict[str, Any] = {
+            "iss": ISSUER,
+            "sub": "user-step-up",
+            "aud": AUDIENCE,
+            "iat": now - 5,
+            "exp": now + 600,
+            **extra,
+        }
+        return jwt.encode(payload, priv, algorithm="EdDSA", headers={"kid": "step-up-1"})
+
+    with SyncJwksCache(
+        JWKS_URI, http_client=httpx.Client(transport=httpx.MockTransport(handler))
+    ) as cache:
+        strong_fresh = sign_id({"auth_time": now - 10, "acr": "urn:idwick:aal:2"})
+        claims = verify_id_token_sync(
+            strong_fresh,
+            issuer=ISSUER,
+            audience=AUDIENCE,
+            jwks_cache=cache,
+            max_age_seconds=60,
+            required_acr_values=["urn:idwick:aal:2"],
+        )
+        assert claims.acr == "urn:idwick:aal:2"
+        assert claims.auth_time == now - 10
+
+        stale = sign_id({"auth_time": now - 400, "acr": "urn:idwick:aal:2"})
+        with pytest.raises(IdwickTokenError) as exc_stale:
+            verify_id_token_sync(
+                stale,
+                issuer=ISSUER,
+                audience=AUDIENCE,
+                jwks_cache=cache,
+                max_age_seconds=300,
+            )
+        assert exc_stale.value.code == "max_age_exceeded"
+
+        missing_auth_time = sign_id({"acr": "urn:idwick:aal:2"})
+        with pytest.raises(IdwickTokenError) as exc_missing:
+            verify_id_token_sync(
+                missing_auth_time,
+                issuer=ISSUER,
+                audience=AUDIENCE,
+                jwks_cache=cache,
+                max_age_seconds=300,
+            )
+        assert exc_missing.value.code == "max_age_exceeded"
+
+        weak_acr = sign_id({"auth_time": now - 5, "acr": "urn:idwick:aal:1"})
+        with pytest.raises(IdwickTokenError) as exc_acr:
+            verify_id_token_sync(
+                weak_acr,
+                issuer=ISSUER,
+                audience=AUDIENCE,
+                jwks_cache=cache,
+                required_acr_values=["urn:idwick:aal:2"],
+            )
+        assert exc_acr.value.code == "invalid_acr"

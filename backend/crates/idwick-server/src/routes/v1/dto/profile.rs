@@ -229,6 +229,15 @@ pub struct SessionDto {
     pub os: Option<String>,
     pub ip_address: Option<String>,
     pub amr: Vec<String>,
+    pub acr: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub auth_time: OffsetDateTime,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "time::serde::rfc3339::option"
+    )]
+    pub step_up_at: Option<OffsetDateTime>,
     pub is_current: bool,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
@@ -251,6 +260,9 @@ impl SessionDto {
             os: parsed.os,
             ip_address: session.ip_address.clone(),
             amr: session.amr.clone(),
+            acr: session.acr.clone(),
+            auth_time: session.auth_time,
+            step_up_at: session.step_up_at,
             is_current,
             created_at: session.created_at,
             last_seen_at: session.last_seen_at,

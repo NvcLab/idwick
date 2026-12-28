@@ -272,6 +272,7 @@ async fn dev_sandbox_seed_and_mock_provider_create_admin_session() {
             state: "st-1".to_owned(),
             nonce: "n-1".to_owned(),
             code_challenge: "cc-1".to_owned(),
+            prompt: None,
         })
         .await
         .unwrap();

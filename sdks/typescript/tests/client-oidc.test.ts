@@ -570,4 +570,46 @@ describe('OIDC PKCE helpers and IdwickClient internal APIs', () => {
       }),
     ).rejects.toMatchObject({ name: 'IdwickApiError', code: 'invalid_json' })
   })
+
+  it('serializes acr_values and max_age in buildAuthorizationUrl and validates negative maxAge', async () => {
+    const pair = await generatePkcePair()
+    const url = new URL(
+      buildAuthorizationUrl({
+        authorizationEndpoint: `${BASE_URL}/oauth/authorize`,
+        clientId: 'client-step-up',
+        redirectUri: 'https://app.example.com/callback',
+        state: 'st-1',
+        codeChallenge: pair.codeChallenge,
+        acrValues: ['urn:idwick:aal:2', 'urn:idwick:aal:1'],
+        maxAge: 0,
+      }),
+    )
+    expect(url.searchParams.get('acr_values')).toBe('urn:idwick:aal:2 urn:idwick:aal:1')
+    expect(url.searchParams.get('max_age')).toBe('0')
+
+    const strAcrUrl = new URL(
+      buildAuthorizationUrl({
+        authorizationEndpoint: `${BASE_URL}/oauth/authorize`,
+        clientId: 'client-step-up',
+        redirectUri: 'https://app.example.com/callback',
+        state: 'st-2',
+        codeChallenge: pair.codeChallenge,
+        acrValues: 'urn:idwick:aal:2',
+        maxAge: 300,
+      }),
+    )
+    expect(strAcrUrl.searchParams.get('acr_values')).toBe('urn:idwick:aal:2')
+    expect(strAcrUrl.searchParams.get('max_age')).toBe('300')
+
+    expect(() =>
+      buildAuthorizationUrl({
+        authorizationEndpoint: `${BASE_URL}/oauth/authorize`,
+        clientId: 'client-step-up',
+        redirectUri: 'https://app.example.com/callback',
+        state: 'st-3',
+        codeChallenge: pair.codeChallenge,
+        maxAge: -1,
+      }),
+    ).toThrow(IdwickConfigError)
+  })
 })

@@ -15,7 +15,7 @@ import {
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from '@/components/ui/toast'
-import { normalizeApiError, type NormalizedApiError } from '@/api/client'
+import { isStepUpRequiredError, normalizeApiError, type NormalizedApiError } from '@/api/client'
 import {
   deletePasskey,
   finishPasskeyRegister,
@@ -27,6 +27,7 @@ import {
 import { ConfirmDialog } from '@/components/feedback/ConfirmDialog'
 import { EmptyState } from '@/components/feedback/EmptyState'
 import { ProblemAlert } from '@/components/ProblemAlert'
+import { StepUpDialog } from '@/components/security/StepUpDialog'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -91,6 +92,12 @@ export function PasskeysSection({
   const [renameError, setRenameError] = useState<NormalizedApiError | null>(null)
 
   const [deleteTarget, setDeleteTarget] = useState<PasskeyDto | null>(null)
+  const [stepUpPrompt, setStepUpPrompt] = useState<{
+    action: 'register' | 'delete'
+    deleteId?: string
+    requiredAcr?: string | null
+    maxAgeSecs?: number | null
+  } | null>(null)
 
   const renameMutation = useMutation({
     mutationFn: ({ id, label }: { id: string; label: string }) => renamePasskey(id, label),
@@ -111,9 +118,19 @@ export function PasskeysSection({
       toast.success(t('profile.passkeys.deletedToast'))
       void queryClient.invalidateQueries({ queryKey: PASSKEYS_QUERY_KEY })
     },
-    onError: (err) => {
+    onError: (err, id) => {
+      const normalized = normalizeApiError(err)
       setDeleteTarget(null)
-      setActionError(normalizeApiError(err))
+      if (isStepUpRequiredError(normalized)) {
+        setStepUpPrompt({
+          action: 'delete',
+          deleteId: id,
+          requiredAcr: normalized.requiredAcr,
+          maxAgeSecs: normalized.maxAgeSecs,
+        })
+        return
+      }
+      setActionError(normalized)
     },
   })
 
@@ -123,8 +140,7 @@ export function PasskeysSection({
     setAddOpen(true)
   }
 
-  const handleRegister = async (event: React.FormEvent) => {
-    event.preventDefault()
+  const runPasskeyRegistration = async () => {
     setAddError(null)
     setIsRegistering(true)
 
@@ -143,11 +159,25 @@ export function PasskeysSection({
       void queryClient.invalidateQueries({ queryKey: PASSKEYS_QUERY_KEY })
     } catch (err) {
       if (!isWebAuthnCancellationError(err)) {
-        setAddError(normalizeApiError(err))
+        const normalized = normalizeApiError(err)
+        if (isStepUpRequiredError(normalized)) {
+          setStepUpPrompt({
+            action: 'register',
+            requiredAcr: normalized.requiredAcr,
+            maxAgeSecs: normalized.maxAgeSecs,
+          })
+          return
+        }
+        setAddError(normalized)
       }
     } finally {
       setIsRegistering(false)
     }
+  }
+
+  const handleRegister = async (event: React.FormEvent) => {
+    event.preventDefault()
+    await runPasskeyRegistration()
   }
 
   const handleRenameSubmit = (event: React.FormEvent) => {
@@ -451,6 +481,25 @@ export function PasskeysSection({
         onConfirm={() => {
           if (deleteTarget) {
             deleteMutation.mutate(deleteTarget.id)
+          }
+        }}
+      />
+
+      <StepUpDialog
+        open={Boolean(stepUpPrompt)}
+        requiredAcr={stepUpPrompt?.requiredAcr}
+        maxAgeSecs={stepUpPrompt?.maxAgeSecs}
+        returnTo="/profile/security"
+        onOpenChange={(open) => {
+          if (!open) setStepUpPrompt(null)
+        }}
+        onSuccess={() => {
+          const prompt = stepUpPrompt
+          setStepUpPrompt(null)
+          if (prompt?.action === 'delete' && prompt.deleteId) {
+            deleteMutation.mutate(prompt.deleteId)
+          } else if (prompt?.action === 'register') {
+            void runPasskeyRegistration()
           }
         }}
       />

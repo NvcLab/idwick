@@ -27,6 +27,8 @@ pub struct AdminClientDto {
     pub backchannel_logout_session_required: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub custom_claims_config: Option<CustomClaimsConfigDto>,
+    pub default_max_age_secs: Option<u64>,
+    pub default_acr_values: Vec<String>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339")]
@@ -51,6 +53,8 @@ impl From<&OAuthClient> for AdminClientDto {
                 .custom_claims_config
                 .as_ref()
                 .map(CustomClaimsConfigDto::from),
+            default_max_age_secs: client.default_max_age_secs,
+            default_acr_values: client.default_acr_values.clone(),
             created_at: client.created_at,
             updated_at: client.updated_at,
         }
@@ -87,6 +91,10 @@ pub struct CreateAdminClientRequest {
     pub backchannel_logout_session_required: bool,
     #[serde(default)]
     pub custom_claims_config: Option<CustomClaimsConfigDto>,
+    #[serde(default)]
+    pub default_max_age_secs: Option<u64>,
+    #[serde(default)]
+    pub default_acr_values: Vec<String>,
 }
 
 /// Response body for `POST /api/v1/admin/clients` (plaintext `client_secret` returned ONCE).
@@ -115,6 +123,11 @@ pub struct UpdateAdminClientRequest {
     #[serde(default, deserialize_with = "deserialize_double_option")]
     #[schema(value_type = Option<CustomClaimsConfigDto>, nullable = true)]
     pub custom_claims_config: Option<Option<CustomClaimsConfigDto>>,
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    #[schema(value_type = Option<u64>, nullable = true)]
+    pub default_max_age_secs: Option<Option<u64>>,
+    #[serde(default)]
+    pub default_acr_values: Option<Vec<String>>,
 }
 
 /// Response body for `POST /api/v1/admin/clients/{client_id}/rotate-secret`.
@@ -208,6 +221,15 @@ pub struct AdminSessionDto {
     pub os: Option<String>,
     pub ip_address: Option<String>,
     pub amr: Vec<String>,
+    pub acr: String,
+    #[serde(with = "time::serde::rfc3339")]
+    pub auth_time: OffsetDateTime,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "time::serde::rfc3339::option"
+    )]
+    pub step_up_at: Option<OffsetDateTime>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339")]
@@ -230,6 +252,9 @@ impl From<&Session> for AdminSessionDto {
             os: parsed.os,
             ip_address: session.ip_address.clone(),
             amr: session.amr.clone(),
+            acr: session.acr.clone(),
+            auth_time: session.auth_time,
+            step_up_at: session.step_up_at,
             created_at: session.created_at,
             last_seen_at: session.last_seen_at,
             expires_at: session.expires_at,

@@ -1,12 +1,14 @@
 //! Strict asymmetric JWT verification backed by `jsonwebtoken` + `aws-lc-rs`.
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use jsonwebtoken::errors::ErrorKind;
 use jsonwebtoken::jwk::KeyAlgorithm;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
 
 use crate::error::IdwickError;
 use crate::jwks::{CachedKey, CachedKeySet, JwksCache};
-use crate::models::{Audience, IdwickClaims};
+use crate::models::{Audience, IdTokenVerifyOptions, IdwickClaims};
 
 /// Default strict asymmetric algorithm allowlist (`EdDSA`, `ES256`, `RS256`).
 pub const DEFAULT_ALLOWED_ALGORITHMS: &[Algorithm] =
@@ -263,6 +265,30 @@ pub async fn verify_id_token_with_azp(
     validate_id_token_claims(&header, claims, audiences, authorized_party, expected_nonce)
 }
 
+/// Verifies an idwick OIDC ID token with full step-up options (`nonce`, `azp`, `max_age_secs`, `required_acr_values`).
+#[allow(clippy::too_many_arguments)]
+pub async fn verify_id_token_with_options(
+    jwks: &JwksCache,
+    token: &str,
+    issuer: &str,
+    audiences: &[String],
+    allowed_algorithms: &[Algorithm],
+    leeway_secs: u64,
+    options: &IdTokenVerifyOptions<'_>,
+) -> Result<IdwickClaims, IdwickError> {
+    let (header, claims) = verify_jwt_with_jwks_and_header(
+        jwks,
+        token,
+        issuer,
+        audiences,
+        allowed_algorithms,
+        leeway_secs,
+    )
+    .await?;
+
+    validate_id_token_claims_with_options(&header, claims, audiences, options, leeway_secs)
+}
+
 pub(crate) fn validate_access_token_claims(
     claims: IdwickClaims,
 ) -> Result<IdwickClaims, IdwickError> {
@@ -280,6 +306,27 @@ pub(crate) fn validate_id_token_claims(
     audiences: &[String],
     authorized_party: Option<&str>,
     expected_nonce: Option<&str>,
+) -> Result<IdwickClaims, IdwickError> {
+    validate_id_token_claims_with_options(
+        header,
+        claims,
+        audiences,
+        &IdTokenVerifyOptions {
+            expected_nonce,
+            authorized_party,
+            max_age_secs: None,
+            required_acr_values: None,
+        },
+        0,
+    )
+}
+
+pub(crate) fn validate_id_token_claims_with_options(
+    header: &jsonwebtoken::Header,
+    claims: IdwickClaims,
+    audiences: &[String],
+    options: &IdTokenVerifyOptions<'_>,
+    leeway_secs: u64,
 ) -> Result<IdwickClaims, IdwickError> {
     // OIDC Back-Channel Logout 1.0 §2.4 & §2.8: reject logout_token (`typ: "logout+jwt"`) and any
     // non-JWT typ header to prevent logout_token / access_token confusion.
@@ -304,8 +351,9 @@ pub(crate) fn validate_id_token_claims(
     }
 
     // OIDC Core 1.0 §3.1.3.7 rules 4 & 5: azp validation.
-    let expected_azp =
-        authorized_party.or_else(|| (audiences.len() == 1).then(|| audiences[0].as_str()));
+    let expected_azp = options
+        .authorized_party
+        .or_else(|| (audiences.len() == 1).then(|| audiences[0].as_str()));
     let has_multiple_aud = matches!(&claims.aud, Audience::Multiple(list) if list.len() > 1);
 
     match claims.azp.as_deref() {
@@ -327,10 +375,35 @@ pub(crate) fn validate_id_token_claims(
         None => {}
     }
 
-    if let Some(expected) = expected_nonce
+    if let Some(expected) = options.expected_nonce
         && claims.nonce.as_deref() != Some(expected)
     {
         return Err(IdwickError::InvalidNonce);
+    }
+
+    if let Some(max_age_secs) = options.max_age_secs {
+        let Some(auth_time) = claims.auth_time else {
+            return Err(IdwickError::MaxAgeExceeded);
+        };
+        let now_secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        if now_secs.saturating_sub(auth_time) > max_age_secs.saturating_add(leeway_secs) {
+            return Err(IdwickError::MaxAgeExceeded);
+        }
+    }
+
+    if let Some(required_acrs) = options.required_acr_values
+        && !required_acrs.is_empty()
+    {
+        let matched = claims
+            .acr
+            .as_deref()
+            .is_some_and(|acr| required_acrs.contains(&acr));
+        if !matched {
+            return Err(IdwickError::InvalidAcr);
+        }
     }
 
     Ok(claims)

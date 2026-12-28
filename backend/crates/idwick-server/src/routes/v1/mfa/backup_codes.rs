@@ -43,6 +43,7 @@ pub async fn regenerate_backup_codes(
 ) -> Result<Json<MfaRegenerateBackupCodesResponse>, ApiProblem> {
     verify_csrf(&state, &headers)?;
     crate::http::session::reject_if_impersonated(&auth.session)?;
+    crate::http::session::require_fresh_step_up_read_only(&state, &auth.session).await?;
     let req: MfaRegenerateBackupCodesRequest = if raw_body.is_empty() {
         MfaRegenerateBackupCodesRequest::default()
     } else {

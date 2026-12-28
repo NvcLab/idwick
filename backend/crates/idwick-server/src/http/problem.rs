@@ -59,7 +59,7 @@ pub struct ApiProblem {
     /// Optional URI reference identifying the specific occurrence of the problem.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<String>)]
-    pub instance: Option<Box<str>>,
+    pub instance: Option<Box<String>>,
     /// Optional RFC 3339 timestamp until which a temporary account suspension remains in effect.
     #[serde(
         default,
@@ -71,7 +71,15 @@ pub struct ApiProblem {
     /// Optional public moderation reason (ONLY populated when an admin explicitly enabled `show_reason_to_user`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[schema(value_type = Option<String>)]
-    pub suspended_reason: Option<Box<str>>,
+    pub suspended_reason: Option<Box<String>>,
+    /// Optional required OIDC ACR URN returned when `code == "step_up_required"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<String>)]
+    pub required_acr: Option<Box<String>>,
+    /// Optional maximum auth age in seconds returned when `code == "step_up_required"`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(value_type = Option<u64>)]
+    pub max_age_secs: Option<u32>,
     /// Internal-only `Retry-After` header value (not serialized into JSON body).
     #[serde(skip)]
     #[schema(ignore)]
@@ -94,6 +102,8 @@ impl ApiProblem {
             instance: None,
             suspended_until: None,
             suspended_reason: None,
+            required_acr: None,
+            max_age_secs: None,
             retry_after_secs: None,
         }
     }
@@ -182,7 +192,7 @@ impl ApiProblem {
                 }
                 let mut problem = Self::forbidden("account_suspended", detail);
                 problem.suspended_until = user.suspended_until.map(Box::new);
-                problem.suspended_reason = public_reason.map(String::into_boxed_str);
+                problem.suspended_reason = public_reason.map(Box::new);
                 Some(problem)
             }
             UserAccountStatus::Banned => {
@@ -192,10 +202,23 @@ impl ApiProblem {
                     detail.push_str(reason);
                 }
                 let mut problem = Self::forbidden("account_banned", detail);
-                problem.suspended_reason = public_reason.map(String::into_boxed_str);
+                problem.suspended_reason = public_reason.map(Box::new);
                 Some(problem)
             }
         }
+    }
+
+    /// Builds a structured `403 Forbidden` Problem Details signaling that fresh step-up
+    /// re-authentication is required before performing a sensitive account operation.
+    #[must_use]
+    pub fn step_up_required(required_acr: &str, max_age_secs: u64) -> Self {
+        let mut problem = Self::forbidden(
+            "step_up_required",
+            "recent authentication is required to perform this sensitive action",
+        );
+        problem.required_acr = Some(Box::new(required_acr.to_owned()));
+        problem.max_age_secs = u32::try_from(max_age_secs).ok();
+        problem
     }
 }
 

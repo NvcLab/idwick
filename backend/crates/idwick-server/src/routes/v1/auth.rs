@@ -62,6 +62,10 @@ pub(crate) enum AuthTransactionMode {
         user_id: UserId,
         session_id: SessionId,
     },
+    StepUp {
+        user_id: UserId,
+        session_id: SessionId,
+    },
 }
 
 #[derive(Serialize, Deserialize)]
@@ -192,12 +196,18 @@ pub(crate) async fn start_provider_auth_tx(
         .oidc
         .endpoint(&format!("/api/v1/auth/{}/callback", provider.id()));
 
+    let prompt = match mode {
+        AuthTransactionMode::StepUp { .. } => Some("login".to_owned()),
+        AuthTransactionMode::Login | AuthTransactionMode::Link { .. } => None,
+    };
+
     let start_res = provider
         .start_auth(&ProviderAuthStartRequest {
             redirect_uri: callback_uri,
             state: state_token.expose_secret().to_owned(),
             nonce: nonce_token.expose_secret().to_owned(),
             code_challenge,
+            prompt,
         })
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
@@ -521,6 +531,213 @@ async fn complete_provider_callback(
             }
             Err(problem) => Err(problem),
         };
+    }
+
+    // When initiated from POST /api/v1/auth/step-up/reauth/{provider}, strictly assert that
+    // the re-authenticated upstream (provider, provider_user_id) belongs to the EXACT SAME
+    // signed-in user before rotating session_hash and updating auth_time/step_up_at.
+    if let AuthTransactionMode::StepUp {
+        user_id,
+        session_id,
+    } = tx_state.mode
+    {
+        let has_session_cookie = extract_cookie(&headers, &runtime.session_cookie_name).is_some();
+        let active = if !is_form_post || has_session_cookie {
+            let active = resolve_authenticated_session(&state, &headers)
+                .await
+                .map_err(|_| {
+                    ApiProblem::unauthorized(
+                        "step_up_session_mismatch",
+                        "active authenticated session is required to complete step-up re-authentication",
+                    )
+                })?;
+            if active.user.id != user_id || active.session.id != session_id {
+                return Err(ApiProblem::unauthorized(
+                    "step_up_session_mismatch",
+                    "authenticated session does not match the session that initiated step-up",
+                ));
+            }
+            if active.session.is_impersonated() {
+                return Err(ApiProblem::forbidden(
+                    "impersonation_forbidden",
+                    "step-up authentication is not permitted during an impersonation session",
+                ));
+            }
+            Some(active)
+        } else {
+            None
+        };
+
+        let callback_uri = runtime
+            .oidc
+            .endpoint(&format!("/api/v1/auth/{}/callback", provider.id()));
+
+        let external_identity = provider
+            .complete_auth(&ProviderAuthCompleteRequest {
+                code: SecretString::from(raw_code.to_owned()),
+                redirect_uri: callback_uri,
+                code_verifier: tx_state.code_verifier,
+                expected_nonce: tx_state.nonce.expose_secret().to_owned(),
+            })
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+        let now = state.clock.now();
+        let return_base = tx_state.return_to.as_deref().unwrap_or("/profile");
+        let mut tx = state
+            .storage
+            .begin()
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+        let linked_identity = tx
+            .find_identity_by_provider(
+                &external_identity.provider,
+                &external_identity.provider_user_id,
+            )
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+        let identity_matches = linked_identity
+            .as_ref()
+            .is_some_and(|ident| ident.user_id == user_id);
+
+        if !identity_matches {
+            tx.insert_audit_log(&AuditLogEntry {
+                id: AuditLogId::new_at(now),
+                user_id: Some(user_id),
+                event_type: "auth.step_up_failed".to_owned(),
+                ip_address: Some(client_ip.to_string()),
+                user_agent,
+                metadata: json!({
+                    "method": "oauth_reauth",
+                    "provider": external_identity.provider,
+                    "reason": "identity_mismatch",
+                }),
+                created_at: now,
+            })
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+            tx.commit()
+                .await
+                .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+            if wants_json(&headers) {
+                return Err(ApiProblem::forbidden(
+                    "step_up_identity_mismatch",
+                    "re-authenticated provider account does not match your signed-in account",
+                ));
+            }
+            let mut target =
+                append_relative_query_param("/step-up", "error", "step_up_identity_mismatch");
+            target = append_relative_query_param(&target, "return_to", return_base);
+            let mut response = redirect_with_no_store(&target)?;
+            response.headers_mut().append(SET_COOKIE, cleared_tx_cookie);
+            return Ok(response);
+        }
+
+        let current_session = match active {
+            Some(a) => a.session,
+            None => tx
+                .find_session_by_id(session_id)
+                .await
+                .map_err(|err| ApiProblem::from_core_error(&err))?
+                .ok_or_else(|| {
+                    ApiProblem::unauthorized("session_invalid", "session is invalid or expired")
+                })?,
+        };
+        if current_session.is_impersonated() {
+            let _ = tx.rollback().await;
+            return Err(ApiProblem::forbidden(
+                "impersonation_forbidden",
+                "step-up authentication is not permitted during an impersonation session",
+            ));
+        }
+
+        let raw_rotated_token =
+            generate_opaque_token(32).map_err(|err| ApiProblem::from_core_error(&err))?;
+        let rotated_hash = sha256_hex(raw_rotated_token.expose_secret());
+        let mut new_amr = current_session.amr.clone();
+        if !new_amr.iter().any(|m| m == "fed") {
+            new_amr.push("fed".to_owned());
+        }
+
+        let rotated = tx
+            .rotate_session_step_up(
+                session_id,
+                &rotated_hash,
+                now,
+                now,
+                idwick_core::domain::ACR_AAL1,
+                &new_amr,
+            )
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+        let Some(rotated) = rotated else {
+            let _ = tx.rollback().await;
+            return Err(ApiProblem::unauthorized(
+                "session_invalid",
+                "session is invalid or expired",
+            ));
+        };
+
+        tx.insert_audit_log(&AuditLogEntry {
+            id: AuditLogId::new_at(now),
+            user_id: Some(user_id),
+            event_type: "auth.step_up_succeeded".to_owned(),
+            ip_address: Some(client_ip.to_string()),
+            user_agent,
+            metadata: json!({
+                "method": "oauth_reauth",
+                "provider": external_identity.provider,
+                "acr": rotated.acr,
+                "session_id": rotated.id.as_uuid(),
+            }),
+            created_at: now,
+        })
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+        tx.commit()
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+        let max_age = runtime.session_ttl.whole_seconds().max(1);
+        let csrf_token =
+            generate_opaque_token(32).map_err(|err| ApiProblem::from_core_error(&err))?;
+        let session_cookie = build_session_cookie(
+            &runtime.session_cookie_name,
+            &raw_rotated_token,
+            max_age,
+            &runtime.oidc.issuer,
+        )?;
+        let csrf_cookie = build_csrf_cookie(
+            &runtime.csrf_cookie_name,
+            &csrf_token,
+            max_age,
+            &runtime.oidc.issuer,
+        )?;
+
+        let mut response = if wants_json(&headers) {
+            let body = crate::routes::v1::step_up::StepUpVerifyResponse {
+                acr: rotated.acr,
+                auth_time: rotated.auth_time,
+                step_up_at: rotated.step_up_at.unwrap_or(now),
+                amr: rotated.amr,
+            };
+            let mut resp = (StatusCode::OK, Json(body)).into_response();
+            resp.headers_mut()
+                .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            resp.headers_mut()
+                .insert(PRAGMA, HeaderValue::from_static("no-cache"));
+            resp
+        } else {
+            redirect_with_no_store(return_base)?
+        };
+        response.headers_mut().append(SET_COOKIE, session_cookie);
+        response.headers_mut().append(SET_COOKIE, csrf_cookie);
+        response.headers_mut().append(SET_COOKIE, cleared_tx_cookie);
+        return Ok(response);
     }
 
     let callback_uri = runtime
@@ -971,6 +1188,9 @@ pub(crate) async fn resolve_or_create_user_session(
             user_agent: idwick_core::domain::sanitize_user_agent(user_agent.as_deref()),
             ip_address: ip_address.clone(),
             amr: vec!["fed".to_owned()],
+            auth_time: now,
+            acr: idwick_core::domain::ACR_AAL1.to_owned(),
+            step_up_at: None,
             impersonated_by: None,
             impersonation_reason: None,
             last_seen_at: now,

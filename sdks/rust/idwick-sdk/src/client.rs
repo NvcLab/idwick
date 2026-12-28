@@ -20,12 +20,13 @@ use crate::jwks::{
 };
 use crate::jwt::{
     DEFAULT_ALLOWED_ALGORITHMS, build_validation, validate_access_token_claims,
-    validate_allowed_algorithms, validate_id_token_claims, verify_jwt_with_validations,
+    validate_allowed_algorithms, validate_id_token_claims, validate_id_token_claims_with_options,
+    verify_jwt_with_validations,
 };
 use crate::models::{
-    DeviceAuthorizationResponse, DiscoveryDocument, IdwickClaims, InternalTelegramMiniAppResponse,
-    InternalUsersBatchResponse, IntrospectResponse, ProvidersListResponse, TokenExchangeRequest,
-    TokenResponse, UiConfigResponse, UserInfoResponse,
+    AuthorizeUrlOptions, DeviceAuthorizationResponse, DiscoveryDocument, IdTokenVerifyOptions,
+    IdwickClaims, InternalTelegramMiniAppResponse, InternalUsersBatchResponse, IntrospectResponse,
+    ProvidersListResponse, TokenExchangeRequest, TokenResponse, UiConfigResponse, UserInfoResponse,
 };
 use crate::pkce::PkceChallenge;
 
@@ -315,6 +316,27 @@ impl IdwickClient {
         pkce: &PkceChallenge,
         nonce: Option<&str>,
     ) -> Result<Url, IdwickError> {
+        self.build_authorization_url_with_options(
+            redirect_uri,
+            scopes,
+            state,
+            pkce,
+            nonce,
+            &AuthorizeUrlOptions::default(),
+        )
+    }
+
+    /// Builds an OIDC authorization URL with PKCE `S256` and optional step-up parameters
+    /// (`prompt`, `acr_values`, `max_age`).
+    pub fn build_authorization_url_with_options(
+        &self,
+        redirect_uri: &str,
+        scopes: &[&str],
+        state: &str,
+        pkce: &PkceChallenge,
+        nonce: Option<&str>,
+        options: &AuthorizeUrlOptions,
+    ) -> Result<Url, IdwickError> {
         let client_id = self
             .client_id
             .as_deref()
@@ -332,6 +354,28 @@ impl IdwickClient {
             query.append_pair("code_challenge_method", pkce.code_challenge_method);
             if let Some(n) = nonce {
                 query.append_pair("nonce", n);
+            }
+            if let Some(prompt) = options
+                .prompt
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                query.append_pair("prompt", prompt);
+            }
+            if let Some(ref acrs) = options.acr_values {
+                let joined = acrs
+                    .iter()
+                    .map(|s| s.trim())
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                if !joined.is_empty() {
+                    query.append_pair("acr_values", &joined);
+                }
+            }
+            if let Some(max_age) = options.max_age {
+                query.append_pair("max_age", &max_age.to_string());
             }
         }
         Ok(url)
@@ -369,6 +413,30 @@ impl IdwickClient {
             &self.audiences,
             authorized_party,
             expected_nonce,
+        )
+    }
+
+    /// Verifies an idwick OIDC `id_token` with step-up assurance checks (`max_age_secs`, `required_acr_values`).
+    pub async fn verify_id_token_with_options(
+        &self,
+        token: &str,
+        options: &IdTokenVerifyOptions<'_>,
+    ) -> Result<IdwickClaims, IdwickError> {
+        let (header, claims) =
+            verify_jwt_with_validations(&self.jwks, token, &self.validations).await?;
+        let effective = IdTokenVerifyOptions {
+            expected_nonce: options.expected_nonce,
+            authorized_party: options.authorized_party.or(self.client_id.as_deref()),
+            max_age_secs: options.max_age_secs,
+            required_acr_values: options.required_acr_values,
+        };
+        let leeway_secs = self.validations.first().map_or(0, |(_, v)| v.leeway);
+        validate_id_token_claims_with_options(
+            &header,
+            claims,
+            &self.audiences,
+            &effective,
+            leeway_secs,
         )
     }
 

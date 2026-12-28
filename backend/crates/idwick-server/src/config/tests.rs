@@ -49,6 +49,8 @@ fn declarative_oauth_client_validation_enforces_secret_invariants() {
         backchannel_logout_uri: None,
         backchannel_logout_session_required: false,
         custom_claims_config: None,
+        default_max_age_secs: None,
+        default_acr_values: Vec::new(),
     };
     let domain = valid_public.to_domain(OffsetDateTime::UNIX_EPOCH).unwrap();
     assert_eq!(
@@ -100,6 +102,8 @@ fn declarative_oauth_client_validates_grants_and_signing_algorithm() {
         backchannel_logout_uri: None,
         backchannel_logout_session_required: false,
         custom_claims_config: None,
+        default_max_age_secs: None,
+        default_acr_values: Vec::new(),
     };
     let domain = valid_m2m.to_domain(OffsetDateTime::UNIX_EPOCH).unwrap();
     assert_eq!(domain.allowed_grants, vec!["client_credentials"]);

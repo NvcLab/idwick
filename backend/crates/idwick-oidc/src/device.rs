@@ -678,6 +678,7 @@ impl OidcService {
                         .any(|g| g == GRANT_REFRESH_TOKEN);
                     let family_id = TokenFamilyId::new_at(now);
 
+                    let derived_acr = idwick_core::domain::acr_for_amr(&amr).as_str().to_owned();
                     let (response, refresh_record) = self
                         .mint_token_bundle(
                             config,
@@ -686,6 +687,7 @@ impl OidcService {
                             &consumed.scopes,
                             now,
                             Some(auth_time),
+                            Some(derived_acr),
                             Some(amr),
                             None,
                             None,
@@ -828,6 +830,8 @@ mod tests {
                 backchannel_logout_uri: None,
                 backchannel_logout_session_required: false,
                 custom_claims_config: None,
+                default_max_age_secs: None,
+                default_acr_values: Vec::new(),
                 created_at: now,
                 updated_at: now,
             };

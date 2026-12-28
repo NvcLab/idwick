@@ -154,6 +154,9 @@ impl IdentityProvider for GoogleOidcProvider {
         if let Some(hd) = self.config.hosted_domain.as_deref() {
             params.push(("hd", hd));
         }
+        if let Some(prompt) = req.prompt.as_deref() {
+            params.push(("prompt", prompt));
+        }
 
         Ok(ProviderAuthStart {
             authorization_url: build_authorize_url(

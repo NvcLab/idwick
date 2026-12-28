@@ -662,6 +662,12 @@ impl AppConfig {
             let parsed = parse_bool_env("REGISTRATION_ALLOW_EXISTING_OUTSIDE_DOMAINS", &v)?;
             figment = figment.merge(("registration.allow_existing_users_outside_domains", parsed));
         }
+        if let Some(v) = non_empty_env("SECURITY_SENSITIVE_ACTION_MAX_AGE_SECS") {
+            let parsed = v.parse::<u64>().with_context(|| {
+                format!("invalid SECURITY_SENSITIVE_ACTION_MAX_AGE_SECS value: '{v}'")
+            })?;
+            figment = figment.merge(("security.sensitive_action_max_age_secs", parsed));
+        }
 
         let mut config: Self = figment
             .extract()

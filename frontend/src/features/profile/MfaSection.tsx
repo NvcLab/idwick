@@ -15,7 +15,7 @@ import {
 import { useTranslation } from 'react-i18next'
 import { toast } from '@/components/ui/toast'
 import { encode } from 'uqr'
-import { normalizeApiError, type NormalizedApiError } from '@/api/client'
+import { isStepUpRequiredError, normalizeApiError, type NormalizedApiError } from '@/api/client'
 import {
   disableTotp,
   getMfaStatus,
@@ -25,6 +25,7 @@ import {
   updateMfaPreferences,
 } from '@/api/generated'
 import { ProblemAlert } from '@/components/ProblemAlert'
+import { StepUpDialog } from '@/components/security/StepUpDialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -88,6 +89,11 @@ export function MfaSection() {
   const [regenError, setRegenError] = useState<NormalizedApiError | null>(null)
 
   const [oneTimeBackupCodes, setOneTimeBackupCodes] = useState<string[] | null>(null)
+  const [stepUpPrompt, setStepUpPrompt] = useState<{
+    action: 'disable' | 'regen'
+    requiredAcr?: string | null
+    maxAgeSecs?: number | null
+  } | null>(null)
 
   const mfaQuery = useQuery({
     queryKey: MFA_STATUS_QUERY_KEY,
@@ -188,7 +194,18 @@ export function MfaSection() {
       queryClient.setQueryData(MFA_STATUS_QUERY_KEY, data)
       toast.success(t('profile.mfa.totpDisabledToast'))
     },
-    onError: (err) => setDisableError(normalizeApiError(err)),
+    onError: (err) => {
+      const normalized = normalizeApiError(err)
+      if (isStepUpRequiredError(normalized)) {
+        setStepUpPrompt({
+          action: 'disable',
+          requiredAcr: normalized.requiredAcr,
+          maxAgeSecs: normalized.maxAgeSecs,
+        })
+        return
+      }
+      setDisableError(normalized)
+    },
   })
 
   const regenerateBackupMutation = useMutation({
@@ -215,7 +232,18 @@ export function MfaSection() {
       toast.success(t('profile.mfa.backupRegeneratedToast'))
       setOneTimeBackupCodes(data.backup_codes)
     },
-    onError: (err) => setRegenError(normalizeApiError(err)),
+    onError: (err) => {
+      const normalized = normalizeApiError(err)
+      if (isStepUpRequiredError(normalized)) {
+        setStepUpPrompt({
+          action: 'regen',
+          requiredAcr: normalized.requiredAcr,
+          maxAgeSecs: normalized.maxAgeSecs,
+        })
+        return
+      }
+      setRegenError(normalized)
+    },
   })
 
   const handleDownloadBackupCodes = (codes: string[]) => {
@@ -692,6 +720,25 @@ export function MfaSection() {
           ) : null}
         </DialogContent>
       </Dialog>
+
+      <StepUpDialog
+        open={Boolean(stepUpPrompt)}
+        requiredAcr={stepUpPrompt?.requiredAcr}
+        maxAgeSecs={stepUpPrompt?.maxAgeSecs}
+        returnTo="/profile/security"
+        onOpenChange={(open) => {
+          if (!open) setStepUpPrompt(null)
+        }}
+        onSuccess={() => {
+          const action = stepUpPrompt?.action
+          setStepUpPrompt(null)
+          if (action === 'disable') {
+            disableTotpMutation.mutate()
+          } else if (action === 'regen') {
+            regenerateBackupMutation.mutate()
+          }
+        }}
+      />
     </>
   )
 }

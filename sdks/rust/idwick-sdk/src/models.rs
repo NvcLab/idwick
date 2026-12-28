@@ -42,6 +42,8 @@ pub struct DiscoveryDocument {
     #[serde(default)]
     pub code_challenge_methods_supported: Vec<String>,
     #[serde(default)]
+    pub acr_values_supported: Vec<String>,
+    #[serde(default)]
     pub claims_supported: Vec<String>,
     #[serde(default)]
     pub backchannel_logout_supported: bool,
@@ -92,6 +94,8 @@ pub struct IdwickClaims {
     pub azp: Option<String>,
     #[serde(default)]
     pub client_id: Option<String>,
+    #[serde(default)]
+    pub acr: Option<String>,
     #[serde(default)]
     pub amr: Option<Vec<String>>,
     #[serde(default)]
@@ -268,7 +272,33 @@ pub struct IntrospectResponse {
     #[serde(default)]
     pub jti: Option<String>,
     #[serde(default)]
+    pub acr: Option<String>,
+    #[serde(default)]
     pub act: Option<ActorClaim>,
+}
+
+/// Optional parameters for building an OIDC `/oauth/authorize` URL (prompt, step-up ACR, max_age).
+#[derive(Debug, Clone, Default)]
+pub struct AuthorizeUrlOptions {
+    /// Optional OIDC `prompt` parameter (e.g. `"login"`, `"consent"`, `"none"`).
+    pub prompt: Option<String>,
+    /// Optional OIDC Core 1.0 `acr_values` (e.g. `vec!["urn:idwick:aal:2".into()]`).
+    pub acr_values: Option<Vec<String>>,
+    /// Optional OIDC Core 1.0 `max_age` in seconds (e.g. `Some(0)` or `Some(300)`).
+    pub max_age: Option<u64>,
+}
+
+/// Verification options for [`crate::IdwickClient::verify_id_token_with_options`].
+#[derive(Debug, Clone, Default)]
+pub struct IdTokenVerifyOptions<'a> {
+    /// Expected `nonce` claim.
+    pub expected_nonce: Option<&'a str>,
+    /// Optional explicit `azp` (authorized party) override.
+    pub authorized_party: Option<&'a str>,
+    /// Maximum permitted elapsed seconds since `auth_time` (`OIDC Core §3.1.2.1`).
+    pub max_age_secs: Option<u64>,
+    /// Acceptable OIDC `acr` values (e.g. `&["urn:idwick:aal:2"]`).
+    pub required_acr_values: Option<&'a [&'a str]>,
 }
 
 /// Minimal public profile returned by `POST /internal/users/batch`.
