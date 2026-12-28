@@ -75,7 +75,7 @@ jobs:
         run: |
           uv sync --locked --all-extras --dev --python 3.12
           uv run --python 3.12 ruff check
-          uv run --python 3.12 pyright
+          uv run --python 3.12 ty check
           uv run --python 3.12 pytest
           uv build --out-dir /tmp/py-dist
 

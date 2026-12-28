@@ -248,7 +248,7 @@ jobs:
         run: npm test
 
   sdk-python:
-    name: Python SDK (OpenAPI drift, ruff, pyright, pytest)
+    name: Python SDK (OpenAPI drift, ruff, ty, pytest)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -298,9 +298,9 @@ jobs:
           uv run --python 3.12 ruff check
           uv run --python 3.12 ruff format --check
 
-      - name: Typecheck Python SDK (pyright)
+      - name: Typecheck Python SDK (ty)
         working-directory: sdks/python
-        run: uv run --python 3.12 pyright
+        run: uv run --python 3.12 ty check
 
       - name: Test Python SDK (pytest)
         working-directory: sdks/python

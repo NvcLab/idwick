@@ -43,7 +43,7 @@ Issues = "https://github.com/NvcLab/idwick/issues"
 dev = [
   "datamodel-code-generator>=0.30.0,<1.0.0",
   "fastapi>=0.115.0,<1.0.0",
-  "pyright>=1.1.390",
+  "ty>=1.5.0",
   "pytest>=8.3.0",
   "pytest-asyncio>=0.24.0",
   "ruff>=0.11.0",
@@ -70,9 +70,9 @@ ignore = ["S101"]
 [tool.ruff.lint.per-file-ignores]
 "tests/**/*.py" = ["S105", "S106", "S107"]
 
-[tool.pyright]
-pythonVersion = "3.11"
-typeCheckingMode = "standard"
+[tool.ty.environment]
+python-version = "3.11"
+
+[tool.ty.src]
 include = ["src", "tests"]
 exclude = ["src/idwick/_generated.py"]
-reportMissingTypeStubs = false
