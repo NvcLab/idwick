@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use idwick_core::CoreError;
-use idwick_core::domain::{OAuthClient, RetentionCleanupReport, TelegramBot};
+use idwick_core::domain::{OAuthClient, RetentionCleanupReport, Session, TelegramBot, User};
 use idwick_core::ports::{Storage, UnitOfWork};
 use idwick_core::secrets::ExposeSecret;
 use sqlx::migrate::Migrator;
@@ -34,7 +34,9 @@ fn build_connect_options(database_url: &str) -> Result<PgConnectOptions, CoreErr
 }
 
 use crate::postgres::repos::{UPSERT_OAUTH_CLIENT_SQL, UPSERT_TELEGRAM_BOT_SQL};
-use crate::postgres::rows::{OAuthClientRow, TelegramBotRow, map_sqlx_error};
+use crate::postgres::rows::{
+    ActiveSessionWithUserRow, OAuthClientRow, TelegramBotRow, map_sqlx_error,
+};
 
 /// Embedded PostgreSQL 16+ SQLx migrations.
 static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
@@ -207,6 +209,52 @@ impl Storage for PostgresStorage {
             .await
             .map_err(|err| map_sqlx_error(&err, "begin transaction"))?;
         Ok(Box::new(PostgresUnitOfWork { tx }))
+    }
+
+    async fn find_active_session_with_user(
+        &self,
+        session_hash: &str,
+        now: OffsetDateTime,
+    ) -> Result<Option<(Session, User)>, CoreError> {
+        let row = sqlx::query_as::<_, ActiveSessionWithUserRow>(
+            "SELECT \
+                 s.id AS s_id, \
+                 s.user_id AS s_user_id, \
+                 s.session_hash AS s_session_hash, \
+                 s.user_agent AS s_user_agent, \
+                 s.ip_address AS s_ip_address, \
+                 s.amr AS s_amr, \
+                 s.impersonated_by AS s_impersonated_by, \
+                 s.impersonation_reason AS s_impersonation_reason, \
+                 s.last_seen_at AS s_last_seen_at, \
+                 s.expires_at AS s_expires_at, \
+                 s.revoked_at AS s_revoked_at, \
+                 s.created_at AS s_created_at, \
+                 u.id AS u_id, \
+                 u.username AS u_username, \
+                 u.display_name AS u_display_name, \
+                 u.avatar_url AS u_avatar_url, \
+                 u.email AS u_email, \
+                 u.email_verified_at AS u_email_verified_at, \
+                 u.role AS u_role, \
+                 u.locale AS u_locale, \
+                 u.zoneinfo AS u_zoneinfo, \
+                 u.preferences AS u_preferences, \
+                 u.created_at AS u_created_at, \
+                 u.updated_at AS u_updated_at \
+             FROM sessions s \
+             INNER JOIN users u ON u.id = s.user_id \
+             WHERE s.session_hash = $1 \
+               AND s.revoked_at IS NULL \
+               AND s.expires_at > $2",
+        )
+        .bind(session_hash)
+        .bind(now)
+        .fetch_optional(&self.pool)
+        .await
+        .map_err(|err| map_sqlx_error(&err, "find active session with user"))?;
+
+        row.map(TryInto::try_into).transpose()
     }
 
     async fn sync_oauth_clients(&self, clients: &[OAuthClient]) -> Result<usize, CoreError> {

@@ -4,6 +4,7 @@
 //! - Never includes `user_id`, `email`, `ip`, `token`, or raw `client_id`.
 //! - HTTP routes are derived exclusively from Axum's `MatchedPath` template (or `"unmatched"`).
 
+use std::borrow::Cow;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
@@ -87,14 +88,14 @@ impl From<StatusCode> for StatusClassLabel {
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
 struct HttpRequestLabels {
     method: HttpMethodLabel,
-    route: String,
+    route: Cow<'static, str>,
     status_class: StatusClassLabel,
 }
 
 #[derive(Clone, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
 struct HttpDurationLabels {
     method: HttpMethodLabel,
-    route: String,
+    route: Cow<'static, str>,
 }
 
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, EncodeLabelValue)]
@@ -326,7 +327,7 @@ impl Metrics {
     pub fn record_http_request(
         &self,
         method: &Method,
-        route: &str,
+        route: Cow<'static, str>,
         status: StatusCode,
         duration_secs: f64,
     ) {
@@ -334,14 +335,14 @@ impl Metrics {
         self.http_requests
             .get_or_create(&HttpRequestLabels {
                 method: method_label,
-                route: route.to_owned(),
+                route: route.clone(),
                 status_class: StatusClassLabel::from(status),
             })
             .inc();
         self.http_request_duration_seconds
             .get_or_create(&HttpDurationLabels {
                 method: method_label,
-                route: route.to_owned(),
+                route,
             })
             .observe(duration_secs);
     }
@@ -457,7 +458,9 @@ pub async fn http_metrics_middleware(
     let route = request
         .extensions()
         .get::<MatchedPath>()
-        .map_or_else(|| "unmatched".to_owned(), |p| p.as_str().to_owned());
+        .map_or(Cow::Borrowed("unmatched"), |p| {
+            Cow::Owned(p.as_str().to_owned())
+        });
 
     let started = Instant::now();
     let response = next.run(request).await;
@@ -465,7 +468,7 @@ pub async fn http_metrics_middleware(
 
     state
         .metrics
-        .record_http_request(&method, &route, response.status(), elapsed_secs);
+        .record_http_request(&method, route, response.status(), elapsed_secs);
 
     response
 }

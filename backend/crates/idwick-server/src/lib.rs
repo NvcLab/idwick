@@ -28,8 +28,11 @@ struct MakeRequestUuidV7;
 
 impl MakeRequestId for MakeRequestUuidV7 {
     fn make_request_id<B>(&mut self, _request: &Request<B>) -> Option<RequestId> {
-        let id = Uuid::now_v7().to_string();
-        id.parse().ok().map(RequestId::new)
+        let mut buf = [0u8; uuid::fmt::Hyphenated::LENGTH];
+        let id = Uuid::now_v7().as_hyphenated().encode_lower(&mut buf);
+        axum::http::HeaderValue::from_bytes(id.as_bytes())
+            .ok()
+            .map(RequestId::new)
     }
 }
 

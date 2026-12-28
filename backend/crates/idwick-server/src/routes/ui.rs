@@ -1,9 +1,11 @@
+use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, RwLock};
 
 use axum::Router;
 use axum::body::Body;
-use axum::extract::State;
+use axum::extract::{Extension, State};
 use axum::http::header::{
     ACCEPT_ENCODING, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_SECURITY_POLICY, CONTENT_TYPE, ETAG,
     HeaderName, IF_NONE_MATCH, REFERRER_POLICY, VARY, X_CONTENT_TYPE_OPTIONS, X_FRAME_OPTIONS,
@@ -11,6 +13,7 @@ use axum::http::header::{
 use axum::http::{HeaderMap, HeaderValue, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
+use bytes::Bytes;
 use idwick_crypto::sha256_bytes;
 
 use crate::config::{AntiAbuseProviderKind, RuntimeConfig};
@@ -44,11 +47,77 @@ pub const UI_CSP_HEADER_TELEGRAM_WIDGET: &str = "default-src 'self'; \
     form-action 'self' https:; \
     object-src 'none'";
 
+/// Maximum number of static SPA asset entries retained in RAM per router instance.
+/// A typical Vite production bundle contains 20-80 files; this bound prevents unbounded growth.
+const MAX_UI_CACHE_ENTRIES: usize = 256;
+
+struct CachedVariant {
+    bytes: Bytes,
+    etag: String,
+    etag_header: Option<HeaderValue>,
+    encoding: Option<ContentEncoding>,
+}
+
+struct CachedUiAsset {
+    content_type: &'static str,
+    plain: CachedVariant,
+    br: Option<CachedVariant>,
+    gz: Option<CachedVariant>,
+}
+
+impl CachedUiAsset {
+    fn select(&self, request_headers: &HeaderMap) -> &CachedVariant {
+        for encoding in preferred_encodings(request_headers).into_iter().flatten() {
+            match encoding {
+                ContentEncoding::Brotli => {
+                    if let Some(ref variant) = self.br {
+                        return variant;
+                    }
+                }
+                ContentEncoding::Gzip => {
+                    if let Some(ref variant) = self.gz {
+                        return variant;
+                    }
+                }
+            }
+        }
+        &self.plain
+    }
+}
+
+#[derive(Default)]
+struct UiAssetCache {
+    entries: RwLock<HashMap<(PathBuf, String), Arc<CachedUiAsset>>>,
+}
+
+impl UiAssetCache {
+    fn get(&self, ui_dir: &Path, rel_path: &str) -> Option<Arc<CachedUiAsset>> {
+        let guard = self
+            .entries
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        guard
+            .get(&(ui_dir.to_path_buf(), rel_path.to_owned()))
+            .map(Arc::clone)
+    }
+
+    fn insert(&self, ui_dir: PathBuf, rel_path: String, asset: Arc<CachedUiAsset>) {
+        let mut guard = self
+            .entries
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if guard.len() < MAX_UI_CACHE_ENTRIES {
+            guard.insert((ui_dir, rel_path), asset);
+        }
+    }
+}
+
 /// Mounts the optional bundled React + Vite SPA routes.
 ///
 /// Only called when `runtime.serve_ui == true` and the `bundled-ui` Cargo feature is enabled.
 /// Unknown `/api/*`, `/oauth/*`, `/internal/*`, and `/.well-known/*` paths are NEVER swallowed.
 pub fn router() -> Router<AppState> {
+    let asset_cache = Arc::new(UiAssetCache::default());
     Router::new()
         .route("/", get(serve_spa_index))
         .route("/login", get(serve_spa_index))
@@ -63,6 +132,7 @@ pub fn router() -> Router<AppState> {
         .route("/favicon.ico", get(serve_static_asset))
         .route("/logo.svg", get(serve_static_asset))
         .route("/manifest.webmanifest", get(serve_static_asset))
+        .layer(Extension(asset_cache))
 }
 
 /// Builds a strict Content-Security-Policy header tailored to the enabled UI widgets.
@@ -294,9 +364,9 @@ fn if_none_match_matches(headers: &HeaderMap, etag: &str) -> bool {
     false
 }
 
-/// Safely resolves a relative URI path inside `ui_dir`, blocking traversal (`..`, symlinks escaping root)
-/// and direct requests for precompressed `.br` / `.gz` sidecar files.
-async fn resolve_safe_asset_path(ui_dir: &Path, uri_path: &str) -> Option<(PathBuf, PathBuf)> {
+/// Validates that a URI path is a safe relative path without traversal (`..`, `.`, root/prefix,
+/// NUL, backslashes) or direct requests for precompressed `.br` / `.gz` sidecars.
+fn validate_relative_asset_path(uri_path: &str) -> Option<&str> {
     let trimmed = uri_path.trim_start_matches('/');
     if trimmed.is_empty() || trimmed.contains('\0') || trimmed.contains('\\') {
         return None;
@@ -322,6 +392,15 @@ async fn resolve_safe_asset_path(ui_dir: &Path, uri_path: &str) -> Option<(PathB
     ) {
         return None;
     }
+
+    Some(trimmed)
+}
+
+/// Safely resolves a relative URI path inside `ui_dir`, blocking traversal (`..`, symlinks escaping root)
+/// and direct requests for precompressed `.br` / `.gz` sidecar files.
+async fn resolve_safe_asset_path(ui_dir: &Path, uri_path: &str) -> Option<(PathBuf, PathBuf)> {
+    let trimmed = validate_relative_asset_path(uri_path)?;
+    let rel = Path::new(trimmed);
 
     let canonical_root = tokio::fs::canonicalize(ui_dir).await.ok()?;
     let candidate = tokio::fs::canonicalize(canonical_root.join(rel))
@@ -358,75 +437,110 @@ async fn resolve_sidecar_path(
     Some(candidate)
 }
 
-async fn serve_file(
-    canonical_root: &Path,
-    asset_path: PathBuf,
+fn build_cached_variant(bytes: Vec<u8>, encoding: Option<ContentEncoding>) -> CachedVariant {
+    let etag = compute_etag(&bytes, encoding);
+    let etag_header = HeaderValue::from_str(&etag).ok();
+    CachedVariant {
+        bytes: Bytes::from(bytes),
+        etag,
+        etag_header,
+        encoding,
+    }
+}
+
+async fn load_or_get_cached_asset(
+    cache: &UiAssetCache,
+    ui_dir: &Path,
+    uri_path: &str,
+) -> Option<Arc<CachedUiAsset>> {
+    let rel_path = validate_relative_asset_path(uri_path)?;
+    if let Some(cached) = cache.get(ui_dir, rel_path) {
+        return Some(cached);
+    }
+
+    let (canonical_root, asset_path) = resolve_safe_asset_path(ui_dir, rel_path).await?;
+    let plain_bytes = tokio::fs::read(&asset_path).await.ok()?;
+    let content_type = content_type_for_path(&asset_path);
+    let plain = build_cached_variant(plain_bytes, None);
+
+    let br = match resolve_sidecar_path(&canonical_root, &asset_path, ContentEncoding::Brotli).await
+    {
+        Some(sidecar) => tokio::fs::read(&sidecar)
+            .await
+            .ok()
+            .map(|bytes| build_cached_variant(bytes, Some(ContentEncoding::Brotli))),
+        None => None,
+    };
+
+    let gz = match resolve_sidecar_path(&canonical_root, &asset_path, ContentEncoding::Gzip).await {
+        Some(sidecar) => tokio::fs::read(&sidecar)
+            .await
+            .ok()
+            .map(|bytes| build_cached_variant(bytes, Some(ContentEncoding::Gzip))),
+        None => None,
+    };
+
+    let asset = Arc::new(CachedUiAsset {
+        content_type,
+        plain,
+        br,
+        gz,
+    });
+    cache.insert(
+        ui_dir.to_path_buf(),
+        rel_path.to_owned(),
+        Arc::clone(&asset),
+    );
+    Some(asset)
+}
+
+fn serve_cached_asset(
+    asset: &CachedUiAsset,
     request_headers: &HeaderMap,
     cache_control: &'static str,
     csp_header: &str,
 ) -> Response {
-    let mime = content_type_for_path(&asset_path);
+    let variant = asset.select(request_headers);
 
-    let mut selected: Option<(Vec<u8>, Option<ContentEncoding>)> = None;
-    for encoding in preferred_encodings(request_headers).into_iter().flatten() {
-        if let Some(sidecar_path) =
-            resolve_sidecar_path(canonical_root, &asset_path, encoding).await
-            && let Ok(bytes) = tokio::fs::read(&sidecar_path).await
-        {
-            selected = Some((bytes, Some(encoding)));
-            break;
-        }
-    }
-
-    let (bytes, encoding) = match selected {
-        Some(pair) => pair,
-        None => match tokio::fs::read(&asset_path).await {
-            Ok(bytes) => (bytes, None),
-            Err(_) => {
-                let mut resp = StatusCode::NOT_FOUND.into_response();
-                attach_security_headers(&mut resp, "no-store", UI_CSP_HEADER);
-                return resp;
-            }
-        },
-    };
-
-    let etag = compute_etag(&bytes, encoding);
-    if if_none_match_matches(request_headers, &etag) {
+    if if_none_match_matches(request_headers, &variant.etag) {
         let mut resp = Response::new(Body::empty());
         *resp.status_mut() = StatusCode::NOT_MODIFIED;
         let headers = resp.headers_mut();
         headers.insert(VARY, HeaderValue::from_static("Accept-Encoding"));
-        if let Ok(etag_val) = HeaderValue::from_str(&etag) {
-            headers.insert(ETAG, etag_val);
+        if let Some(ref etag_val) = variant.etag_header {
+            headers.insert(ETAG, etag_val.clone());
         }
-        if let Some(enc) = encoding {
+        if let Some(enc) = variant.encoding {
             headers.insert(CONTENT_ENCODING, enc.header_value());
         }
         attach_security_headers(&mut resp, cache_control, csp_header);
         return resp;
     }
 
-    let mut resp = Response::new(Body::from(bytes));
+    let mut resp = Response::new(Body::from(variant.bytes.clone()));
     *resp.status_mut() = StatusCode::OK;
     let headers = resp.headers_mut();
-    headers.insert(CONTENT_TYPE, HeaderValue::from_static(mime));
+    headers.insert(CONTENT_TYPE, HeaderValue::from_static(asset.content_type));
     headers.insert(VARY, HeaderValue::from_static("Accept-Encoding"));
-    if let Ok(etag_val) = HeaderValue::from_str(&etag) {
-        headers.insert(ETAG, etag_val);
+    if let Some(ref etag_val) = variant.etag_header {
+        headers.insert(ETAG, etag_val.clone());
     }
-    if let Some(enc) = encoding {
+    if let Some(enc) = variant.encoding {
         headers.insert(CONTENT_ENCODING, enc.header_value());
     }
     attach_security_headers(&mut resp, cache_control, csp_header);
     resp
 }
 
-async fn serve_spa_index(State(state): State<AppState>, headers: HeaderMap) -> Response {
+async fn serve_spa_index(
+    State(state): State<AppState>,
+    Extension(cache): Extension<Arc<UiAssetCache>>,
+    headers: HeaderMap,
+) -> Response {
     let runtime = state.runtime_config.load();
     let ui_dir = runtime.ui_dir.clone();
     let csp_header = build_ui_csp_header(&runtime);
-    let Some((canonical_root, index_path)) = resolve_safe_asset_path(&ui_dir, "index.html").await
-    else {
+    let Some(asset) = load_or_get_cached_asset(&cache, &ui_dir, "index.html").await else {
         tracing::warn!(
             ui_dir = %ui_dir.display(),
             "SERVE_UI=true but index.html was not found in UI directory"
@@ -439,25 +553,18 @@ async fn serve_spa_index(State(state): State<AppState>, headers: HeaderMap) -> R
         attach_security_headers(&mut resp, "no-store", UI_CSP_HEADER);
         return resp;
     };
-    serve_file(
-        &canonical_root,
-        index_path,
-        &headers,
-        "no-cache",
-        &csp_header,
-    )
-    .await
+    serve_cached_asset(&asset, &headers, "no-cache", &csp_header)
 }
 
 async fn serve_static_asset(
     State(state): State<AppState>,
+    Extension(cache): Extension<Arc<UiAssetCache>>,
     headers: HeaderMap,
     uri: Uri,
 ) -> Response {
     let ui_dir = state.runtime_config.load().ui_dir.clone();
     let req_path = uri.path();
-    let Some((canonical_root, asset_path)) = resolve_safe_asset_path(&ui_dir, req_path).await
-    else {
+    let Some(asset) = load_or_get_cached_asset(&cache, &ui_dir, req_path).await else {
         let mut resp = StatusCode::NOT_FOUND.into_response();
         attach_security_headers(&mut resp, "no-store", UI_CSP_HEADER);
         return resp;
@@ -468,14 +575,7 @@ async fn serve_static_asset(
     } else {
         "public, max-age=3600"
     };
-    serve_file(
-        &canonical_root,
-        asset_path,
-        &headers,
-        cache_control,
-        UI_CSP_HEADER,
-    )
-    .await
+    serve_cached_asset(&asset, &headers, cache_control, UI_CSP_HEADER)
 }
 
 #[cfg(test)]
@@ -549,5 +649,49 @@ mod tests {
         assert!(if_none_match_matches(&headers, &br));
         assert!(!if_none_match_matches(&headers, &gz));
         assert!(!if_none_match_matches(&headers, &plain));
+    }
+
+    #[tokio::test]
+    async fn asset_cache_serves_from_ram_and_rejects_traversal_and_sidecars() {
+        let dir =
+            std::env::temp_dir().join(format!("idwick-ui-cache-test-{}", uuid::Uuid::now_v7()));
+        assert!(std::fs::create_dir_all(&dir).is_ok());
+        let index_path = dir.join("index.html");
+        assert!(std::fs::write(&index_path, b"<html>cached</html>").is_ok());
+        assert!(std::fs::write(dir.join("index.html.br"), b"fake-br-bytes").is_ok());
+
+        let cache = super::UiAssetCache::default();
+        let first = super::load_or_get_cached_asset(&cache, &dir, "index.html").await;
+        assert!(first.is_some());
+        if let Some(first) = first {
+            assert_eq!(first.plain.bytes.as_ref(), b"<html>cached</html>");
+            assert_eq!(
+                first.br.as_ref().map(|v| v.bytes.as_ref()),
+                Some(b"fake-br-bytes".as_slice())
+            );
+
+            // Remove files on disk; subsequent lookup must be served purely from RAM.
+            assert!(std::fs::remove_file(&index_path).is_ok());
+            let second = super::load_or_get_cached_asset(&cache, &dir, "index.html").await;
+            assert!(second.is_some());
+            if let Some(second) = second {
+                assert_eq!(second.plain.bytes.as_ref(), b"<html>cached</html>");
+                assert_eq!(second.plain.etag, first.plain.etag);
+            }
+        }
+
+        // Traversal and direct sidecar access remain blocked.
+        assert!(
+            super::load_or_get_cached_asset(&cache, &dir, "../etc/passwd")
+                .await
+                .is_none()
+        );
+        assert!(
+            super::load_or_get_cached_asset(&cache, &dir, "index.html.br")
+                .await
+                .is_none()
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

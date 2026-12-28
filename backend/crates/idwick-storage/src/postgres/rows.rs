@@ -275,6 +275,70 @@ impl From<SessionRow> for Session {
 }
 
 #[derive(FromRow)]
+pub(crate) struct ActiveSessionWithUserRow {
+    pub s_id: Uuid,
+    pub s_user_id: Uuid,
+    pub s_session_hash: String,
+    pub s_user_agent: Option<String>,
+    pub s_ip_address: Option<String>,
+    pub s_amr: Vec<String>,
+    pub s_impersonated_by: Option<Uuid>,
+    pub s_impersonation_reason: Option<String>,
+    pub s_last_seen_at: OffsetDateTime,
+    pub s_expires_at: OffsetDateTime,
+    pub s_revoked_at: Option<OffsetDateTime>,
+    pub s_created_at: OffsetDateTime,
+    pub u_id: Uuid,
+    pub u_username: Option<String>,
+    pub u_display_name: Option<String>,
+    pub u_avatar_url: Option<String>,
+    pub u_email: Option<String>,
+    pub u_email_verified_at: Option<OffsetDateTime>,
+    pub u_role: String,
+    pub u_locale: Option<String>,
+    pub u_zoneinfo: Option<String>,
+    pub u_preferences: Json<Value>,
+    pub u_created_at: OffsetDateTime,
+    pub u_updated_at: OffsetDateTime,
+}
+
+impl TryFrom<ActiveSessionWithUserRow> for (Session, User) {
+    type Error = CoreError;
+
+    fn try_from(row: ActiveSessionWithUserRow) -> Result<Self, Self::Error> {
+        let session = Session {
+            id: SessionId::from_uuid(row.s_id),
+            user_id: UserId::from_uuid(row.s_user_id),
+            session_hash: SecretString::from(row.s_session_hash),
+            user_agent: row.s_user_agent,
+            ip_address: row.s_ip_address,
+            amr: row.s_amr,
+            impersonated_by: row.s_impersonated_by.map(UserId::from_uuid),
+            impersonation_reason: row.s_impersonation_reason,
+            last_seen_at: row.s_last_seen_at,
+            expires_at: row.s_expires_at,
+            revoked_at: row.s_revoked_at,
+            created_at: row.s_created_at,
+        };
+        let user = User {
+            id: UserId::from_uuid(row.u_id),
+            username: row.u_username,
+            display_name: row.u_display_name,
+            avatar_url: row.u_avatar_url,
+            email: row.u_email,
+            email_verified_at: row.u_email_verified_at,
+            role: UserRole::from_str(&row.u_role)?,
+            locale: row.u_locale,
+            zoneinfo: row.u_zoneinfo,
+            preferences: row.u_preferences.0,
+            created_at: row.u_created_at,
+            updated_at: row.u_updated_at,
+        };
+        Ok((session, user))
+    }
+}
+
+#[derive(FromRow)]
 pub(crate) struct RefreshTokenRow {
     pub id: Uuid,
     pub family_id: Uuid,

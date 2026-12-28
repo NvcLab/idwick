@@ -282,52 +282,25 @@ pub async fn resolve_authenticated_session(
     let session_hash = sha256_hex(raw_cookie.expose_secret());
     let now = state.clock.now();
 
-    let mut tx = state
+    let Some((mut session, user)) = state
         .storage
-        .begin()
-        .await
-        .map_err(|err| ApiProblem::from_core_error(&err))?;
-
-    let Some(mut session) = tx
-        .find_session_by_hash(&session_hash)
+        .find_active_session_with_user(&session_hash, now)
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?
     else {
-        let _ = tx.rollback().await;
         return Err(ApiProblem::unauthorized(
             "session_invalid",
             "session is invalid or expired",
         ));
     };
 
-    if session.revoked_at.is_some() || session.expires_at <= now {
-        let _ = tx.rollback().await;
-        return Err(ApiProblem::unauthorized(
-            "session_invalid",
-            "session is invalid or expired",
-        ));
-    }
-
-    let Some(user) = tx
-        .find_user_by_id(session.user_id)
-        .await
-        .map_err(|err| ApiProblem::from_core_error(&err))?
-    else {
-        let _ = tx.rollback().await;
-        return Err(ApiProblem::unauthorized(
-            "session_invalid",
-            "session user no longer exists",
-        ));
-    };
-
-    if now - session.last_seen_at >= Duration::seconds(SESSION_LAST_SEEN_THROTTLE_SECS) {
-        let _ = tx.touch_session_last_seen(session.id, now).await;
+    if now - session.last_seen_at >= Duration::seconds(SESSION_LAST_SEEN_THROTTLE_SECS)
+        && let Ok(mut tx) = state.storage.begin().await
+        && tx.touch_session_last_seen(session.id, now).await.is_ok()
+        && tx.commit().await.is_ok()
+    {
         session.last_seen_at = now;
     }
-
-    tx.commit()
-        .await
-        .map_err(|err| ApiProblem::from_core_error(&err))?;
 
     Ok(AuthenticatedSession { session, user })
 }

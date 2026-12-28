@@ -81,6 +81,39 @@ fn extract_rsa_pkcs1_from_pkcs8(pkcs8: &[u8]) -> Result<&[u8], CoreError> {
     Ok(pkcs1_der)
 }
 
+/// Builds a reusable `EncodingKey` from PKCS#8 DER private key material.
+pub(crate) fn build_encoding_key(
+    algorithm: SigningAlgorithm,
+    private_key_pkcs8: &SecretBox<[u8]>,
+) -> Result<EncodingKey, CoreError> {
+    match algorithm {
+        SigningAlgorithm::EdDsa => Ok(EncodingKey::from_ed_der(private_key_pkcs8.expose_secret())),
+        SigningAlgorithm::Es256 => Ok(EncodingKey::from_ec_der(private_key_pkcs8.expose_secret())),
+        SigningAlgorithm::Rs256 => {
+            let pkcs1_der = extract_rsa_pkcs1_from_pkcs8(private_key_pkcs8.expose_secret())?;
+            Ok(EncodingKey::from_rsa_der(pkcs1_der))
+        }
+    }
+}
+
+/// Signs `claims` using a pre-constructed `EncodingKey` (avoids re-parsing DER per signature).
+pub(crate) fn sign_jwt_with_encoding_key<T: Serialize>(
+    kid: &KeyId,
+    algorithm: SigningAlgorithm,
+    encoding_key: &EncodingKey,
+    claims: &T,
+    typ: Option<&str>,
+) -> Result<String, CoreError> {
+    let mut header = Header::new(jwt_algorithm(algorithm));
+    header.kid = Some(kid.as_str().to_owned());
+    if let Some(typ) = typ {
+        header.typ = Some(typ.to_owned());
+    }
+
+    jsonwebtoken::encode(&header, claims, encoding_key)
+        .map_err(|err| CoreError::Crypto(format!("failed to sign JWT: {err}")))
+}
+
 /// Signs `claims` into a compact JWS using the provided PKCS#8 private key material.
 pub fn sign_jwt<T: Serialize>(
     kid: &KeyId,
@@ -100,23 +133,8 @@ pub fn sign_jwt_with_typ<T: Serialize>(
     claims: &T,
     typ: Option<&str>,
 ) -> Result<String, CoreError> {
-    let mut header = Header::new(jwt_algorithm(algorithm));
-    header.kid = Some(kid.as_str().to_owned());
-    if let Some(typ) = typ {
-        header.typ = Some(typ.to_owned());
-    }
-
-    let encoding_key = match algorithm {
-        SigningAlgorithm::EdDsa => EncodingKey::from_ed_der(private_key_pkcs8.expose_secret()),
-        SigningAlgorithm::Es256 => EncodingKey::from_ec_der(private_key_pkcs8.expose_secret()),
-        SigningAlgorithm::Rs256 => {
-            let pkcs1_der = extract_rsa_pkcs1_from_pkcs8(private_key_pkcs8.expose_secret())?;
-            EncodingKey::from_rsa_der(pkcs1_der)
-        }
-    };
-
-    jsonwebtoken::encode(&header, claims, &encoding_key)
-        .map_err(|err| CoreError::Crypto(format!("failed to sign JWT: {err}")))
+    let encoding_key = build_encoding_key(algorithm, private_key_pkcs8)?;
+    sign_jwt_with_encoding_key(kid, algorithm, &encoding_key, claims, typ)
 }
 
 /// Decodes a PEM-encoded PKCS#8 or SEC1 EC private key into a zeroized DER buffer.
@@ -219,29 +237,34 @@ pub fn verify_jwt_with_jwk<T: DeserializeOwned>(
     verify_jwt_with_decoded_header(token, &header, jwk, validation)
 }
 
-pub(crate) fn verify_jwt_with_decoded_header<T: DeserializeOwned>(
-    token: &str,
-    header: &Header,
-    jwk: &PublicJwk,
-    validation: &Validation,
-) -> Result<TokenData<T>, CoreError> {
+/// Pre-validated and parsed `DecodingKey` paired with its pinned `SigningAlgorithm`.
+#[derive(Clone)]
+pub(crate) struct PreparedDecodingKey {
+    pub kid: String,
+    pub algorithm: SigningAlgorithm,
+    pub expected_alg: Algorithm,
+    pub decoding_key: DecodingKey,
+}
+
+impl std::fmt::Debug for PreparedDecodingKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PreparedDecodingKey")
+            .field("kid", &self.kid)
+            .field("algorithm", &self.algorithm)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Validates JWK parameters (`kty`, `crv`, `use`, `alg`) and builds a reusable `DecodingKey`.
+pub(crate) fn prepare_decoding_key(jwk: &PublicJwk) -> Result<PreparedDecodingKey, CoreError> {
     if jwk.key_use != "sig" {
         return Err(CoreError::Unauthorized(
             "JWK is not authorized for signature verification".into(),
         ));
     }
-    if header.kid.as_deref() != Some(jwk.kid.as_str()) {
-        return Err(CoreError::Unauthorized("JWT 'kid' mismatch".into()));
-    }
 
     let algorithm: SigningAlgorithm = jwk.alg.parse()?;
     let expected_alg = jwt_algorithm(algorithm);
-    if header.alg != expected_alg {
-        return Err(CoreError::Unauthorized(format!(
-            "JWT algorithm mismatch: expected {}",
-            algorithm.as_str()
-        )));
-    }
 
     let decoding_key = match algorithm {
         SigningAlgorithm::EdDsa => {
@@ -294,12 +317,46 @@ pub(crate) fn verify_jwt_with_decoded_header<T: DeserializeOwned>(
         }
     };
 
+    Ok(PreparedDecodingKey {
+        kid: jwk.kid.clone(),
+        algorithm,
+        expected_alg,
+        decoding_key,
+    })
+}
+
+pub(crate) fn verify_jwt_with_prepared_key<T: DeserializeOwned>(
+    token: &str,
+    header: &Header,
+    prepared: &PreparedDecodingKey,
+    validation: &Validation,
+) -> Result<TokenData<T>, CoreError> {
+    if header.kid.as_deref() != Some(prepared.kid.as_str()) {
+        return Err(CoreError::Unauthorized("JWT 'kid' mismatch".into()));
+    }
+    if header.alg != prepared.expected_alg {
+        return Err(CoreError::Unauthorized(format!(
+            "JWT algorithm mismatch: expected {}",
+            prepared.algorithm.as_str()
+        )));
+    }
+
     // Pin validation algorithms strictly to the key's algorithm.
     let mut pinned_validation = validation.clone();
-    pinned_validation.algorithms = vec![expected_alg];
+    pinned_validation.algorithms = vec![prepared.expected_alg];
 
-    jsonwebtoken::decode::<T>(token, &decoding_key, &pinned_validation)
+    jsonwebtoken::decode::<T>(token, &prepared.decoding_key, &pinned_validation)
         .map_err(|err| CoreError::Unauthorized(format!("JWT verification failed: {err}")))
+}
+
+pub(crate) fn verify_jwt_with_decoded_header<T: DeserializeOwned>(
+    token: &str,
+    header: &Header,
+    jwk: &PublicJwk,
+    validation: &Validation,
+) -> Result<TokenData<T>, CoreError> {
+    let prepared = prepare_decoding_key(jwk)?;
+    verify_jwt_with_prepared_key(token, header, &prepared, validation)
 }
 
 /// External upstream JWK entry (supports `RS256` RSA, `ES256` P-256 EC, and `EdDSA` Ed25519 keys).

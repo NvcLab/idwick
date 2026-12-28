@@ -626,3 +626,98 @@ async fn impersonated_session_propagates_act_claim_blocks_refresh_and_caps_ttl()
             .is_err()
     );
 }
+
+#[tokio::test]
+async fn rbac_enricher_skips_storage_when_client_preloaded_and_roles_not_requested() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct CountingStorage {
+        inner: Arc<MemoryStorage>,
+        begins: AtomicUsize,
+    }
+
+    #[async_trait]
+    impl Storage for CountingStorage {
+        async fn begin(&self) -> Result<Box<dyn idwick_core::ports::UnitOfWork>, CoreError> {
+            self.begins.fetch_add(1, Ordering::SeqCst);
+            self.inner.begin().await
+        }
+        async fn sync_oauth_clients(&self, clients: &[OAuthClient]) -> Result<usize, CoreError> {
+            self.inner.sync_oauth_clients(clients).await
+        }
+        async fn sync_telegram_bots(
+            &self,
+            bots: &[idwick_core::domain::TelegramBot],
+        ) -> Result<usize, CoreError> {
+            self.inner.sync_telegram_bots(bots).await
+        }
+        async fn cleanup_expired(
+            &self,
+            now: OffsetDateTime,
+            audit_retention: Duration,
+        ) -> Result<idwick_core::domain::RetentionCleanupReport, CoreError> {
+            self.inner.cleanup_expired(now, audit_retention).await
+        }
+        async fn health_check(&self) -> Result<(), CoreError> {
+            self.inner.health_check().await
+        }
+    }
+
+    let now = OffsetDateTime::from_unix_timestamp(1_760_000_000).unwrap();
+    let mem = Arc::new(MemoryStorage::new());
+    let counting = Arc::new(CountingStorage {
+        inner: Arc::clone(&mem),
+        begins: AtomicUsize::new(0),
+    });
+    let enricher = RbacClaimsEnricher::new(counting.clone());
+
+    let client = OAuthClient {
+        client_id: ClientId::new("fast-app").unwrap(),
+        name: "Fast App".into(),
+        client_secret_hash: None,
+        redirect_uris: vec![REDIRECT_URI.into()],
+        post_logout_redirect_uris: Vec::new(),
+        allowed_scopes: vec!["openid".into(), "profile".into()],
+        allowed_grants: DEFAULT_OAUTH_GRANTS.iter().map(|s| (*s).into()).collect(),
+        signing_algorithm: SigningAlgorithm::EdDsa,
+        is_public: true,
+        backchannel_logout_uri: None,
+        backchannel_logout_session_required: false,
+        custom_claims_config: None,
+        created_at: now,
+        updated_at: now,
+    };
+    let user = User {
+        id: UserId::new_at(now),
+        username: Some("alice".into()),
+        display_name: Some("Alice".into()),
+        avatar_url: None,
+        email: Some("alice@example.com".into()),
+        email_verified_at: Some(now),
+        role: UserRole::User,
+        locale: None,
+        zoneinfo: None,
+        preferences: json!({}),
+        created_at: now,
+        updated_at: now,
+    };
+
+    let enriched = enricher
+        .enrich(&ClaimsContext {
+            user,
+            client_id: client.client_id.clone(),
+            client: Some(client),
+            scopes: vec!["openid".into(), "profile".into()],
+        })
+        .await
+        .unwrap();
+
+    assert!(enriched.id_token.is_empty());
+    assert!(enriched.access_token.is_empty());
+    assert!(enriched.userinfo.is_empty());
+    assert_eq!(
+        counting.begins.load(Ordering::SeqCst),
+        0,
+        "preloaded client without roles scope must perform zero DB transactions"
+    );
+}

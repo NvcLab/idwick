@@ -59,22 +59,47 @@ fn resolve_claim_source(user: &User, source: &CustomClaimSource) -> Option<Value
 #[async_trait]
 impl ClaimsEnricher for RbacClaimsEnricher {
     async fn enrich(&self, ctx: &ClaimsContext) -> Result<EnrichedClaims, CoreError> {
-        let (client, assignments) = {
+        let has_roles_scope = ctx.scopes.iter().any(|s| s == "roles");
+
+        let (fetched_client, assignments) = if let Some(ref preloaded) = ctx.client {
+            let include_roles = has_roles_scope
+                || preloaded
+                    .custom_claims_config
+                    .as_ref()
+                    .is_some_and(|cfg| cfg.include_roles_without_scope);
+            let assignments = if include_roles {
+                let mut tx = self.storage.begin().await?;
+                let roles = tx
+                    .list_user_client_roles(ctx.user.id, Some(&ctx.client_id))
+                    .await?;
+                tx.commit().await?;
+                roles
+            } else {
+                Vec::new()
+            };
+            (None, assignments)
+        } else {
             let mut tx = self.storage.begin().await?;
             let client = tx.find_oauth_client(&ctx.client_id).await?;
-            let assignments = tx
-                .list_user_client_roles(ctx.user.id, Some(&ctx.client_id))
-                .await?;
+            let include_roles = has_roles_scope
+                || client
+                    .as_ref()
+                    .and_then(|c| c.custom_claims_config.as_ref())
+                    .is_some_and(|cfg| cfg.include_roles_without_scope);
+            let assignments = if include_roles {
+                tx.list_user_client_roles(ctx.user.id, Some(&ctx.client_id))
+                    .await?
+            } else {
+                Vec::new()
+            };
             tx.commit().await?;
             (client, assignments)
         };
 
-        let config = client
-            .as_ref()
-            .and_then(|c| c.custom_claims_config.as_ref());
+        let client_ref = ctx.client.as_ref().or(fetched_client.as_ref());
+        let config = client_ref.and_then(|c| c.custom_claims_config.as_ref());
 
         let mut enriched = EnrichedClaims::default();
-        let has_roles_scope = ctx.scopes.iter().any(|s| s == "roles");
         let include_roles =
             has_roles_scope || config.is_some_and(|cfg| cfg.include_roles_without_scope);
 

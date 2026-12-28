@@ -544,6 +544,68 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
                 .unwrap()
         );
         tx.commit().await.unwrap();
+
+        // Pool-level single-JOIN active session lookup: revoked session must not be returned.
+        assert!(
+            storage
+                .find_active_session_with_user(keep_session.session_hash.expose_secret(), now)
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    // 7b. Pool-level single-JOIN active session lookup: active vs expired vs unknown.
+    {
+        let active_session = Session {
+            id: SessionId::new_at(now + Duration::seconds(10)),
+            user_id: user.id,
+            session_hash: SecretString::from(format!("sess-join-active-{suffix}")),
+            user_agent: Some("Firefox".into()),
+            ip_address: Some("198.51.100.45".into()),
+            amr: vec!["pwd".into()],
+            impersonated_by: None,
+            impersonation_reason: None,
+            last_seen_at: now + Duration::seconds(10),
+            expires_at: now + Duration::hours(1),
+            revoked_at: None,
+            created_at: now + Duration::seconds(10),
+        };
+        let mut tx = storage.begin().await.unwrap();
+        tx.create_session(&active_session).await.unwrap();
+        tx.commit().await.unwrap();
+
+        let (found_session, found_user) = storage
+            .find_active_session_with_user(
+                active_session.session_hash.expose_secret(),
+                now + Duration::minutes(30),
+            )
+            .await
+            .unwrap()
+            .expect("active session + user must be returned");
+        assert_eq!(found_session.id, active_session.id);
+        assert_eq!(found_user.id, user.id);
+
+        // Expired at boundary (`now == expires_at`) must fail closed.
+        assert!(
+            storage
+                .find_active_session_with_user(
+                    active_session.session_hash.expose_secret(),
+                    active_session.expires_at,
+                )
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        // Unknown hash must return None.
+        assert!(
+            storage
+                .find_active_session_with_user("nonexistent-session-hash", now)
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 
     // 8. Refresh token atomic consumption under concurrency + family revocation.
