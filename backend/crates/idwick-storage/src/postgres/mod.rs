@@ -144,7 +144,7 @@ impl PostgresStorage {
             .map_err(|err| map_sqlx_error(&err, "acquire migration advisory lock"))?;
 
         let migrate_result = MIGRATOR
-            .run_direct(&mut conn)
+            .run_direct(None, &mut conn, false)
             .await
             .map_err(|err| CoreError::Storage(format!("failed to run migrations: {err}")));
 
