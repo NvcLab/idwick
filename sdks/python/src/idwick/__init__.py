@@ -1,6 +1,14 @@
 """Thin OpenAPI-backed Python SDK for idwick."""
 
-from idwick.client import MAX_INTERNAL_BATCH_SIZE, AsyncIdwickClient, IdwickClient
+from idwick._http import MAX_RESPONSE_BYTES
+from idwick.client import (
+    MAX_INTERNAL_BATCH_SIZE,
+    AsyncIdwickClient,
+    IdwickClient,
+    build_authorization_url,
+    compute_pkce_s256_challenge,
+    generate_pkce_pair,
+)
 from idwick.errors import (
     IdwickApiError,
     IdwickConfigError,
@@ -18,6 +26,7 @@ from idwick.jwt import (
 )
 from idwick.models import (
     AccessTokenClaims,
+    ActorClaim,
     ApiProblem,
     DeletePasskeyResponse,
     DeviceAuthorizationResponse,
@@ -40,12 +49,14 @@ from idwick.models import (
     PasskeyRegisterStartRequest,
     PasskeyRegisterStartResponse,
     PasskeysListResponse,
+    PkcePair,
     ProfileResponse,
     ProviderInfoDto,
     ProvidersListResponse,
     TokenResponse,
     UiConfigResponse,
     UpdatePasskeyLabelRequest,
+    UserInfoResponse,
 )
 
 __version__ = "0.6.0"
@@ -54,7 +65,9 @@ __all__ = [
     "DEFAULT_ALLOWED_ALGORITHMS",
     "DEFAULT_HTTP_TIMEOUT",
     "MAX_INTERNAL_BATCH_SIZE",
+    "MAX_RESPONSE_BYTES",
     "AccessTokenClaims",
+    "ActorClaim",
     "ApiProblem",
     "AsyncIdwickClient",
     "AsyncJwksCache",
@@ -84,6 +97,7 @@ __all__ = [
     "PasskeyRegisterStartRequest",
     "PasskeyRegisterStartResponse",
     "PasskeysListResponse",
+    "PkcePair",
     "ProfileResponse",
     "ProviderInfoDto",
     "ProvidersListResponse",
@@ -92,7 +106,11 @@ __all__ = [
     "TokenResponse",
     "UiConfigResponse",
     "UpdatePasskeyLabelRequest",
+    "UserInfoResponse",
     "__version__",
+    "build_authorization_url",
+    "compute_pkce_s256_challenge",
+    "generate_pkce_pair",
     "verify_access_token_async",
     "verify_access_token_sync",
     "verify_id_token_async",

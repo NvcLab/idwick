@@ -412,3 +412,183 @@ async def test_async_client_m2m_introspect_and_device_flow() -> None:
 
         tokens = await client.exchange_device_code(client_id="cli-app", device_code=dev.device_code)
         assert tokens.access_token == "device-at-1"
+
+
+async def test_pkce_helpers_split_horizon_discovery_ttl_and_oauth_parity() -> None:
+    import asyncio
+
+    from idwick import (
+        MAX_RESPONSE_BYTES,
+        IdwickError,
+        UserInfoResponse,
+        build_authorization_url,
+        compute_pkce_s256_challenge,
+        generate_pkce_pair,
+    )
+
+    # RFC 7636 Appendix B test vector + length validation
+    assert (
+        compute_pkce_s256_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")
+        == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+    )
+    with pytest.raises(IdwickConfigError):
+        compute_pkce_s256_challenge("too-short")
+
+    pkce = generate_pkce_pair()
+    assert pkce.code_challenge_method == "S256"
+    assert "[REDACTED]" in repr(pkce)
+    assert pkce.code_verifier not in repr(pkce)
+
+    auth_url = build_authorization_url(
+        authorization_endpoint="https://public.auth.example.com/oauth/authorize",
+        client_id="app-1",
+        redirect_uri="https://app.example.com/callback",
+        state="st-1",
+        nonce="nc-1",
+        code_challenge=pkce.code_challenge,
+    )
+    assert "code_challenge_method=S256" in auth_url
+    assert "nonce=nc-1" in auth_url
+
+    discovery_calls = 0
+    revoked_calls = 0
+    clock_now = 100.0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal discovery_calls, revoked_calls
+        if request.url == httpx.URL("http://127.0.0.1:8080/.well-known/openid-configuration"):
+            discovery_calls += 1
+            return httpx.Response(
+                200,
+                json={
+                    "issuer": "https://public.auth.example.com",
+                    "authorization_endpoint": "https://public.auth.example.com/oauth/authorize",
+                    "token_endpoint": "https://public.auth.example.com/oauth/token",
+                    "userinfo_endpoint": "https://public.auth.example.com/oauth/userinfo",
+                    "jwks_uri": "https://public.auth.example.com/.well-known/jwks.json",
+                    "backchannel_logout_supported": True,
+                    "backchannel_logout_session_supported": True,
+                },
+            )
+        if request.url.path == "/oauth/token":
+            return httpx.Response(
+                200,
+                json={
+                    "access_token": "tok-1",
+                    "token_type": "Bearer",
+                    "expires_in": 600,
+                    "refresh_token": "rt-2",
+                },
+            )
+        if request.url.path == "/oauth/revoke":
+            revoked_calls += 1
+            return httpx.Response(200)
+        if request.url.path == "/oauth/userinfo":
+            assert request.headers["authorization"] == "Bearer tok-1"
+            return httpx.Response(
+                200,
+                json={
+                    "sub": "user-1",
+                    "email": "alice@example.com",
+                    "roles": ["admin"],
+                    "act": {"sub": "actor-1"},
+                },
+            )
+        if request.url.path == "/oversized":
+            return httpx.Response(200, content=b"x" * (MAX_RESPONSE_BYTES + 64))
+        return httpx.Response(404)
+
+    # Sync client: split-horizon discovery + TTL + new OAuth parity methods
+    with IdwickClient(
+        "http://127.0.0.1:8080",
+        issuer="https://public.auth.example.com",
+        discovery_ttl_seconds=60.0,
+        clock=lambda: clock_now,
+        transport=httpx.MockTransport(handler),
+    ) as sync_client:
+        d1 = sync_client.get_discovery()
+        assert d1.backchannel_logout_supported is True
+        assert d1.backchannel_logout_session_supported is True
+        assert discovery_calls == 1
+
+        clock_now += 30.0
+        assert sync_client.get_discovery() is d1
+        assert discovery_calls == 1
+
+        clock_now += 31.0
+        sync_client.get_discovery()
+        assert discovery_calls == 2
+
+        exchanged = sync_client.exchange_code(
+            code="code-1",
+            redirect_uri="https://app.example.com/callback",
+            client_id="app-1",
+            code_verifier=pkce.code_verifier,
+        )
+        assert exchanged.access_token == "tok-1"
+
+        refreshed = sync_client.refresh_token("rt-1", client_id="app-1", scope="openid")
+        assert refreshed.refresh_token == "rt-2"
+
+        sync_client.revoke_token("rt-2", client_id="app-1", token_type_hint="refresh_token")
+        assert revoked_calls == 1
+
+        userinfo = sync_client.get_userinfo("tok-1")
+        assert isinstance(userinfo, UserInfoResponse)
+        assert userinfo.sub == "user-1"
+        assert userinfo.act is not None
+        assert userinfo.act.sub == "actor-1"
+
+        with pytest.raises(IdwickError):
+            sync_client.get_userinfo("tok-1", userinfo_endpoint="http://127.0.0.1:8080/oversized")
+
+    # Async client: concurrent discovery coalescing + parity methods
+    async_discovery_calls = 0
+
+    async def async_handler(request: httpx.Request) -> httpx.Response:
+        nonlocal async_discovery_calls
+        if request.url.path == "/.well-known/openid-configuration":
+            async_discovery_calls += 1
+            await asyncio.sleep(0.02)
+            return httpx.Response(
+                200,
+                json={
+                    "issuer": "https://public.auth.example.com",
+                    "authorization_endpoint": "https://public.auth.example.com/oauth/authorize",
+                    "token_endpoint": "https://public.auth.example.com/oauth/token",
+                    "userinfo_endpoint": "https://public.auth.example.com/oauth/userinfo",
+                    "jwks_uri": "https://public.auth.example.com/.well-known/jwks.json",
+                },
+            )
+        return handler(request)
+
+    async with AsyncIdwickClient(
+        "http://127.0.0.1:8080",
+        issuer="https://public.auth.example.com",
+        discovery_ttl_seconds=60.0,
+        clock=lambda: clock_now,
+        transport=httpx.MockTransport(async_handler),
+    ) as async_client:
+        r1, r2 = await asyncio.gather(
+            async_client.get_discovery(),
+            async_client.get_discovery(),
+        )
+        assert r1 is r2
+        assert async_discovery_calls == 1
+
+        ex = await async_client.exchange_code(
+            code="code-1",
+            redirect_uri="https://app.example.com/callback",
+            client_id="app-1",
+            code_verifier=pkce.code_verifier,
+        )
+        assert ex.access_token == "tok-1"
+
+        rf = await async_client.refresh_token("rt-1", client_id="app-1")
+        assert rf.refresh_token == "rt-2"
+
+        await async_client.revoke_token("rt-2", client_id="app-1")
+        assert revoked_calls == 2
+
+        ui = await async_client.get_userinfo("tok-1")
+        assert ui.email == "alice@example.com"

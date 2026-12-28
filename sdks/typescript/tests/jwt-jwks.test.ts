@@ -5,8 +5,10 @@ import {
   IdwickConfigError,
   IdwickTokenError,
   JwksCache,
+  MAX_RESPONSE_BYTES,
   verifyAccessToken,
   verifyIdToken,
+  type ActorClaim,
 } from '../src/index.js'
 
 const ISSUER = 'https://auth.example.com'
@@ -401,5 +403,162 @@ describe('JWT verification and JWKS caching', () => {
     expect(getCallCount()).toBe(3)
     expect(entry4.localJwkSet).not.toBe(entry1.localJwkSet)
     expect(entry4.sigKeysByKid.get('reuse-2')).toStrictEqual(key2.publicJwk)
+  })
+
+  it('rejects logout_token (typ=logout+jwt, events claim) and unexpected typ as id_token', async () => {
+    const key1 = await makeEd25519Key('bcl-1')
+    const state = { keys: [key1.publicJwk], etag: '"bcl-etag"' }
+    const { mockFetch } = makeJwksFetch(state)
+    const cache = new JwksCache({ jwksUri: JWKS_URI, fetch: mockFetch })
+    const nowSec = Math.floor(Date.now() / 1000)
+
+    // Back-channel logout token per OIDC BCL 1.0 §2.4
+    const logoutToken = await new SignJWT({
+      jti: 'logout-jti-1',
+      sid: 'sess-1',
+      events: { 'http://schemas.openid.net/event/backchannel-logout': {} },
+    })
+      .setProtectedHeader({ alg: 'EdDSA', kid: 'bcl-1', typ: 'logout+jwt' })
+      .setIssuer(ISSUER)
+      .setSubject('user-1')
+      .setAudience(AUDIENCE)
+      .setIssuedAt(nowSec - 5)
+      .setExpirationTime(nowSec + 300)
+      .sign(key1.privateKey)
+
+    await expect(
+      verifyIdToken(logoutToken, { issuer: ISSUER, audience: AUDIENCE, jwksCache: cache }),
+    ).rejects.toMatchObject({ code: 'invalid_token_use' })
+
+    // Token with events claim even with typ: "JWT"
+    const eventsToken = await new SignJWT({
+      events: { 'http://schemas.openid.net/event/backchannel-logout': {} },
+    })
+      .setProtectedHeader({ alg: 'EdDSA', kid: 'bcl-1', typ: 'JWT' })
+      .setIssuer(ISSUER)
+      .setSubject('user-1')
+      .setAudience(AUDIENCE)
+      .setIssuedAt(nowSec - 5)
+      .setExpirationTime(nowSec + 300)
+      .sign(key1.privateKey)
+
+    await expect(
+      verifyIdToken(eventsToken, { issuer: ISSUER, audience: AUDIENCE, jwksCache: cache }),
+    ).rejects.toMatchObject({ code: 'invalid_token_use' })
+
+    // Unexpected typ (at+jwt)
+    const atTypToken = await new SignJWT({})
+      .setProtectedHeader({ alg: 'EdDSA', kid: 'bcl-1', typ: 'at+jwt' })
+      .setIssuer(ISSUER)
+      .setSubject('user-1')
+      .setAudience(AUDIENCE)
+      .setIssuedAt(nowSec - 5)
+      .setExpirationTime(nowSec + 300)
+      .sign(key1.privateKey)
+
+    await expect(
+      verifyIdToken(atTypToken, { issuer: ISSUER, audience: AUDIENCE, jwksCache: cache }),
+    ).rejects.toMatchObject({ code: 'invalid_token_use' })
+  })
+
+  it('enforces OIDC Core §3.1.3.7 azp validation for multi-audience ID tokens', async () => {
+    const key1 = await makeEd25519Key('azp-1')
+    const state = { keys: [key1.publicJwk], etag: '"azp-etag"' }
+    const { mockFetch } = makeJwksFetch(state)
+    const cache = new JwksCache({ jwksUri: JWKS_URI, fetch: mockFetch })
+    const nowSec = Math.floor(Date.now() / 1000)
+
+    const signId = (payload: Record<string, unknown>, aud: string | string[]) =>
+      new SignJWT(payload)
+        .setProtectedHeader({ alg: 'EdDSA', kid: 'azp-1', typ: 'JWT' })
+        .setIssuer(ISSUER)
+        .setSubject('user-1')
+        .setAudience(aud)
+        .setIssuedAt(nowSec - 5)
+        .setExpirationTime(nowSec + 300)
+        .sign(key1.privateKey)
+
+    // Multi-aud missing azp -> rejected
+    const missingAzp = await signId({}, [AUDIENCE, 'other-api'])
+    await expect(
+      verifyIdToken(missingAzp, { issuer: ISSUER, audience: AUDIENCE, jwksCache: cache }),
+    ).rejects.toMatchObject({ code: 'invalid_audience' })
+
+    // Multi-aud wrong azp -> rejected
+    const wrongAzp = await signId({ azp: 'other-api' }, [AUDIENCE, 'other-api'])
+    await expect(
+      verifyIdToken(wrongAzp, { issuer: ISSUER, audience: AUDIENCE, jwksCache: cache }),
+    ).rejects.toMatchObject({ code: 'invalid_audience' })
+
+    // Multi-aud matching azp -> accepted
+    const matchingAzp = await signId(
+      { azp: AUDIENCE, sid: 's-1', amr: ['pwd'], act: { sub: 'admin-1' } satisfies ActorClaim },
+      [AUDIENCE, 'other-api'],
+    )
+    const claims = await verifyIdToken(matchingAzp, {
+      issuer: ISSUER,
+      audience: AUDIENCE,
+      jwksCache: cache,
+    })
+    expect(claims.azp).toBe(AUDIENCE)
+    expect(claims.sid).toBe('s-1')
+    expect(claims.amr).toEqual(['pwd'])
+    expect(claims.act?.sub).toBe('admin-1')
+
+    // Explicit authorizedParty override
+    const customAzp = await signId({ azp: 'partner-client' }, [AUDIENCE, 'partner-client'])
+    const customClaims = await verifyIdToken(customAzp, {
+      issuer: ISSUER,
+      audience: [AUDIENCE, 'partner-client'],
+      authorizedParty: 'partner-client',
+      jwksCache: cache,
+    })
+    expect(customClaims.azp).toBe('partner-client')
+
+    // Single-aud with wrong azp -> rejected
+    const singleAudWrongAzp = await signId({ azp: 'evil-client' }, AUDIENCE)
+    await expect(
+      verifyIdToken(singleAudWrongAzp, { issuer: ISSUER, audience: AUDIENCE, jwksCache: cache }),
+    ).rejects.toMatchObject({ code: 'invalid_audience' })
+  })
+
+  it('excludes non-signing keys from keyIds, caps JWKS size, and enforces HTTPS policy', async () => {
+    const key1 = await makeEd25519Key('sig-key')
+    const encKey: JWK = { ...key1.publicJwk, kid: 'enc-key', use: 'enc' }
+    let observedRedirect: RequestRedirect | undefined
+
+    const mockFetch: typeof globalThis.fetch = async (_input, init) => {
+      observedRedirect = init?.redirect
+      return new Response(JSON.stringify({ keys: [encKey, key1.publicJwk] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }
+
+    const cache = new JwksCache({ jwksUri: JWKS_URI, fetch: mockFetch })
+    await cache.getCachedKeySet()
+    expect(observedRedirect).toBe('error')
+    expect(cache.hasKeyId('sig-key')).toBe(true)
+    expect(cache.hasKeyId('enc-key')).toBe(false)
+
+    // Oversized JWKS (> 1 MiB) rejected
+    const hugeFetch: typeof globalThis.fetch = async () =>
+      new Response('x'.repeat(MAX_RESPONSE_BYTES + 128), { status: 200 })
+    const hugeCache = new JwksCache({ jwksUri: JWKS_URI, fetch: hugeFetch })
+    await expect(hugeCache.getCachedKeySet()).rejects.toMatchObject({ code: 'jwks_fetch_failed' })
+
+    // Plain http:// non-loopback rejected by default, allowed with opt-in; loopback allowed by default
+    expect(() => new JwksCache({ jwksUri: 'http://auth.example.com/.well-known/jwks.json' })).toThrow(
+      IdwickConfigError,
+    )
+    expect(
+      () =>
+        new JwksCache({
+          jwksUri: 'http://auth.example.com/.well-known/jwks.json',
+          allowInsecureHttp: true,
+        }),
+    ).not.toThrow()
+    expect(() => new JwksCache({ jwksUri: 'http://127.0.0.1:8080/.well-known/jwks.json' })).not.toThrow()
+    expect(() => new JwksCache({ jwksUri: 'http://[::1]:8080/.well-known/jwks.json' })).not.toThrow()
   })
 })

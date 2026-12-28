@@ -477,4 +477,97 @@ describe('OIDC PKCE helpers and IdwickClient internal APIs', () => {
     expect(d4.issuer).toBe(BASE_URL)
     expect(calls).toBe(2)
   })
+
+  it('hardens redirects, non-object 200 JSON, split-horizon discovery, revokeToken, and refreshToken', async () => {
+    const seenCalls: Array<{ url: string; redirect?: RequestRedirect; body?: string }> = []
+
+    const mockFetch: typeof globalThis.fetch = async (input, init) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      const bodyStr = init?.body instanceof URLSearchParams ? init.body.toString() : undefined
+      seenCalls.push({ url, redirect: init?.redirect, body: bodyStr })
+
+      if (url === 'http://127.0.0.1:8080/.well-known/openid-configuration') {
+        return new Response(
+          JSON.stringify({
+            issuer: 'https://public.auth.example.com',
+            authorization_endpoint: 'https://public.auth.example.com/oauth/authorize',
+            token_endpoint: 'https://public.auth.example.com/oauth/token',
+            userinfo_endpoint: 'https://public.auth.example.com/oauth/userinfo',
+            jwks_uri: 'https://public.auth.example.com/.well-known/jwks.json',
+            backchannel_logout_supported: true,
+            backchannel_logout_session_supported: true,
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url === 'http://127.0.0.1:8080/oauth/token') {
+        return new Response(
+          JSON.stringify({
+            access_token: 'refreshed-at',
+            token_type: 'Bearer',
+            expires_in: 600,
+            refresh_token: 'refreshed-rt',
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (url === 'http://127.0.0.1:8080/oauth/revoke') {
+        return new Response(null, { status: 200 })
+      }
+      if (url === 'http://127.0.0.1:8080/null-json') {
+        return new Response('null', {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        })
+      }
+      return new Response(null, { status: 404 })
+    }
+
+    // Invalid issuer override rejected
+    expect(
+      () => new IdwickClient({ baseUrl: 'https://auth.example.com', issuer: 'not-a-url' }),
+    ).toThrow(IdwickConfigError)
+
+    // Split-horizon: fetch discovery from loopback baseUrl while validating public HTTPS issuer
+    const client = new IdwickClient({
+      baseUrl: 'http://127.0.0.1:8080',
+      issuer: 'https://public.auth.example.com',
+      fetch: mockFetch,
+    })
+
+    const doc = await client.fetchDiscovery()
+    expect(doc.issuer).toBe('https://public.auth.example.com')
+    expect(doc.backchannel_logout_supported).toBe(true)
+    expect(doc.backchannel_logout_session_supported).toBe(true)
+
+    const refreshed = await client.refreshToken({
+      clientId: 'app-1',
+      refreshToken: 'rt-old',
+      clientSecret: 'sec-1',
+      scope: 'openid',
+    })
+    expect(refreshed.access_token).toBe('refreshed-at')
+
+    await client.revokeToken({
+      clientId: 'app-1',
+      token: 'rt-old',
+      tokenTypeHint: 'refresh_token',
+      clientSecret: 'sec-1',
+    })
+
+    // Every fetch call must pass redirect: 'error'
+    expect(seenCalls.length).toBeGreaterThanOrEqual(3)
+    for (const c of seenCalls) {
+      expect(c.redirect).toBe('error')
+    }
+
+    // 200 OK with `null` JSON body must throw IdwickApiError instead of returning null
+    await expect(
+      client.refreshToken({
+        clientId: 'app-1',
+        refreshToken: 'rt-old',
+        tokenEndpoint: 'http://127.0.0.1:8080/null-json',
+      }),
+    ).rejects.toMatchObject({ name: 'IdwickApiError', code: 'invalid_json' })
+  })
 })

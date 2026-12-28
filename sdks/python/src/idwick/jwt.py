@@ -35,7 +35,7 @@ def _validate_algorithms(algorithms: Sequence[str] | None) -> list[str]:
 def _parse_and_check_header(
     token: str,
     allowed_algorithms: Sequence[str],
-) -> tuple[str | None, str]:
+) -> tuple[str | None, str, object]:
     if not token or not isinstance(token, str):
         raise IdwickTokenError("malformed_token", "JWT must be a non-empty string")
     try:
@@ -51,7 +51,7 @@ def _parse_and_check_header(
         )
     raw_kid = header.get("kid")
     kid = raw_kid if isinstance(raw_kid, str) and raw_kid else None
-    return kid, alg
+    return kid, alg, header.get("typ")
 
 
 def _select_jwk(
@@ -121,8 +121,8 @@ def _decode_with_key(
     return payload
 
 
-def _extract_roles(payload: dict[str, Any]) -> tuple[str, ...]:
-    raw = payload.get("roles")
+def _extract_str_tuple(payload: dict[str, Any], key: str) -> tuple[str, ...]:
+    raw = payload.get(key)
     if isinstance(raw, list):
         return tuple(item for item in raw if isinstance(item, str))
     return ()
@@ -133,6 +133,15 @@ def _extract_actor(payload: dict[str, Any]) -> ActorClaim | None:
     if isinstance(raw, dict) and isinstance(raw.get("sub"), str) and raw["sub"]:
         return ActorClaim(sub=raw["sub"])
     return None
+
+
+def _parse_optional_int_claim(payload: dict[str, Any], key: str) -> int | None:
+    raw = payload.get(key)
+    if raw is None:
+        return None
+    if isinstance(raw, bool) or not isinstance(raw, int):
+        raise IdwickTokenError("malformed_token", f"JWT {key} claim must be an integer")
+    return raw
 
 
 def _to_access_claims(payload: dict[str, Any]) -> AccessTokenClaims:
@@ -151,10 +160,13 @@ def _to_access_claims(payload: dict[str, Any]) -> AccessTokenClaims:
         exp=int(payload["exp"]),
         iat=int(payload["iat"]),
         jti=str(payload["jti"]) if payload.get("jti") is not None else None,
+        sid=payload["sid"] if isinstance(payload.get("sid"), str) else None,
+        client_id=payload["client_id"] if isinstance(payload.get("client_id"), str) else None,
+        amr=_extract_str_tuple(payload, "amr"),
         scope=str(payload.get("scope", "")),
         token_use="access",  # noqa: S106
         role=payload["role"] if isinstance(payload.get("role"), str) else None,
-        roles=_extract_roles(payload),
+        roles=_extract_str_tuple(payload, "roles"),
         act=_extract_actor(payload),
         email=payload["email"] if isinstance(payload.get("email"), str) else None,
         email_verified=(
@@ -171,24 +183,99 @@ def _to_access_claims(payload: dict[str, Any]) -> AccessTokenClaims:
     )
 
 
-def _to_id_claims(payload: dict[str, Any], *, expected_nonce: str | None) -> IdTokenClaims:
+def _validate_id_token_azp(
+    payload: dict[str, Any],
+    *,
+    expected_audience: str | Sequence[str],
+    authorized_party: str | None,
+) -> str | None:
+    expected_audiences = (
+        [expected_audience] if isinstance(expected_audience, str) else list(expected_audience)
+    )
+    expected_azp = (
+        authorized_party
+        if authorized_party is not None
+        else (expected_audiences[0] if len(expected_audiences) == 1 else None)
+    )
+    aud_claim = payload.get("aud")
+    has_multiple_aud = isinstance(aud_claim, list) and len(aud_claim) > 1
+    has_azp = "azp" in payload and payload["azp"] is not None
+
+    if has_azp:
+        raw_azp = payload["azp"]
+        if not isinstance(raw_azp, str) or not raw_azp:
+            raise IdwickTokenError(
+                "invalid_audience",
+                "ID token azp claim must be a non-empty string",
+            )
+        if expected_azp is not None:
+            if raw_azp != expected_azp:
+                raise IdwickTokenError("invalid_audience", "ID token azp claim mismatch")
+        elif raw_azp not in expected_audiences:
+            raise IdwickTokenError(
+                "invalid_audience",
+                "ID token azp claim is not in allowed audiences",
+            )
+        return raw_azp
+
+    if has_multiple_aud:
+        raise IdwickTokenError(
+            "invalid_audience",
+            "ID token with multiple audiences must include an azp claim",
+        )
+    return None
+
+
+def _to_id_claims(
+    payload: dict[str, Any],
+    *,
+    header_typ: object,
+    expected_audience: str | Sequence[str],
+    authorized_party: str | None,
+    expected_nonce: str | None,
+) -> IdTokenClaims:
+    # OIDC Back-Channel Logout 1.0 §2.4 & §2.8: reject logout+jwt and any non-JWT typ header.
+    if header_typ is not None and (not isinstance(header_typ, str) or header_typ.lower() != "jwt"):
+        raise IdwickTokenError(
+            "invalid_token_use",
+            f"ID token has disallowed typ header {header_typ!r}",
+        )
     if "token_use" in payload and payload["token_use"] is not None:
         raise IdwickTokenError(
             "invalid_token_use",
             "JWT has token_use set and is not an OIDC id_token",
         )
+    if "events" in payload:
+        raise IdwickTokenError(
+            "invalid_token_use",
+            "JWT has events claim and is not an OIDC id_token",
+        )
     sub = payload.get("sub")
     if not isinstance(sub, str) or not sub:
         raise IdwickTokenError("malformed_token", "JWT is missing a valid sub claim")
+
+    azp = _validate_id_token_azp(
+        payload,
+        expected_audience=expected_audience,
+        authorized_party=authorized_party,
+    )
+
     if expected_nonce is not None and payload.get("nonce") != expected_nonce:
         raise IdwickTokenError("invalid_nonce", "ID token nonce mismatch")
+
+    auth_time = _parse_optional_int_claim(payload, "auth_time")
+
     return IdTokenClaims(
         iss=str(payload["iss"]),
         sub=sub,
         aud=payload["aud"],
         exp=int(payload["exp"]),
         iat=int(payload["iat"]),
-        auth_time=int(payload["auth_time"]) if payload.get("auth_time") is not None else None,
+        sid=payload["sid"] if isinstance(payload.get("sid"), str) else None,
+        azp=azp,
+        client_id=payload["client_id"] if isinstance(payload.get("client_id"), str) else None,
+        amr=_extract_str_tuple(payload, "amr"),
+        auth_time=auth_time,
         nonce=payload["nonce"] if isinstance(payload.get("nonce"), str) else None,
         at_hash=payload["at_hash"] if isinstance(payload.get("at_hash"), str) else None,
         preferred_username=(
@@ -201,7 +288,7 @@ def _to_id_claims(payload: dict[str, Any], *, expected_nonce: str | None) -> IdT
         locale=payload["locale"] if isinstance(payload.get("locale"), str) else None,
         zoneinfo=payload["zoneinfo"] if isinstance(payload.get("zoneinfo"), str) else None,
         role=payload["role"] if isinstance(payload.get("role"), str) else None,
-        roles=_extract_roles(payload),
+        roles=_extract_str_tuple(payload, "roles"),
         act=_extract_actor(payload),
         email=payload["email"] if isinstance(payload.get("email"), str) else None,
         email_verified=(
@@ -219,13 +306,13 @@ def _verify_raw_sync(
     jwks_cache: SyncJwksCache,
     algorithms: Sequence[str] | None = None,
     leeway_seconds: int = 0,
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], object]:
     if not issuer:
         raise IdwickConfigError("issuer is required for JWT verification")
     if not audience:
         raise IdwickConfigError("audience is required for JWT verification")
     allowed = _validate_algorithms(algorithms)
-    kid, header_alg = _parse_and_check_header(token, allowed)
+    kid, header_alg, header_typ = _parse_and_check_header(token, allowed)
 
     key_set = jwks_cache.get_parsed_key_set()
     signing_key = _select_jwk(key_set, kid, expected_alg=header_alg)
@@ -235,7 +322,7 @@ def _verify_raw_sync(
     if signing_key is None:
         raise IdwickTokenError("unknown_kid", "No matching signing key found in JWKS")
 
-    return _decode_with_key(
+    payload = _decode_with_key(
         token,
         signing_key,
         issuer=issuer,
@@ -243,6 +330,7 @@ def _verify_raw_sync(
         allowed_algorithms=[header_alg],
         leeway_seconds=leeway_seconds,
     )
+    return payload, header_typ
 
 
 async def _verify_raw_async(
@@ -253,13 +341,13 @@ async def _verify_raw_async(
     jwks_cache: AsyncJwksCache,
     algorithms: Sequence[str] | None = None,
     leeway_seconds: int = 0,
-) -> dict[str, Any]:
+) -> tuple[dict[str, Any], object]:
     if not issuer:
         raise IdwickConfigError("issuer is required for JWT verification")
     if not audience:
         raise IdwickConfigError("audience is required for JWT verification")
     allowed = _validate_algorithms(algorithms)
-    kid, header_alg = _parse_and_check_header(token, allowed)
+    kid, header_alg, header_typ = _parse_and_check_header(token, allowed)
 
     key_set = await jwks_cache.get_parsed_key_set()
     signing_key = _select_jwk(key_set, kid, expected_alg=header_alg)
@@ -269,7 +357,7 @@ async def _verify_raw_async(
     if signing_key is None:
         raise IdwickTokenError("unknown_kid", "No matching signing key found in JWKS")
 
-    return _decode_with_key(
+    payload = _decode_with_key(
         token,
         signing_key,
         issuer=issuer,
@@ -277,6 +365,7 @@ async def _verify_raw_async(
         allowed_algorithms=[header_alg],
         leeway_seconds=leeway_seconds,
     )
+    return payload, header_typ
 
 
 def verify_access_token_sync(
@@ -289,7 +378,7 @@ def verify_access_token_sync(
     leeway_seconds: int = 0,
 ) -> AccessTokenClaims:
     """Synchronously verify an idwick JWT `access_token`."""
-    payload = _verify_raw_sync(
+    payload, _header_typ = _verify_raw_sync(
         token,
         issuer=issuer,
         audience=audience,
@@ -310,7 +399,7 @@ async def verify_access_token_async(
     leeway_seconds: int = 0,
 ) -> AccessTokenClaims:
     """Asynchronously verify an idwick JWT `access_token`."""
-    payload = await _verify_raw_async(
+    payload, _header_typ = await _verify_raw_async(
         token,
         issuer=issuer,
         audience=audience,
@@ -328,11 +417,12 @@ def verify_id_token_sync(
     audience: str | Sequence[str],
     jwks_cache: SyncJwksCache,
     nonce: str | None = None,
+    authorized_party: str | None = None,
     algorithms: Sequence[str] | None = None,
     leeway_seconds: int = 0,
 ) -> IdTokenClaims:
     """Synchronously verify an idwick OIDC `id_token`."""
-    payload = _verify_raw_sync(
+    payload, header_typ = _verify_raw_sync(
         token,
         issuer=issuer,
         audience=audience,
@@ -340,7 +430,13 @@ def verify_id_token_sync(
         algorithms=algorithms,
         leeway_seconds=leeway_seconds,
     )
-    return _to_id_claims(payload, expected_nonce=nonce)
+    return _to_id_claims(
+        payload,
+        header_typ=header_typ,
+        expected_audience=audience,
+        authorized_party=authorized_party,
+        expected_nonce=nonce,
+    )
 
 
 async def verify_id_token_async(
@@ -350,11 +446,12 @@ async def verify_id_token_async(
     audience: str | Sequence[str],
     jwks_cache: AsyncJwksCache,
     nonce: str | None = None,
+    authorized_party: str | None = None,
     algorithms: Sequence[str] | None = None,
     leeway_seconds: int = 0,
 ) -> IdTokenClaims:
     """Asynchronously verify an idwick OIDC `id_token`."""
-    payload = await _verify_raw_async(
+    payload, header_typ = await _verify_raw_async(
         token,
         issuer=issuer,
         audience=audience,
@@ -362,4 +459,10 @@ async def verify_id_token_async(
         algorithms=algorithms,
         leeway_seconds=leeway_seconds,
     )
-    return _to_id_claims(payload, expected_nonce=nonce)
+    return _to_id_claims(
+        payload,
+        header_typ=header_typ,
+        expected_audience=audience,
+        authorized_party=authorized_party,
+        expected_nonce=nonce,
+    )

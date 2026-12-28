@@ -23,12 +23,12 @@ _BEARER_SCHEME = HTTPBearer(auto_error=False)
 
 
 class IdwickAuth:
-    """FastAPI auth helper exposing `require_user()`, `require_admin()`, and `require_scopes()`.
+    """FastAPI auth helper exposing `require_user()`, `require_admin()`, `require_roles()`,
+    and `require_scopes()`.
 
     Note on `require_admin()`:
-    `require_admin()` enforces `user.role == "admin"` from the verified JWT claims.
-    By default, idwick emits `role` in `id_token` and `/oauth/userinfo`; to include `role`
-    inside `access_token` JWTs, configure a `ClaimsEnricher` on your idwick server.
+    `require_admin()` enforces `user.is_admin` (`user.role == "admin"` or `"admin" in user.roles`)
+    from the verified JWT claims.
     """
 
     def __init__(
@@ -37,21 +37,31 @@ class IdwickAuth:
         issuer: str,
         audience: str | Sequence[str],
         jwks_uri: str | None = None,
-        algorithms: Sequence[str] = DEFAULT_ALLOWED_ALGORITHMS,
+        algorithms: Sequence[str] | None = None,
         leeway_seconds: int = 0,
-        timeout: httpx.Timeout = DEFAULT_HTTP_TIMEOUT,
+        timeout: httpx.Timeout | None = None,
         transport: httpx.AsyncBaseTransport | None = None,
+        allow_insecure_http: bool | None = None,
         client: AsyncIdwickClient | None = None,
     ) -> None:
+        if client is not None and any(
+            opt is not None
+            for opt in (jwks_uri, algorithms, timeout, transport, allow_insecure_http)
+        ):
+            raise IdwickConfigError(
+                "Cannot pass jwks_uri, algorithms, timeout, transport, or "
+                "allow_insecure_http together with an existing client="
+            )
         self._owns_client = client is None
         self.client = client or AsyncIdwickClient(
             base_url=issuer,
             issuer=issuer,
             jwks_uri=jwks_uri,
             audience=audience,
-            algorithms=algorithms,
-            timeout=timeout,
+            algorithms=DEFAULT_ALLOWED_ALGORITHMS if algorithms is None else algorithms,
+            timeout=DEFAULT_HTTP_TIMEOUT if timeout is None else timeout,
             transport=transport,
+            allow_insecure_http=bool(allow_insecure_http),
         )
         self._audience = audience
         self._leeway_seconds = leeway_seconds
@@ -104,7 +114,7 @@ class IdwickAuth:
         return self._user_dep
 
     def require_admin(self) -> Callable[..., Coroutine[Any, Any, IdwickUser]]:
-        """Return a FastAPI dependency requiring an authenticated user with `role == "admin"`."""
+        """Return a FastAPI dependency requiring an authenticated admin user (`user.is_admin`)."""
         user_dep = self._user_dep
 
         async def _dependency(user: Annotated[IdwickUser, Depends(user_dep)]) -> IdwickUser:
@@ -112,6 +122,23 @@ class IdwickAuth:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="Administrator role required",
+                )
+            return user
+
+        return _dependency
+
+    def require_roles(self, *roles: str) -> Callable[..., Coroutine[Any, Any, IdwickUser]]:
+        """Return a FastAPI dependency requiring all specified roles."""
+        required = tuple(dict.fromkeys(r for r in roles if r))
+        if not required:
+            raise IdwickConfigError("require_roles() requires at least one non-empty role")
+        user_dep = self._user_dep
+
+        async def _dependency(user: Annotated[IdwickUser, Depends(user_dep)]) -> IdwickUser:
+            if not all(user.has_role(role) for role in required):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Insufficient user roles",
                 )
             return user
 

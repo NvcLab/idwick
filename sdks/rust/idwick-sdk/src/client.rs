@@ -4,6 +4,8 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use jsonwebtoken::{Algorithm, Validation};
 use reqwest::header::AUTHORIZATION;
 use secrecy::{ExposeSecret, SecretString};
@@ -12,16 +14,23 @@ use url::Url;
 use uuid::Uuid;
 
 use crate::error::IdwickError;
-use crate::jwks::{DEFAULT_JWKS_TTL, DEFAULT_KID_REFRESH_COOLDOWN, JwksCache};
+use crate::jwks::{
+    DEFAULT_JWKS_TTL, DEFAULT_KID_REFRESH_COOLDOWN, JwksCache, MAX_RESPONSE_BYTES,
+    ReadBoundedError, read_bounded_bytes, validate_http_url,
+};
 use crate::jwt::{
     DEFAULT_ALLOWED_ALGORITHMS, build_validation, validate_access_token_claims,
     validate_allowed_algorithms, validate_id_token_claims, verify_jwt_with_validations,
 };
 use crate::models::{
-    DiscoveryDocument, IdwickClaims, InternalTelegramMiniAppResponse, InternalUsersBatchResponse,
-    IntrospectResponse, TokenExchangeRequest, TokenResponse, UserInfoResponse,
+    DeviceAuthorizationResponse, DiscoveryDocument, IdwickClaims, InternalTelegramMiniAppResponse,
+    InternalUsersBatchResponse, IntrospectResponse, ProvidersListResponse, TokenExchangeRequest,
+    TokenResponse, UiConfigResponse, UserInfoResponse,
 };
 use crate::pkce::PkceChallenge;
+
+/// RFC 8628 OAuth2 Device Authorization Grant type URI.
+const DEVICE_CODE_GRANT_TYPE: &str = "urn:ietf:params:oauth:grant-type:device_code";
 
 /// Default TCP/TLS connect timeout for outbound requests to idwick.
 pub const DEFAULT_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
@@ -33,16 +42,20 @@ pub const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 pub struct IdwickClientConfig {
     /// Canonical OIDC issuer URL (e.g. `https://auth.example.com`).
     pub issuer: String,
+    /// Optional internal base URL override for split-horizon deployments (defaults to `issuer`).
+    pub base_url: Option<String>,
     /// Expected JWT audience(s) (typically your OAuth2 `client_id` or API audience).
     pub audiences: Vec<String>,
-    /// Optional OAuth2 client ID used for `/oauth/token` and `/oauth/introspect`.
+    /// Optional OAuth2 client ID used for `/oauth/token`, `/oauth/revoke`, `/oauth/introspect`, and Device Flow.
     pub client_id: Option<String>,
     /// Optional confidential OAuth2 client secret.
     pub client_secret: Option<SecretString>,
-    /// Optional pre-shared `INTERNAL_API_KEY` for `/internal/*` endpoints.
+    /// Optional pre-shared `INTERNAL_API_KEY` for `/internal/*` and `/oauth/introspect` endpoints.
     pub internal_api_key: Option<SecretString>,
     /// Optional explicit JWKS URI override (defaults to OIDC discovery `jwks_uri`).
     pub jwks_uri: Option<String>,
+    /// Allow plain `http://` for non-loopback hosts (loopback `localhost`/`127.0.0.1`/`[::1]` is always allowed).
+    pub allow_insecure_http: bool,
     /// Strict asymmetric signing algorithm allowlist (defaults to `[EdDSA, ES256, RS256]`).
     pub allowed_algorithms: Vec<Algorithm>,
     /// Allowed clock skew leeway in seconds during `exp`/`nbf` checks (default `0`).
@@ -61,6 +74,7 @@ impl fmt::Debug for IdwickClientConfig {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("IdwickClientConfig")
             .field("issuer", &self.issuer)
+            .field("base_url", &self.base_url)
             .field("audiences", &self.audiences)
             .field("client_id", &self.client_id)
             .field(
@@ -72,6 +86,7 @@ impl fmt::Debug for IdwickClientConfig {
                 &self.internal_api_key.as_ref().map(|_| "[REDACTED]"),
             )
             .field("jwks_uri", &self.jwks_uri)
+            .field("allow_insecure_http", &self.allow_insecure_http)
             .field("allowed_algorithms", &self.allowed_algorithms)
             .field("leeway_secs", &self.leeway_secs)
             .field("connect_timeout", &self.connect_timeout)
@@ -87,11 +102,13 @@ impl IdwickClientConfig {
         let audience_str = audience.into();
         Self {
             issuer: issuer.into(),
+            base_url: None,
             audiences: vec![audience_str.clone()],
             client_id: Some(audience_str),
             client_secret: None,
             internal_api_key: None,
             jwks_uri: None,
+            allow_insecure_http: false,
             allowed_algorithms: DEFAULT_ALLOWED_ALGORITHMS.to_vec(),
             leeway_secs: 0,
             connect_timeout: DEFAULT_CONNECT_TIMEOUT,
@@ -99,6 +116,27 @@ impl IdwickClientConfig {
             jwks_default_ttl: DEFAULT_JWKS_TTL,
             kid_refresh_cooldown: DEFAULT_KID_REFRESH_COOLDOWN,
         }
+    }
+
+    /// Sets an internal `base_url` override for split-horizon HTTP calls while validating `issuer`.
+    #[must_use]
+    pub fn with_base_url(mut self, base_url: impl Into<String>) -> Self {
+        self.base_url = Some(base_url.into());
+        self
+    }
+
+    /// Allows plain `http://` URLs on non-loopback hosts (default `false`).
+    #[must_use]
+    pub const fn with_allow_insecure_http(mut self, allow: bool) -> Self {
+        self.allow_insecure_http = allow;
+        self
+    }
+
+    /// Overrides the OAuth2 `client_id` separately from `audiences`.
+    #[must_use]
+    pub fn with_client_id(mut self, client_id: impl Into<String>) -> Self {
+        self.client_id = Some(client_id.into());
+        self
     }
 
     /// Sets the confidential OAuth2 client secret.
@@ -142,6 +180,7 @@ impl IdwickClientConfig {
 pub struct IdwickClient {
     http: reqwest::Client,
     issuer: String,
+    base_url: String,
     audiences: Vec<String>,
     client_id: Option<String>,
     client_secret: Option<SecretString>,
@@ -155,6 +194,7 @@ impl fmt::Debug for IdwickClient {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("IdwickClient")
             .field("issuer", &self.issuer)
+            .field("base_url", &self.base_url)
             .field("audiences", &self.audiences)
             .field("client_id", &self.client_id)
             .field(
@@ -177,13 +217,29 @@ impl IdwickClient {
         if issuer.is_empty() {
             return Err(IdwickError::Config("issuer must not be empty".to_owned()));
         }
-        let parsed_issuer = Url::parse(&issuer)
-            .map_err(|err| IdwickError::Config(format!("invalid issuer URL: {err}")))?;
-        if !matches!(parsed_issuer.scheme(), "http" | "https") {
-            return Err(IdwickError::Config(
-                "issuer URL must use http:// or https://".to_owned(),
-            ));
-        }
+        validate_http_url(&issuer, config.allow_insecure_http, "issuer")?;
+
+        let base_url = match config.base_url {
+            Some(raw) => {
+                let cleaned = raw.trim().trim_end_matches('/').to_owned();
+                if cleaned.is_empty() {
+                    return Err(IdwickError::Config("base_url must not be empty".to_owned()));
+                }
+                validate_http_url(&cleaned, config.allow_insecure_http, "base_url")?;
+                cleaned
+            }
+            None => issuer.clone(),
+        };
+
+        let explicit_jwks_uri = match config.jwks_uri {
+            Some(raw) => {
+                let cleaned = raw.trim().to_owned();
+                validate_http_url(&cleaned, config.allow_insecure_http, "jwks_uri")?;
+                Some(cleaned)
+            }
+            None => None,
+        };
+
         if config.audiences.is_empty() || config.audiences.iter().any(|a| a.trim().is_empty()) {
             return Err(IdwickError::Config(
                 "audiences must contain at least one non-empty audience".to_owned(),
@@ -202,10 +258,12 @@ impl IdwickClient {
         let jwks = JwksCache::new(
             http.clone(),
             issuer.clone(),
-            config.jwks_uri,
+            explicit_jwks_uri,
             config.jwks_default_ttl,
             config.kid_refresh_cooldown,
-        );
+        )
+        .with_base_url(base_url.clone())
+        .with_allow_insecure_http(config.allow_insecure_http);
 
         let validations: Vec<(Algorithm, Validation)> = allowed_algorithms
             .iter()
@@ -220,6 +278,7 @@ impl IdwickClient {
         Ok(Self {
             http,
             issuer,
+            base_url,
             audiences: config.audiences,
             client_id: config.client_id,
             client_secret: config.client_secret,
@@ -234,6 +293,12 @@ impl IdwickClient {
     #[must_use]
     pub fn issuer(&self) -> &str {
         &self.issuer
+    }
+
+    /// Returns the configured HTTP base URL (equals `issuer()` unless overridden via `base_url`).
+    #[must_use]
+    pub fn base_url(&self) -> &str {
+        &self.base_url
     }
 
     /// Fetches (and caches) `{issuer}/.well-known/openid-configuration`.
@@ -274,18 +339,37 @@ impl IdwickClient {
 
     /// Verifies an idwick OAuth2 JWT `access_token` (`token_use == "access"`).
     pub async fn verify_access_token(&self, token: &str) -> Result<IdwickClaims, IdwickError> {
-        let claims = verify_jwt_with_validations(&self.jwks, token, &self.validations).await?;
+        let (_header, claims) =
+            verify_jwt_with_validations(&self.jwks, token, &self.validations).await?;
         validate_access_token_claims(claims)
     }
 
-    /// Verifies an idwick OIDC `id_token` (rejects access tokens carrying `token_use`).
+    /// Verifies an idwick OIDC `id_token` (rejects access tokens, `logout_token`, and enforces `azp`/`nonce`).
     pub async fn verify_id_token(
         &self,
         token: &str,
         expected_nonce: Option<&str>,
     ) -> Result<IdwickClaims, IdwickError> {
-        let claims = verify_jwt_with_validations(&self.jwks, token, &self.validations).await?;
-        validate_id_token_claims(claims, expected_nonce)
+        self.verify_id_token_with_azp(token, expected_nonce, self.client_id.as_deref())
+            .await
+    }
+
+    /// Verifies an idwick OIDC `id_token` with an explicit `authorized_party` (`azp`) override.
+    pub async fn verify_id_token_with_azp(
+        &self,
+        token: &str,
+        expected_nonce: Option<&str>,
+        authorized_party: Option<&str>,
+    ) -> Result<IdwickClaims, IdwickError> {
+        let (header, claims) =
+            verify_jwt_with_validations(&self.jwks, token, &self.validations).await?;
+        validate_id_token_claims(
+            &header,
+            claims,
+            &self.audiences,
+            authorized_party,
+            expected_nonce,
+        )
     }
 
     /// Exchanges an OAuth2 authorization code at `POST /oauth/token`.
@@ -313,7 +397,7 @@ impl IdwickClient {
 
         let resp = self
             .http
-            .post(format!("{}/oauth/token", self.issuer))
+            .post(format!("{}/oauth/token", self.base_url))
             .form(&form)
             .send()
             .await?;
@@ -346,7 +430,127 @@ impl IdwickClient {
 
         let resp = self
             .http
-            .post(format!("{}/oauth/token", self.issuer))
+            .post(format!("{}/oauth/token", self.base_url))
+            .form(&form)
+            .send()
+            .await?;
+
+        parse_json_response(resp).await
+    }
+
+    /// Requests an M2M access token via `grant_type=client_credentials` at `POST /oauth/token` (RFC 6749 §4.4).
+    pub async fn client_credentials_token(
+        &self,
+        scope: Option<&str>,
+    ) -> Result<TokenResponse, IdwickError> {
+        let client_id = self
+            .client_id
+            .as_deref()
+            .ok_or(IdwickError::MissingCredential("client_id"))?;
+        let client_secret = self
+            .client_secret
+            .as_ref()
+            .ok_or(IdwickError::MissingCredential("client_secret"))?;
+
+        let mut form: Vec<(&str, &str)> = vec![
+            ("grant_type", "client_credentials"),
+            ("client_id", client_id),
+            ("client_secret", client_secret.expose_secret()),
+        ];
+        if let Some(s) = scope {
+            form.push(("scope", s));
+        }
+
+        let resp = self
+            .http
+            .post(format!("{}/oauth/token", self.base_url))
+            .form(&form)
+            .send()
+            .await?;
+
+        parse_json_response(resp).await
+    }
+
+    /// Revokes an access or refresh token via RFC 7009 `POST /oauth/revoke`.
+    pub async fn revoke_token(
+        &self,
+        token: &SecretString,
+        token_type_hint: Option<&str>,
+    ) -> Result<(), IdwickError> {
+        let client_id = self
+            .client_id
+            .as_deref()
+            .ok_or(IdwickError::MissingCredential("client_id"))?;
+
+        let mut form: Vec<(&str, &str)> =
+            vec![("token", token.expose_secret()), ("client_id", client_id)];
+        if let Some(hint) = token_type_hint {
+            form.push(("token_type_hint", hint));
+        }
+        if let Some(secret) = &self.client_secret {
+            form.push(("client_secret", secret.expose_secret()));
+        }
+
+        let resp = self
+            .http
+            .post(format!("{}/oauth/revoke", self.base_url))
+            .form(&form)
+            .send()
+            .await?;
+
+        check_empty_response(resp).await
+    }
+
+    /// Initiates an RFC 8628 Device Authorization Grant via `POST /oauth/device_authorization`.
+    pub async fn authorize_device(
+        &self,
+        scope: Option<&str>,
+    ) -> Result<DeviceAuthorizationResponse, IdwickError> {
+        let client_id = self
+            .client_id
+            .as_deref()
+            .ok_or(IdwickError::MissingCredential("client_id"))?;
+
+        let mut form: Vec<(&str, &str)> = vec![("client_id", client_id)];
+        if let Some(secret) = &self.client_secret {
+            form.push(("client_secret", secret.expose_secret()));
+        }
+        if let Some(s) = scope {
+            form.push(("scope", s));
+        }
+
+        let resp = self
+            .http
+            .post(format!("{}/oauth/device_authorization", self.base_url))
+            .form(&form)
+            .send()
+            .await?;
+
+        parse_json_response(resp).await
+    }
+
+    /// Polls `POST /oauth/token` with RFC 8628 `device_code` grant type.
+    pub async fn poll_device_token(
+        &self,
+        device_code: &SecretString,
+    ) -> Result<TokenResponse, IdwickError> {
+        let client_id = self
+            .client_id
+            .as_deref()
+            .ok_or(IdwickError::MissingCredential("client_id"))?;
+
+        let mut form: Vec<(&str, &str)> = vec![
+            ("grant_type", DEVICE_CODE_GRANT_TYPE),
+            ("client_id", client_id),
+            ("device_code", device_code.expose_secret()),
+        ];
+        if let Some(secret) = &self.client_secret {
+            form.push(("client_secret", secret.expose_secret()));
+        }
+
+        let resp = self
+            .http
+            .post(format!("{}/oauth/token", self.base_url))
             .form(&form)
             .send()
             .await?;
@@ -361,7 +565,7 @@ impl IdwickClient {
     ) -> Result<UserInfoResponse, IdwickError> {
         let resp = self
             .http
-            .get(format!("{}/oauth/userinfo", self.issuer))
+            .get(format!("{}/oauth/userinfo", self.base_url))
             .header(
                 AUTHORIZATION,
                 format!("Bearer {}", access_token.expose_secret()),
@@ -372,31 +576,57 @@ impl IdwickClient {
         parse_json_response(resp).await
     }
 
-    /// Calls RFC 7662 `POST /oauth/introspect` using confidential client credentials.
+    /// Calls RFC 7662 `POST /oauth/introspect` using confidential client credentials
+    /// (with RFC 6749 §2.3.1 percent-encoded HTTP Basic Auth) or `internal_api_key` Bearer auth.
     pub async fn introspect(
         &self,
         token: &SecretString,
         token_type_hint: Option<&str>,
     ) -> Result<IntrospectResponse, IdwickError> {
-        let client_id = self
-            .client_id
-            .as_deref()
-            .ok_or(IdwickError::MissingCredential("client_id"))?;
-        let client_secret = self
-            .client_secret
-            .as_ref()
-            .ok_or(IdwickError::MissingCredential("client_secret"))?;
-
         let mut form: Vec<(&str, &str)> = vec![("token", token.expose_secret())];
         if let Some(hint) = token_type_hint {
             form.push(("token_type_hint", hint));
         }
 
+        let auth_header = if let (Some(client_id), Some(client_secret)) =
+            (self.client_id.as_deref(), self.client_secret.as_ref())
+        {
+            encode_basic_auth_rfc6749(client_id, client_secret.expose_secret())
+        } else if let Some(api_key) = &self.internal_api_key {
+            format!("Bearer {}", api_key.expose_secret())
+        } else if self.client_id.is_none() {
+            return Err(IdwickError::MissingCredential("client_id"));
+        } else {
+            return Err(IdwickError::MissingCredential("client_secret"));
+        };
+
         let resp = self
             .http
-            .post(format!("{}/oauth/introspect", self.issuer))
-            .basic_auth(client_id, Some(client_secret.expose_secret()))
+            .post(format!("{}/oauth/introspect", self.base_url))
+            .header(AUTHORIZATION, auth_header)
             .form(&form)
+            .send()
+            .await?;
+
+        parse_json_response(resp).await
+    }
+
+    /// Fetches public UI branding & runtime configuration from `GET /api/v1/ui/config`.
+    pub async fn get_ui_config(&self) -> Result<UiConfigResponse, IdwickError> {
+        let resp = self
+            .http
+            .get(format!("{}/api/v1/ui/config", self.base_url))
+            .send()
+            .await?;
+
+        parse_json_response(resp).await
+    }
+
+    /// Fetches enabled authentication providers and Passkey availability from `GET /api/v1/auth/providers`.
+    pub async fn get_auth_providers(&self) -> Result<ProvidersListResponse, IdwickError> {
+        let resp = self
+            .http
+            .get(format!("{}/api/v1/auth/providers", self.base_url))
             .send()
             .await?;
 
@@ -426,7 +656,7 @@ impl IdwickClient {
 
         let resp = self
             .http
-            .post(format!("{}/internal/users/batch", self.issuer))
+            .post(format!("{}/internal/users/batch", self.base_url))
             .header(AUTHORIZATION, format!("Bearer {}", api_key.expose_secret()))
             .json(&BatchBody { user_ids })
             .send()
@@ -458,7 +688,7 @@ impl IdwickClient {
 
         let resp = self
             .http
-            .post(format!("{}/internal/auth/telegram-miniapp", self.issuer))
+            .post(format!("{}/internal/auth/telegram-miniapp", self.base_url))
             .header(AUTHORIZATION, format!("Bearer {}", api_key.expose_secret()))
             .json(&MiniAppBody {
                 bot_id,
@@ -469,6 +699,14 @@ impl IdwickClient {
 
         parse_json_response(resp).await
     }
+}
+
+fn encode_basic_auth_rfc6749(client_id: &str, client_secret: &str) -> String {
+    let encoded_id: String = url::form_urlencoded::byte_serialize(client_id.as_bytes()).collect();
+    let encoded_secret: String =
+        url::form_urlencoded::byte_serialize(client_secret.as_bytes()).collect();
+    let credentials = format!("{encoded_id}:{encoded_secret}");
+    format!("Basic {}", BASE64_STANDARD.encode(credentials.as_bytes()))
 }
 
 #[derive(Deserialize)]
@@ -485,37 +723,63 @@ struct ErrorEnvelope {
     title: Option<String>,
 }
 
-async fn parse_json_response<T: for<'de> Deserialize<'de>>(
-    resp: reqwest::Response,
-) -> Result<T, IdwickError> {
-    let status = resp.status();
-    if status.is_success() {
-        return resp.json::<T>().await.map_err(IdwickError::from);
-    }
+async fn read_api_body(resp: reqwest::Response) -> Result<Vec<u8>, IdwickError> {
+    read_bounded_bytes(resp, MAX_RESPONSE_BYTES)
+        .await
+        .map_err(|err| match err {
+            ReadBoundedError::Http(e) => IdwickError::Http(e),
+            ReadBoundedError::TooLarge(max_bytes) => IdwickError::ResponseTooLarge { max_bytes },
+        })
+}
 
-    let status_code = status.as_u16();
-    let body_text = resp.text().await.unwrap_or_default();
-    if let Ok(env) = serde_json::from_str::<ErrorEnvelope>(&body_text) {
+fn parse_error_body(status_code: u16, body: &[u8]) -> IdwickError {
+    let body_text = String::from_utf8_lossy(body);
+    if let Ok(env) = serde_json::from_slice::<ErrorEnvelope>(body) {
         let code = env.error.or(env.code);
         let message = env
             .error_description
             .or(env.detail)
             .or(env.title)
             .unwrap_or_else(|| format!("HTTP {status_code}"));
-        return Err(IdwickError::Api {
+        return IdwickError::Api {
             status: status_code,
             code,
             message,
-        });
+        };
     }
 
-    Err(IdwickError::Api {
+    IdwickError::Api {
         status: status_code,
         code: None,
         message: if body_text.is_empty() {
             format!("HTTP {status_code}")
         } else {
-            body_text
+            body_text.into_owned()
         },
-    })
+    }
+}
+
+async fn check_empty_response(resp: reqwest::Response) -> Result<(), IdwickError> {
+    let status = resp.status();
+    let body = read_api_body(resp).await?;
+    if status.is_success() {
+        return Ok(());
+    }
+    Err(parse_error_body(status.as_u16(), &body))
+}
+
+async fn parse_json_response<T: for<'de> Deserialize<'de>>(
+    resp: reqwest::Response,
+) -> Result<T, IdwickError> {
+    let status = resp.status();
+    let body = read_api_body(resp).await?;
+    if status.is_success() {
+        return serde_json::from_slice::<T>(&body).map_err(|err| IdwickError::Api {
+            status: status.as_u16(),
+            code: Some("invalid_json".to_owned()),
+            message: format!("invalid JSON response: {err}"),
+        });
+    }
+
+    Err(parse_error_body(status.as_u16(), &body))
 }

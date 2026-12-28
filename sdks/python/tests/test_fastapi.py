@@ -122,3 +122,73 @@ async def test_fastapi_require_user_admin_and_scopes() -> None:
             assert resp.status_code == 200
     finally:
         await auth.aclose()
+
+
+async def test_fastapi_is_admin_roles_require_roles_and_conflicting_client_kwargs() -> None:
+    import pytest
+
+    from idwick.client import AsyncIdwickClient
+    from idwick.errors import IdwickConfigError
+
+    priv, jwks_transport = _make_key_and_transport()
+
+    # Conflicting kwargs with client= must raise IdwickConfigError
+    existing = AsyncIdwickClient(ISSUER, audience=AUDIENCE, transport=jwks_transport)
+    with pytest.raises(IdwickConfigError):
+        IdwickAuth(
+            issuer=ISSUER,
+            audience=AUDIENCE,
+            client=existing,
+            jwks_uri="https://auth.example.com/.well-known/jwks.json",
+        )
+    with pytest.raises(IdwickConfigError):
+        IdwickAuth(
+            issuer=ISSUER,
+            audience=AUDIENCE,
+            client=existing,
+            algorithms=("EdDSA",),
+        )
+
+    auth = IdwickAuth(issuer=ISSUER, audience=AUDIENCE, client=existing)
+    app = FastAPI()
+
+    @app.get("/admin")
+    async def admin(user: Annotated[IdwickUser, Depends(auth.require_admin())]) -> dict[str, Any]:
+        return {
+            "sub": user.sub,
+            "is_admin": user.is_admin,
+            "has_billing": user.has_role("billing:read"),
+        }
+
+    @app.get("/moderator")
+    async def moderator(
+        user: Annotated[IdwickUser, Depends(auth.require_roles("moderator", "billing:read"))],
+    ) -> dict[str, Any]:
+        return {"sub": user.sub}
+
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://testserver",
+        ) as client:
+            # Per-client roles=["admin"] satisfies require_admin() even if top-level role="user"
+            per_client_admin = _sign(priv, role="user", roles=["admin", "billing:read"])
+            resp = await client.get(
+                "/admin", headers={"Authorization": f"Bearer {per_client_admin}"}
+            )
+            assert resp.status_code == 200
+            assert resp.json()["is_admin"] is True
+            assert resp.json()["has_billing"] is True
+
+            # Missing one of required roles -> 403
+            resp = await client.get(
+                "/moderator", headers={"Authorization": f"Bearer {per_client_admin}"}
+            )
+            assert resp.status_code == 403
+
+            # Matching all required roles (across role + roles) -> 200
+            mod_tok = _sign(priv, role="moderator", roles=["billing:read"])
+            resp = await client.get("/moderator", headers={"Authorization": f"Bearer {mod_tok}"})
+            assert resp.status_code == 200
+    finally:
+        await existing.aclose()

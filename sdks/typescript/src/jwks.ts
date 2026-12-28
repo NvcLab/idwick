@@ -1,5 +1,11 @@
 import { createLocalJWKSet, type JWK, type JSONWebKeySet } from 'jose'
-import { IdwickConfigError, IdwickTokenError } from './errors.js'
+import { IdwickTokenError } from './errors.js'
+import {
+  MAX_RESPONSE_BYTES,
+  ResponseTooLargeError,
+  readBoundedJson,
+  validateHttpUrl,
+} from './http.js'
 
 export type FetchLike = typeof globalThis.fetch
 
@@ -8,6 +14,8 @@ export interface JwksCacheOptions {
   jwksUri: string
   /** Custom `fetch` implementation (defaults to `globalThis.fetch`). */
   fetch?: FetchLike
+  /** Allow plain `http://` for non-loopback hosts (loopback is always allowed; default: `false`). */
+  allowInsecureHttp?: boolean
   /** Strict HTTP timeout in milliseconds (default: 10_000). */
   timeoutMs?: number
   /** Fallback TTL in milliseconds when `Cache-Control` omits `max-age` (default: 300_000). */
@@ -67,9 +75,6 @@ function buildCachedKeySet(jwks: JSONWebKeySet): CachedKeySet {
   let sigKeyCount = 0
 
   for (const key of jwks.keys) {
-    if (typeof key.kid === 'string' && key.kid.length > 0) {
-      keyIds.add(key.kid)
-    }
     if (key.use === undefined || key.use === 'sig') {
       sigKeyCount += 1
       if (sigKeyCount === 1) {
@@ -77,8 +82,11 @@ function buildCachedKeySet(jwks: JSONWebKeySet): CachedKeySet {
       } else {
         singleSigKey = undefined
       }
-      if (typeof key.kid === 'string' && !sigKeysByKid.has(key.kid)) {
-        sigKeysByKid.set(key.kid, key)
+      if (typeof key.kid === 'string' && key.kid.length > 0) {
+        keyIds.add(key.kid)
+        if (!sigKeysByKid.has(key.kid)) {
+          sigKeysByKid.set(key.kid, key)
+        }
       }
     }
   }
@@ -114,10 +122,7 @@ export class JwksCache {
   private generation = 0
 
   constructor(options: JwksCacheOptions) {
-    if (!options.jwksUri || !/^https?:\/\//i.test(options.jwksUri)) {
-      throw new IdwickConfigError('jwksUri must be a valid http(s) URL')
-    }
-    this.jwksUri = options.jwksUri
+    this.jwksUri = validateHttpUrl(options.jwksUri, 'jwksUri', options.allowInsecureHttp ?? false)
     this.fetchImpl = options.fetch ?? globalThis.fetch
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
     this.defaultTtlMs = options.defaultTtlMs ?? DEFAULT_TTL_MS
@@ -208,6 +213,7 @@ export class JwksCache {
       response = await this.fetchImpl(this.jwksUri, {
         method: 'GET',
         headers,
+        redirect: 'error',
         signal: AbortSignal.timeout(this.timeoutMs),
       })
     } catch (error) {
@@ -236,9 +242,13 @@ export class JwksCache {
 
     let payload: unknown
     try {
-      payload = await response.json()
+      payload = await readBoundedJson(response, MAX_RESPONSE_BYTES)
     } catch (error) {
-      throw new IdwickTokenError('jwks_fetch_failed', 'JWKS endpoint returned invalid JSON', {
+      const msg =
+        error instanceof ResponseTooLargeError
+          ? error.message
+          : 'JWKS endpoint returned invalid JSON'
+      throw new IdwickTokenError('jwks_fetch_failed', msg, {
         cause: error,
       })
     }

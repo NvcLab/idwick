@@ -9,6 +9,7 @@ Security notes:
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import html
@@ -163,14 +164,20 @@ async def callback(
         raise HTTPException(status_code=502, detail="Missing id_token in token response")
 
     jwks_client = _get_jwks_client(discovery["jwks_uri"])
-    signing_key = jwks_client.get_signing_key_from_jwt(id_token)
+    header = jwt.get_unverified_header(id_token)
+    header_typ = header.get("typ")
+    if header_typ is not None and (not isinstance(header_typ, str) or header_typ.lower() != "jwt"):
+        raise HTTPException(status_code=400, detail="Invalid ID token typ header")
+    signing_key = await asyncio.to_thread(jwks_client.get_signing_key_from_jwt, id_token)
     claims = jwt.decode(
         id_token,
         signing_key.key,
-        algorithms=["EdDSA"],
+        algorithms=["EdDSA", "ES256", "RS256"],
         audience=CLIENT_ID,
         issuer=discovery["issuer"],
     )
+    if claims.get("token_use") is not None or "events" in claims:
+        raise HTTPException(status_code=400, detail="Token is not a valid OIDC ID token")
     if claims.get("nonce") != pending["nonce"]:
         raise HTTPException(status_code=400, detail="ID token nonce mismatch")
 

@@ -6,7 +6,7 @@ use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
 
 use crate::error::IdwickError;
 use crate::jwks::{CachedKey, CachedKeySet, JwksCache};
-use crate::models::IdwickClaims;
+use crate::models::{Audience, IdwickClaims};
 
 /// Default strict asymmetric algorithm allowlist (`EdDSA`, `ES256`, `RS256`).
 pub const DEFAULT_ALLOWED_ALGORITHMS: &[Algorithm] =
@@ -57,7 +57,7 @@ pub(crate) async fn verify_jwt_with_validations(
     jwks: &JwksCache,
     token: &str,
     validations: &[(Algorithm, Validation)],
-) -> Result<IdwickClaims, IdwickError> {
+) -> Result<(jsonwebtoken::Header, IdwickClaims), IdwickError> {
     let header = parse_and_validate_header(token)?;
 
     let validation = validations
@@ -66,7 +66,28 @@ pub(crate) async fn verify_jwt_with_validations(
         .ok_or_else(|| IdwickError::InvalidAlgorithm(format!("{:?}", header.alg)))?;
 
     let kid = header.kid.as_deref().filter(|k| !k.is_empty());
-    verify_with_key_set(jwks, token, kid, header.alg, validation).await
+    let claims = verify_with_key_set(jwks, token, kid, header.alg, validation).await?;
+    Ok((header, claims))
+}
+
+async fn verify_jwt_with_jwks_and_header(
+    jwks: &JwksCache,
+    token: &str,
+    issuer: &str,
+    audiences: &[String],
+    allowed_algorithms: &[Algorithm],
+    leeway_secs: u64,
+) -> Result<(jsonwebtoken::Header, IdwickClaims), IdwickError> {
+    let header = parse_and_validate_header(token)?;
+
+    if !allowed_algorithms.contains(&header.alg) {
+        return Err(IdwickError::InvalidAlgorithm(format!("{:?}", header.alg)));
+    }
+
+    let kid = header.kid.as_deref().filter(|k| !k.is_empty());
+    let validation = build_validation(header.alg, issuer, audiences, leeway_secs);
+    let claims = verify_with_key_set(jwks, token, kid, header.alg, &validation).await?;
+    Ok((header, claims))
 }
 
 /// Verifies a JWT against the cached JWKS (with rate-limited `kid`-miss refresh).
@@ -83,15 +104,16 @@ pub async fn verify_jwt_with_jwks(
     allowed_algorithms: &[Algorithm],
     leeway_secs: u64,
 ) -> Result<IdwickClaims, IdwickError> {
-    let header = parse_and_validate_header(token)?;
-
-    if !allowed_algorithms.contains(&header.alg) {
-        return Err(IdwickError::InvalidAlgorithm(format!("{:?}", header.alg)));
-    }
-
-    let kid = header.kid.as_deref().filter(|k| !k.is_empty());
-    let validation = build_validation(header.alg, issuer, audiences, leeway_secs);
-    verify_with_key_set(jwks, token, kid, header.alg, &validation).await
+    let (_header, claims) = verify_jwt_with_jwks_and_header(
+        jwks,
+        token,
+        issuer,
+        audiences,
+        allowed_algorithms,
+        leeway_secs,
+    )
+    .await?;
+    Ok(claims)
 }
 
 fn parse_and_validate_header(token: &str) -> Result<jsonwebtoken::Header, IdwickError> {
@@ -193,7 +215,7 @@ pub async fn verify_access_token(
     validate_access_token_claims(claims)
 }
 
-/// Verifies an idwick OIDC ID token (must NOT carry `token_use`; validates `nonce` if provided).
+/// Verifies an idwick OIDC ID token (rejects access tokens, `logout+jwt`, `events`, and validates `azp`/`nonce`).
 pub async fn verify_id_token(
     jwks: &JwksCache,
     token: &str,
@@ -203,7 +225,32 @@ pub async fn verify_id_token(
     leeway_secs: u64,
     expected_nonce: Option<&str>,
 ) -> Result<IdwickClaims, IdwickError> {
-    let claims = verify_jwt_with_jwks(
+    verify_id_token_with_azp(
+        jwks,
+        token,
+        issuer,
+        audiences,
+        allowed_algorithms,
+        leeway_secs,
+        expected_nonce,
+        None,
+    )
+    .await
+}
+
+/// Verifies an idwick OIDC ID token with an optional explicit `authorized_party` (`azp`) override.
+#[allow(clippy::too_many_arguments)]
+pub async fn verify_id_token_with_azp(
+    jwks: &JwksCache,
+    token: &str,
+    issuer: &str,
+    audiences: &[String],
+    allowed_algorithms: &[Algorithm],
+    leeway_secs: u64,
+    expected_nonce: Option<&str>,
+    authorized_party: Option<&str>,
+) -> Result<IdwickClaims, IdwickError> {
+    let (header, claims) = verify_jwt_with_jwks_and_header(
         jwks,
         token,
         issuer,
@@ -213,7 +260,7 @@ pub async fn verify_id_token(
     )
     .await?;
 
-    validate_id_token_claims(claims, expected_nonce)
+    validate_id_token_claims(&header, claims, audiences, authorized_party, expected_nonce)
 }
 
 pub(crate) fn validate_access_token_claims(
@@ -228,13 +275,56 @@ pub(crate) fn validate_access_token_claims(
 }
 
 pub(crate) fn validate_id_token_claims(
+    header: &jsonwebtoken::Header,
     claims: IdwickClaims,
+    audiences: &[String],
+    authorized_party: Option<&str>,
     expected_nonce: Option<&str>,
 ) -> Result<IdwickClaims, IdwickError> {
+    // OIDC Back-Channel Logout 1.0 §2.4 & §2.8: reject logout_token (`typ: "logout+jwt"`) and any
+    // non-JWT typ header to prevent logout_token / access_token confusion.
+    if let Some(typ) = header.typ.as_deref()
+        && !typ.eq_ignore_ascii_case("jwt")
+    {
+        return Err(IdwickError::InvalidTokenUse(format!(
+            "ID token has disallowed typ header: {typ}"
+        )));
+    }
+
     if claims.token_use.is_some() {
         return Err(IdwickError::InvalidTokenUse(
             "ID token must not include token_use claim".to_owned(),
         ));
+    }
+
+    if claims.extra.contains_key("events") {
+        return Err(IdwickError::InvalidTokenUse(
+            "ID token must not include events claim".to_owned(),
+        ));
+    }
+
+    // OIDC Core 1.0 §3.1.3.7 rules 4 & 5: azp validation.
+    let expected_azp =
+        authorized_party.or_else(|| (audiences.len() == 1).then(|| audiences[0].as_str()));
+    let has_multiple_aud = matches!(&claims.aud, Audience::Multiple(list) if list.len() > 1);
+
+    match claims.azp.as_deref() {
+        Some(azp) => {
+            if azp.trim().is_empty() {
+                return Err(IdwickError::InvalidAudience);
+            }
+            if let Some(expected) = expected_azp {
+                if azp != expected {
+                    return Err(IdwickError::InvalidAudience);
+                }
+            } else if !audiences.iter().any(|aud| aud == azp) {
+                return Err(IdwickError::InvalidAudience);
+            }
+        }
+        None if has_multiple_aud => {
+            return Err(IdwickError::InvalidAudience);
+        }
+        None => {}
     }
 
     if let Some(expected) = expected_nonce

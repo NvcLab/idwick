@@ -2,9 +2,9 @@
 
 OpenAPI 3.1-backed TypeScript SDK for **[idwick](https://github.com/NvcLab/idwick)** targeting Node 20+, Bun, Deno, Edge runtimes, and browsers.
 
-- One runtime dependency (`jose`); uses standard Web `fetch` and `crypto.subtle`.
-- Verifies JWTs against an explicit `EdDSA` allowlist with `iss`, `aud`, `exp`, and `token_use` checks, `Cache-Control` + `ETag` (`304`) JWKS caching, and throttled unknown-`kid` refreshes.
-- Includes PKCE `S256` generation, `state`/`nonce` helpers, Discovery, code exchange, `POST /internal/users/batch`, and `POST /internal/auth/telegram-miniapp`.
+- One runtime dependency (`jose`); uses standard Web `fetch` (with `redirect: 'error'` and 1 MiB response caps) and `crypto.subtle`.
+- Verifies JWTs against an explicit `EdDSA`, `ES256`, `RS256` default allowlist with `iss`, `aud`, `azp`, `exp`, and `token_use` checks (rejecting `logout+jwt` / `events` as `id_token`), `Cache-Control` + `ETag` (`304`) JWKS caching, and throttled unknown-`kid` refreshes.
+- Includes PKCE `S256` generation, `state`/`nonce` helpers, Discovery (split-horizon `baseUrl` support), code exchange, `refreshToken`, `revokeToken`, `client_credentials`, Device Flow, `introspectToken`, `POST /internal/users/batch`, and `POST /internal/auth/telegram-miniapp`.
 
 ## Installation
 

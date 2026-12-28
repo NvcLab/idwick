@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -33,6 +33,7 @@ from idwick._generated import (
 
 __all__ = [
     "AccessTokenClaims",
+    "ActorClaim",
     "ApiProblem",
     "DeletePasskeyResponse",
     "DeviceAuthorizationResponse",
@@ -55,12 +56,14 @@ __all__ = [
     "PasskeyRegisterStartRequest",
     "PasskeyRegisterStartResponse",
     "PasskeysListResponse",
+    "PkcePair",
     "ProfileResponse",
     "ProviderInfoDto",
     "ProvidersListResponse",
     "TokenResponse",
     "UiConfigResponse",
     "UpdatePasskeyLabelRequest",
+    "UserInfoResponse",
 ]
 
 
@@ -88,6 +91,43 @@ class DiscoveryDocument(BaseModel):
     grant_types_supported: list[str] = Field(default_factory=list)
     code_challenge_methods_supported: list[str] = Field(default_factory=list)
     claims_supported: list[str] = Field(default_factory=list)
+    backchannel_logout_supported: bool = False
+    backchannel_logout_session_supported: bool = False
+
+
+class PkcePair(BaseModel):
+    """RFC 7636 PKCE (`S256`) code verifier and challenge pair."""
+
+    model_config = ConfigDict(frozen=True)
+
+    code_verifier: str
+    code_challenge: str
+    code_challenge_method: Literal["S256"] = "S256"
+
+    def __repr__(self) -> str:
+        return (
+            f"PkcePair(code_verifier='[REDACTED]', "
+            f"code_challenge={self.code_challenge!r}, "
+            f"code_challenge_method={self.code_challenge_method!r})"
+        )
+
+
+class UserInfoResponse(BaseModel):
+    """Standard OpenID Connect `GET /oauth/userinfo` response."""
+
+    model_config = ConfigDict(frozen=True, extra="allow")
+
+    sub: str
+    email: str | None = None
+    email_verified: bool | None = None
+    name: str | None = None
+    preferred_username: str | None = None
+    picture: str | None = None
+    locale: str | None = None
+    zoneinfo: str | None = None
+    role: str | None = None
+    roles: tuple[str, ...] = ()
+    act: ActorClaim | None = None
 
 
 class TokenResponse(BaseModel):
@@ -154,6 +194,9 @@ class AccessTokenClaims(BaseModel):
     exp: int
     iat: int
     jti: str | None = None
+    sid: str | None = None
+    client_id: str | None = None
+    amr: tuple[str, ...] = ()
     scope: str = ""
     token_use: str = "access"  # noqa: S105
     role: str | None = None
@@ -182,6 +225,10 @@ class IdTokenClaims(BaseModel):
     aud: str | list[str]
     exp: int
     iat: int
+    sid: str | None = None
+    azp: str | None = None
+    client_id: str | None = None
+    amr: tuple[str, ...] = ()
     auth_time: int | None = None
     nonce: str | None = None
     at_hash: str | None = None
@@ -209,6 +256,9 @@ class IdwickUser(BaseModel):
     exp: int
     iat: int
     jti: str | None = None
+    sid: str | None = None
+    client_id: str | None = None
+    amr: tuple[str, ...] = ()
     scopes: tuple[str, ...] = ()
     role: str | None = None
     roles: tuple[str, ...] = ()
@@ -220,10 +270,14 @@ class IdwickUser(BaseModel):
     picture: str | None = None
     claims: dict[str, Any] = Field(default_factory=dict)
 
+    def has_role(self, role: str) -> bool:
+        """Return `True` when `role` matches `self.role` or appears in `self.roles`."""
+        return self.role == role or role in self.roles
+
     @property
     def is_admin(self) -> bool:
-        """Return `True` when the verified JWT carries `role == "admin"`."""
-        return self.role == "admin"
+        """Return `True` when the verified JWT carries `role == "admin"` or `"admin"` in `roles`."""
+        return self.role == "admin" or "admin" in self.roles
 
     @classmethod
     def from_access_claims(cls, claims: AccessTokenClaims) -> IdwickUser:
@@ -235,6 +289,9 @@ class IdwickUser(BaseModel):
             exp=claims.exp,
             iat=claims.iat,
             jti=claims.jti,
+            sid=claims.sid,
+            client_id=claims.client_id,
+            amr=claims.amr,
             scopes=claims.scopes,
             role=claims.role,
             roles=claims.roles,

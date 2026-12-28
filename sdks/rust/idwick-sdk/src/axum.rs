@@ -79,7 +79,11 @@ impl IntoResponse for IdwickAuthRejection {
 }
 
 fn extract_bearer_token(headers: &HeaderMap) -> Option<&str> {
-    let raw = headers.get(AUTHORIZATION)?.to_str().ok()?;
+    let mut auth_headers = headers.get_all(AUTHORIZATION).iter();
+    let raw = auth_headers.next()?.to_str().ok()?;
+    if auth_headers.next().is_some() {
+        return None;
+    }
     let (scheme, token) = raw.split_once(' ')?;
     if !scheme.eq_ignore_ascii_case("bearer") {
         return None;
