@@ -10,7 +10,7 @@ use idwick_core::CoreError;
 use idwick_core::ports::KeyCipher;
 use idwick_core::secrets::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
-use totp_rs::{Algorithm, Secret, TOTP};
+use totp_rs::{Algorithm, Builder, Secret, Totp};
 
 use crate::oidc::{constant_time_eq, sha256_hex};
 
@@ -43,7 +43,7 @@ pub fn generate_totp_secret() -> Result<SecretString, CoreError> {
     SystemRandom::new()
         .fill(&mut raw)
         .map_err(|_| CoreError::Crypto("failed to generate CSPRNG TOTP secret".into()))?;
-    let encoded = Secret::Raw(raw.to_vec()).to_encoded().to_string();
+    let encoded = Secret::new_stack(raw).to_base32();
     Ok(SecretString::from(encoded))
 }
 
@@ -51,20 +51,21 @@ fn build_totp_instance(
     secret_base32: &SecretString,
     issuer: Option<String>,
     account_name: String,
-) -> Result<TOTP, CoreError> {
-    let secret_bytes = Secret::Encoded(secret_base32.expose_secret().to_owned())
-        .to_bytes()
+) -> Result<Totp, CoreError> {
+    let secret = Secret::try_from_base32(secret_base32.expose_secret())
         .map_err(|err| CoreError::Crypto(format!("invalid Base32 TOTP secret: {err}")))?;
-    TOTP::new(
-        Algorithm::SHA1,
-        TOTP_DIGITS,
-        TOTP_SKEW_STEPS,
-        TOTP_PERIOD_SECS,
-        secret_bytes,
-        issuer,
-        account_name,
-    )
-    .map_err(|err| CoreError::Crypto(format!("failed to construct TOTP instance: {err}")))
+    let digits = u8::try_from(TOTP_DIGITS)
+        .map_err(|_| CoreError::Crypto("invalid TOTP digit count".into()))?;
+    Builder::new()
+        .with_algorithm(Algorithm::SHA1)
+        .with_digits(digits)
+        .with_skew(u16::from(TOTP_SKEW_STEPS))
+        .with_step_duration(TOTP_PERIOD_SECS)
+        .with_secret(secret)
+        .with_issuer(issuer)
+        .with_account_name(account_name)
+        .build()
+        .map_err(|err| CoreError::Crypto(format!("failed to construct TOTP instance: {err}")))
 }
 
 /// Builds a standard `otpauth://totp/...` provisioning URI for authenticator apps.
@@ -86,7 +87,10 @@ pub fn build_totp_otpauth_uri(
         clean_account.to_owned()
     };
     let totp = build_totp_instance(secret_base32, issuer_opt, account)?;
-    Ok(SecretString::from(totp.get_url()))
+    let url = totp
+        .to_url()
+        .map_err(|err| CoreError::Crypto(format!("failed to build TOTP otpauth URI: {err}")))?;
+    Ok(SecretString::from(url))
 }
 
 /// Generates the 6-digit TOTP code for `secret_base32` at `unix_secs` (useful for deterministic tests).
@@ -95,7 +99,7 @@ pub fn generate_totp_code_at(
     unix_secs: u64,
 ) -> Result<String, CoreError> {
     let totp = build_totp_instance(secret_base32, None, "user".to_owned())?;
-    Ok(totp.generate(unix_secs))
+    Ok(totp.generate(unix_secs).to_string())
 }
 
 /// Verifies a 6-digit TOTP `code` at `unix_secs` within `+/- TOTP_SKEW_STEPS` steps,
@@ -129,7 +133,9 @@ pub fn verify_totp_code_at(
         let Ok(step_u64) = u64::try_from(candidate_step) else {
             continue;
         };
-        let expected = totp.generate(step_u64.saturating_mul(TOTP_PERIOD_SECS));
+        let expected = totp
+            .generate(step_u64.saturating_mul(TOTP_PERIOD_SECS))
+            .to_string();
         if constant_time_eq(expected.as_bytes(), normalized.as_bytes()) {
             if let Some(last_step) = last_accepted_step
                 && candidate_step <= last_step
@@ -248,6 +254,13 @@ mod tests {
         // -1 step code is rejected once step1 was accepted
         let old_code = verify_totp_code_at(&secret, &code_t0, t1, Some(step1)).expect("verify");
         assert!(old_code.is_none());
+
+        // RFC 6238 Appendix B SHA-1 known-answer vector (20-byte ASCII "12345678901234567890", t=59 -> 287082)
+        let rfc_secret = SecretString::from("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");
+        assert_eq!(
+            generate_totp_code_at(&rfc_secret, 59).expect("rfc vector"),
+            "287082"
+        );
     }
 
     #[test]
