@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { ColumnDef } from '@tanstack/react-table'
 import * as m from 'motion/react-m'
 import {
   AppWindow,
@@ -26,7 +25,7 @@ import {
   rotateClientSecret,
   updateClient,
 } from '@/api/generated'
-import { DataTable } from '@/components/data-table/DataTable'
+import { DataTable, type DataTableColumnDef } from '@/components/data-table/DataTable'
 import { ConfirmDialog } from '@/components/feedback/ConfirmDialog'
 import { EmptyState } from '@/components/feedback/EmptyState'
 import { FadeIn } from '@/components/motion/MotionPrimitives'
@@ -209,7 +208,7 @@ export function ClientsPage() {
     [clientsQuery.data, inspectClientId],
   )
 
-  const columns = useMemo<ColumnDef<AdminClientDto>[]>(
+  const columns = useMemo<DataTableColumnDef<AdminClientDto>[]>(
     () => [
       {
         accessorKey: 'name',

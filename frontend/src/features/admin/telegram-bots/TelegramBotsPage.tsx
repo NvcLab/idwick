@@ -1,6 +1,5 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import type { ColumnDef } from '@tanstack/react-table'
 import { Bot, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -15,7 +14,7 @@ import {
   listTelegramBots,
   updateTelegramBot,
 } from '@/api/generated'
-import { DataTable } from '@/components/data-table/DataTable'
+import { DataTable, type DataTableColumnDef } from '@/components/data-table/DataTable'
 import { ConfirmDialog } from '@/components/feedback/ConfirmDialog'
 import { EmptyState } from '@/components/feedback/EmptyState'
 import { FadeIn } from '@/components/motion/MotionPrimitives'
@@ -112,7 +111,7 @@ export function TelegramBotsPage() {
     },
   })
 
-  const columns = useMemo<ColumnDef<AdminTelegramBotDto>[]>(
+  const columns = useMemo<DataTableColumnDef<AdminTelegramBotDto>[]>(
     () => [
       {
         accessorKey: 'bot_id',

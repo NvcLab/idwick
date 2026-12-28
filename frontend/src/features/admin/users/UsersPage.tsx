@@ -1,13 +1,12 @@
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import type { ColumnDef } from '@tanstack/react-table'
 import * as m from 'motion/react-m'
 import { Activity, Eye, RefreshCw, Search, ShieldCheck, Users, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 import { normalizeApiError, type AdminUserSummaryDto } from '@/api/client'
 import { listUsers } from '@/api/generated'
-import { DataTable } from '@/components/data-table/DataTable'
+import { DataTable, type DataTableColumnDef } from '@/components/data-table/DataTable'
 import { DataTablePagination } from '@/components/data-table/DataTablePagination'
 import { EmptyState } from '@/components/feedback/EmptyState'
 import { FadeIn } from '@/components/motion/MotionPrimitives'
@@ -56,7 +55,7 @@ export function UsersPage() {
     },
   })
 
-  const columns = useMemo<ColumnDef<AdminUserSummaryDto>[]>(
+  const columns = useMemo<DataTableColumnDef<AdminUserSummaryDto>[]>(
     () => [
       {
         id: 'user',

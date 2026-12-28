@@ -1,6 +1,5 @@
 import { useCallback, useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import type { ColumnDef } from '@tanstack/react-table'
 import { AnimatePresence } from 'motion/react'
 import * as m from 'motion/react-m'
 import { Activity, ChevronRight, Filter, RefreshCw, UserSearch, X } from 'lucide-react'
@@ -8,7 +7,7 @@ import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router'
 import { normalizeApiError, type AuditLogEntryDto } from '@/api/client'
 import { listAuditLogs } from '@/api/generated'
-import { DataTable } from '@/components/data-table/DataTable'
+import { DataTable, type DataTableColumnDef } from '@/components/data-table/DataTable'
 import { DataTablePagination } from '@/components/data-table/DataTablePagination'
 import { AuditEventBadge } from '@/components/feedback/AuditEventBadge'
 import { EmptyState } from '@/components/feedback/EmptyState'
@@ -83,7 +82,7 @@ export function AuditLogsPage() {
     },
   })
 
-  const columns = useMemo<ColumnDef<AuditLogEntryDto>[]>(
+  const columns = useMemo<DataTableColumnDef<AuditLogEntryDto>[]>(
     () => [
       {
         accessorKey: 'created_at',

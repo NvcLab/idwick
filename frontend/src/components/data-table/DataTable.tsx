@@ -1,9 +1,10 @@
 import type { ReactNode } from 'react'
 import {
   flexRender,
-  getCoreRowModel,
-  useReactTable,
+  tableFeatures,
+  useTable,
   type ColumnDef,
+  type RowData,
 } from '@tanstack/react-table'
 import { TableRowsSkeleton } from '@/components/feedback/PageSkeleton'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -17,8 +18,17 @@ import {
 } from '@/components/ui/table'
 import { cn } from '@/lib/utils'
 
-interface DataTableProps<TData> {
-  columns: ColumnDef<TData>[]
+const dataTableFeatures = tableFeatures({})
+
+export type DataTableFeatures = typeof dataTableFeatures
+
+export type DataTableColumnDef<
+  TData extends RowData,
+  TValue = unknown,
+> = ColumnDef<DataTableFeatures, TData, TValue>
+
+interface DataTableProps<TData extends RowData> {
+  columns: DataTableColumnDef<TData>[]
   data: TData[]
   isLoading?: boolean
   skeletonRows?: number
@@ -31,7 +41,7 @@ interface DataTableProps<TData> {
   className?: string
 }
 
-export function DataTable<TData>({
+export function DataTable<TData extends RowData>({
   columns,
   data,
   isLoading = false,
@@ -44,10 +54,10 @@ export function DataTable<TData>({
   footer,
   className,
 }: DataTableProps<TData>) {
-  const table = useReactTable({
+  const table = useTable<DataTableFeatures, TData>({
+    features: dataTableFeatures,
     data,
     columns,
-    getCoreRowModel: getCoreRowModel(),
     getRowId,
   })
 
@@ -159,7 +169,7 @@ export function DataTable<TData>({
                       isSelected && 'bg-primary/[0.07] hover:bg-primary/[0.09] border-l-2 border-l-primary',
                     )}
                   >
-                    {row.getVisibleCells().map((cell) => (
+                    {row.getAllCells().map((cell) => (
                       <TableCell key={cell.id}>
                         {flexRender(cell.column.columnDef.cell, cell.getContext())}
                       </TableCell>
