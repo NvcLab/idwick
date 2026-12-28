@@ -111,7 +111,7 @@ export interface AdminClientDto {
   backchannel_logout_uri?: string | null;
   client_id: string;
   created_at: string;
-  custom_claims_config?: null | CustomClaimsConfigDto;
+  custom_claims_config?: CustomClaimsConfigDto | null;
   has_secret: boolean;
   is_public: boolean;
   name: string;
@@ -313,7 +313,7 @@ export interface ProfileResponse {
   has_password: boolean;
   id: string;
   identities: LinkedIdentityDto[];
-  impersonation?: null | ActiveImpersonationBannerDto;
+  impersonation?: ActiveImpersonationBannerDto | null;
   /** @nullable */
   locale?: string | null;
   preferences: unknown;
@@ -517,7 +517,7 @@ export interface AuthCallbackResponse {
   mfa_required?: boolean;
   /** @nullable */
   session_id?: string | null;
-  user?: null | ProfileResponse;
+  user?: ProfileResponse | null;
 }
 
 /**
@@ -561,7 +561,7 @@ export interface CreateAdminClientRequest {
   /** @nullable */
   backchannel_logout_uri?: string | null;
   client_id: string;
-  custom_claims_config?: null | CustomClaimsConfigDto;
+  custom_claims_config?: CustomClaimsConfigDto | null;
   is_public?: boolean;
   name?: string;
   post_logout_redirect_uris?: string[];
@@ -752,7 +752,7 @@ export interface EmailAuthResponse {
   redirect_to?: string | null;
   /** @nullable */
   session_id?: string | null;
-  user?: null | ProfileResponse;
+  user?: ProfileResponse | null;
 }
 
 /**
@@ -1162,7 +1162,7 @@ export interface PasskeyAuthResponse {
   redirect_to?: string | null;
   /** @nullable */
   session_id?: string | null;
-  user?: null | ProfileResponse;
+  user?: ProfileResponse | null;
 }
 
 /**
@@ -1309,14 +1309,14 @@ export interface PasswordLoginResponse {
   mfa_required?: boolean;
   /** @nullable */
   redirect_to?: string | null;
-  user?: null | ProfileResponse;
+  user?: ProfileResponse | null;
 }
 
 /**
  * Request body for `POST /api/v1/auth/password/register`.
  */
 export interface PasswordRegisterRequest {
-  anti_abuse?: null | AntiAbusePayloadDto;
+  anti_abuse?: AntiAbusePayloadDto | null;
   /** @nullable */
   display_name?: string | null;
   email: string;
@@ -1339,7 +1339,7 @@ export interface PasswordRegisterResponse {
      * email verification is required before signing in.
      */
   status: string;
-  user?: null | ProfileResponse;
+  user?: ProfileResponse | null;
 }
 
 /**
@@ -1361,7 +1361,7 @@ export interface PasswordResetFinishResponse {
  * Request body for `POST /api/v1/auth/password/reset/start`.
  */
 export interface PasswordResetStartRequest {
-  anti_abuse?: null | AntiAbusePayloadDto;
+  anti_abuse?: AntiAbusePayloadDto | null;
   email: string;
   /** @nullable */
   locale?: string | null;
@@ -1436,7 +1436,7 @@ export interface PowChallengeResponse {
  */
 export interface ProfileImpersonationStatusResponse {
   active_sessions: ActiveSupportSessionDto[];
-  active_support_code?: null | ActiveSupportCodeSummaryDto;
+  active_support_code?: ActiveSupportCodeSummaryDto | null;
   mode: string;
   pending_requests: PendingImpersonationRequestDto[];
 }
@@ -1590,7 +1590,7 @@ export interface TelegramAuthResponse {
   redirect_to?: string | null;
   /** @nullable */
   session_id?: string | null;
-  user?: null | ProfileResponse;
+  user?: ProfileResponse | null;
 }
 
 /**
@@ -1722,7 +1722,7 @@ export interface UiConfigResponse {
   password_enabled: boolean;
   password_registration_enabled: boolean;
   primary_color: string;
-  telegram?: null | TelegramUiConfigDto;
+  telegram?: TelegramUiConfigDto | null;
 }
 
 /**
@@ -1745,7 +1745,7 @@ export interface UpdateAdminClientRequest {
   backchannel_logout_session_required?: boolean | null;
   /** @nullable */
   backchannel_logout_uri?: string | null;
-  custom_claims_config?: null | CustomClaimsConfigDto;
+  custom_claims_config?: CustomClaimsConfigDto | null;
   /** @nullable */
   name?: string | null;
   /** @nullable */
@@ -4866,12 +4866,12 @@ export const getLoginPasskeyStartUrl = () => {
  * @summary Starts passwordless discoverable (or username-hinted) Passkey sign-in and stores a single-use
 challenge in `CacheStore` with TTL.
  */
-export const loginPasskeyStart = async (nullPasskeyLoginStartRequest?: null | PasskeyLoginStartRequest, options?: Parameters<typeof customFetch>[1]): Promise<loginPasskeyStartResponse> => {
+export const loginPasskeyStart = async (passkeyLoginStartRequestNull?: PasskeyLoginStartRequest | null, options?: Parameters<typeof customFetch>[1]): Promise<loginPasskeyStartResponse> => {
 
   return customFetch<loginPasskeyStartResponse>(getLoginPasskeyStartUrl(),
   {
     ...options,
-    ...jsonRequestOptions('POST', nullPasskeyLoginStartRequest, options?.headers)
+    ...jsonRequestOptions('POST', passkeyLoginStartRequestNull, options?.headers)
   }
 );}
 
@@ -6126,12 +6126,12 @@ export const getStartLinkIdentityUrl = (provider: string,) => {
 `UserId` and active `SessionId`.
  */
 export const startLinkIdentity = async (provider: string,
-    nullLinkIdentityStartRequest?: null | LinkIdentityStartRequest, options?: Parameters<typeof customFetch>[1]): Promise<startLinkIdentityResponse> => {
+    linkIdentityStartRequestNull?: LinkIdentityStartRequest | null, options?: Parameters<typeof customFetch>[1]): Promise<startLinkIdentityResponse> => {
 
   return customFetch<startLinkIdentityResponse>(getStartLinkIdentityUrl(provider),
   {
     ...options,
-    ...jsonRequestOptions('POST', nullLinkIdentityStartRequest, options?.headers)
+    ...jsonRequestOptions('POST', linkIdentityStartRequestNull, options?.headers)
   }
 );}
 
@@ -6931,12 +6931,12 @@ export const getRegisterPasskeyStartUrl = () => {
  * @summary Starts Passkey registration for the authenticated user and stores a single-use challenge
 bound to `(UserId, SessionId)` in `CacheStore`.
  */
-export const registerPasskeyStart = async (nullPasskeyRegisterStartRequest?: null | PasskeyRegisterStartRequest, options?: Parameters<typeof customFetch>[1]): Promise<registerPasskeyStartResponse> => {
+export const registerPasskeyStart = async (passkeyRegisterStartRequestNull?: PasskeyRegisterStartRequest | null, options?: Parameters<typeof customFetch>[1]): Promise<registerPasskeyStartResponse> => {
 
   return customFetch<registerPasskeyStartResponse>(getRegisterPasskeyStartUrl(),
   {
     ...options,
-    ...jsonRequestOptions('POST', nullPasskeyRegisterStartRequest, options?.headers)
+    ...jsonRequestOptions('POST', passkeyRegisterStartRequestNull, options?.headers)
   }
 );}
 

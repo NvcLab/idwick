@@ -12,7 +12,7 @@ members = [
 [workspace.package]
 version = "0.6.0"
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.94"
 license = "MPL-2.0"
 repository = "https://github.com/NvcLab/idwick"
 authors = ["NvcLab"]
@@ -42,7 +42,7 @@ async-trait = "0.1"
 # Serialization & Config
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-figment = { version = "0.10", features = ["env"] }
+figment = "0.11"
 serde-saphyr = { version = "3", default-features = false, features = ["deserialize"] }
 
 # Domain & Security primitives
@@ -91,9 +91,9 @@ tower-http = { version = "0.7", features = ["trace", "request-id", "timeout", "u
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json", "fmt"] }
 url = { version = "2", features = ["serde"] }
-utoipa = { version = "5", features = ["axum_extras", "time", "uuid"] }
-utoipa-scalar = { version = "0.3", features = ["axum"] }
+utoipa = { version = "6", features = ["axum_extras", "time", "uuid"] }
+utoipa-scalar = { version = "0.4", features = ["axum"] }
 
 # Storage & Cache
-sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "uuid", "time", "migrate", "json", "macros"] }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "tls-rustls-ring-webpki", "postgres", "uuid", "time", "migrate", "json", "macros"] }
 fred = { version = "10.1", default-features = false, features = ["enable-rustls-ring", "i-keys", "i-scripts"] }
