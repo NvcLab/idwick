@@ -20,15 +20,15 @@ use idwick_core::ports::{
     ProviderAuthStartRequest, ProviderKind,
 };
 use idwick_core::secrets::{ExposeSecret, SecretString};
-use idwick_crypto::{
-    JwtValidation, UpstreamJwk, UpstreamJwkSet, constant_time_eq, extract_jwt_kid, hmac_sha256,
-    sha256_bytes, verify_upstream_jwt,
-};
+use idwick_crypto::{constant_time_eq, hmac_sha256, sha256_bytes};
 use serde::Deserialize;
 use serde_json::json;
-use time::OffsetDateTime;
-use tokio::sync::RwLock;
 use url::Url;
+
+use crate::common::{
+    DEFAULT_CACHE_TTL, OidcDiscoveryJwksClient, UPSTREAM_CONNECT_TIMEOUT, UPSTREAM_REQUEST_TIMEOUT,
+    build_authorize_url, read_bounded_json,
+};
 
 /// Canonical Telegram OpenID Connect Discovery endpoint.
 pub const TELEGRAM_DEFAULT_DISCOVERY_URL: &str =
@@ -39,13 +39,6 @@ pub const TELEGRAM_DEFAULT_API_BASE_URL: &str = "https://api.telegram.org";
 pub const DEFAULT_TELEGRAM_AUTH_DATE_MAX_AGE_SECS: u64 = 300;
 /// Maximum tolerated future clock skew on `auth_date` (seconds).
 const AUTH_DATE_MAX_FUTURE_SKEW_SECS: i64 = 60;
-
-const TELEGRAM_CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
-const TELEGRAM_REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
-const DEFAULT_CACHE_TTL: Duration = Duration::from_secs(3600);
-const MIN_JWKS_REFRESH_COOLDOWN_SECS: i64 = 30;
-const ID_TOKEN_CLOCK_SKEW_SECS: i64 = 60;
-const MAX_UPSTREAM_RESPONSE_BYTES: usize = 256 * 1024;
 
 /// Ensures upstream URLs use `https://`, permitting `http://` only for loopback hosts
 /// (`localhost`, `127.0.0.1`, `::1`) during local development and automated tests.
@@ -402,8 +395,8 @@ impl TelegramBotApiClient {
         validate_telegram_endpoint_url(&base_url, "api_base_url")?;
 
         let http = reqwest::Client::builder()
-            .connect_timeout(TELEGRAM_CONNECT_TIMEOUT)
-            .timeout(TELEGRAM_REQUEST_TIMEOUT)
+            .connect_timeout(UPSTREAM_CONNECT_TIMEOUT)
+            .timeout(UPSTREAM_REQUEST_TIMEOUT)
             .redirect(reqwest::redirect::Policy::none())
             .user_agent("idwick-telegram-client/0.3")
             .build()
@@ -450,14 +443,16 @@ impl TelegramBotApiClient {
             })?;
 
         let status = resp.status();
-        let body: BotApiResponse = read_bounded_json(resp, "bot_api").await.map_err(|_| {
-            tracing::warn!(
-                provider = "telegram",
-                http_status = status.as_u16(),
-                "telegram bot API returned malformed JSON"
-            );
-            CoreError::Internal("telegram OTP delivery failed".into())
-        })?;
+        let body: BotApiResponse = read_bounded_json(resp, "telegram", "bot_api")
+            .await
+            .map_err(|_| {
+                tracing::warn!(
+                    provider = "telegram",
+                    http_status = status.as_u16(),
+                    "telegram bot API returned malformed JSON"
+                );
+                CoreError::Internal("telegram OTP delivery failed".into())
+            })?;
 
         if !status.is_success() || !body.ok {
             tracing::warn!(
@@ -473,42 +468,6 @@ impl TelegramBotApiClient {
 
         Ok(())
     }
-}
-
-async fn read_bounded_json<T: serde::de::DeserializeOwned>(
-    mut resp: reqwest::Response,
-    label: &str,
-) -> Result<T, CoreError> {
-    if let Some(len) = resp.content_length()
-        && usize::try_from(len).unwrap_or(usize::MAX) > MAX_UPSTREAM_RESPONSE_BYTES
-    {
-        return Err(CoreError::Internal(format!(
-            "upstream telegram {label} response exceeded maximum allowed size"
-        )));
-    }
-
-    let mut buf = Vec::new();
-    while let Some(chunk) = resp.chunk().await.map_err(|_| {
-        tracing::warn!(
-            provider = "telegram",
-            label = label,
-            "failed to read upstream telegram body"
-        );
-        CoreError::Internal(format!("failed to read upstream telegram {label} response"))
-    })? {
-        if buf.len().saturating_add(chunk.len()) > MAX_UPSTREAM_RESPONSE_BYTES {
-            return Err(CoreError::Internal(format!(
-                "upstream telegram {label} response exceeded maximum allowed size"
-            )));
-        }
-        buf.extend_from_slice(&chunk);
-    }
-
-    serde_json::from_slice(&buf).map_err(|_| {
-        CoreError::Internal(format!(
-            "upstream telegram {label} response JSON was malformed"
-        ))
-    })
 }
 
 /// Configuration for the modern Telegram OpenID Connect (`oauth.telegram.org`) provider.
@@ -549,74 +508,9 @@ impl fmt::Debug for TelegramOidcConfig {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
-struct UpstreamDiscoveryDocument {
-    issuer: String,
-    authorization_endpoint: String,
-    token_endpoint: String,
-    jwks_uri: String,
-}
-
-#[derive(Debug, Clone)]
-struct CachedDiscovery {
-    document: UpstreamDiscoveryDocument,
-    expires_at: OffsetDateTime,
-}
-
-#[derive(Debug, Clone)]
-struct CachedJwks {
-    jwks: UpstreamJwkSet,
-    fetched_at: OffsetDateTime,
-    expires_at: OffsetDateTime,
-}
-
 #[derive(Deserialize)]
 struct UpstreamTokenResponse {
     id_token: Option<SecretString>,
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(untagged)]
-enum AudienceClaim {
-    Single(String),
-    Multiple(Vec<String>),
-}
-
-impl AudienceClaim {
-    fn contains(&self, client_id: &str) -> bool {
-        match self {
-            Self::Single(aud) => aud == client_id,
-            Self::Multiple(list) => list.iter().any(|aud| aud == client_id),
-        }
-    }
-
-    fn is_multiple(&self) -> bool {
-        match self {
-            Self::Single(_) => false,
-            Self::Multiple(list) => list.len() > 1,
-        }
-    }
-}
-
-#[derive(Debug, Deserialize)]
-struct TelegramIdTokenClaims {
-    sub: String,
-    aud: AudienceClaim,
-    #[serde(default)]
-    azp: Option<String>,
-    exp: i64,
-    #[serde(default)]
-    nbf: Option<i64>,
-    #[serde(default)]
-    nonce: Option<String>,
-    #[serde(default)]
-    name: Option<String>,
-    #[serde(default)]
-    preferred_username: Option<String>,
-    #[serde(default)]
-    picture: Option<String>,
-    #[serde(default)]
-    phone_number: Option<String>,
 }
 
 /// Modern Telegram OpenID Connect (`oauth.telegram.org`) `IdentityProvider` adapter
@@ -624,12 +518,7 @@ struct TelegramIdTokenClaims {
 /// ID token verification.
 pub struct TelegramOidcProvider {
     config: TelegramOidcConfig,
-    http: reqwest::Client,
-    clock: Arc<dyn Clock>,
-    discovery_cache: RwLock<Option<CachedDiscovery>>,
-    jwks_cache: RwLock<Option<CachedJwks>>,
-    discovery_reload_lock: tokio::sync::Mutex<()>,
-    jwks_reload_lock: tokio::sync::Mutex<()>,
+    oidc: OidcDiscoveryJwksClient,
 }
 
 impl fmt::Debug for TelegramOidcProvider {
@@ -658,166 +547,15 @@ impl TelegramOidcProvider {
             config.scopes.insert(0, "openid".to_owned());
         }
 
-        let http = reqwest::Client::builder()
-            .connect_timeout(TELEGRAM_CONNECT_TIMEOUT)
-            .timeout(TELEGRAM_REQUEST_TIMEOUT)
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent("idwick-oidc-client/0.3")
-            .build()
-            .map_err(|err| {
-                CoreError::Internal(format!(
-                    "failed to initialize telegram OIDC HTTP client: {err}"
-                ))
-            })?;
-
-        Ok(Self {
-            config,
-            http,
+        let oidc = OidcDiscoveryJwksClient::new(
+            "telegram",
+            config.discovery_url.clone(),
+            config.discovery_cache_ttl,
+            config.jwks_cache_ttl,
             clock,
-            discovery_cache: RwLock::new(None),
-            jwks_cache: RwLock::new(None),
-            discovery_reload_lock: tokio::sync::Mutex::new(()),
-            jwks_reload_lock: tokio::sync::Mutex::new(()),
-        })
-    }
+        )?;
 
-    async fn get_discovery(&self) -> Result<UpstreamDiscoveryDocument, CoreError> {
-        let now = self.clock.now();
-        {
-            let guard = self.discovery_cache.read().await;
-            if let Some(cached) = guard.as_ref()
-                && cached.expires_at > now
-            {
-                return Ok(cached.document.clone());
-            }
-        }
-
-        let _reload_guard = self.discovery_reload_lock.lock().await;
-        let now = self.clock.now();
-        {
-            let guard = self.discovery_cache.read().await;
-            if let Some(cached) = guard.as_ref()
-                && cached.expires_at > now
-            {
-                return Ok(cached.document.clone());
-            }
-        }
-
-        let resp = self
-            .http
-            .get(&self.config.discovery_url)
-            .send()
-            .await
-            .map_err(|_| {
-                tracing::warn!(
-                    provider = "telegram",
-                    "failed to fetch upstream OIDC discovery"
-                );
-                CoreError::Internal("upstream Telegram OIDC discovery request failed".into())
-            })?;
-
-        if !resp.status().is_success() {
-            tracing::warn!(
-                provider = "telegram",
-                status = %resp.status(),
-                "upstream Telegram discovery returned non-2xx status"
-            );
-            return Err(CoreError::Internal(
-                "upstream Telegram OIDC discovery returned an error status".into(),
-            ));
-        }
-
-        let document: UpstreamDiscoveryDocument = read_bounded_json(resp, "discovery").await?;
-        validate_telegram_endpoint_url(&document.authorization_endpoint, "authorization_endpoint")?;
-        validate_telegram_endpoint_url(&document.token_endpoint, "token_endpoint")?;
-        validate_telegram_endpoint_url(&document.jwks_uri, "jwks_uri")?;
-
-        let ttl = time::Duration::try_from(self.config.discovery_cache_ttl)
-            .unwrap_or(time::Duration::hours(1));
-        let mut guard = self.discovery_cache.write().await;
-        *guard = Some(CachedDiscovery {
-            document: document.clone(),
-            expires_at: now + ttl,
-        });
-        Ok(document)
-    }
-
-    async fn fetch_and_cache_jwks(&self, jwks_uri: &str) -> Result<UpstreamJwkSet, CoreError> {
-        let now = self.clock.now();
-        let resp = self.http.get(jwks_uri).send().await.map_err(|_| {
-            tracing::warn!(provider = "telegram", "failed to fetch upstream JWKS");
-            CoreError::Internal("upstream Telegram JWKS request failed".into())
-        })?;
-
-        if !resp.status().is_success() {
-            tracing::warn!(
-                provider = "telegram",
-                status = %resp.status(),
-                "upstream Telegram JWKS returned non-2xx status"
-            );
-            return Err(CoreError::Internal(
-                "upstream Telegram JWKS returned an error status".into(),
-            ));
-        }
-
-        let jwks: UpstreamJwkSet = read_bounded_json(resp, "jwks").await?;
-        let ttl = time::Duration::try_from(self.config.jwks_cache_ttl)
-            .unwrap_or(time::Duration::hours(1));
-        let mut guard = self.jwks_cache.write().await;
-        *guard = Some(CachedJwks {
-            jwks: jwks.clone(),
-            fetched_at: now,
-            expires_at: now + ttl,
-        });
-        Ok(jwks)
-    }
-
-    async fn find_jwk_for_kid(&self, jwks_uri: &str, kid: &str) -> Result<UpstreamJwk, CoreError> {
-        let now = self.clock.now();
-        {
-            let guard = self.jwks_cache.read().await;
-            if let Some(cached) = guard.as_ref()
-                && cached.expires_at > now
-                && let Some(key) = cached.jwks.keys.iter().find(|k| {
-                    k.kid.as_deref() == Some(kid) && k.key_use.as_deref().is_none_or(|u| u == "sig")
-                })
-            {
-                return Ok(key.clone());
-            }
-        }
-
-        let _reload_guard = self.jwks_reload_lock.lock().await;
-        let now = self.clock.now();
-        {
-            let guard = self.jwks_cache.read().await;
-            if let Some(cached) = guard.as_ref()
-                && cached.expires_at > now
-            {
-                if let Some(key) = cached.jwks.keys.iter().find(|k| {
-                    k.kid.as_deref() == Some(kid) && k.key_use.as_deref().is_none_or(|u| u == "sig")
-                }) {
-                    return Ok(key.clone());
-                }
-                if (now - cached.fetched_at).whole_seconds() < MIN_JWKS_REFRESH_COOLDOWN_SECS {
-                    return Err(CoreError::Unauthorized(
-                        "upstream Telegram ID token signed with unknown key id".into(),
-                    ));
-                }
-            }
-        }
-
-        let refreshed = self.fetch_and_cache_jwks(jwks_uri).await?;
-        refreshed
-            .keys
-            .into_iter()
-            .find(|k| {
-                k.kid.as_deref() == Some(kid) && k.key_use.as_deref().is_none_or(|u| u == "sig")
-            })
-            .ok_or_else(|| {
-                CoreError::Unauthorized(
-                    "upstream Telegram ID token signed with unknown key id".into(),
-                )
-            })
+        Ok(Self { config, oidc })
     }
 }
 
@@ -839,25 +577,25 @@ impl IdentityProvider for TelegramOidcProvider {
         &self,
         req: &ProviderAuthStartRequest,
     ) -> Result<ProviderAuthStart, CoreError> {
-        let discovery = self.get_discovery().await?;
-        let mut url = validate_telegram_endpoint_url(
-            &discovery.authorization_endpoint,
-            "authorization_endpoint",
-        )?;
-
+        let discovery = self.oidc.get_discovery().await?;
         let scope_param = self.config.scopes.join(" ");
-        url.query_pairs_mut()
-            .append_pair("response_type", "code")
-            .append_pair("client_id", &self.config.client_id)
-            .append_pair("redirect_uri", &req.redirect_uri)
-            .append_pair("scope", &scope_param)
-            .append_pair("state", &req.state)
-            .append_pair("nonce", &req.nonce)
-            .append_pair("code_challenge", &req.code_challenge)
-            .append_pair("code_challenge_method", "S256");
+        let params = [
+            ("response_type", "code"),
+            ("client_id", self.config.client_id.as_str()),
+            ("redirect_uri", req.redirect_uri.as_str()),
+            ("scope", scope_param.as_str()),
+            ("state", req.state.as_str()),
+            ("nonce", req.nonce.as_str()),
+            ("code_challenge", req.code_challenge.as_str()),
+            ("code_challenge_method", "S256"),
+        ];
 
         Ok(ProviderAuthStart {
-            authorization_url: url.into(),
+            authorization_url: build_authorize_url(
+                &discovery.authorization_endpoint,
+                &params,
+                self.oidc.allow_loopback_http(),
+            )?,
         })
     }
 
@@ -865,7 +603,7 @@ impl IdentityProvider for TelegramOidcProvider {
         &self,
         req: &ProviderAuthCompleteRequest,
     ) -> Result<ExternalIdentity, CoreError> {
-        let discovery = self.get_discovery().await?;
+        let discovery = self.oidc.get_discovery().await?;
 
         let form = [
             ("grant_type", "authorization_code"),
@@ -877,7 +615,8 @@ impl IdentityProvider for TelegramOidcProvider {
         ];
 
         let resp = self
-            .http
+            .oidc
+            .http()
             .post(&discovery.token_endpoint)
             .form(&form)
             .send()
@@ -898,83 +637,28 @@ impl IdentityProvider for TelegramOidcProvider {
             ));
         }
 
-        let token_resp: UpstreamTokenResponse = read_bounded_json(resp, "token").await?;
+        let token_resp: UpstreamTokenResponse =
+            read_bounded_json(resp, "telegram", "token").await?;
         let id_token = token_resp.id_token.ok_or_else(|| {
             CoreError::Unauthorized("upstream Telegram token response missing id_token".into())
         })?;
 
-        let kid = extract_jwt_kid(id_token.expose_secret())?;
-        let jwk = self
-            .find_jwk_for_kid(&discovery.jwks_uri, kid.as_str())
+        let claims = self
+            .oidc
+            .verify_id_token(
+                id_token.expose_secret(),
+                &discovery,
+                &self.config.client_id,
+                &req.expected_nonce,
+                &[],
+            )
             .await?;
-
-        let mut validation = JwtValidation {
-            validate_exp: false,
-            validate_nbf: false,
-            validate_aud: false,
-            ..Default::default()
-        };
-        validation.set_issuer(&[discovery.issuer.as_str()]);
-
-        let token_data = verify_upstream_jwt::<TelegramIdTokenClaims>(
-            id_token.expose_secret(),
-            &jwk,
-            &validation,
-        )?;
-        let claims = token_data.claims;
-
-        let now_ts = self.clock.now().unix_timestamp();
-        if claims.exp.saturating_add(ID_TOKEN_CLOCK_SKEW_SECS) <= now_ts {
-            return Err(CoreError::Unauthorized(
-                "upstream Telegram ID token has expired".into(),
-            ));
-        }
-        if let Some(nbf) = claims.nbf
-            && nbf.saturating_sub(ID_TOKEN_CLOCK_SKEW_SECS) > now_ts
-        {
-            return Err(CoreError::Unauthorized(
-                "upstream Telegram ID token is not yet valid".into(),
-            ));
-        }
-        if !claims.aud.contains(&self.config.client_id) {
-            return Err(CoreError::Unauthorized(
-                "upstream Telegram ID token audience mismatch".into(),
-            ));
-        }
-        if claims.aud.is_multiple() && claims.azp.as_deref() != Some(self.config.client_id.as_str())
-        {
-            return Err(CoreError::Unauthorized(
-                "upstream Telegram ID token authorized party (azp) mismatch".into(),
-            ));
-        }
-        if let Some(azp) = claims.azp.as_deref()
-            && azp != self.config.client_id
-        {
-            return Err(CoreError::Unauthorized(
-                "upstream Telegram ID token authorized party (azp) mismatch".into(),
-            ));
-        }
-        let actual_nonce = claims.nonce.as_deref().ok_or_else(|| {
-            CoreError::Unauthorized("upstream Telegram ID token missing required nonce".into())
-        })?;
-        if !constant_time_eq(actual_nonce.as_bytes(), req.expected_nonce.as_bytes()) {
-            return Err(CoreError::Unauthorized(
-                "upstream Telegram ID token nonce mismatch".into(),
-            ));
-        }
-
-        let sub = claims.sub.trim();
-        if sub.is_empty() {
-            return Err(CoreError::Unauthorized(
-                "upstream Telegram ID token missing subject".into(),
-            ));
-        }
 
         let avatar_url = sanitize_photo_url(claims.picture);
 
         Ok(ExternalIdentity {
             provider: "telegram".to_owned(),
-            provider_user_id: sub.to_owned(),
+            provider_user_id: claims.sub.trim().to_owned(),
             email: None,
             email_verified: false,
             display_name: claims.name,
@@ -994,6 +678,7 @@ impl IdentityProvider for TelegramOidcProvider {
 mod tests {
     use super::*;
     use idwick_core::clock::FakeClock;
+    use time::OffsetDateTime;
 
     fn sign_mini_app(pairs: &[(&str, &str)], bot_token: &str) -> SecretString {
         let mut sorted: BTreeMap<&str, &str> = BTreeMap::new();

@@ -8,13 +8,11 @@
 //!   creation or rotation — never on GET/LIST/PATCH.
 //! - All mutating routes require `AdminSession`, `verify_csrf`, and write synchronous `audit_logs`.
 
-use std::net::IpAddr;
 use std::str::FromStr;
 
 use axum::Json;
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{Path, Query, State};
-use axum::http::header::USER_AGENT;
 use axum::http::{HeaderMap, StatusCode};
 use idwick_core::domain::{
     AuditLogEntry, DEFAULT_OUTBOX_MAX_ATTEMPTS, OUTBOX_TOPIC_WEBHOOK, OutboxEvent, OutboxStatus,
@@ -30,7 +28,7 @@ use time::OffsetDateTime;
 use utoipa::{IntoParams, ToSchema};
 use uuid::Uuid;
 
-use crate::http::client_ip::extract_client_ip;
+use crate::http::extract_ip_and_ua;
 use crate::http::problem::ApiProblem;
 use crate::http::session::{AdminSession, verify_csrf};
 use crate::outbox::{enqueue_audit_export_if_enabled, validate_outbound_url};
@@ -201,25 +199,6 @@ pub struct AdminOutboxListResponse {
     pub events: Vec<AdminOutboxEventDto>,
     pub total: u64,
     pub counts: AdminOutboxCountsDto,
-}
-
-fn extract_ip_and_ua(
-    state: &AppState,
-    peer_ip: Option<IpAddr>,
-    headers: &HeaderMap,
-) -> (IpAddr, Option<String>) {
-    let runtime = state.runtime_config.load();
-    let client_ip = extract_client_ip(
-        peer_ip,
-        headers,
-        &runtime.trusted_proxies,
-        &runtime.client_ip_header,
-    );
-    let user_agent = headers
-        .get(USER_AGENT)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned);
-    (client_ip, user_agent)
 }
 
 fn generate_webhook_signing_secret() -> Result<SecretString, ApiProblem> {

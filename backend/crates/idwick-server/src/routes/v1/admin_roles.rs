@@ -3,7 +3,6 @@ use std::collections::HashMap;
 use axum::Json;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, Query, State};
-use axum::http::header::USER_AGENT;
 use axum::http::{HeaderMap, StatusCode};
 use idwick_core::CoreError;
 use idwick_core::domain::{AuditLogEntry, ClientRoleAssignment, validate_client_role};
@@ -12,7 +11,7 @@ use serde::Deserialize;
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::http::client_ip::extract_client_ip;
+use crate::http::extract_ip_and_ua;
 use crate::http::problem::ApiProblem;
 use crate::http::session::{AdminSession, verify_csrf};
 use crate::outbox::enqueue_webhook_event;
@@ -26,25 +25,6 @@ use crate::state::AppState;
 #[derive(Debug, Default, Deserialize)]
 pub struct ListUserRolesQuery {
     pub client_id: Option<String>,
-}
-
-fn extract_ip_and_ua(
-    state: &AppState,
-    peer_ip: Option<std::net::IpAddr>,
-    headers: &HeaderMap,
-) -> (std::net::IpAddr, Option<String>) {
-    let runtime = state.runtime_config.load();
-    let client_ip = extract_client_ip(
-        peer_ip,
-        headers,
-        &runtime.trusted_proxies,
-        &runtime.client_ip_header,
-    );
-    let user_agent = headers
-        .get(USER_AGENT)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned);
-    (client_ip, user_agent)
 }
 
 /// Lists all per-client RBAC role assignments for a user (admin only).

@@ -4,7 +4,7 @@ use std::time::Duration as StdDuration;
 use axum::Json;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
-use axum::http::header::{SET_COOKIE, USER_AGENT};
+use axum::http::header::SET_COOKIE;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use idwick_core::domain::{AuditLogEntry, Session, UserRole, validate_impersonation_reason};
@@ -20,7 +20,7 @@ use time::{Duration, OffsetDateTime};
 use uuid::Uuid;
 
 use crate::config::{ImpersonationMode, ImpersonationRuntimeConfig};
-use crate::http::client_ip::extract_client_ip;
+use crate::http::extract_ip_and_ua;
 use crate::http::problem::ApiProblem;
 use crate::http::session::{
     AdminSession, AuthenticatedSession, IMPERSONATOR_SESSION_COOKIE_NAME, build_session_cookie,
@@ -88,25 +88,6 @@ struct UserSupportCodeMeta {
     duration_minutes: u32,
     #[serde(with = "time::serde::rfc3339")]
     expires_at: OffsetDateTime,
-}
-
-fn extract_ip_and_ua(
-    state: &AppState,
-    peer_ip: Option<std::net::IpAddr>,
-    headers: &HeaderMap,
-) -> (std::net::IpAddr, Option<String>) {
-    let runtime = state.runtime_config.load();
-    let client_ip = extract_client_ip(
-        peer_ip,
-        headers,
-        &runtime.trusted_proxies,
-        &runtime.client_ip_header,
-    );
-    let user_agent = headers
-        .get(USER_AGENT)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned);
-    (client_ip, user_agent)
 }
 
 fn ensure_mode(

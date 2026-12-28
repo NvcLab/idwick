@@ -1,14 +1,12 @@
 //! RBAC-protected Admin API for managing SMTP email configuration (`/api/v1/admin/email/smtp`)
 //! with KEK-encrypted SMTP passwords at rest, CSRF protection, and transactional `audit_logs`.
 
-use std::net::IpAddr;
 use std::str::FromStr;
 
 use axum::Json;
 use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
 use axum::http::HeaderMap;
-use axum::http::header::USER_AGENT;
 use idwick_core::domain::{
     AuditLogEntry, SmtpTlsMode, StoredEmailSmtpConfig, normalize_and_validate_email,
 };
@@ -18,7 +16,7 @@ use idwick_providers::{EmailLocale, render_smtp_test};
 use serde_json::json;
 
 use crate::config::{DEFAULT_SMTP_PORT, DEFAULT_SMTP_TIMEOUT_SECS, EmailProviderKind};
-use crate::http::client_ip::extract_client_ip;
+use crate::http::extract_ip_and_ua;
 use crate::http::problem::ApiProblem;
 use crate::http::session::{AdminSession, verify_csrf};
 use crate::outbox::{resolve_and_validate_outbound_host, validate_outbound_host};
@@ -29,25 +27,6 @@ use crate::routes::v1::dto::{
 };
 use crate::routes::v1::email::{build_sender_from_db_config, resolve_effective_email};
 use crate::state::AppState;
-
-fn extract_ip_and_ua(
-    state: &AppState,
-    peer_ip: Option<IpAddr>,
-    headers: &HeaderMap,
-) -> (IpAddr, Option<String>) {
-    let runtime = state.runtime_config.load();
-    let client_ip = extract_client_ip(
-        peer_ip,
-        headers,
-        &runtime.trusted_proxies,
-        &runtime.client_ip_header,
-    );
-    let user_agent = headers
-        .get(USER_AGENT)
-        .and_then(|v| v.to_str().ok())
-        .map(str::to_owned);
-    (client_ip, user_agent)
-}
 
 fn db_config_to_response(cfg: &StoredEmailSmtpConfig) -> AdminEmailSmtpConfigResponse {
     AdminEmailSmtpConfigResponse {

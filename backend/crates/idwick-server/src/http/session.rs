@@ -1,10 +1,13 @@
+use axum::Json;
 use axum::extract::FromRequestParts;
-use axum::http::header::{COOKIE, HeaderName, ORIGIN};
+use axum::http::header::{CACHE_CONTROL, COOKIE, HeaderName, ORIGIN, PRAGMA, SET_COOKIE};
 use axum::http::request::Parts;
-use axum::http::{HeaderMap, HeaderValue};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
 use idwick_core::domain::{Session, User, UserRole};
 use idwick_core::secrets::{ExposeSecret, SecretString};
-use idwick_crypto::{constant_time_eq, sha256_hex};
+use idwick_crypto::{constant_time_eq, generate_opaque_token, sha256_hex};
+use serde::Serialize;
 use time::Duration;
 use url::Url;
 
@@ -111,6 +114,52 @@ pub fn clear_csrf_cookie(cookie_name: &str, issuer: &str) -> Result<HeaderValue,
     let raw = format!("{cookie_name}=; Path=/; SameSite=Lax; Max-Age=0{secure}");
     HeaderValue::from_str(&raw)
         .map_err(|_| ApiProblem::internal("failed to format clear CSRF cookie header"))
+}
+
+/// Builds a JSON response with `Cache-Control: no-store`, `Pragma: no-cache`,
+/// and fresh `Set-Cookie` headers for the SSO session and double-submit CSRF token.
+pub fn build_session_json_response<T: Serialize>(
+    state: &AppState,
+    status: StatusCode,
+    raw_session_token: &SecretString,
+    body: T,
+) -> Result<Response, ApiProblem> {
+    let runtime = state.runtime_config.load();
+    let csrf_token = generate_opaque_token(32).map_err(|err| ApiProblem::from_core_error(&err))?;
+    let max_age = runtime.session_ttl.whole_seconds().max(1);
+
+    let session_cookie = build_session_cookie(
+        &runtime.session_cookie_name,
+        raw_session_token,
+        max_age,
+        &runtime.oidc.issuer,
+    )?;
+    let csrf_cookie = build_csrf_cookie(
+        &runtime.csrf_cookie_name,
+        &csrf_token,
+        max_age,
+        &runtime.oidc.issuer,
+    )?;
+
+    let mut response = (status, Json(body)).into_response();
+    response
+        .headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+        .headers_mut()
+        .insert(PRAGMA, HeaderValue::from_static("no-cache"));
+    response.headers_mut().append(SET_COOKIE, session_cookie);
+    response.headers_mut().append(SET_COOKIE, csrf_cookie);
+    Ok(response)
+}
+
+/// Convenience wrapper around [`build_session_json_response`] returning `200 OK`.
+pub fn build_sso_json_response<T: Serialize>(
+    state: &AppState,
+    raw_session_token: &SecretString,
+    body: T,
+) -> Result<Response, ApiProblem> {
+    build_session_json_response(state, StatusCode::OK, raw_session_token, body)
 }
 
 /// Builds the short-lived `HttpOnly` Login/Link-CSRF transaction binding cookie scoped to `/api/v1/auth`.
