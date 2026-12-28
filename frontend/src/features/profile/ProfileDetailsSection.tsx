@@ -16,7 +16,7 @@ import {
 } from 'lucide-react'
 import { Controller, useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
+import { toast } from '@/components/ui/toast'
 import { z } from 'zod'
 import { normalizeApiError, type ProfileResponse } from '@/api/client'
 import { patchProfile, profileEmailVerifyStart } from '@/api/generated'

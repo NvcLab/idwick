@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Loader2, Mail, RotateCcw, Save, Send } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
+import { toast } from '@/components/ui/toast'
 import { normalizeApiError, type NormalizedApiError } from '@/api/client'
 import {
   deleteAdminEmailSmtp,

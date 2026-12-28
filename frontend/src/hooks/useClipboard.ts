@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { toast } from 'sonner'
+import { toast } from '@/components/ui/toast'
 
 export function useClipboard(resetMs = 1800) {
   const [copiedKey, setCopiedKey] = useState<string | null>(null)

@@ -12,7 +12,7 @@ import {
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
-import { toast } from 'sonner'
+import { toast } from '@/components/ui/toast'
 import { normalizeApiError, type NormalizedApiError } from '@/api/client'
 import { getUserDetail, revokeUserSessions, updateUserRole } from '@/api/generated'
 import { ConfirmDialog } from '@/components/feedback/ConfirmDialog'

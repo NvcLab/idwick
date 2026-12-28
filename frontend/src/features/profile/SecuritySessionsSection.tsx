@@ -16,7 +16,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
+import { toast } from '@/components/ui/toast'
 import { normalizeApiError, type NormalizedApiError, type SessionDto } from '@/api/client'
 import { listSessions, revokeOtherSessionsAlias, revokeSession } from '@/api/generated'
 import { ConfirmDialog } from '@/components/feedback/ConfirmDialog'
