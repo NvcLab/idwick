@@ -15,7 +15,15 @@ import httpx
 import jwt
 from jwt import PyJWK
 
-from idwick.errors import IdwickConfigError, IdwickTokenError
+from idwick._http import (
+    MAX_RESPONSE_BYTES,
+    BoundedResponse,
+    ResponseTooLargeError,
+    request_bounded_async,
+    request_bounded_sync,
+    validate_http_url,
+)
+from idwick.errors import IdwickTokenError
 
 DEFAULT_HTTP_TIMEOUT = httpx.Timeout(10.0, connect=3.0)
 _MAX_AGE_RE = re.compile(r"(?:^|,)\s*max-age=(\d+)", re.IGNORECASE)
@@ -30,10 +38,12 @@ def _parse_max_age_seconds(cache_control: str | None) -> float | None:
     return float(int(match.group(1)))
 
 
-def _validate_jwks_uri(jwks_uri: str) -> str:
-    if not jwks_uri or not jwks_uri.lower().startswith(("http://", "https://")):
-        raise IdwickConfigError("jwks_uri must be a valid http(s) URL")
-    return jwks_uri
+def _validate_jwks_uri(jwks_uri: str, *, allow_insecure_http: bool = False) -> str:
+    return validate_http_url(
+        jwks_uri,
+        label="jwks_uri",
+        allow_insecure_http=allow_insecure_http,
+    )
 
 
 def _extract_keys(payload: Any) -> list[dict[str, Any]]:
@@ -71,11 +81,11 @@ def _build_parsed_key_set(keys: list[dict[str, Any]]) -> _ParsedKeySet:
     sig_count = 0
 
     for entry in keys:
+        if entry.get("use") not in (None, "sig"):
+            continue
         kid = entry.get("kid")
         if isinstance(kid, str) and kid:
             key_ids.add(kid)
-        if entry.get("use") not in (None, "sig"):
-            continue
 
         try:
             parsed = _ParsedKey(alg=entry.get("alg"), pyjwk=PyJWK.from_dict(entry))
@@ -103,13 +113,14 @@ class _JwksState:
         self,
         *,
         jwks_uri: str,
+        allow_insecure_http: bool = False,
         default_ttl_seconds: float = 300.0,
         min_ttl_seconds: float = 10.0,
         max_ttl_seconds: float = 3600.0,
         unknown_kid_cooldown_seconds: float = 30.0,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        self.jwks_uri = _validate_jwks_uri(jwks_uri)
+        self.jwks_uri = _validate_jwks_uri(jwks_uri, allow_insecure_http=allow_insecure_http)
         self.default_ttl_seconds = default_ttl_seconds
         self.min_ttl_seconds = min_ttl_seconds
         self.max_ttl_seconds = max_ttl_seconds
@@ -153,7 +164,7 @@ class _JwksState:
             headers["If-None-Match"] = self.etag
         return headers
 
-    def apply_response(self, response: httpx.Response) -> _ParsedKeySet:
+    def apply_response(self, response: BoundedResponse) -> _ParsedKeySet:
         ttl = self.compute_ttl(response.headers.get("cache-control"))
         response_etag = response.headers.get("etag")
 
@@ -195,6 +206,7 @@ class SyncJwksCache:
         *,
         http_client: httpx.Client | None = None,
         timeout: httpx.Timeout = DEFAULT_HTTP_TIMEOUT,
+        allow_insecure_http: bool = False,
         default_ttl_seconds: float = 300.0,
         min_ttl_seconds: float = 10.0,
         max_ttl_seconds: float = 3600.0,
@@ -203,6 +215,7 @@ class SyncJwksCache:
     ) -> None:
         self._state = _JwksState(
             jwks_uri=jwks_uri,
+            allow_insecure_http=allow_insecure_http,
             default_ttl_seconds=default_ttl_seconds,
             min_ttl_seconds=min_ttl_seconds,
             max_ttl_seconds=max_ttl_seconds,
@@ -286,7 +299,15 @@ class SyncJwksCache:
                 headers = self._state.build_headers()
 
             try:
-                response = self._client.get(self._state.jwks_uri, headers=headers)
+                response = request_bounded_sync(
+                    self._client,
+                    "GET",
+                    self._state.jwks_uri,
+                    max_bytes=MAX_RESPONSE_BYTES,
+                    headers=headers,
+                )
+            except ResponseTooLargeError as exc:
+                raise IdwickTokenError("jwks_fetch_failed", str(exc)) from exc
             except httpx.HTTPError as exc:
                 raise IdwickTokenError(
                     "jwks_fetch_failed",
@@ -314,6 +335,7 @@ class AsyncJwksCache:
         *,
         http_client: httpx.AsyncClient | None = None,
         timeout: httpx.Timeout = DEFAULT_HTTP_TIMEOUT,
+        allow_insecure_http: bool = False,
         default_ttl_seconds: float = 300.0,
         min_ttl_seconds: float = 10.0,
         max_ttl_seconds: float = 3600.0,
@@ -322,6 +344,7 @@ class AsyncJwksCache:
     ) -> None:
         self._state = _JwksState(
             jwks_uri=jwks_uri,
+            allow_insecure_http=allow_insecure_http,
             default_ttl_seconds=default_ttl_seconds,
             min_ttl_seconds=min_ttl_seconds,
             max_ttl_seconds=max_ttl_seconds,
@@ -395,7 +418,15 @@ class AsyncJwksCache:
 
             headers = self._state.build_headers()
             try:
-                response = await self._client.get(self._state.jwks_uri, headers=headers)
+                response = await request_bounded_async(
+                    self._client,
+                    "GET",
+                    self._state.jwks_uri,
+                    max_bytes=MAX_RESPONSE_BYTES,
+                    headers=headers,
+                )
+            except ResponseTooLargeError as exc:
+                raise IdwickTokenError("jwks_fetch_failed", str(exc)) from exc
             except httpx.HTTPError as exc:
                 raise IdwickTokenError(
                     "jwks_fetch_failed",

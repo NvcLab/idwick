@@ -75,4 +75,11 @@ pub enum IdwickError {
     /// Missing required credential (e.g. `client_secret` or `internal_api_key`).
     #[error("missing required credential: {0}")]
     MissingCredential(&'static str),
+
+    /// Upstream HTTP response body exceeded the SDK safety cap.
+    #[error("HTTP response exceeded maximum allowed size of {max_bytes} bytes")]
+    ResponseTooLarge {
+        /// Maximum permitted response body size in bytes.
+        max_bytes: usize,
+    },
 }

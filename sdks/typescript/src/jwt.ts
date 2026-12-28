@@ -33,6 +33,9 @@ export interface AccessTokenClaims extends JWTPayload {
   exp: number
   iat: number
   jti: string
+  sid?: string
+  client_id?: string
+  amr?: string[]
   scope: string
   token_use: 'access'
   role?: string
@@ -47,6 +50,10 @@ export interface IdTokenClaims extends JWTPayload {
   aud: string | string[]
   exp: number
   iat: number
+  sid?: string
+  azp?: string
+  client_id?: string
+  amr?: string[]
   auth_time?: number
   nonce?: string
   at_hash?: string
@@ -72,6 +79,8 @@ export interface VerifyTokenOptions {
   jwksCache?: JwksCache
   /** Explicit JWKS URI (defaults to `<issuer>/.well-known/jwks.json` when `jwksCache` is omitted). */
   jwksUri?: string
+  /** Allow plain `http://` for non-loopback hosts when creating an ad-hoc `JwksCache`. */
+  allowInsecureHttp?: boolean
   /** Explicit asymmetric algorithm allowlist (default: `["EdDSA", "ES256", "RS256"]`). */
   algorithms?: readonly string[]
   /** Allowed clock skew in seconds (default: `0`). */
@@ -87,6 +96,8 @@ export interface VerifyTokenOptions {
 export interface VerifyIdTokenOptions extends VerifyTokenOptions {
   /** Expected `nonce` claim when verifying an OIDC `id_token`. */
   nonce?: string
+  /** Expected `azp` (authorized party) claim per OIDC Core §3.1.3.7. */
+  authorizedParty?: string
 }
 
 function validateAllowedAlgorithms(algorithms: readonly string[] | undefined): string[] {
@@ -111,6 +122,7 @@ function resolveJwksCache(options: VerifyTokenOptions): JwksCache {
   return new JwksCache({
     jwksUri,
     fetch: options.fetch,
+    allowInsecureHttp: options.allowInsecureHttp,
     timeoutMs: options.timeoutMs,
     now: options.now,
   })
@@ -170,7 +182,7 @@ function assertJwkAlgorithmMatch(
 async function verifyJwtWithJwks(
   token: string,
   options: VerifyTokenOptions,
-): Promise<JWTPayload> {
+): Promise<{ header: ReturnType<typeof decodeProtectedHeader>; payload: JWTPayload }> {
   if (!token || typeof token !== 'string') {
     throw new IdwickTokenError('malformed_token', 'JWT must be a non-empty string')
   }
@@ -225,7 +237,8 @@ async function verifyJwtWithJwks(
   }
 
   try {
-    return await verifyWithSet(entry)
+    const payload = await verifyWithSet(entry)
+    return { header, payload }
   } catch (error) {
     if (!didRefresh && error instanceof joseErrors.JWKSNoMatchingKey) {
       const refreshed = await jwksCache.getCachedKeySet({
@@ -233,7 +246,8 @@ async function verifyJwtWithJwks(
         reason: 'unknown_kid',
       })
       try {
-        return await verifyWithSet(refreshed)
+        const payload = await verifyWithSet(refreshed)
+        return { header, payload }
       } catch (retryError) {
         throw mapJoseError(retryError)
       }
@@ -250,7 +264,7 @@ export async function verifyAccessToken(
   token: string,
   options: VerifyTokenOptions,
 ): Promise<AccessTokenClaims> {
-  const payload = await verifyJwtWithJwks(token, options)
+  const { payload } = await verifyJwtWithJwks(token, options)
 
   if (payload.token_use !== 'access') {
     throw new IdwickTokenError(
@@ -267,13 +281,25 @@ export async function verifyAccessToken(
 
 /**
  * Verifies an idwick OIDC `id_token` using `jose`, rejecting access tokens (`token_use` present)
- * to prevent JWT type confusion and optionally enforcing `nonce`.
+ * and back-channel logout tokens (`typ: "logout+jwt"` or `events` claim), enforcing OIDC Core
+ * §3.1.3.7 `azp` rules, and optionally validating `nonce`.
  */
 export async function verifyIdToken(
   token: string,
   options: VerifyIdTokenOptions,
 ): Promise<IdTokenClaims> {
-  const payload = await verifyJwtWithJwks(token, options)
+  const { header, payload } = await verifyJwtWithJwks(token, options)
+
+  // OIDC Back-Channel Logout 1.0 §2.4 & §2.8: reject logout+jwt and any non-JWT typ header.
+  if (
+    header.typ !== undefined &&
+    (typeof header.typ !== 'string' || header.typ.toLowerCase() !== 'jwt')
+  ) {
+    throw new IdwickTokenError(
+      'invalid_token_use',
+      `ID token has disallowed typ header "${String(header.typ)}"`,
+    )
+  }
 
   if (payload.token_use !== undefined) {
     throw new IdwickTokenError(
@@ -281,9 +307,48 @@ export async function verifyIdToken(
       'JWT has token_use set and is not an OIDC id_token',
     )
   }
+
+  if (Object.prototype.hasOwnProperty.call(payload, 'events')) {
+    throw new IdwickTokenError(
+      'invalid_token_use',
+      'JWT has events claim and is not an OIDC id_token',
+    )
+  }
+
   if (typeof payload.sub !== 'string' || payload.sub.length === 0) {
     throw new IdwickTokenError('malformed_token', 'JWT is missing a valid sub claim')
   }
+
+  // OIDC Core 1.0 §3.1.3.7 rules 4 & 5: azp validation.
+  const expectedAudiences = Array.isArray(options.audience) ? options.audience : [options.audience]
+  const expectedAzp =
+    options.authorizedParty ??
+    (expectedAudiences.length === 1 ? expectedAudiences[0] : undefined)
+  const hasMultipleAud = Array.isArray(payload.aud) && payload.aud.length > 1
+  const hasAzp =
+    Object.prototype.hasOwnProperty.call(payload, 'azp') && payload.azp !== undefined
+
+  if (hasAzp) {
+    if (typeof payload.azp !== 'string' || payload.azp.length === 0) {
+      throw new IdwickTokenError('invalid_audience', 'ID token azp claim must be a non-empty string')
+    }
+    if (expectedAzp !== undefined) {
+      if (payload.azp !== expectedAzp) {
+        throw new IdwickTokenError('invalid_audience', 'ID token azp claim mismatch')
+      }
+    } else if (!expectedAudiences.includes(payload.azp)) {
+      throw new IdwickTokenError(
+        'invalid_audience',
+        'ID token azp claim is not in the allowed audiences',
+      )
+    }
+  } else if (hasMultipleAud) {
+    throw new IdwickTokenError(
+      'invalid_audience',
+      'ID token with multiple audiences must include an azp claim',
+    )
+  }
+
   if (options.nonce !== undefined && payload.nonce !== options.nonce) {
     throw new IdwickTokenError('invalid_nonce', 'ID token nonce mismatch')
   }

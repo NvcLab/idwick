@@ -1,4 +1,10 @@
 import { IdwickApiError, IdwickConfigError, IdwickError } from './errors.js'
+import {
+  MAX_RESPONSE_BYTES,
+  isJsonObject,
+  readBoundedJson,
+  validateHttpUrl,
+} from './http.js'
 import type { FetchLike } from './jwks.js'
 import type { ActorClaim } from './jwt.js'
 
@@ -24,6 +30,8 @@ export interface DiscoveryDocument {
   grant_types_supported: string[]
   code_challenge_methods_supported: string[]
   claims_supported: string[]
+  backchannel_logout_supported?: boolean
+  backchannel_logout_session_supported?: boolean
 }
 
 export interface PkcePair {
@@ -59,6 +67,22 @@ export interface ClientCredentialsTokenParams {
   scope?: string
 }
 
+export interface RefreshTokenParams {
+  tokenEndpoint: string
+  clientId: string
+  refreshToken: string
+  clientSecret?: string
+  scope?: string
+}
+
+export interface RevokeTokenParams {
+  revocationEndpoint: string
+  token: string
+  tokenTypeHint?: 'access_token' | 'refresh_token' | (string & {})
+  clientId: string
+  clientSecret?: string
+}
+
 export interface IntrospectTokenParams {
   introspectionEndpoint: string
   token: string
@@ -77,7 +101,7 @@ export interface IntrospectResponse {
   iat?: number
   nbf?: number
   sub?: string
-  aud?: string
+  aud?: string | string[]
   iss?: string
   jti?: string
   act?: ActorClaim
@@ -133,6 +157,13 @@ export interface UserInfoResponse {
 export interface OidcHttpOptions {
   fetch?: FetchLike
   timeoutMs?: number
+  /** Allow plain `http://` for non-loopback hosts (loopback is always allowed; default: `false`). */
+  allowInsecureHttp?: boolean
+}
+
+export interface FetchDiscoveryOptions extends OidcHttpOptions {
+  /** Optional internal base URL to fetch discovery from while still validating `issuer` (split-horizon). */
+  discoveryBaseUrl?: string
 }
 
 function getWebCrypto(): Crypto {
@@ -216,18 +247,23 @@ export function buildAuthorizationUrl(params: BuildAuthorizationUrlParams): stri
 /** Fetches `/.well-known/openid-configuration` and strictly validates `discovery.issuer`. */
 export async function fetchDiscovery(
   issuer: string,
-  options: OidcHttpOptions = {},
+  options: FetchDiscoveryOptions = {},
 ): Promise<DiscoveryDocument> {
-  const normalizedIssuer = issuer.replace(/\/+$/, '')
-  if (!normalizedIssuer || !/^https?:\/\//i.test(normalizedIssuer)) {
-    throw new IdwickConfigError('issuer must be a valid http(s) URL')
-  }
+  const allowInsecureHttp = options.allowInsecureHttp ?? false
+  const normalizedIssuer = validateHttpUrl(issuer, 'issuer', allowInsecureHttp).replace(/\/+$/, '')
+  const fetchBase = options.discoveryBaseUrl
+    ? validateHttpUrl(options.discoveryBaseUrl, 'discoveryBaseUrl', allowInsecureHttp).replace(
+        /\/+$/,
+        '',
+      )
+    : normalizedIssuer
   const fetchImpl = options.fetch ?? globalThis.fetch
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
 
-  const response = await fetchImpl(`${normalizedIssuer}/.well-known/openid-configuration`, {
+  const response = await fetchImpl(`${fetchBase}/.well-known/openid-configuration`, {
     method: 'GET',
     headers: { Accept: 'application/json' },
+    redirect: 'error',
     signal: AbortSignal.timeout(timeoutMs),
   })
 
@@ -240,11 +276,34 @@ export async function fetchDiscovery(
     })
   }
 
-  const doc = (await response.json()) as DiscoveryDocument
-  if (!doc || typeof doc.issuer !== 'string' || doc.issuer.replace(/\/+$/, '') !== normalizedIssuer) {
+  let raw: unknown
+  try {
+    raw = await readBoundedJson(response, MAX_RESPONSE_BYTES)
+  } catch (error) {
+    if (error instanceof IdwickError) {
+      throw error
+    }
+    throw new IdwickApiError({
+      status: response.status,
+      code: 'invalid_json',
+      title: 'OIDC Discovery failed',
+      detail: 'Discovery endpoint returned invalid JSON',
+    })
+  }
+
+  if (!isJsonObject(raw) || typeof raw.issuer !== 'string') {
+    throw new IdwickApiError({
+      status: response.status,
+      code: 'invalid_json',
+      title: 'OIDC Discovery failed',
+      detail: 'Discovery endpoint returned a non-object JSON payload',
+    })
+  }
+
+  if (raw.issuer.replace(/\/+$/, '') !== normalizedIssuer) {
     throw new IdwickError('OIDC discovery issuer mismatch')
   }
-  return doc
+  return raw as unknown as DiscoveryDocument
 }
 
 /** Exchanges an OAuth2 authorization code + PKCE verifier at `tokenEndpoint`. */
@@ -252,9 +311,6 @@ export async function exchangeAuthorizationCode(
   params: ExchangeAuthorizationCodeParams,
   options: OidcHttpOptions = {},
 ): Promise<TokenResponse> {
-  const fetchImpl = options.fetch ?? globalThis.fetch
-  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
-
   const body = new URLSearchParams({
     grant_type: 'authorization_code',
     client_id: params.clientId,
@@ -266,32 +322,98 @@ export async function exchangeAuthorizationCode(
     body.set('client_secret', params.clientSecret)
   }
 
-  const response = await fetchImpl(params.tokenEndpoint, {
+  return postOAuthForm<TokenResponse>(
+    params.tokenEndpoint,
+    body,
+    {},
+    'OAuth2 token exchange failed',
+    'token_exchange_failed',
+    options,
+  )
+}
+
+/** Refreshes tokens using a rotating `refresh_token` at `tokenEndpoint` (RFC 6749 §6). */
+export async function refreshToken(
+  params: RefreshTokenParams,
+  options: OidcHttpOptions = {},
+): Promise<TokenResponse> {
+  if (!params.clientId || !params.refreshToken) {
+    throw new IdwickConfigError('clientId and refreshToken are required for refreshToken')
+  }
+  const body = new URLSearchParams({
+    grant_type: 'refresh_token',
+    client_id: params.clientId,
+    refresh_token: params.refreshToken,
+  })
+  if (params.clientSecret) {
+    body.set('client_secret', params.clientSecret)
+  }
+  if (params.scope) {
+    body.set('scope', params.scope)
+  }
+  return postOAuthForm<TokenResponse>(
+    params.tokenEndpoint,
+    body,
+    {},
+    'OAuth2 refresh token request failed',
+    'token_refresh_failed',
+    options,
+  )
+}
+
+/** Revokes an access or refresh token at `revocationEndpoint` (RFC 7009). */
+export async function revokeToken(
+  params: RevokeTokenParams,
+  options: OidcHttpOptions = {},
+): Promise<void> {
+  if (!params.clientId || !params.token) {
+    throw new IdwickConfigError('clientId and token are required for revokeToken')
+  }
+  const endpoint = validateHttpUrl(
+    params.revocationEndpoint,
+    'revocationEndpoint',
+    options.allowInsecureHttp ?? false,
+  )
+  const fetchImpl = options.fetch ?? globalThis.fetch
+  const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+
+  const body = new URLSearchParams({
+    token: params.token,
+    client_id: params.clientId,
+  })
+  if (params.tokenTypeHint) {
+    body.set('token_type_hint', params.tokenTypeHint)
+  }
+  if (params.clientSecret) {
+    body.set('client_secret', params.clientSecret)
+  }
+
+  const response = await fetchImpl(endpoint, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded',
       Accept: 'application/json',
     },
     body,
+    redirect: 'error',
     signal: AbortSignal.timeout(timeoutMs),
   })
 
-  const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null
   if (!response.ok) {
-    const code = typeof payload?.error === 'string' ? payload.error : 'token_exchange_failed'
+    const raw = await readBoundedJson(response, MAX_RESPONSE_BYTES).catch(() => null)
+    const payload = isJsonObject(raw) ? raw : null
+    const code = typeof payload?.error === 'string' ? payload.error : 'token_revocation_failed'
     const detail =
       typeof payload?.error_description === 'string'
         ? payload.error_description
-        : `Token endpoint returned HTTP ${response.status}`
+        : `Revocation endpoint returned HTTP ${response.status}`
     throw new IdwickApiError({
       status: response.status,
       code,
-      title: 'OAuth2 token exchange failed',
+      title: 'OAuth2 token revocation failed',
       detail,
     })
   }
-
-  return payload as unknown as TokenResponse
 }
 
 /** Calls `GET /oauth/userinfo` using a Bearer access token. */
@@ -303,20 +425,27 @@ export async function fetchUserInfo(
   if (!accessToken) {
     throw new IdwickConfigError('accessToken must not be empty')
   }
+  const endpoint = validateHttpUrl(
+    userInfoEndpoint,
+    'userInfoEndpoint',
+    options.allowInsecureHttp ?? false,
+  )
   const fetchImpl = options.fetch ?? globalThis.fetch
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
 
-  const response = await fetchImpl(userInfoEndpoint, {
+  const response = await fetchImpl(endpoint, {
     method: 'GET',
     headers: {
       Authorization: `Bearer ${accessToken}`,
       Accept: 'application/json',
     },
+    redirect: 'error',
     signal: AbortSignal.timeout(timeoutMs),
   })
 
   if (!response.ok) {
-    const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null
+    const raw = await readBoundedJson(response, MAX_RESPONSE_BYTES).catch(() => null)
+    const payload = isJsonObject(raw) ? raw : null
     const code = typeof payload?.error === 'string' ? payload.error : 'userinfo_failed'
     const detail =
       typeof payload?.error_description === 'string'
@@ -330,7 +459,31 @@ export async function fetchUserInfo(
     })
   }
 
-  return (await response.json()) as UserInfoResponse
+  let raw: unknown
+  try {
+    raw = await readBoundedJson(response, MAX_RESPONSE_BYTES)
+  } catch (error) {
+    if (error instanceof IdwickError) {
+      throw error
+    }
+    throw new IdwickApiError({
+      status: response.status,
+      code: 'invalid_json',
+      title: 'OIDC UserInfo request failed',
+      detail: 'UserInfo endpoint returned invalid JSON',
+    })
+  }
+
+  if (!isJsonObject(raw)) {
+    throw new IdwickApiError({
+      status: response.status,
+      code: 'invalid_json',
+      title: 'OIDC UserInfo request failed',
+      detail: 'UserInfo endpoint returned a non-object JSON payload',
+    })
+  }
+
+  return raw as unknown as UserInfoResponse
 }
 
 async function postOAuthForm<T>(
@@ -341,10 +494,15 @@ async function postOAuthForm<T>(
   fallbackCode: string,
   options: OidcHttpOptions = {},
 ): Promise<T> {
+  const validatedEndpoint = validateHttpUrl(
+    endpoint,
+    'endpoint',
+    options.allowInsecureHttp ?? false,
+  )
   const fetchImpl = options.fetch ?? globalThis.fetch
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
 
-  const response = await fetchImpl(endpoint, {
+  const response = await fetchImpl(validatedEndpoint, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/x-www-form-urlencoded',
@@ -352,10 +510,34 @@ async function postOAuthForm<T>(
       ...extraHeaders,
     },
     body,
+    redirect: 'error',
     signal: AbortSignal.timeout(timeoutMs),
   })
 
-  const payload = (await response.json().catch(() => null)) as Record<string, unknown> | null
+  let raw: unknown
+  try {
+    raw = await readBoundedJson(response, MAX_RESPONSE_BYTES)
+  } catch (error) {
+    if (!response.ok) {
+      throw new IdwickApiError({
+        status: response.status,
+        code: fallbackCode,
+        title: errorTitle,
+        detail: `OAuth endpoint returned HTTP ${response.status}`,
+      })
+    }
+    if (error instanceof IdwickError) {
+      throw error
+    }
+    throw new IdwickApiError({
+      status: response.status,
+      code: 'invalid_json',
+      title: errorTitle,
+      detail: 'OAuth endpoint returned invalid JSON',
+    })
+  }
+
+  const payload = isJsonObject(raw) ? raw : null
   if (!response.ok) {
     const code = typeof payload?.error === 'string' ? payload.error : fallbackCode
     const detail =
@@ -367,6 +549,15 @@ async function postOAuthForm<T>(
       code,
       title: errorTitle,
       detail,
+    })
+  }
+
+  if (!payload) {
+    throw new IdwickApiError({
+      status: response.status,
+      code: 'invalid_json',
+      title: errorTitle,
+      detail: 'OAuth endpoint returned null or a non-object JSON payload',
     })
   }
 

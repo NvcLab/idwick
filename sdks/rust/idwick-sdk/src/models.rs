@@ -24,13 +24,29 @@ pub struct DiscoveryDocument {
     #[serde(default)]
     pub end_session_endpoint: Option<String>,
     #[serde(default)]
+    pub response_types_supported: Vec<String>,
+    #[serde(default)]
+    pub subject_types_supported: Vec<String>,
+    #[serde(default)]
     pub id_token_signing_alg_values_supported: Vec<String>,
     #[serde(default)]
     pub scopes_supported: Vec<String>,
     #[serde(default)]
+    pub token_endpoint_auth_methods_supported: Vec<String>,
+    #[serde(default)]
+    pub revocation_endpoint_auth_methods_supported: Vec<String>,
+    #[serde(default)]
+    pub introspection_endpoint_auth_methods_supported: Vec<String>,
+    #[serde(default)]
     pub grant_types_supported: Vec<String>,
     #[serde(default)]
     pub code_challenge_methods_supported: Vec<String>,
+    #[serde(default)]
+    pub claims_supported: Vec<String>,
+    #[serde(default)]
+    pub backchannel_logout_supported: bool,
+    #[serde(default)]
+    pub backchannel_logout_session_supported: bool,
 }
 
 /// JWT `aud` claim supporting both single string and array of strings per RFC 7519 §4.1.3.
@@ -72,6 +88,12 @@ pub struct IdwickClaims {
     pub jti: Option<String>,
     #[serde(default)]
     pub sid: Option<String>,
+    #[serde(default)]
+    pub azp: Option<String>,
+    #[serde(default)]
+    pub client_id: Option<String>,
+    #[serde(default)]
+    pub amr: Option<Vec<String>>,
     #[serde(default)]
     pub scope: Option<String>,
     #[serde(default)]
@@ -215,6 +237,8 @@ pub struct UserInfoResponse {
     pub role: Option<String>,
     #[serde(default)]
     pub roles: Vec<String>,
+    #[serde(default)]
+    pub act: Option<ActorClaim>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -274,6 +298,20 @@ pub struct LinkedIdentity {
     pub linked_at: String,
 }
 
+/// Banner metadata embedded in `UserProfile` when the session is an admin impersonation session.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActiveImpersonationBanner {
+    pub session_id: Uuid,
+    pub actor_user_id: Uuid,
+    #[serde(default)]
+    pub actor_display_name: Option<String>,
+    #[serde(default)]
+    pub actor_email: Option<String>,
+    #[serde(default)]
+    pub reason: Option<String>,
+    pub expires_at: String,
+}
+
 /// User profile DTO returned inside `InternalTelegramMiniAppResponse`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UserProfile {
@@ -299,8 +337,115 @@ pub struct UserProfile {
     pub preferences: Value,
     #[serde(default)]
     pub identities: Vec<LinkedIdentity>,
+    #[serde(default)]
+    pub impersonation: Option<ActiveImpersonationBanner>,
     pub created_at: String,
     pub updated_at: String,
+}
+
+/// RFC 8628 §3.2 OAuth2 Device Authorization response from `POST /oauth/device_authorization`.
+#[derive(Clone, Deserialize)]
+pub struct DeviceAuthorizationResponse {
+    pub device_code: SecretString,
+    pub user_code: String,
+    pub verification_uri: String,
+    pub verification_uri_complete: String,
+    pub expires_in: u64,
+    pub interval: u64,
+}
+
+impl fmt::Debug for DeviceAuthorizationResponse {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DeviceAuthorizationResponse")
+            .field("device_code", &"[REDACTED]")
+            .field("user_code", &self.user_code)
+            .field("verification_uri", &self.verification_uri)
+            .field("verification_uri_complete", &self.verification_uri_complete)
+            .field("expires_in", &self.expires_in)
+            .field("interval", &self.interval)
+            .finish()
+    }
+}
+
+/// Public discovery metadata for an enabled authentication provider.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProviderInfo {
+    pub id: String,
+    pub display_name: String,
+    pub kind: String,
+    pub login_url: String,
+}
+
+/// Response body for `GET /api/v1/auth/providers`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProvidersListResponse {
+    #[serde(default)]
+    pub providers: Vec<ProviderInfo>,
+    #[serde(default)]
+    pub passkeys_enabled: bool,
+}
+
+/// Supported UI language option returned by `GET /api/v1/ui/config`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LanguageOption {
+    pub code: String,
+    pub label: String,
+}
+
+/// Public anti-abuse configuration advertised via `GET /api/v1/ui/config`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AntiAbuseUiConfig {
+    pub provider: String,
+    #[serde(default)]
+    pub site_key: Option<String>,
+}
+
+/// Public Telegram authentication capabilities advertised via `GET /api/v1/ui/config`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TelegramUiConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub oidc_enabled: bool,
+    #[serde(default)]
+    pub widget_bot_id: Option<String>,
+    #[serde(default)]
+    pub widget_bot_username: Option<String>,
+    #[serde(default)]
+    pub otp_enabled: bool,
+}
+
+/// Public branding and runtime metadata returned by `GET /api/v1/ui/config`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UiConfigResponse {
+    pub brand_name: String,
+    #[serde(default)]
+    pub logo_url: Option<String>,
+    pub primary_color: String,
+    pub default_theme: String,
+    #[serde(default)]
+    pub languages: Vec<LanguageOption>,
+    pub issuer: String,
+    pub oidc_discovery_url: String,
+    pub csrf_cookie_name: String,
+    #[serde(default)]
+    pub passkeys_enabled: bool,
+    #[serde(default)]
+    pub email_magic_link_enabled: bool,
+    #[serde(default)]
+    pub email_otp_enabled: bool,
+    #[serde(default)]
+    pub email_verification_enabled: bool,
+    #[serde(default)]
+    pub password_enabled: bool,
+    #[serde(default)]
+    pub password_registration_enabled: bool,
+    #[serde(default)]
+    pub impersonation_mode: Option<String>,
+    #[serde(default)]
+    pub anti_abuse: Option<AntiAbuseUiConfig>,
+    #[serde(default)]
+    pub telegram: Option<TelegramUiConfig>,
 }
 
 /// Response body for `POST /internal/auth/telegram-miniapp`.

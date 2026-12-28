@@ -4,10 +4,10 @@ Thin, stateless async Rust SDK for **[idwick](https://github.com/NvcLab/idwick)*
 
 ## Features
 
-- **OIDC Discovery & JWKS Caching:** Fetches `/.well-known/openid-configuration` and caches JWKS keys in memory (`tokio::sync::RwLock`) with `ETag` / `Cache-Control` support and rate-limited unknown-`kid` refresh (anti-DoS cooldown).
-- **Strict Asymmetric JWT Verification:** Uses `jsonwebtoken` (`aws-lc-rs`) with an explicit `EdDSA`, `ES256`, `RS256` allowlist. Rejects `alg: none` and `HS*`, validates `iss`/`aud`/`exp`/`nbf`, and prevents access/ID token type confusion.
-- **PKCE (`S256`):** Cryptographically random `generate_pkce()` helper backed by `aws-lc-rs` OS CSPRNG.
-- **Typed Async Client:** `reqwest` (rustls) with strict connect/request timeouts and `secrecy::SecretString` for secrets, covering `/oauth/token`, `/oauth/userinfo`, `/oauth/introspect`, `/internal/users/batch`, and `/internal/auth/telegram-miniapp`.
+- **OIDC Discovery & JWKS Caching:** Fetches `/.well-known/openid-configuration` (strictly validating `issuer` and `jwks_uri` with TTL & single-flight coalescing) and caches pre-parsed JWKS keys in memory (`std::sync::RwLock`) with `ETag` / `Cache-Control` support, 1 MiB response size cap, and rate-limited unknown-`kid` refresh (anti-DoS cooldown).
+- **Strict Asymmetric JWT Verification:** Uses `jsonwebtoken` (`aws-lc-rs`) with an explicit `EdDSA`, `ES256`, `RS256` allowlist. Rejects `alg: none`, `HS*`, and `logout_token` (`typ: "logout+jwt"` / `events`), validates `iss`/`aud`/`azp`/`exp`/`nbf`, and prevents access/ID token type confusion.
+- **PKCE (`S256`):** Cryptographically random `generate_pkce()` helper backed by `aws-lc-rs` OS CSPRNG with RFC 7636 verifier validation and constant-time verification.
+- **Typed Async Client:** `reqwest` (rustls) with strict connect/request timeouts, redirects disabled, optional split-horizon `base_url`, and `secrecy::SecretString` for secrets, covering `/oauth/token` (auth code, refresh, `client_credentials`, Device Flow), `/oauth/revoke`, `/oauth/device_authorization`, `/oauth/userinfo`, `/oauth/introspect`, `/api/v1/ui/config`, `/api/v1/auth/providers`, `/internal/users/batch`, and `/internal/auth/telegram-miniapp`.
 - **Optional Axum 0.8 Integration (`axum` feature):** Drop-in `FromRequestParts` extractor for `IdwickClaims` and `require_auth` middleware.
 
 ## Installation
@@ -25,7 +25,7 @@ Or in `Cargo.toml`:
 ```toml
 [dependencies]
 axum = "0.8"
-idwick-sdk = { version = "0.5", features = ["axum"] }
+idwick-sdk = { version = "0.6", features = ["axum"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 

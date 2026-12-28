@@ -22,7 +22,13 @@ import type {
   UiConfigResponse,
   UpdatePasskeyLabelRequest,
 } from './generated/openapi.js'
-import { IdwickApiError, IdwickConfigError } from './errors.js'
+import { IdwickApiError, IdwickConfigError, IdwickError } from './errors.js'
+import {
+  MAX_RESPONSE_BYTES,
+  isJsonObject,
+  readBoundedJson,
+  validateHttpUrl,
+} from './http.js'
 import { JwksCache, type FetchLike } from './jwks.js'
 import {
   verifyAccessToken,
@@ -32,7 +38,13 @@ import {
   type VerifyIdTokenOptions,
   type VerifyTokenOptions,
 } from './jwt.js'
-import { fetchDiscovery, type DiscoveryDocument } from './oidc.js'
+import {
+  fetchDiscovery,
+  refreshToken as oidcRefreshToken,
+  revokeToken as oidcRevokeToken,
+  type DiscoveryDocument,
+  type TokenResponse,
+} from './oidc.js'
 
 export type {
   ApiProblem,
@@ -80,7 +92,9 @@ export interface IdwickClientOptions {
   fetch?: FetchLike
   /** Optional pre-configured `JwksCache` instance. */
   jwksCache?: JwksCache
-  /** Explicit JWT signing algorithm allowlist (default: `["EdDSA"]`). */
+  /** Allow plain `http://` for non-loopback hosts (loopback is always allowed; default: `false`). */
+  allowInsecureHttp?: boolean
+  /** Explicit JWT signing algorithm allowlist (default: `["EdDSA", "ES256", "RS256"]`). */
   algorithms?: readonly string[]
   /** Cache TTL in milliseconds for OIDC discovery document (default: 300_000). */
   discoveryTtlMs?: number
@@ -89,7 +103,8 @@ export interface IdwickClientOptions {
 }
 
 async function parseProblemError(response: Response): Promise<IdwickApiError> {
-  const payload = (await response.json().catch(() => null)) as Partial<ApiProblem> | null
+  const raw = await readBoundedJson(response, MAX_RESPONSE_BYTES).catch(() => null)
+  const payload = isJsonObject(raw) ? (raw as Partial<ApiProblem>) : null
   return new IdwickApiError({
     status: typeof payload?.status === 'number' ? payload.status : response.status,
     code: typeof payload?.code === 'string' ? payload.code : 'http_error',
@@ -100,6 +115,32 @@ async function parseProblemError(response: Response): Promise<IdwickApiError> {
         : `idwick returned HTTP ${response.status}`,
     instance: typeof payload?.instance === 'string' ? payload.instance : undefined,
   })
+}
+
+async function readApiJsonObject<T>(response: Response): Promise<T> {
+  let raw: unknown
+  try {
+    raw = await readBoundedJson(response, MAX_RESPONSE_BYTES)
+  } catch (error) {
+    if (error instanceof IdwickError) {
+      throw error
+    }
+    throw new IdwickApiError({
+      status: response.status,
+      code: 'invalid_json',
+      title: 'Request failed',
+      detail: 'idwick returned invalid JSON',
+    })
+  }
+  if (!isJsonObject(raw)) {
+    throw new IdwickApiError({
+      status: response.status,
+      code: 'invalid_json',
+      title: 'Request failed',
+      detail: 'idwick returned null or a non-object JSON payload',
+    })
+  }
+  return raw as unknown as T
 }
 
 /**
@@ -114,6 +155,7 @@ export class IdwickClient {
   #internalApiKey?: string
   private readonly timeoutMs: number
   private readonly fetchImpl: FetchLike
+  private readonly allowInsecureHttp: boolean
   private readonly algorithms?: readonly string[]
   private readonly discoveryTtlMs: number
   private readonly now?: () => number
@@ -122,12 +164,17 @@ export class IdwickClient {
   private discoveryInFlight: Promise<DiscoveryDocument> | null = null
 
   constructor(options: IdwickClientOptions) {
-    const normalizedBase = options.baseUrl?.replace(/\/+$/, '')
-    if (!normalizedBase || !/^https?:\/\//i.test(normalizedBase)) {
-      throw new IdwickConfigError('baseUrl must be a valid http(s) URL')
-    }
+    this.allowInsecureHttp = options.allowInsecureHttp ?? false
+    const normalizedBase = validateHttpUrl(
+      options.baseUrl,
+      'baseUrl',
+      this.allowInsecureHttp,
+    ).replace(/\/+$/, '')
     this.baseUrl = normalizedBase
-    this.issuer = (options.issuer ?? normalizedBase).replace(/\/+$/, '')
+    this.issuer =
+      options.issuer !== undefined
+        ? validateHttpUrl(options.issuer, 'issuer', this.allowInsecureHttp).replace(/\/+$/, '')
+        : normalizedBase
     this.audience = options.audience
     this.#internalApiKey = options.internalApiKey
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
@@ -140,6 +187,7 @@ export class IdwickClient {
       new JwksCache({
         jwksUri: options.jwksUri ?? `${this.baseUrl}/.well-known/jwks.json`,
         fetch: this.fetchImpl,
+        allowInsecureHttp: this.allowInsecureHttp,
         timeoutMs: this.timeoutMs,
         now: this.now,
       })
@@ -156,8 +204,10 @@ export class IdwickClient {
       return this.discoveryInFlight
     }
     const request = fetchDiscovery(this.issuer, {
+      discoveryBaseUrl: this.baseUrl,
       fetch: this.fetchImpl,
       timeoutMs: this.timeoutMs,
+      allowInsecureHttp: this.allowInsecureHttp,
     }).then((doc) => {
       this.discoveryCache = doc
       this.discoveryExpiresAtMs = (this.now ? this.now() : Date.now()) + this.discoveryTtlMs
@@ -205,6 +255,7 @@ export class IdwickClient {
       issuer: overrides.issuer ?? this.issuer,
       audience,
       nonce: overrides.nonce,
+      authorizedParty: overrides.authorizedParty,
       jwksCache: this.jwksCache,
       algorithms: overrides.algorithms ?? this.algorithms,
       clockToleranceSeconds: overrides.clockToleranceSeconds,
@@ -212,17 +263,66 @@ export class IdwickClient {
     })
   }
 
+  /** Refreshes tokens using a rotating `refresh_token` at `POST /oauth/token`. */
+  async refreshToken(params: {
+    clientId: string
+    refreshToken: string
+    clientSecret?: string
+    scope?: string
+    tokenEndpoint?: string
+  }): Promise<TokenResponse> {
+    return oidcRefreshToken(
+      {
+        tokenEndpoint: params.tokenEndpoint ?? `${this.baseUrl}/oauth/token`,
+        clientId: params.clientId,
+        refreshToken: params.refreshToken,
+        clientSecret: params.clientSecret,
+        scope: params.scope,
+      },
+      {
+        fetch: this.fetchImpl,
+        timeoutMs: this.timeoutMs,
+        allowInsecureHttp: this.allowInsecureHttp,
+      },
+    )
+  }
+
+  /** Revokes an access or refresh token via RFC 7009 `POST /oauth/revoke`. */
+  async revokeToken(params: {
+    token: string
+    clientId: string
+    clientSecret?: string
+    tokenTypeHint?: 'access_token' | 'refresh_token' | (string & {})
+    revocationEndpoint?: string
+  }): Promise<void> {
+    return oidcRevokeToken(
+      {
+        revocationEndpoint: params.revocationEndpoint ?? `${this.baseUrl}/oauth/revoke`,
+        token: params.token,
+        tokenTypeHint: params.tokenTypeHint,
+        clientId: params.clientId,
+        clientSecret: params.clientSecret,
+      },
+      {
+        fetch: this.fetchImpl,
+        timeoutMs: this.timeoutMs,
+        allowInsecureHttp: this.allowInsecureHttp,
+      },
+    )
+  }
+
   /** Fetches public UI branding & runtime configuration from `GET /api/v1/ui/config`. */
   async getUiConfig(): Promise<UiConfigResponse> {
     const response = await this.fetchImpl(`${this.baseUrl}/api/v1/ui/config`, {
       method: 'GET',
       headers: { Accept: 'application/json' },
+      redirect: 'error',
       signal: AbortSignal.timeout(this.timeoutMs),
     })
     if (!response.ok) {
       throw await parseProblemError(response)
     }
-    return (await response.json()) as UiConfigResponse
+    return readApiJsonObject<UiConfigResponse>(response)
   }
 
   /**
@@ -233,12 +333,13 @@ export class IdwickClient {
     const response = await this.fetchImpl(`${this.baseUrl}/api/v1/auth/providers`, {
       method: 'GET',
       headers: { Accept: 'application/json' },
+      redirect: 'error',
       signal: AbortSignal.timeout(this.timeoutMs),
     })
     if (!response.ok) {
       throw await parseProblemError(response)
     }
-    return (await response.json()) as ProvidersListResponse
+    return readApiJsonObject<ProvidersListResponse>(response)
   }
 
   /**
@@ -303,11 +404,12 @@ export class IdwickClient {
         Accept: 'application/json',
       },
       body: JSON.stringify(payload),
+      redirect: 'error',
       signal: AbortSignal.timeout(this.timeoutMs),
     })
     if (!response.ok) {
       throw await parseProblemError(response)
     }
-    return (await response.json()) as TRes
+    return readApiJsonObject<TRes>(response)
   }
 }

@@ -15,6 +15,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from jwt.algorithms import ECAlgorithm, OKPAlgorithm, RSAAlgorithm
 
 from idwick import (
+    MAX_RESPONSE_BYTES,
+    ActorClaim,
     AsyncIdwickClient,
     AsyncJwksCache,
     IdwickClient,
@@ -22,6 +24,7 @@ from idwick import (
     IdwickTokenError,
     SyncJwksCache,
     verify_access_token_sync,
+    verify_id_token_async,
     verify_id_token_sync,
 )
 
@@ -389,3 +392,213 @@ async def test_jwks_caches_context_managers_and_reuses_parsed_pyjwk() -> None:
         async_parsed2 = await async_cache.get_parsed_key_set()
         assert async_parsed1 is async_parsed2
         assert async_cache.has_key_id("ctx-1")
+
+
+async def test_verify_id_token_rejects_logout_token_and_malformed_auth_time() -> None:
+    priv, jwk = _make_ed25519_key("bcl-1")
+    state = {"keys": [jwk], "etag": '"bcl-etag"'}
+    handler, _ = _make_jwks_handler(state)
+    now = int(time.time())
+
+    logout_token = jwt.encode(
+        {
+            "iss": ISSUER,
+            "sub": "user-1",
+            "aud": AUDIENCE,
+            "iat": now - 5,
+            "exp": now + 300,
+            "jti": "logout-jti-1",
+            "sid": "sess-1",
+            "events": {"http://schemas.openid.net/event/backchannel-logout": {}},
+        },
+        priv,
+        algorithm="EdDSA",
+        headers={"kid": "bcl-1", "typ": "logout+jwt"},
+    )
+    events_with_jwt_typ = jwt.encode(
+        {
+            "iss": ISSUER,
+            "sub": "user-1",
+            "aud": AUDIENCE,
+            "iat": now - 5,
+            "exp": now + 300,
+            "events": {"http://schemas.openid.net/event/backchannel-logout": {}},
+        },
+        priv,
+        algorithm="EdDSA",
+        headers={"kid": "bcl-1", "typ": "JWT"},
+    )
+    at_typ_token = jwt.encode(
+        {
+            "iss": ISSUER,
+            "sub": "user-1",
+            "aud": AUDIENCE,
+            "iat": now - 5,
+            "exp": now + 300,
+        },
+        priv,
+        algorithm="EdDSA",
+        headers={"kid": "bcl-1", "typ": "at+jwt"},
+    )
+    bad_auth_time_str = jwt.encode(
+        {
+            "iss": ISSUER,
+            "sub": "user-1",
+            "aud": AUDIENCE,
+            "iat": now - 5,
+            "exp": now + 300,
+            "auth_time": "not-an-int",
+        },
+        priv,
+        algorithm="EdDSA",
+        headers={"kid": "bcl-1", "typ": "JWT"},
+    )
+    bad_auth_time_bool = jwt.encode(
+        {
+            "iss": ISSUER,
+            "sub": "user-1",
+            "aud": AUDIENCE,
+            "iat": now - 5,
+            "exp": now + 300,
+            "auth_time": True,
+        },
+        priv,
+        algorithm="EdDSA",
+        headers={"kid": "bcl-1", "typ": "JWT"},
+    )
+
+    with SyncJwksCache(
+        JWKS_URI, http_client=httpx.Client(transport=httpx.MockTransport(handler))
+    ) as cache:
+        for bad_tok in (logout_token, events_with_jwt_typ, at_typ_token):
+            with pytest.raises(IdwickTokenError) as exc_info:
+                verify_id_token_sync(bad_tok, issuer=ISSUER, audience=AUDIENCE, jwks_cache=cache)
+            assert exc_info.value.code == "invalid_token_use"
+
+        for bad_time_tok in (bad_auth_time_str, bad_auth_time_bool):
+            with pytest.raises(IdwickTokenError) as exc_info:
+                verify_id_token_sync(
+                    bad_time_tok, issuer=ISSUER, audience=AUDIENCE, jwks_cache=cache
+                )
+            assert exc_info.value.code == "malformed_token"
+
+    async with AsyncJwksCache(
+        JWKS_URI, http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    ) as async_cache:
+        with pytest.raises(IdwickTokenError) as exc_info:
+            await verify_id_token_async(
+                logout_token, issuer=ISSUER, audience=AUDIENCE, jwks_cache=async_cache
+            )
+        assert exc_info.value.code == "invalid_token_use"
+
+
+def test_verify_id_token_enforces_oidc_azp_rules() -> None:
+    priv, jwk = _make_ed25519_key("azp-1")
+    state = {"keys": [jwk], "etag": '"azp-etag"'}
+    handler, _ = _make_jwks_handler(state)
+    now = int(time.time())
+
+    def _sign_id(**extra: Any) -> str:
+        payload: dict[str, Any] = {
+            "iss": ISSUER,
+            "sub": "user-1",
+            "aud": [AUDIENCE, "other-api"],
+            "iat": now - 5,
+            "exp": now + 300,
+        }
+        payload.update(extra)
+        return jwt.encode(payload, priv, algorithm="EdDSA", headers={"kid": "azp-1", "typ": "JWT"})
+
+    with SyncJwksCache(
+        JWKS_URI, http_client=httpx.Client(transport=httpx.MockTransport(handler))
+    ) as cache:
+        # Multi-aud without azp -> rejected
+        with pytest.raises(IdwickTokenError) as exc_info:
+            verify_id_token_sync(_sign_id(), issuer=ISSUER, audience=AUDIENCE, jwks_cache=cache)
+        assert exc_info.value.code == "invalid_audience"
+
+        # Multi-aud with wrong azp -> rejected
+        with pytest.raises(IdwickTokenError) as exc_info:
+            verify_id_token_sync(
+                _sign_id(azp="other-api"), issuer=ISSUER, audience=AUDIENCE, jwks_cache=cache
+            )
+        assert exc_info.value.code == "invalid_audience"
+
+        # Multi-aud with matching azp -> accepted
+        claims = verify_id_token_sync(
+            _sign_id(
+                azp=AUDIENCE,
+                sid="s-1",
+                client_id=AUDIENCE,
+                amr=["pwd"],
+                act={"sub": "admin-1"},
+            ),
+            issuer=ISSUER,
+            audience=AUDIENCE,
+            jwks_cache=cache,
+        )
+        assert claims.azp == AUDIENCE
+        assert claims.sid == "s-1"
+        assert claims.client_id == AUDIENCE
+        assert claims.amr == ("pwd",)
+        assert claims.act == ActorClaim(sub="admin-1")
+
+        # Explicit authorized_party override
+        partner_claims = verify_id_token_sync(
+            _sign_id(azp="other-api"),
+            issuer=ISSUER,
+            audience=[AUDIENCE, "other-api"],
+            authorized_party="other-api",
+            jwks_cache=cache,
+        )
+        assert partner_claims.azp == "other-api"
+
+        # Single-aud with wrong azp -> rejected
+        with pytest.raises(IdwickTokenError) as exc_info:
+            verify_id_token_sync(
+                _sign_id(aud=AUDIENCE, azp="evil-client"),
+                issuer=ISSUER,
+                audience=AUDIENCE,
+                jwks_cache=cache,
+            )
+        assert exc_info.value.code == "invalid_audience"
+
+
+def test_jwks_excludes_non_sig_kids_caps_size_and_enforces_https() -> None:
+    _, sig_jwk = _make_ed25519_key("sig-1")
+    enc_jwk = dict(sig_jwk, kid="enc-1", use="enc")
+
+    def handler(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json={"keys": [enc_jwk, sig_jwk]})
+
+    with SyncJwksCache(
+        JWKS_URI, http_client=httpx.Client(transport=httpx.MockTransport(handler))
+    ) as cache:
+        cache.get_parsed_key_set()
+        assert cache.has_key_id("sig-1") is True
+        assert cache.has_key_id("enc-1") is False
+
+    # Oversized JWKS (> 1 MiB) rejected
+    def huge_handler(_req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"x" * (MAX_RESPONSE_BYTES + 128))
+
+    with (
+        SyncJwksCache(
+            JWKS_URI, http_client=httpx.Client(transport=httpx.MockTransport(huge_handler))
+        ) as huge_cache,
+        pytest.raises(IdwickTokenError) as exc_info,
+    ):
+        huge_cache.get_parsed_key_set()
+    assert exc_info.value.code == "jwks_fetch_failed"
+
+    # Plain http:// non-loopback rejected by default; allowed with opt-in; loopback allowed
+    with pytest.raises(IdwickConfigError):
+        SyncJwksCache("http://auth.example.com/.well-known/jwks.json")
+
+    with SyncJwksCache(
+        "http://auth.example.com/.well-known/jwks.json", allow_insecure_http=True
+    ) as allowed_cache:
+        assert allowed_cache.jwks_uri == "http://auth.example.com/.well-known/jwks.json"
+
+    with SyncJwksCache("http://127.0.0.1:8080/.well-known/jwks.json") as lb_cache:
+        assert lb_cache.jwks_uri == "http://127.0.0.1:8080/.well-known/jwks.json"

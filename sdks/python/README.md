@@ -2,9 +2,9 @@
 
 OpenAPI 3.1-backed Python SDK for **[idwick](https://github.com/NvcLab/idwick)** with optional FastAPI integration (`idwick[fastapi]`).
 
-- Built on `httpx` (sync and async with explicit timeouts), `Pydantic v2`, and `PyJWT[crypto]` (`cryptography` for `EdDSA`).
+- Built on `httpx` (sync and async with explicit timeouts, redirects disabled, and 1 MiB response caps), `Pydantic v2`, and `PyJWT[crypto]` (`EdDSA`, `ES256`, `RS256` default allowlist; rejects `logout+jwt` / `events` as `id_token` and enforces OIDC Core `azp`).
 - Caches JWKS using `ETag` (`If-None-Match` -> `304`) and `Cache-Control: max-age`, with thread/async locking and throttled unknown-`kid` refreshes.
-- Includes `IdwickAuth` FastAPI dependencies (`require_user()`, `require_admin()`, `require_scopes(...)`) returning a typed `IdwickUser`.
+- Includes PKCE `S256` helpers (`generate_pkce_pair`, `compute_pkce_s256_challenge`, `build_authorization_url`), OAuth2/OIDC client methods (`exchange_code`, `refresh_token`, `revoke_token`, `get_userinfo`, `client_credentials_token`, `introspect_token`, Device Flow), and `IdwickAuth` FastAPI dependencies (`require_user()`, `require_admin()`, `require_roles(...)`, `require_scopes(...)`) returning a typed `IdwickUser`.
 
 ## Installation
 
@@ -53,7 +53,7 @@ async def admin_stats(user: Annotated[IdwickUser, Depends(auth.require_admin())]
     return {"admin_sub": user.sub}
 ```
 
-> **Note on `require_admin()`:** `require_admin()` enforces `user.role == "admin"` from the verified JWT claims (returning `403 Forbidden` otherwise). By default, idwick emits `role` in `id_token` and `/oauth/userinfo`; to include `role` inside `access_token` JWTs, configure a `ClaimsEnricher` on your idwick server.
+> **Note on `require_admin()`:** `require_admin()` enforces `user.is_admin` (`user.role == "admin"` or `"admin" in user.roles`, returning `403 Forbidden` otherwise). Use `require_roles(...)` to enforce arbitrary per-client or top-level roles.
 
 ### 2. Async and sync clients (`/internal/*` and JWT verification)
 

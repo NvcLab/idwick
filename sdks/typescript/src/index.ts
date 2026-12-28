@@ -33,6 +33,7 @@ export {
   type IdwickTokenErrorCode,
 } from './errors.js'
 export type * as OpenApiModels from './generated/openapi.js'
+export { MAX_RESPONSE_BYTES } from './http.js'
 export {
   JwksCache,
   type CachedKeySet,
@@ -45,6 +46,7 @@ export {
   verifyAccessToken,
   verifyIdToken,
   type AccessTokenClaims,
+  type ActorClaim,
   type IdTokenClaims,
   type VerifyIdTokenOptions,
   type VerifyTokenOptions,
@@ -62,8 +64,10 @@ export {
   generateRandomState,
   generateRandomUrlSafe,
   introspectToken,
+  refreshToken,
   requestClientCredentialsToken,
   requestDeviceAuthorization,
+  revokeToken,
   type BuildAuthorizationUrlParams,
   type ClientCredentialsTokenParams,
   type DeviceAuthorizationParams,
@@ -71,10 +75,13 @@ export {
   type DiscoveryDocument,
   type ExchangeAuthorizationCodeParams,
   type ExchangeDeviceCodeParams,
+  type FetchDiscoveryOptions,
   type IntrospectResponse,
   type IntrospectTokenParams,
   type OidcHttpOptions,
   type PkcePair,
+  type RefreshTokenParams,
+  type RevokeTokenParams,
   type TokenResponse,
   type UserInfoResponse,
 } from './oidc.js'

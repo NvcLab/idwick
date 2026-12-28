@@ -8,7 +8,7 @@ Minimal integration examples for **idwick** (`v0.2+`).
 | [`spa-pkce/`](./spa-pkce/) | Browser Single-Page App | Zero-build Web Crypto PKCE (`app.js`) + `@idwick/sdk` thin SDK snippet |
 | [`caddy-forward-auth/`](./caddy-forward-auth/) | Reverse-proxy auth for internal apps | Caddy `forward_auth` using `GET /api/v1/auth/forward?mode=redirect` |
 
-For official thin SDK packages (`@idwick/sdk` and `idwick[fastapi]`), see [`sdks/README.md`](../sdks/README.md).
+For official thin SDK packages (`@idwick/sdk` for TypeScript, `idwick[fastapi]` for Python, and `idwick-sdk` for Rust), see [`sdks/README.md`](../sdks/README.md).
 
 ## Local sandbox
 
