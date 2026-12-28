@@ -4,7 +4,7 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-route
 import { ErrorBoundary } from '@/components/feedback/ErrorBoundary'
 import { PageSkeleton } from '@/components/feedback/PageSkeleton'
 import { MotionProvider } from '@/components/motion/MotionProvider'
-import { Toaster } from '@/components/ui/sonner'
+import { Toaster } from '@/components/ui/toast'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { LoginPage } from '@/features/auth/LoginPage'
 import { BrandingProvider } from '@/lib/branding'

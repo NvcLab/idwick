@@ -13,7 +13,7 @@ import {
   Smartphone,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { toast } from 'sonner'
+import { toast } from '@/components/ui/toast'
 import { encode } from 'uqr'
 import { normalizeApiError, type NormalizedApiError } from '@/api/client'
 import {
