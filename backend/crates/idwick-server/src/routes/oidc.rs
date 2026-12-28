@@ -998,6 +998,20 @@ async fn handle_logout(
         .await
     {
         Ok(outcome) => {
+            if let Some(session_id) = outcome.revoked_session_id {
+                state
+                    .publish_session_invalidation(
+                        idwick_core::events::SessionInvalidationEvent::SessionRevoked {
+                            session_id,
+                            reason: idwick_core::events::SessionInvalidationReason::Revoked,
+                        },
+                    )
+                    .await;
+            }
+            if outcome.enqueued_outbox_events > 0 {
+                state.notify_outbox();
+            }
+
             let mut response = if let Some(ref target) = outcome.redirect_url {
                 redirect_response(target)
             } else {

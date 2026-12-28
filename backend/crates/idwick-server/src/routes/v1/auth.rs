@@ -1101,6 +1101,15 @@ pub async fn logout(
                 occurred_at: now,
             })
             .await;
+        state
+            .publish_session_invalidation(
+                idwick_core::events::SessionInvalidationEvent::SessionRevoked {
+                    session_id: auth.session.id,
+                    reason: idwick_core::events::SessionInvalidationReason::Revoked,
+                },
+            )
+            .await;
+        state.notify_outbox();
     }
 
     let runtime = state.runtime_config.load();

@@ -4,6 +4,7 @@ pub mod http;
 pub mod observability;
 pub mod outbox;
 pub mod routes;
+pub mod session_events;
 pub mod state;
 
 use std::time::Duration;

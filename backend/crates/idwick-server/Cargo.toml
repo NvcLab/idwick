@@ -64,6 +64,7 @@ base64.workspace = true
 bytes.workspace = true
 clap.workspace = true
 figment.workspace = true
+futures-util.workspace = true
 governor.workspace = true
 idwick-core.workspace = true
 idwick-crypto.workspace = true

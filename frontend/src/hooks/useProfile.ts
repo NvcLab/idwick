@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router'
 import { normalizeApiError, type ProfileResponse } from '@/api/client'
 import { getProfile, logout } from '@/api/generated'
 import { AUTH_PROVIDERS_QUERY_KEY, UI_CONFIG_QUERY_KEY } from '@/lib/bootstrap-queries'
+import { broadcastSessionEvent, closeAllSseStreams } from '@/lib/session-guard'
 
 export const PROFILE_QUERY_KEY = ['profile'] as const
 
@@ -61,7 +62,9 @@ export function useLogout() {
       }
     },
     onSuccess: () => {
+      closeAllSseStreams()
       clearSessionQueries(queryClient)
+      broadcastSessionEvent({ type: 'logout' })
       void navigate('/login', { replace: true })
     },
   })

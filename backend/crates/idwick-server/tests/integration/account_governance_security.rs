@@ -109,6 +109,8 @@ async fn setup_harness() -> GovHarness {
         runtime_config,
         rate_limiter,
         metrics,
+        session_events: Arc::new(idwick_server::session_events::SessionEventHub::in_memory()),
+        outbox_wake: Arc::new(tokio::sync::Notify::new()),
     };
 
     // Seed confidential OIDC client with authorization_code, refresh_token, device_code,
@@ -664,8 +666,9 @@ async fn temporary_suspension_expires_deterministically_under_fake_clock_and_pub
     // Advance FakeClock past 600s (token still within 900s access_token TTL).
     h.clock.advance(Duration::seconds(601));
 
-    // Introspect immediately reflects expired suspension (active: true).
-    assert_eq!(introspect(&h.app, &bob_access_token).await["active"], true);
+    // Pre-suspension `sid`-bound access token MUST stay inactive even after suspension expires
+    // because its `oidc_client_sessions` record was revoked during suspension (Issue #149).
+    assert_eq!(introspect(&h.app, &bob_access_token).await["active"], false);
 
     // Admin list filter ?status=suspended now returns 0, ?status=active includes Bob.
     let list_susp_after = h
@@ -684,7 +687,7 @@ async fn temporary_suspension_expires_deterministically_under_fake_clock_and_pub
     assert_eq!(read_json(list_susp_after).await["total"], 0);
 
     // Bob can sign in again and storage lazily resets his status back to active!
-    let (login_ok_status, _, _) = send_json_with_headers(
+    let (login_ok_status, login_ok_headers, _) = send_json_with_headers(
         &h.app,
         Method::POST,
         "/api/v1/auth/password/login",
@@ -694,6 +697,38 @@ async fn temporary_suspension_expires_deterministically_under_fake_clock_and_pub
     )
     .await;
     assert_eq!(login_ok_status, StatusCode::OK);
+
+    // A fresh session & access token minted after expiry introspects as active: true.
+    let fresh_bob_sess = login_ok_headers
+        .get_all(SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find_map(|raw| {
+            raw.strip_prefix("idwick_session=")
+                .and_then(|rest| rest.split(';').next())
+                .map(str::to_owned)
+        })
+        .expect("fresh login must set idwick_session cookie");
+    let fresh_verifier = "bob-fresh-pkce-verifier-012345678901234567890123456789";
+    let fresh_code = authorize_and_get_code(&h.app, &fresh_bob_sess, fresh_verifier).await;
+    let mut fresh_token_req = form_request(
+        "/oauth/token",
+        &[
+            ("grant_type", "authorization_code"),
+            ("code", &fresh_code),
+            ("redirect_uri", REDIRECT_URI),
+            ("code_verifier", fresh_verifier),
+        ],
+    );
+    fresh_token_req
+        .headers_mut()
+        .insert(AUTHORIZATION, basic_client_auth().parse().unwrap());
+    let fresh_bob_token =
+        read_json(h.app.clone().oneshot(fresh_token_req).await.unwrap()).await["access_token"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+    assert_eq!(introspect(&h.app, &fresh_bob_token).await["active"], true);
 
     let mut tx = h.storage.begin().await.unwrap();
     let bob_row = tx.find_user_by_id(bob_id).await.unwrap().unwrap();

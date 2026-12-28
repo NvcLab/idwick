@@ -750,6 +750,8 @@ pub async fn test_webhook(
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
 
+    state.notify_outbox();
+
     Ok((
         StatusCode::ACCEPTED,
         Json(TestAdminWebhookResponse {
@@ -893,6 +895,8 @@ pub async fn retry_outbox_event(
     tx.commit()
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    state.notify_outbox();
 
     Ok(Json(AdminOutboxEventDto::from(&updated)))
 }

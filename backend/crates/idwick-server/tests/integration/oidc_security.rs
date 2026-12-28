@@ -204,6 +204,8 @@ async fn make_harness_with_hooks(
         runtime_config,
         rate_limiter,
         metrics: Arc::new(idwick_server::observability::Metrics::new()),
+        session_events: Arc::new(idwick_server::session_events::SessionEventHub::in_memory()),
+        outbox_wake: Arc::new(tokio::sync::Notify::new()),
     };
 
     TestHarness {
@@ -2318,6 +2320,7 @@ async fn introspect_validates_jwt_and_refresh_tokens_with_confidential_client_an
         nbf: Some(now_ts + 300),
         jti: "future-nbf-jti".to_owned(),
         client_id: Some("m2m-eddsa".to_owned()),
+        sid: None,
         scope: "api:read".to_owned(),
         token_use: "access".to_owned(),
         act: None,

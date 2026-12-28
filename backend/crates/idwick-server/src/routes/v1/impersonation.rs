@@ -876,6 +876,16 @@ pub async fn stop_impersonation(
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
 
+    state
+        .publish_session_invalidation(
+            idwick_core::events::SessionInvalidationEvent::SessionRevoked {
+                session_id: auth.session.id,
+                reason: idwick_core::events::SessionInvalidationReason::ImpersonationEnded,
+            },
+        )
+        .await;
+    state.notify_outbox();
+
     let restored_admin_session = restored_cookie.is_some();
     let clear_backup =
         clear_session_cookie(IMPERSONATOR_SESSION_COOKIE_NAME, &runtime.oidc.issuer)?;
@@ -1540,6 +1550,18 @@ pub async fn terminate_impersonation_session(
     tx.commit()
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    if revoked {
+        state
+            .publish_session_invalidation(
+                idwick_core::events::SessionInvalidationEvent::SessionRevoked {
+                    session_id,
+                    reason: idwick_core::events::SessionInvalidationReason::ImpersonationEnded,
+                },
+            )
+            .await;
+        state.notify_outbox();
+    }
 
     Ok(Json(ImpersonationRevokedResponse { revoked }))
 }

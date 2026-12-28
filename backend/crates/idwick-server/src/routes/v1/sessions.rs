@@ -206,6 +206,15 @@ pub async fn revoke_session(
             occurred_at: now,
         })
         .await;
+    state
+        .publish_session_invalidation(
+            idwick_core::events::SessionInvalidationEvent::SessionRevoked {
+                session_id: target_id,
+                reason: idwick_core::events::SessionInvalidationReason::Revoked,
+            },
+        )
+        .await;
+    state.notify_outbox();
 
     let mut response = (
         StatusCode::OK,
@@ -324,6 +333,19 @@ pub async fn revoke_other_sessions(
     tx.commit()
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    if revoked_count > 0 {
+        state
+            .publish_session_invalidation(
+                idwick_core::events::SessionInvalidationEvent::UserSessionsRevoked {
+                    user_id: auth.user.id,
+                    except_session_id: Some(auth.session.id),
+                    reason: idwick_core::events::SessionInvalidationReason::Revoked,
+                },
+            )
+            .await;
+    }
+    state.notify_outbox();
 
     Ok(Json(RevokeOtherSessionsResponse { revoked_count }))
 }

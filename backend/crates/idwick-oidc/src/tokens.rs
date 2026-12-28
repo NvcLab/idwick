@@ -48,6 +48,8 @@ pub struct AccessTokenClaims {
     pub jti: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub client_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sid: Option<String>,
     pub scope: String,
     pub token_use: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -106,6 +108,7 @@ pub fn build_access_token_claims(
     scopes: &[String],
     now: OffsetDateTime,
     ttl: Duration,
+    sid: Option<String>,
     act: Option<ActorClaim>,
     enriched_claims: BTreeMap<String, Value>,
 ) -> AccessTokenClaims {
@@ -125,6 +128,7 @@ pub fn build_access_token_claims(
         nbf: Some(iat),
         jti,
         client_id: Some(client_id.as_str().to_owned()),
+        sid,
         scope: scopes.join(" "),
         token_use: "access".to_owned(),
         act,
@@ -155,6 +159,7 @@ pub fn build_client_credentials_access_token_claims(
         nbf: Some(iat),
         jti,
         client_id: Some(client_id.as_str().to_owned()),
+        sid: None,
         scope: scopes.join(" "),
         token_use: "access".to_owned(),
         act: None,

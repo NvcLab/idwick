@@ -1136,6 +1136,17 @@ pub async fn password_reset_finish(
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
 
+    state
+        .publish_session_invalidation(
+            idwick_core::events::SessionInvalidationEvent::UserSessionsRevoked {
+                user_id: stored.user_id,
+                except_session_id: None,
+                reason: idwick_core::events::SessionInvalidationReason::PasswordChanged,
+            },
+        )
+        .await;
+    state.notify_outbox();
+
     let acct_backoff_key = format!(
         "{PASSWORD_BACKOFF_ACCT_PREFIX}{}",
         sha256_hex(&stored.email)
@@ -1343,6 +1354,17 @@ pub async fn set_or_change_password(
     tx.commit()
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    state
+        .publish_session_invalidation(
+            idwick_core::events::SessionInvalidationEvent::UserSessionsRevoked {
+                user_id: user.id,
+                except_session_id: Some(auth.session.id),
+                reason: idwick_core::events::SessionInvalidationReason::PasswordChanged,
+            },
+        )
+        .await;
+    state.notify_outbox();
 
     Ok(Json(ProfilePasswordResponse {
         has_password: true,

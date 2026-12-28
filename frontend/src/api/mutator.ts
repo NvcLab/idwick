@@ -1,3 +1,8 @@
+import {
+  shouldTriggerKickoutForResponse,
+  triggerInstantKickout,
+} from '../lib/session-guard.ts'
+
 let csrfCookieName = 'idwick_csrf'
 
 export function setCsrfCookieName(name: string): void {
@@ -62,6 +67,18 @@ export const customFetch = async <T>(url: string, options: RequestInit = {}): Pr
   })
 
   const data = await parseResponseBody(response)
+
+  if (typeof window !== 'undefined' && window.location) {
+    const kickout = shouldTriggerKickoutForResponse(
+      url,
+      response.status,
+      data,
+      window.location.pathname,
+    )
+    if (kickout) {
+      triggerInstantKickout(kickout)
+    }
+  }
 
   return {
     data,

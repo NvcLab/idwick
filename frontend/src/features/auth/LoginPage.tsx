@@ -1,10 +1,11 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { ExternalLink, ShieldCheck } from 'lucide-react'
+import { ExternalLink, Info, ShieldCheck } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate, useSearchParams } from 'react-router'
 import { normalizeApiError, type NormalizedApiError } from '@/api/client'
 import { mfaChallengeInfo } from '@/api/generated'
 import { AuthSplitShell } from '@/components/layout/AuthSplitShell'
+import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { ForgotPasswordView } from '@/features/auth/ForgotPasswordView'
 import { InAppBrowserBanner } from '@/features/auth/InAppBrowserBanner'
 import { MfaVerifyStep } from '@/features/auth/MfaVerifyStep'
@@ -14,6 +15,7 @@ import { useOptionalProfile } from '@/hooks/useProfile'
 import { useBranding } from '@/lib/branding-context'
 import { getCurrentInAppBrowser } from '@/lib/inAppBrowser'
 import { safeReturnTo } from '@/lib/security'
+import { isKnownKickoutReason } from '@/lib/session-guard'
 
 const TelegramAuthDialog = lazy(() =>
   import('@/features/auth/TelegramAuthDialog').then((m) => ({ default: m.TelegramAuthDialog })),
@@ -126,6 +128,9 @@ export function LoginPage() {
       }
     : null
 
+  const kickoutReason =
+    !queryErrorCode && isKnownKickoutReason(queryReason) ? queryReason : null
+
   const switchView = (next: LoginView) => {
     setView(next)
     setFormError(null)
@@ -139,6 +144,18 @@ export function LoginPage() {
             <ExternalLink className="size-3 text-primary shrink-0" aria-hidden="true" />
             <span className="truncate min-w-0">{t('login.returnToNotice')}</span>
           </div>
+        ) : null}
+
+        {kickoutReason ? (
+          <Alert className="border-amber-500/40 bg-amber-500/10 text-foreground">
+            <Info className="size-4 text-amber-600 dark:text-amber-400" aria-hidden="true" />
+            <AlertTitle>{t('login.sessionEndedTitle')}</AlertTitle>
+            <AlertDescription>
+              {t(`login.sessionEndedReasons.${kickoutReason}`, {
+                defaultValue: t('login.sessionEndedReasons.revoked'),
+              })}
+            </AlertDescription>
+          </Alert>
         ) : null}
 
         <div className="flex flex-col gap-5 min-w-0">

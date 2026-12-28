@@ -12,7 +12,11 @@ pub mod secrets;
 
 pub use clock::{Clock, FakeClock, SystemClock};
 pub use errors::CoreError;
-pub use events::{DomainEvent, EventBus, EventSubscriber, NoopEventBus, RecordingEventBus};
+pub use events::{
+    DomainEvent, EventBus, EventSubscriber, NoopEventBus, RecordingEventBus,
+    SESSION_EVENTS_CHANNEL, SessionEventPublisher, SessionInvalidationEvent,
+    SessionInvalidationReason,
+};
 pub use ids::{
     AuditLogId, ClientId, ClientSessionId, CredentialId, IdentityId, KeyId, OutboxEventId,
     RefreshTokenId, SessionId, TelegramBotId, TokenFamilyId, UserId, WebhookEndpointId,

@@ -18,7 +18,7 @@ use idwick_crypto::{KeyManager, hmac_sha256};
 use idwick_oidc::{build_logout_token_claims, sign_logout_token};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use tokio::sync::watch;
+use tokio::sync::{Notify, watch};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::MissedTickBehavior;
 use uuid::Uuid;
@@ -540,10 +540,13 @@ fn record_joined_outcome(
     }
 }
 
-/// Spawns the bounded background outbox dispatcher loop. Exits cleanly when `shutdown` becomes `true`.
+/// Spawns the bounded background outbox dispatcher loop. Wakes immediately on `wake` notifications
+/// (for instant Back-Channel Logout and webhook delivery) as well as periodic `poll_interval` ticks,
+/// and exits cleanly when `shutdown` becomes `true`.
 pub fn spawn_outbox_dispatcher_task(
     dispatcher: OutboxDispatcher,
     poll_interval: Duration,
+    wake: Arc<Notify>,
     mut shutdown: watch::Receiver<bool>,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
@@ -555,6 +558,11 @@ pub fn spawn_outbox_dispatcher_task(
                 _ = ticker.tick() => {
                     if let Err(err) = dispatcher.process_batch().await {
                         tracing::warn!(error = %err, "outbox dispatcher batch failed");
+                    }
+                }
+                () = wake.notified() => {
+                    if let Err(err) = dispatcher.process_batch().await {
+                        tracing::warn!(error = %err, "outbox dispatcher wake batch failed");
                     }
                 }
                 changed = shutdown.changed() => {

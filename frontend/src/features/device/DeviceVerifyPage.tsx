@@ -30,6 +30,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
+import { useSessionGuard } from '@/hooks/useSessionGuard'
 import { useBranding } from '@/lib/branding-context'
 import { cn } from '@/lib/utils'
 
@@ -37,6 +38,7 @@ function DeviceVerifyContent({ profile }: { profile: ProfileResponse }) {
   const { t, i18n } = useTranslation()
   const { config } = useBranding()
   const [searchParams, setSearchParams] = useSearchParams()
+  useSessionGuard(true)
 
   const initialCode = searchParams.get('user_code')?.trim() ?? ''
   const [codeInput, setCodeInput] = useState(initialCode)

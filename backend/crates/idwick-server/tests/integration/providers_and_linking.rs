@@ -97,6 +97,8 @@ async fn build_test_app(
         rate_limiter,
         runtime_config: runtime_arc,
         metrics: Arc::new(idwick_server::observability::Metrics::new()),
+        session_events: Arc::new(idwick_server::session_events::SessionEventHub::in_memory()),
+        outbox_wake: Arc::new(tokio::sync::Notify::new()),
     };
 
     let router = build_router(state.clone());

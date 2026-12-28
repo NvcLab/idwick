@@ -2,11 +2,17 @@ use std::sync::LazyLock;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use futures_util::StreamExt;
 use idwick_core::CoreError;
+use idwick_core::events::{
+    SESSION_EVENTS_CHANNEL, SessionEventPublisher, SessionInvalidationEvent,
+};
 use idwick_core::ports::{CacheStore, RateLimitOutcome};
 use redis::aio::{ConnectionManager, ConnectionManagerConfig};
 use redis::{AsyncCommands, Client, ExistenceCheck, RedisError, Script, SetExpiry, SetOptions};
 use time::OffsetDateTime;
+use tokio::sync::{broadcast, watch};
+use tokio::task::JoinHandle;
 use uuid::Uuid;
 
 /// Atomic Valkey compare-and-swap Lua script.
@@ -66,6 +72,7 @@ static SLIDING_WINDOW_SCRIPT: LazyLock<Script> = LazyLock::new(|| Script::new(SL
 /// RESP-compatible Valkey/Redis cache adapter backed by `redis` (`redis-rs`).
 #[derive(Clone)]
 pub struct ValkeyCache {
+    client: Client,
     manager: ConnectionManager,
     health_timeout: Duration,
 }
@@ -92,7 +99,7 @@ impl ValkeyCache {
             .set_number_of_retries(2)
             .set_max_delay(Duration::from_secs(5));
 
-        let manager = ConnectionManager::new_with_config(client, config)
+        let manager = ConnectionManager::new_with_config(client.clone(), config)
             .await
             .map_err(|err| {
                 tracing::warn!(kind = ?err.kind(), "valkey connection manager initialization failed");
@@ -100,8 +107,132 @@ impl ValkeyCache {
             })?;
 
         Ok(Self {
+            client,
             manager,
             health_timeout: command_timeout,
+        })
+    }
+
+    /// Spawns a reconnect-resilient background Valkey Pub/Sub subscriber listening on
+    /// [`SESSION_EVENTS_CHANNEL`] and forwarding decoded [`SessionInvalidationEvent`] payloads
+    /// into the local broadcast channel `tx`.
+    ///
+    /// Automatically reconnects with bounded exponential backoff (`100ms`..`5s`) on disconnects
+    /// and exits cleanly when `shutdown` transitions to `true`.
+    #[must_use]
+    pub fn spawn_session_events_subscriber(
+        &self,
+        tx: broadcast::Sender<SessionInvalidationEvent>,
+        mut shutdown: watch::Receiver<bool>,
+    ) -> JoinHandle<()> {
+        let client = self.client.clone();
+        tokio::spawn(async move {
+            let mut backoff = Duration::from_millis(100);
+            let max_backoff = Duration::from_secs(5);
+
+            loop {
+                if *shutdown.borrow() {
+                    break;
+                }
+
+                let pubsub_res = tokio::select! {
+                    res = client.get_async_pubsub() => res,
+                    changed = shutdown.changed() => {
+                        if changed.is_err() || *shutdown.borrow() {
+                            break;
+                        }
+                        continue;
+                    }
+                };
+
+                let mut pubsub = match pubsub_res {
+                    Ok(ps) => ps,
+                    Err(err) => {
+                        tracing::warn!(
+                            kind = ?err.kind(),
+                            retry_ms = backoff.as_millis(),
+                            "valkey pubsub connection failed; retrying"
+                        );
+                        tokio::select! {
+                            () = tokio::time::sleep(backoff) => {}
+                            changed = shutdown.changed() => {
+                                if changed.is_err() || *shutdown.borrow() {
+                                    break;
+                                }
+                            }
+                        }
+                        backoff = (backoff * 2).min(max_backoff);
+                        continue;
+                    }
+                };
+
+                if let Err(err) = pubsub.subscribe(SESSION_EVENTS_CHANNEL).await {
+                    tracing::warn!(
+                        kind = ?err.kind(),
+                        channel = SESSION_EVENTS_CHANNEL,
+                        retry_ms = backoff.as_millis(),
+                        "valkey pubsub SUBSCRIBE failed; retrying"
+                    );
+                    tokio::select! {
+                        () = tokio::time::sleep(backoff) => {}
+                        changed = shutdown.changed() => {
+                            if changed.is_err() || *shutdown.borrow() {
+                                break;
+                            }
+                        }
+                    }
+                    backoff = (backoff * 2).min(max_backoff);
+                    continue;
+                }
+
+                tracing::debug!(
+                    channel = SESSION_EVENTS_CHANNEL,
+                    "valkey session invalidation pubsub subscribed"
+                );
+                backoff = Duration::from_millis(100);
+
+                let mut stream = pubsub.on_message();
+                loop {
+                    tokio::select! {
+                        maybe_msg = stream.next() => {
+                            let Some(msg) = maybe_msg else {
+                                tracing::warn!(
+                                    channel = SESSION_EVENTS_CHANNEL,
+                                    "valkey pubsub stream ended; reconnecting"
+                                );
+                                break;
+                            };
+                            match msg.get_payload::<String>() {
+                                Ok(payload) => {
+                                    match serde_json::from_str::<SessionInvalidationEvent>(&payload) {
+                                        Ok(event) => {
+                                            let _ = tx.send(event);
+                                        }
+                                        Err(err) => {
+                                            tracing::warn!(
+                                                error = %err,
+                                                "ignoring malformed session invalidation pubsub payload"
+                                            );
+                                        }
+                                    }
+                                }
+                                Err(err) => {
+                                    tracing::warn!(
+                                        kind = ?err.kind(),
+                                        "failed to decode valkey pubsub message payload"
+                                    );
+                                }
+                            }
+                        }
+                        changed = shutdown.changed() => {
+                            if changed.is_err() || *shutdown.borrow() {
+                                tracing::debug!("valkey session invalidation subscriber shutting down");
+                                return;
+                            }
+                        }
+                    }
+                }
+            }
         })
     }
 
@@ -109,6 +240,26 @@ impl ValkeyCache {
     ///
     /// `redis::aio::ConnectionManager` closes its underlying connection cleanly on drop.
     pub async fn quit(&self) {}
+}
+
+#[async_trait]
+impl SessionEventPublisher for ValkeyCache {
+    async fn publish_session_invalidation(
+        &self,
+        event: &SessionInvalidationEvent,
+    ) -> Result<(), CoreError> {
+        let payload = serde_json::to_string(event).map_err(|err| {
+            CoreError::Internal(format!(
+                "failed to serialize session invalidation event: {err}"
+            ))
+        })?;
+        let mut conn = self.manager.clone();
+        let _receivers: i64 = conn
+            .publish(SESSION_EVENTS_CHANNEL, payload)
+            .await
+            .map_err(|err| map_redis_error(&err, "PUBLISH"))?;
+        Ok(())
+    }
 }
 
 fn map_redis_error(err: &RedisError, op: &str) -> CoreError {

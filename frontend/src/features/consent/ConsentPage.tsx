@@ -20,6 +20,7 @@ import {
 } from '@/components/ui/card'
 import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
+import { useSessionGuard } from '@/hooks/useSessionGuard'
 import { useBranding } from '@/lib/branding-context'
 import { formatRedirectHost } from '@/lib/security'
 
@@ -28,6 +29,7 @@ function ConsentContent() {
   const { config } = useBranding()
   const [searchParams] = useSearchParams()
   const challenge = searchParams.get('challenge')?.trim() ?? ''
+  useSessionGuard(true)
 
   const challengeQuery = useQuery({
     queryKey: ['oidc-consent', challenge],

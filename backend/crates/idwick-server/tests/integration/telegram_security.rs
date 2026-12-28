@@ -126,6 +126,8 @@ async fn setup_telegram_app(api_base_url: Option<String>, otp_max_requests: u64)
         runtime_config: Arc::new(ArcSwap::from_pointee(runtime_cfg)),
         rate_limiter,
         metrics: Arc::new(idwick_server::observability::Metrics::new()),
+        session_events: Arc::new(idwick_server::session_events::SessionEventHub::in_memory()),
+        outbox_wake: Arc::new(tokio::sync::Notify::new()),
     };
 
     TestHarness {

@@ -8,8 +8,8 @@ use crate::http::problem::ApiProblem;
 use crate::routes::internal;
 use crate::routes::v1::{
     admin, admin_email, admin_moderation, admin_roles, admin_telegram, admin_webhooks, auth,
-    consent, device, dto, email, forward, impersonation, mfa, password, profile, sessions,
-    telegram, ui_config, webauthn,
+    consent, device, dto, email, forward, impersonation, mfa, password, profile, session_events,
+    sessions, telegram, ui_config, webauthn,
 };
 
 struct SecurityAddon;
@@ -60,6 +60,7 @@ impl Modify for SecurityAddon {
         auth::login_callback,
         auth::login_callback_form_post,
         auth::logout,
+        session_events::stream_session_events,
         telegram::telegram_widget_login,
         telegram::telegram_otp_start,
         telegram::telegram_otp_verify,

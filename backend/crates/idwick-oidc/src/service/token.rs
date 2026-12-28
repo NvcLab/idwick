@@ -587,6 +587,7 @@ impl OidcService {
             scopes,
             now,
             access_ttl,
+            sid.clone(),
             act.clone(),
             enriched.access_token,
         );

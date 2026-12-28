@@ -109,7 +109,8 @@
     "cannot_suspend_self": "You cannot suspend or ban your own administrator account.",
     "last_admin_cannot_be_suspended": "Cannot suspend or ban the last remaining active administrator.",
     "invalid_suspension_expiry": "Please specify a valid future suspension duration or expiry time.",
-    "invalid_reason": "Moderation reason must be 500 characters or fewer without control characters."
+    "invalid_reason": "Moderation reason must be 500 characters or fewer without control characters.",
+    "sse_connection_limit_exceeded": "Too many active session tabs are open. Close an extra tab and try again."
   },
   "login": {
     "title": "Sign in to {{brand}}",
@@ -117,6 +118,14 @@
     "errorTitle": "Authentication error",
     "suspendedUntil": "Suspended until {{date}}.",
     "suspendedReason": "Reason: {{reason}}",
+    "sessionEndedTitle": "Session ended",
+    "sessionEndedReasons": {
+      "revoked": "Your session was signed out from another device or by an administrator. Please sign in again.",
+      "session_revoked": "Your session was signed out from another device or by an administrator. Please sign in again.",
+      "password_changed": "Your password was updated, so other active sessions were signed out. Please sign in again.",
+      "impersonation_ended": "The impersonation session has ended. Please sign in again to continue.",
+      "pending_deletion": "Your account is scheduled for deletion and active sessions were signed out."
+    },
     "continueWith": "Continue with {{provider}}",
     "noProviders": "No identity providers are currently enabled on this server.",
     "alreadySignedInLabel": "Active session",
