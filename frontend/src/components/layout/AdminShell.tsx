@@ -1,18 +1,9 @@
 import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react'
-import {
-  Activity,
-  AppWindow,
-  Bot,
-  FlaskConical,
-  LayoutDashboard,
-  Mail,
-  Search,
-  Users,
-  Webhook,
-} from 'lucide-react'
+import { Search } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useLocation } from 'react-router'
 import type { ProfileResponse } from '@/api/client'
+import { ADMIN_NAV_GROUPS, ADMIN_NAV_ITEMS } from '@/components/layout/admin-nav'
 import {
   WorkspaceShell,
   type WorkspaceNavGroup,
@@ -24,81 +15,6 @@ const AdminCommandPalette = lazy(() =>
     default: m.AdminCommandPalette,
   })),
 )
-
-interface AdminNavItemConfig {
-  id: string
-  to: string
-  labelKey: string
-  icon: typeof LayoutDashboard
-  group: 'overview' | 'directory' | 'applications' | 'integrations' | 'security'
-}
-
-const ADMIN_NAV_ITEMS: readonly AdminNavItemConfig[] = [
-  {
-    id: 'overview',
-    to: '/admin',
-    labelKey: 'admin.nav.overview',
-    icon: LayoutDashboard,
-    group: 'overview',
-  },
-  {
-    id: 'users',
-    to: '/admin/users',
-    labelKey: 'admin.tabs.users',
-    icon: Users,
-    group: 'directory',
-  },
-  {
-    id: 'clients',
-    to: '/admin/clients',
-    labelKey: 'admin.tabs.clients',
-    icon: AppWindow,
-    group: 'applications',
-  },
-  {
-    id: 'telegram-bots',
-    to: '/admin/telegram-bots',
-    labelKey: 'admin.tabs.telegramBots',
-    icon: Bot,
-    group: 'integrations',
-  },
-  {
-    id: 'email',
-    to: '/admin/email',
-    labelKey: 'admin.tabs.emailSmtp',
-    icon: Mail,
-    group: 'integrations',
-  },
-  {
-    id: 'webhooks',
-    to: '/admin/webhooks',
-    labelKey: 'admin.tabs.webhooks',
-    icon: Webhook,
-    group: 'integrations',
-  },
-  {
-    id: 'audit',
-    to: '/admin/audit',
-    labelKey: 'admin.tabs.audit',
-    icon: Activity,
-    group: 'security',
-  },
-  {
-    id: 'tester',
-    to: '/admin/tester',
-    labelKey: 'admin.tabs.tester',
-    icon: FlaskConical,
-    group: 'security',
-  },
-]
-
-const NAV_GROUPS: readonly { id: AdminNavItemConfig['group']; labelKey: string | null }[] = [
-  { id: 'overview', labelKey: null },
-  { id: 'directory', labelKey: 'admin.nav.groupDirectory' },
-  { id: 'applications', labelKey: 'admin.nav.groupApplications' },
-  { id: 'integrations', labelKey: 'admin.nav.groupIntegrations' },
-  { id: 'security', labelKey: 'admin.nav.groupSecurity' },
-]
 
 function getActiveNavId(pathname: string): string {
   if (pathname.startsWith('/admin/clients')) return 'clients'
@@ -137,7 +53,7 @@ export function AdminShell({ profile, children }: AdminShellProps) {
 
   const navGroups = useMemo<WorkspaceNavGroup[]>(
     () =>
-      NAV_GROUPS.map((group) => ({
+      ADMIN_NAV_GROUPS.map((group) => ({
         id: group.id,
         label: group.labelKey ? t(group.labelKey) : null,
         items: ADMIN_NAV_ITEMS.filter((item) => item.group === group.id).map((item) => ({

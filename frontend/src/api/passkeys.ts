@@ -44,8 +44,8 @@ export function isPasskeysEnabled(config: UiConfigResponse): boolean {
   return config.passkeys_enabled === true
 }
 
-export async function listPasskeys(): Promise<PasskeyDto[]> {
-  const res = await listPasskeysApi()
+export async function listPasskeys(signal?: AbortSignal): Promise<PasskeyDto[]> {
+  const res = await listPasskeysApi({ signal })
   if (res.status !== 200) {
     throw normalizeApiError(res.data, res.status)
   }

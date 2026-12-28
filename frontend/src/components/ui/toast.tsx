@@ -103,7 +103,7 @@ function ToastList() {
             'transition-[transform,opacity] duration-200 ease-out',
             'data-starting-style:translate-y-2 data-starting-style:opacity-0',
             'data-ending-style:translate-x-4 data-ending-style:opacity-0',
-            'data-limited:opacity-0',
+            'data-limited:opacity-0 data-limited:hidden',
             item.type === 'error' && 'border-destructive/40',
           )}
         >

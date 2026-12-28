@@ -47,8 +47,8 @@ function DeviceVerifyContent({ profile }: { profile: ProfileResponse }) {
     queryKey: ['oidc-device', submittedCode],
     enabled: Boolean(submittedCode) && resolution === null,
     retry: false,
-    queryFn: async () => {
-      const res = await getDeviceVerification({ user_code: submittedCode })
+    queryFn: async ({ signal }) => {
+      const res = await getDeviceVerification({ user_code: submittedCode }, { signal })
       if (res.status !== 200) {
         throw normalizeApiError(res.data, res.status)
       }

@@ -1,21 +1,11 @@
 import { Fragment, useCallback, useMemo, useRef, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import {
-  Activity,
-  AppWindow,
-  Bot,
-  Copy,
-  FlaskConical,
-  LayoutDashboard,
-  Monitor,
-  Moon,
-  Sun,
-  User as UserIcon,
-  Users,
-} from 'lucide-react'
+import { AppWindow, Copy, Monitor, Moon, Sun, User as UserIcon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router'
+import { normalizeApiError } from '@/api/client'
 import { listClients } from '@/api/generated'
+import { ADMIN_NAV_ITEMS } from '@/components/layout/admin-nav'
 import {
   Command,
   CommandCollection,
@@ -61,9 +51,11 @@ export function AdminCommandPalette({ open, onOpenChange }: AdminCommandPaletteP
   const clientsQuery = useQuery({
     queryKey: ['admin-clients'],
     enabled: open,
-    queryFn: async () => {
-      const res = await listClients()
-      if (res.status !== 200) return []
+    queryFn: async ({ signal }) => {
+      const res = await listClients({ signal })
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
+      }
       return res.data.clients
     },
   })
@@ -84,48 +76,17 @@ export function AdminCommandPalette({ open, onOpenChange }: AdminCommandPaletteP
         id: 'navigate',
         label: t('admin.command.groupNavigate'),
         items: [
-          {
-            id: 'nav-overview',
-            label: t('admin.nav.overview'),
-            searchValue: t('admin.nav.overview'),
-            icon: <LayoutDashboard className="size-4 text-muted-foreground" aria-hidden="true" />,
-            onSelect: () => runAction(() => void navigate('/admin')),
-          },
-          {
-            id: 'nav-clients',
-            label: t('admin.tabs.clients'),
-            searchValue: t('admin.tabs.clients'),
-            icon: <AppWindow className="size-4 text-muted-foreground" aria-hidden="true" />,
-            onSelect: () => runAction(() => void navigate('/admin/clients')),
-          },
-          {
-            id: 'nav-users',
-            label: t('admin.tabs.users'),
-            searchValue: t('admin.tabs.users'),
-            icon: <Users className="size-4 text-muted-foreground" aria-hidden="true" />,
-            onSelect: () => runAction(() => void navigate('/admin/users')),
-          },
-          {
-            id: 'nav-audit',
-            label: t('admin.tabs.audit'),
-            searchValue: t('admin.tabs.audit'),
-            icon: <Activity className="size-4 text-muted-foreground" aria-hidden="true" />,
-            onSelect: () => runAction(() => void navigate('/admin/audit')),
-          },
-          {
-            id: 'nav-telegram-bots',
-            label: t('admin.tabs.telegramBots'),
-            searchValue: t('admin.tabs.telegramBots'),
-            icon: <Bot className="size-4 text-muted-foreground" aria-hidden="true" />,
-            onSelect: () => runAction(() => void navigate('/admin/telegram-bots')),
-          },
-          {
-            id: 'nav-tester',
-            label: t('admin.tabs.tester'),
-            searchValue: t('admin.tabs.tester'),
-            icon: <FlaskConical className="size-4 text-muted-foreground" aria-hidden="true" />,
-            onSelect: () => runAction(() => void navigate('/admin/tester')),
-          },
+          ...ADMIN_NAV_ITEMS.map((item) => {
+            const Icon = item.icon
+            const label = t(item.labelKey)
+            return {
+              id: `nav-${item.id}`,
+              label,
+              searchValue: label,
+              icon: <Icon className="size-4 text-muted-foreground" aria-hidden="true" />,
+              onSelect: () => runAction(() => void navigate(item.to)),
+            }
+          }),
           {
             id: 'nav-profile',
             label: t('admin.backToProfile'),

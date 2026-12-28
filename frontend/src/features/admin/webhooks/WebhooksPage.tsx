@@ -93,8 +93,9 @@ function statusBadgeVariant(
 }
 
 export function WebhooksPage() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
+  const locale = i18n.resolvedLanguage
 
   const [pageError, setPageError] = useState<NormalizedApiError | null>(null)
   const [formOpen, setFormOpen] = useState(false)
@@ -112,8 +113,8 @@ export function WebhooksPage() {
 
   const webhooksQuery = useQuery({
     queryKey: ['admin-webhooks'],
-    queryFn: async () => {
-      const res = await listWebhooks()
+    queryFn: async ({ signal }) => {
+      const res = await listWebhooks({ signal })
       if (res.status !== 200) {
         throw normalizeApiError(res.data, res.status)
       }
@@ -123,12 +124,15 @@ export function WebhooksPage() {
 
   const outboxQuery = useQuery({
     queryKey: ['admin-outbox', outboxStatusFilter],
-    queryFn: async () => {
-      const res = await listOutboxEvents({
-        status: outboxStatusFilter === 'all' ? undefined : outboxStatusFilter,
-        limit: 50,
-        offset: 0,
-      })
+    queryFn: async ({ signal }) => {
+      const res = await listOutboxEvents(
+        {
+          status: outboxStatusFilter === 'all' ? undefined : outboxStatusFilter,
+          limit: 50,
+          offset: 0,
+        },
+        { signal },
+      )
       if (res.status !== 200) {
         throw normalizeApiError(res.data, res.status)
       }
@@ -386,42 +390,50 @@ export function WebhooksPage() {
                             </Badge>
                           </TableCell>
                           <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
-                            {formatDateTime(ep.updated_at)}
+                            {formatDateTime(ep.updated_at, locale)}
                           </TableCell>
                           <TableCell className="text-right">
                             <div className="flex justify-end gap-1">
                               <Button
+                                type="button"
                                 variant="ghost"
                                 size="icon"
                                 title={t('admin.webhooks.testButton')}
+                                aria-label={t('admin.webhooks.testButton')}
                                 disabled={!ep.enabled || testMutation.isPending}
                                 onClick={() => testMutation.mutate(ep.id)}
                               >
-                                <Send className="h-4 w-4" />
+                                <Send className="h-4 w-4" aria-hidden="true" />
                               </Button>
                               <Button
+                                type="button"
                                 variant="ghost"
                                 size="icon"
                                 title={t('admin.webhooks.rotateSecretButton')}
+                                aria-label={t('admin.webhooks.rotateSecretButton')}
                                 onClick={() => setRotateTarget(ep)}
                               >
-                                <KeyRound className="h-4 w-4" />
+                                <KeyRound className="h-4 w-4" aria-hidden="true" />
                               </Button>
                               <Button
+                                type="button"
                                 variant="ghost"
                                 size="icon"
                                 title={t('common.edit')}
+                                aria-label={t('common.edit')}
                                 onClick={() => openEdit(ep)}
                               >
-                                <Pencil className="h-4 w-4" />
+                                <Pencil className="h-4 w-4" aria-hidden="true" />
                               </Button>
                               <Button
+                                type="button"
                                 variant="ghost"
                                 size="icon"
                                 title={t('common.delete')}
+                                aria-label={t('common.delete')}
                                 onClick={() => setDeleteTarget(ep)}
                               >
-                                <Trash2 className="h-4 w-4 text-destructive" />
+                                <Trash2 className="h-4 w-4 text-destructive" aria-hidden="true" />
                               </Button>
                             </div>
                           </TableCell>
@@ -521,17 +533,18 @@ export function WebhooksPage() {
                             {ev.last_error ?? '—'}
                           </TableCell>
                           <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
-                            {formatDateTime(ev.created_at)}
+                            {formatDateTime(ev.created_at, locale)}
                           </TableCell>
                           <TableCell className="text-right">
                             {ev.status !== 'delivered' && (
                               <Button
+                                type="button"
                                 variant="outline"
                                 size="sm"
                                 disabled={retryOutboxMutation.isPending}
                                 onClick={() => retryOutboxMutation.mutate(ev.id)}
                               >
-                                <RotateCcw className="mr-1.5 h-3.5 w-3.5" />
+                                <RotateCcw className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
                                 {t('admin.webhooks.retryButton')}
                               </Button>
                             )}
@@ -644,8 +657,19 @@ export function WebhooksPage() {
           </DialogHeader>
           <div className="flex items-center gap-2 rounded-md border bg-muted/50 p-3">
             <code className="flex-1 break-all font-mono text-xs">{revealedSecret}</code>
-            <Button variant="outline" size="icon" onClick={() => void handleCopySecret()}>
-              {copiedSecret ? <Check className="h-4 w-4" /> : <Copy className="h-4 w-4" />}
+            <Button
+              type="button"
+              variant="outline"
+              size="icon"
+              aria-label={copiedSecret ? t('common.copied') : t('common.copy')}
+              title={copiedSecret ? t('common.copied') : t('common.copy')}
+              onClick={() => void handleCopySecret()}
+            >
+              {copiedSecret ? (
+                <Check className="h-4 w-4" aria-hidden="true" />
+              ) : (
+                <Copy className="h-4 w-4" aria-hidden="true" />
+              )}
             </Button>
           </div>
           <DialogFooter>

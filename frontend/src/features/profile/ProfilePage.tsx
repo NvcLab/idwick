@@ -73,8 +73,8 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
   const sessionsQuery = useQuery({
     queryKey: ['sessions'],
     enabled: activeSection === 'general' || activeSection === 'sessions',
-    queryFn: async () => {
-      const res = await listSessions()
+    queryFn: async ({ signal }) => {
+      const res = await listSessions({ signal })
       if (res.status !== 200) {
         throw normalizeApiError(res.data, res.status)
       }
@@ -86,7 +86,7 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
     queryKey: PASSKEYS_QUERY_KEY,
     enabled:
       passkeysEnabled && (activeSection === 'security' || activeSection === 'connections'),
-    queryFn: listPasskeys,
+    queryFn: ({ signal }) => listPasskeys(signal),
   })
 
   // Handle legacy `?tab=...` query links and OAuth `?linked=...` / `?link_error=...` redirects.
@@ -166,7 +166,8 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
           <p className="mt-1 text-sm text-muted-foreground text-pretty">{currentHeader.subtitle}</p>
         </div>
 
-        {config.impersonation_mode &&
+        {activeSection !== 'security' &&
+        config.impersonation_mode &&
         config.impersonation_mode !== 'disabled' &&
         !profile.impersonation ? (
           <Suspense fallback={null}>

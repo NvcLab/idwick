@@ -3,7 +3,7 @@ import { normalizeApiError, setCsrfCookieName } from '@/api/client'
 import { getUiConfig, listProviders } from '@/api/generated'
 
 /** Matches backend `Cache-Control: public, max-age=60, stale-while-revalidate=300`. */
-export const PUBLIC_BOOTSTRAP_STALE_TIME_MS = 60_000
+const PUBLIC_BOOTSTRAP_STALE_TIME_MS = 60_000
 
 export const UI_CONFIG_QUERY_KEY = ['ui-config'] as const
 export const AUTH_PROVIDERS_QUERY_KEY = ['auth-providers'] as const

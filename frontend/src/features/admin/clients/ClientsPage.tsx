@@ -80,8 +80,8 @@ export function ClientsPage() {
 
   const clientsQuery = useQuery({
     queryKey: ['admin-clients'],
-    queryFn: async () => {
-      const res = await listClients()
+    queryFn: async ({ signal }) => {
+      const res = await listClients({ signal })
       if (res.status !== 200) {
         throw normalizeApiError(res.data, res.status)
       }

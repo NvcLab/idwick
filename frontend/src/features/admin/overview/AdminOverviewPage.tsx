@@ -45,8 +45,8 @@ export function AdminOverviewPage() {
 
   const clientsQuery = useQuery({
     queryKey: ['admin-clients'],
-    queryFn: async () => {
-      const res = await listClients()
+    queryFn: async ({ signal }) => {
+      const res = await listClients({ signal })
       if (res.status !== 200) throw normalizeApiError(res.data, res.status)
       return res.data.clients
     },
@@ -54,8 +54,8 @@ export function AdminOverviewPage() {
 
   const usersQuery = useQuery({
     queryKey: ['admin-users-count'],
-    queryFn: async () => {
-      const res = await listUsers({ limit: 1, offset: 0 })
+    queryFn: async ({ signal }) => {
+      const res = await listUsers({ limit: 1, offset: 0 }, { signal })
       if (res.status !== 200) throw normalizeApiError(res.data, res.status)
       return res.data.total
     },
@@ -63,8 +63,8 @@ export function AdminOverviewPage() {
 
   const botsQuery = useQuery({
     queryKey: ['admin-telegram-bots'],
-    queryFn: async () => {
-      const res = await listTelegramBots()
+    queryFn: async ({ signal }) => {
+      const res = await listTelegramBots({ signal })
       if (res.status !== 200) throw normalizeApiError(res.data, res.status)
       return res.data.bots
     },
@@ -72,8 +72,8 @@ export function AdminOverviewPage() {
 
   const recentAuditQuery = useQuery({
     queryKey: ['admin-audit-recent'],
-    queryFn: async () => {
-      const res = await listAuditLogs({ limit: 12, offset: 0 })
+    queryFn: async ({ signal }) => {
+      const res = await listAuditLogs({ limit: 12, offset: 0 }, { signal })
       if (res.status !== 200) throw normalizeApiError(res.data, res.status)
       return res.data
     },

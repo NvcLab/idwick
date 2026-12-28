@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Loader2, Mail, RotateCcw, Save, Send } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -28,52 +28,30 @@ import { Switch } from '@/components/ui/switch'
 
 const ADMIN_EMAIL_SMTP_QUERY_KEY = ['admin-email-smtp'] as const
 
-export function EmailSmtpPage() {
-  const { t, i18n } = useTranslation()
+type SmtpConfigData = Extract<Awaited<ReturnType<typeof getAdminEmailSmtp>>, { status: 200 }>['data']
+
+function EmailSmtpForm({
+  current,
+  onError,
+}: {
+  current: SmtpConfigData | undefined
+  onError: (err: NormalizedApiError | null) => void
+}) {
+  const { t } = useTranslation()
   const queryClient = useQueryClient()
 
-  const smtpQuery = useQuery({
-    queryKey: ADMIN_EMAIL_SMTP_QUERY_KEY,
-    queryFn: async () => {
-      const res = await getAdminEmailSmtp()
-      if (res.status !== 200) {
-        throw normalizeApiError(res.data, res.status)
-      }
-      return res.data
-    },
-  })
-
-  const [enabled, setEnabled] = useState(false)
-  const [host, setHost] = useState('')
-  const [port, setPort] = useState('587')
-  const [tlsMode, setTlsMode] = useState('starttls')
-  const [username, setUsername] = useState('')
+  const [enabled, setEnabled] = useState(current?.enabled ?? false)
+  const [host, setHost] = useState(current?.host ?? '')
+  const [port, setPort] = useState(String(current?.port ?? 587))
+  const [tlsMode, setTlsMode] = useState(current?.tls_mode ?? 'starttls')
+  const [username, setUsername] = useState(current?.username ?? '')
   const [password, setPassword] = useState('')
   const [clearPassword, setClearPassword] = useState(false)
-  const [fromAddress, setFromAddress] = useState('')
-  const [fromName, setFromName] = useState('')
-  const [timeoutSecs, setTimeoutSecs] = useState('10')
-  const [magicLinkEnabled, setMagicLinkEnabled] = useState(true)
-  const [otpEnabled, setOtpEnabled] = useState(true)
-  const [testRecipient, setTestRecipient] = useState('')
-  const [actionError, setActionError] = useState<NormalizedApiError | null>(null)
-
-  useEffect(() => {
-    const data = smtpQuery.data
-    if (!data) return
-    setEnabled(data.enabled)
-    setHost(data.host)
-    setPort(String(data.port))
-    setTlsMode(data.tls_mode)
-    setUsername(data.username ?? '')
-    setPassword('')
-    setClearPassword(false)
-    setFromAddress(data.from_address)
-    setFromName(data.from_name ?? '')
-    setTimeoutSecs(String(data.timeout_secs))
-    setMagicLinkEnabled(data.magic_link_enabled)
-    setOtpEnabled(data.otp_enabled)
-  }, [smtpQuery.data])
+  const [fromAddress, setFromAddress] = useState(current?.from_address ?? '')
+  const [fromName, setFromName] = useState(current?.from_name ?? '')
+  const [timeoutSecs, setTimeoutSecs] = useState(String(current?.timeout_secs ?? 10))
+  const [magicLinkEnabled, setMagicLinkEnabled] = useState(current?.magic_link_enabled ?? true)
+  const [otpEnabled, setOtpEnabled] = useState(current?.otp_enabled ?? true)
 
   const saveMutation = useMutation({
     mutationFn: async () => {
@@ -97,13 +75,13 @@ export function EmailSmtpPage() {
       return res.data
     },
     onSuccess: (saved) => {
-      setActionError(null)
+      onError(null)
       setPassword('')
       setClearPassword(false)
       queryClient.setQueryData(ADMIN_EMAIL_SMTP_QUERY_KEY, saved)
       toast.success(t('admin.email.saved'))
     },
-    onError: (err) => setActionError(normalizeApiError(err)),
+    onError: (err) => onError(normalizeApiError(err)),
   })
 
   const deleteMutation = useMutation({
@@ -115,66 +93,20 @@ export function EmailSmtpPage() {
       return res.data
     },
     onSuccess: () => {
-      setActionError(null)
+      onError(null)
       void queryClient.invalidateQueries({ queryKey: ADMIN_EMAIL_SMTP_QUERY_KEY })
       toast.success(t('admin.email.resetSuccess'))
     },
-    onError: (err) => setActionError(normalizeApiError(err)),
+    onError: (err) => onError(normalizeApiError(err)),
   })
-
-  const testMutation = useMutation({
-    mutationFn: async (to: string) => {
-      const res = await testAdminEmailSmtp({ to: to.trim(), locale: i18n.language })
-      if (res.status !== 200) {
-        throw normalizeApiError(res.data, res.status)
-      }
-      return res.data
-    },
-    onSuccess: (res) => {
-      setActionError(null)
-      toast.success(t('admin.email.testSent', { email: res.to }))
-    },
-    onError: (err) => setActionError(normalizeApiError(err)),
-  })
-
-  if (smtpQuery.isLoading) {
-    return <PageSkeleton />
-  }
-
-  const current = smtpQuery.data
 
   const handleSave = (e: FormEvent) => {
     e.preventDefault()
     saveMutation.mutate()
   }
 
-  const handleTest = (e: FormEvent) => {
-    e.preventDefault()
-    if (!testRecipient.trim()) return
-    testMutation.mutate(testRecipient)
-  }
-
   return (
-    <div className="flex flex-col gap-6 max-w-3xl">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">{t('admin.email.title')}</h1>
-          <p className="mt-1 text-sm text-muted-foreground">{t('admin.email.subtitle')}</p>
-        </div>
-        {current ? (
-          <Badge variant="secondary" className="font-mono text-xs">
-            {t('admin.email.sourceLabel')}: {current.source}
-          </Badge>
-        ) : null}
-      </div>
-
-      <ProblemAlert
-        error={
-          actionError ?? (smtpQuery.error ? normalizeApiError(smtpQuery.error) : null)
-        }
-      />
-
-      <form onSubmit={handleSave} className="rounded-xl border bg-card p-5 sm:p-6 flex flex-col gap-5">
+    <form onSubmit={handleSave} className="rounded-xl border bg-card p-5 sm:p-6 flex flex-col gap-5">
         <div className="flex items-center justify-between gap-4">
           <div className="flex flex-col gap-0.5">
             <Label htmlFor="smtp-enabled" className="text-sm font-medium">
@@ -340,6 +272,71 @@ export function EmailSmtpPage() {
           ) : null}
         </div>
       </form>
+  )
+}
+
+export function EmailSmtpPage() {
+  const { t, i18n } = useTranslation()
+  const [testRecipient, setTestRecipient] = useState('')
+  const [actionError, setActionError] = useState<NormalizedApiError | null>(null)
+
+  const smtpQuery = useQuery({
+    queryKey: ADMIN_EMAIL_SMTP_QUERY_KEY,
+    queryFn: async ({ signal }) => {
+      const res = await getAdminEmailSmtp({ signal })
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
+      }
+      return res.data
+    },
+  })
+
+  const testMutation = useMutation({
+    mutationFn: async (to: string) => {
+      const res = await testAdminEmailSmtp({ to: to.trim(), locale: i18n.language })
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
+      }
+      return res.data
+    },
+    onSuccess: (res) => {
+      setActionError(null)
+      toast.success(t('admin.email.testSent', { email: res.to }))
+    },
+    onError: (err) => setActionError(normalizeApiError(err)),
+  })
+
+  if (smtpQuery.isLoading) {
+    return <PageSkeleton />
+  }
+
+  const current = smtpQuery.data
+
+  const handleTest = (e: FormEvent) => {
+    e.preventDefault()
+    if (!testRecipient.trim()) return
+    testMutation.mutate(testRecipient)
+  }
+
+  return (
+    <div className="flex flex-col gap-6 max-w-3xl">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">{t('admin.email.title')}</h1>
+          <p className="mt-1 text-sm text-muted-foreground">{t('admin.email.subtitle')}</p>
+        </div>
+        {current ? (
+          <Badge variant="secondary" className="font-mono text-xs">
+            {t('admin.email.sourceLabel')}: {current.source}
+          </Badge>
+        ) : null}
+      </div>
+
+      <ProblemAlert
+        error={actionError ?? (smtpQuery.error ? normalizeApiError(smtpQuery.error) : null)}
+      />
+
+      <EmailSmtpForm key={smtpQuery.dataUpdatedAt} current={current} onError={setActionError} />
 
       <form
         onSubmit={handleTest}

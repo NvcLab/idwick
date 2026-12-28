@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { CheckCircle2, Loader2, XCircle } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate, useSearchParams } from 'react-router'
@@ -7,6 +8,7 @@ import { emailMagicLinkVerify, emailVerifyConfirm } from '@/api/generated'
 import { AuthSplitShell } from '@/components/layout/AuthSplitShell'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { Button } from '@/components/ui/button'
+import { clearSessionQueries, PROFILE_QUERY_KEY } from '@/hooks/useProfile'
 import { safeReturnTo } from '@/lib/security'
 
 interface EmailVerifyPageProps {
@@ -16,38 +18,39 @@ interface EmailVerifyPageProps {
 export function EmailVerifyPage({ mode }: EmailVerifyPageProps) {
   const { t } = useTranslation()
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
   const [searchParams] = useSearchParams()
   const startedRef = useRef(false)
 
-  const [status, setStatus] = useState<'verifying' | 'success' | 'error'>('verifying')
+  const [initialToken] = useState(() => searchParams.get('token')?.trim() ?? '')
+  const [status, setStatus] = useState<'verifying' | 'success' | 'error'>(() =>
+    initialToken ? 'verifying' : 'error',
+  )
   const [verifiedEmail, setVerifiedEmail] = useState<string | null>(null)
-  const [error, setError] = useState<NormalizedApiError | null>(null)
+  const [error, setError] = useState<NormalizedApiError | null>(() =>
+    initialToken
+      ? null
+      : {
+          status: 400,
+          code: mode === 'magic-link' ? 'magic_link_invalid' : 'email_verification_invalid',
+          title: t('login.errorTitle'),
+          detail: t('login.email.missingToken'),
+        },
+  )
 
   useEffect(() => {
-    if (startedRef.current) return
-    startedRef.current = true
-
-    const token = searchParams.get('token')?.trim() ?? ''
     // Immediately strip the single-use token from the browser URL bar/history.
     if (typeof window !== 'undefined' && window.location.search) {
       window.history.replaceState({}, document.title, window.location.pathname)
     }
 
-    if (!token) {
-      setStatus('error')
-      setError({
-        status: 400,
-        code: mode === 'magic-link' ? 'magic_link_invalid' : 'email_verification_invalid',
-        title: t('login.errorTitle'),
-        detail: t('login.email.missingToken'),
-      })
-      return
-    }
+    if (startedRef.current || !initialToken) return
+    startedRef.current = true
 
     void (async () => {
       try {
         if (mode === 'magic-link') {
-          const res = await emailMagicLinkVerify({ token })
+          const res = await emailMagicLinkVerify({ token: initialToken })
           if (res.status !== 200) {
             throw normalizeApiError(res.data, res.status)
           }
@@ -61,6 +64,10 @@ export function EmailVerifyPage({ mode }: EmailVerifyPageProps) {
             void navigate(`/login?${params.toString()}`, { replace: true })
             return
           }
+          clearSessionQueries(queryClient)
+          if (res.data.user) {
+            queryClient.setQueryData(PROFILE_QUERY_KEY, res.data.user)
+          }
           setStatus('success')
           const safe = safeReturnTo(res.data.redirect_to)
           if (safe) {
@@ -69,7 +76,7 @@ export function EmailVerifyPage({ mode }: EmailVerifyPageProps) {
             void navigate('/profile', { replace: true })
           }
         } else {
-          const res = await emailVerifyConfirm({ token })
+          const res = await emailVerifyConfirm({ token: initialToken })
           if (res.status !== 200) {
             throw normalizeApiError(res.data, res.status)
           }
@@ -81,7 +88,7 @@ export function EmailVerifyPage({ mode }: EmailVerifyPageProps) {
         setStatus('error')
       }
     })()
-  }, [mode, navigate, searchParams, t])
+  }, [initialToken, mode, navigate, queryClient])
 
   return (
     <AuthSplitShell>

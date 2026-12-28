@@ -39,8 +39,8 @@ export function TelegramBotsPage() {
 
   const botsQuery = useQuery({
     queryKey: ['admin-telegram-bots'],
-    queryFn: async () => {
-      const res = await listTelegramBots()
+    queryFn: async ({ signal }) => {
+      const res = await listTelegramBots({ signal })
       if (res.status !== 200) {
         throw normalizeApiError(res.data, res.status)
       }

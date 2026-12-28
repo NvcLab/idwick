@@ -6,6 +6,7 @@ import {
   type ColumnDef,
   type RowData,
 } from '@tanstack/react-table'
+import { useTranslation } from 'react-i18next'
 import { TableRowsSkeleton } from '@/components/feedback/PageSkeleton'
 import { Skeleton } from '@/components/ui/skeleton'
 import {
@@ -41,6 +42,12 @@ interface DataTableProps<TData extends RowData> {
   className?: string
 }
 
+const INTERACTIVE_TARGET_SELECTOR = 'a,button,input,select,textarea,summary,[role="button"],[role="link"]'
+
+function isInteractiveTarget(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(INTERACTIVE_TARGET_SELECTOR) !== null
+}
+
 export function DataTable<TData extends RowData>({
   columns,
   data,
@@ -54,6 +61,7 @@ export function DataTable<TData extends RowData>({
   footer,
   className,
 }: DataTableProps<TData>) {
+  const { t } = useTranslation()
   const table = useTable<DataTableFeatures, TData>({
     features: dataTableFeatures,
     data,
@@ -97,22 +105,20 @@ export function DataTable<TData extends RowData>({
               return (
                 <div
                   key={row.id}
-                  tabIndex={0}
-                  role="button"
-                  onClick={() => onRowClick(row.original)}
-                  onKeyDown={(event) => {
-                    if (event.target !== event.currentTarget) return
-                    if (event.key === 'Enter' || event.key === ' ') {
-                      event.preventDefault()
-                      onRowClick(row.original)
-                    }
-                  }}
                   className={cn(
-                    'p-4 transition-colors duration-150 min-w-0 cursor-pointer hover:bg-muted/35 active:bg-muted/50 focus-visible:outline-none focus-visible:bg-accent/60',
+                    'relative p-4 transition-colors duration-150 min-w-0 hover:bg-muted/35 active:bg-muted/50 focus-within:bg-accent/40',
                     isSelected && 'bg-primary/[0.06] border-l-2 border-l-primary',
                   )}
                 >
-                  {renderMobileCard(row.original, isSelected)}
+                  <button
+                    type="button"
+                    aria-label={t('common.viewDetails')}
+                    onClick={() => onRowClick(row.original)}
+                    className="absolute inset-0 z-0 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  />
+                  <div className="relative z-10 pointer-events-none [&_a]:pointer-events-auto [&_button]:pointer-events-auto [&_input]:pointer-events-auto [&_select]:pointer-events-auto [&_textarea]:pointer-events-auto">
+                    {renderMobileCard(row.original, isSelected)}
+                  </div>
                 </div>
               )
             })
@@ -148,24 +154,17 @@ export function DataTable<TData extends RowData>({
                 return (
                   <TableRow
                     key={row.id}
-                    tabIndex={clickable ? 0 : undefined}
-                    role={clickable ? 'button' : undefined}
-                    onClick={clickable ? () => onRowClick?.(row.original) : undefined}
-                    onKeyDown={
+                    onClick={
                       clickable
                         ? (event) => {
-                            if (event.target !== event.currentTarget) return
-                            if (event.key === 'Enter' || event.key === ' ') {
-                              event.preventDefault()
-                              onRowClick?.(row.original)
-                            }
+                            if (isInteractiveTarget(event.target)) return
+                            onRowClick?.(row.original)
                           }
                         : undefined
                     }
                     className={cn(
                       'transition-colors duration-150',
-                      clickable &&
-                        'cursor-pointer focus-visible:outline-none focus-visible:bg-accent/60',
+                      clickable && 'cursor-pointer',
                       isSelected && 'bg-primary/[0.07] hover:bg-primary/[0.09] border-l-2 border-l-primary',
                     )}
                   >

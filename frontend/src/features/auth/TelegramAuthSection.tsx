@@ -14,7 +14,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { useBranding } from '@/lib/branding-context'
 import { setLastLoginMethod } from '@/lib/last-login'
-import { PROFILE_QUERY_KEY } from '@/hooks/useProfile'
+import { clearSessionQueries, PROFILE_QUERY_KEY } from '@/hooks/useProfile'
 import { cn } from '@/lib/utils'
 
 interface TelegramWidgetUser {
@@ -90,10 +90,10 @@ export function TelegramAuthSection({
         onMfaRequired(data.mfa_challenge, data.mfa_methods ?? [], data.redirect_to)
         return
       }
+      clearSessionQueries(queryClient)
       if (data.user) {
         queryClient.setQueryData(PROFILE_QUERY_KEY, data.user)
       }
-      void queryClient.invalidateQueries({ queryKey: ['profile-check'] })
       onAuthenticated(data.redirect_to)
     },
     onError: (err) => setTelegramError(normalizeApiError(err)),
@@ -173,10 +173,10 @@ export function TelegramAuthSection({
         onMfaRequired(data.mfa_challenge, data.mfa_methods ?? [], data.redirect_to)
         return
       }
+      clearSessionQueries(queryClient)
       if (data.user) {
         queryClient.setQueryData(PROFILE_QUERY_KEY, data.user)
       }
-      void queryClient.invalidateQueries({ queryKey: ['profile-check'] })
       onAuthenticated(data.redirect_to)
     },
     onError: (err) => {

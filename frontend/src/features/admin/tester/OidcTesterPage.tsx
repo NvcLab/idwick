@@ -44,6 +44,106 @@ interface TokenResponse {
   [key: string]: unknown
 }
 
+interface InitialCallbackState {
+  hasCallbackParams: boolean
+  error: NormalizedApiError | null
+  confidentialCurl: string | null
+  pendingExchange: { code: string; flow: StoredFlow } | null
+}
+
+function readInitialCallbackState(
+  searchParams: URLSearchParams,
+  oidcErrorTitle: string,
+  stateMismatchDetail: string,
+): InitialCallbackState {
+  const code = searchParams.get('code')
+  const state = searchParams.get('state')
+  const error = searchParams.get('error')
+  const errorDesc = searchParams.get('error_description')
+
+  if (!code && !error) {
+    return {
+      hasCallbackParams: false,
+      error: null,
+      confidentialCurl: null,
+      pendingExchange: null,
+    }
+  }
+
+  if (error) {
+    return {
+      hasCallbackParams: true,
+      error: {
+        status: 400,
+        code: error,
+        title: oidcErrorTitle,
+        detail: errorDesc ?? error,
+      },
+      confidentialCurl: null,
+      pendingExchange: null,
+    }
+  }
+
+  const rawFlow = window.sessionStorage.getItem(STORAGE_KEY)
+  window.sessionStorage.removeItem(STORAGE_KEY)
+  if (!rawFlow || !code) {
+    return {
+      hasCallbackParams: true,
+      error: null,
+      confidentialCurl: null,
+      pendingExchange: null,
+    }
+  }
+
+  try {
+    const flow = JSON.parse(rawFlow) as StoredFlow
+    if (flow.state !== state) {
+      return {
+        hasCallbackParams: true,
+        error: {
+          status: 400,
+          code: 'state_mismatch',
+          title: oidcErrorTitle,
+          detail: stateMismatchDetail,
+        },
+        confidentialCurl: null,
+        pendingExchange: null,
+      }
+    }
+    if (flow.isPublic) {
+      return {
+        hasCallbackParams: true,
+        error: null,
+        confidentialCurl: null,
+        pendingExchange: { code, flow },
+      }
+    }
+    const curl = [
+      `curl -X POST "${window.location.origin}/oauth/token" \\`,
+      `  -H "Content-Type: application/x-www-form-urlencoded" \\`,
+      `  -d "grant_type=authorization_code" \\`,
+      `  -d "client_id=${flow.clientId}" \\`,
+      `  -d "client_secret=<YOUR_CLIENT_SECRET>" \\`,
+      `  -d "code=${code}" \\`,
+      `  -d "redirect_uri=${encodeURIComponent(flow.redirectUri)}" \\`,
+      `  -d "code_verifier=${flow.codeVerifier}"`,
+    ].join('\n')
+    return {
+      hasCallbackParams: true,
+      error: null,
+      confidentialCurl: curl,
+      pendingExchange: null,
+    }
+  } catch {
+    return {
+      hasCallbackParams: true,
+      error: null,
+      confidentialCurl: null,
+      pendingExchange: null,
+    }
+  }
+}
+
 export function OidcTesterPage() {
   const { t } = useTranslation()
   const clipboard = useClipboard()
@@ -51,17 +151,28 @@ export function OidcTesterPage() {
 
   const callbackUrl = `${window.location.origin}/admin/tester`
 
+  const [initialCallback] = useState<InitialCallbackState>(() =>
+    readInitialCallbackState(
+      searchParams,
+      t('admin.tester.oidcErrorTitle'),
+      t('admin.tester.stateMismatch'),
+    ),
+  )
+
   const [selectedClientId, setSelectedClientId] = useState('')
   const [scopes, setScopes] = useState('openid profile email')
   const [jwtInput, setJwtInput] = useState('')
-  const [flowError, setFlowError] = useState<NormalizedApiError | null>(null)
+  const [flowError, setFlowError] = useState<NormalizedApiError | null>(initialCallback.error)
   const [tokenResult, setTokenResult] = useState<TokenResponse | null>(null)
-  const [confidentialCurl, setConfidentialCurl] = useState<string | null>(null)
+  const [confidentialCurl, setConfidentialCurl] = useState<string | null>(
+    initialCallback.confidentialCurl,
+  )
+  const callbackHandledRef = useRef(false)
 
   const clientsQuery = useQuery({
     queryKey: ['admin-clients'],
-    queryFn: async () => {
-      const res = await listClients()
+    queryFn: async ({ signal }) => {
+      const res = await listClients({ signal })
       if (res.status !== 200) {
         throw normalizeApiError(res.data, res.status)
       }
@@ -88,19 +199,43 @@ export function OidcTesterPage() {
         body: body.toString(),
         credentials: 'same-origin',
       })
-      const data = (await response.json()) as Record<string, unknown>
+      const rawText = await response.text()
+      let parsed: Record<string, unknown> | null = null
+      if (rawText) {
+        try {
+          const json: unknown = JSON.parse(rawText)
+          if (json && typeof json === 'object' && !Array.isArray(json)) {
+            parsed = json as Record<string, unknown>
+          }
+        } catch {
+          parsed = null
+        }
+      }
       if (!response.ok) {
         throw {
           status: response.status,
-          code: typeof data.error === 'string' ? data.error : 'token_exchange_failed',
+          code:
+            parsed && typeof parsed.error === 'string'
+              ? parsed.error
+              : 'token_exchange_failed',
           title: t('admin.tester.oidcErrorTitle'),
           detail:
-            typeof data.error_description === 'string'
-              ? data.error_description
-              : JSON.stringify(data),
+            parsed && typeof parsed.error_description === 'string'
+              ? parsed.error_description
+              : parsed
+                ? JSON.stringify(parsed)
+                : rawText.trim().slice(0, 200) || `HTTP ${response.status}`,
         } satisfies NormalizedApiError
       }
-      return data as TokenResponse
+      if (!parsed) {
+        throw {
+          status: response.status,
+          code: 'invalid_token_response',
+          title: t('admin.tester.oidcErrorTitle'),
+          detail: rawText.trim().slice(0, 200) || `HTTP ${response.status}`,
+        } satisfies NormalizedApiError
+      }
+      return parsed as TokenResponse
     },
     onSuccess: (data) => {
       setFlowError(null)
@@ -120,12 +255,8 @@ export function OidcTesterPage() {
   }, [exchangeMutation.mutate])
 
   useEffect(() => {
-    const code = searchParams.get('code')
-    const state = searchParams.get('state')
-    const error = searchParams.get('error')
-    const errorDesc = searchParams.get('error_description')
-
-    if (!code && !error) return
+    if (callbackHandledRef.current || !initialCallback.hasCallbackParams) return
+    callbackHandledRef.current = true
 
     const next = new URLSearchParams(searchParams)
     next.delete('code')
@@ -134,50 +265,10 @@ export function OidcTesterPage() {
     next.delete('error_description')
     setSearchParams(next, { replace: true })
 
-    if (error) {
-      setFlowError({
-        status: 400,
-        code: error,
-        title: t('admin.tester.oidcErrorTitle'),
-        detail: errorDesc ?? error,
-      })
-      return
+    if (initialCallback.pendingExchange) {
+      exchangeRef.current(initialCallback.pendingExchange)
     }
-
-    const rawFlow = window.sessionStorage.getItem(STORAGE_KEY)
-    window.sessionStorage.removeItem(STORAGE_KEY)
-    if (!rawFlow || !code) return
-
-    try {
-      const flow = JSON.parse(rawFlow) as StoredFlow
-      if (flow.state !== state) {
-        setFlowError({
-          status: 400,
-          code: 'state_mismatch',
-          title: t('admin.tester.oidcErrorTitle'),
-          detail: t('admin.tester.stateMismatch'),
-        })
-        return
-      }
-      if (flow.isPublic) {
-        exchangeRef.current({ code, flow })
-      } else {
-        const curl = [
-          `curl -X POST "${window.location.origin}/oauth/token" \\`,
-          `  -H "Content-Type: application/x-www-form-urlencoded" \\`,
-          `  -d "grant_type=authorization_code" \\`,
-          `  -d "client_id=${flow.clientId}" \\`,
-          `  -d "client_secret=<YOUR_CLIENT_SECRET>" \\`,
-          `  -d "code=${code}" \\`,
-          `  -d "redirect_uri=${encodeURIComponent(flow.redirectUri)}" \\`,
-          `  -d "code_verifier=${flow.codeVerifier}"`,
-        ].join('\n')
-        setConfidentialCurl(curl)
-      }
-    } catch {
-      // Ignore malformed sessionStorage state
-    }
-  }, [searchParams, setSearchParams, t])
+  }, [initialCallback, searchParams, setSearchParams])
 
   const startFlow = async () => {
     if (!selectedClient) return

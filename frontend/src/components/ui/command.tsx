@@ -84,10 +84,6 @@ function CommandDialog({
 }) {
   return (
     <Dialog {...props}>
-      <DialogHeader className="sr-only">
-        <DialogTitle>{title}</DialogTitle>
-        <DialogDescription>{description}</DialogDescription>
-      </DialogHeader>
       <DialogContent
         className={cn(
           "top-4 sm:top-[20%] translate-y-0 max-h-[calc(100dvh-2rem)] overflow-hidden rounded-xl! p-0",
@@ -96,6 +92,10 @@ function CommandDialog({
         showCloseButton={showCloseButton}
         initialFocus={initialFocus}
       >
+        <DialogHeader className="sr-only">
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{description}</DialogDescription>
+        </DialogHeader>
         {children}
       </DialogContent>
     </Dialog>

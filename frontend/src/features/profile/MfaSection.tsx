@@ -42,7 +42,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
 import { useClipboard } from '@/hooks/useClipboard'
 
-export const MFA_STATUS_QUERY_KEY = ['profile-mfa-status'] as const
+const MFA_STATUS_QUERY_KEY = ['profile-mfa-status'] as const
 
 function LocalQrSvg({ value }: { value: string }) {
   const matrix = useMemo(() => encode(value, { ecc: 'M', border: 2 }), [value])
@@ -91,8 +91,8 @@ export function MfaSection() {
 
   const mfaQuery = useQuery({
     queryKey: MFA_STATUS_QUERY_KEY,
-    queryFn: async () => {
-      const res = await getMfaStatus()
+    queryFn: async ({ signal }) => {
+      const res = await getMfaStatus({ signal })
       if (res.status !== 200) {
         throw normalizeApiError(res.data, res.status)
       }

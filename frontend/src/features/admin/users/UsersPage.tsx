@@ -41,13 +41,16 @@ export function UsersPage() {
 
   const usersQuery = useQuery({
     queryKey: ['admin-users', debouncedSearch, roleFilter, offset],
-    queryFn: async () => {
-      const res = await listUsers({
-        q: debouncedSearch || undefined,
-        role: roleFilter === 'all' ? undefined : roleFilter,
-        limit: PAGE_LIMIT,
-        offset,
-      })
+    queryFn: async ({ signal }) => {
+      const res = await listUsers(
+        {
+          q: debouncedSearch || undefined,
+          role: roleFilter === 'all' ? undefined : roleFilter,
+          limit: PAGE_LIMIT,
+          offset,
+        },
+        { signal },
+      )
       if (res.status !== 200) {
         throw normalizeApiError(res.data, res.status)
       }

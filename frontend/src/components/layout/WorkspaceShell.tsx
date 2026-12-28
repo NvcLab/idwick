@@ -409,7 +409,8 @@ export function WorkspaceShell({
 
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex h-14 items-center justify-between gap-2 sm:gap-3 border-b border-border/80 bg-background/85 backdrop-blur-md px-3 isolate [transform:translateZ(0)] [backface-visibility:hidden] sm:px-6">
+        <div className="sticky top-0 z-20">
+          <header className="flex h-14 items-center justify-between gap-2 sm:gap-3 border-b border-border/80 bg-background/85 backdrop-blur-md px-3 isolate [transform:translateZ(0)] [backface-visibility:hidden] sm:px-6">
           <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
             {/* Mobile Drawer Trigger */}
             <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
@@ -506,9 +507,10 @@ export function WorkspaceShell({
             {headerActions}
             <ThemeLangMenu />
           </div>
-        </header>
+          </header>
 
-        <ImpersonationBanner profile={profile} />
+          <ImpersonationBanner profile={profile} />
+        </div>
 
         <main
           id="main-content"
