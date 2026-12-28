@@ -33,7 +33,13 @@ export {
   type IdwickTokenErrorCode,
 } from './errors.js'
 export type * as OpenApiModels from './generated/openapi.js'
-export { JwksCache, type FetchLike, type GetKeySetOptions, type JwksCacheOptions } from './jwks.js'
+export {
+  JwksCache,
+  type CachedKeySet,
+  type FetchLike,
+  type GetKeySetOptions,
+  type JwksCacheOptions,
+} from './jwks.js'
 export {
   DEFAULT_ALLOWED_ALGORITHMS,
   verifyAccessToken,

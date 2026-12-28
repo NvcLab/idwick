@@ -1,11 +1,11 @@
 //! Strict asymmetric JWT verification backed by `jsonwebtoken` + `aws-lc-rs`.
 
 use jsonwebtoken::errors::ErrorKind;
-use jsonwebtoken::jwk::{Jwk, KeyAlgorithm, PublicKeyUse};
+use jsonwebtoken::jwk::KeyAlgorithm;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
 
 use crate::error::IdwickError;
-use crate::jwks::JwksCache;
+use crate::jwks::{CachedKey, CachedKeySet, JwksCache};
 use crate::models::IdwickClaims;
 
 /// Default strict asymmetric algorithm allowlist (`EdDSA`, `ES256`, `RS256`).
@@ -34,6 +34,41 @@ pub fn validate_allowed_algorithms(
     Ok(algorithms.to_vec())
 }
 
+/// Builds a strict `Validation` pinned to `alg`, `issuer`, `audiences`, and `leeway_secs`.
+pub(crate) fn build_validation(
+    alg: Algorithm,
+    issuer: &str,
+    audiences: &[String],
+    leeway_secs: u64,
+) -> Validation {
+    let mut validation = Validation::new(alg);
+    validation.leeway = leeway_secs;
+    validation.validate_exp = true;
+    validation.validate_nbf = true;
+    validation.validate_aud = true;
+    validation.set_issuer(&[issuer]);
+    validation.set_audience(audiences);
+    validation.set_required_spec_claims(&["exp", "iss", "sub", "aud"]);
+    validation
+}
+
+/// Verifies a JWT against the cached JWKS using pre-built per-algorithm `Validation`s.
+pub(crate) async fn verify_jwt_with_validations(
+    jwks: &JwksCache,
+    token: &str,
+    validations: &[(Algorithm, Validation)],
+) -> Result<IdwickClaims, IdwickError> {
+    let header = parse_and_validate_header(token)?;
+
+    let validation = validations
+        .iter()
+        .find_map(|(alg, v)| (*alg == header.alg).then_some(v))
+        .ok_or_else(|| IdwickError::InvalidAlgorithm(format!("{:?}", header.alg)))?;
+
+    let kid = header.kid.as_deref().filter(|k| !k.is_empty());
+    verify_with_key_set(jwks, token, kid, header.alg, validation).await
+}
+
 /// Verifies a JWT against the cached JWKS (with rate-limited `kid`-miss refresh).
 ///
 /// Enforces:
@@ -48,14 +83,25 @@ pub async fn verify_jwt_with_jwks(
     allowed_algorithms: &[Algorithm],
     leeway_secs: u64,
 ) -> Result<IdwickClaims, IdwickError> {
+    let header = parse_and_validate_header(token)?;
+
+    if !allowed_algorithms.contains(&header.alg) {
+        return Err(IdwickError::InvalidAlgorithm(format!("{:?}", header.alg)));
+    }
+
+    let kid = header.kid.as_deref().filter(|k| !k.is_empty());
+    let validation = build_validation(header.alg, issuer, audiences, leeway_secs);
+    verify_with_key_set(jwks, token, kid, header.alg, &validation).await
+}
+
+fn parse_and_validate_header(token: &str) -> Result<jsonwebtoken::Header, IdwickError> {
     if token.trim().is_empty() {
         return Err(IdwickError::MalformedToken(
             "JWT must not be empty".to_owned(),
         ));
     }
 
-    // 1. Inspect header to enforce algorithm allowlist BEFORE touching keys.
-    let header = decode_header(token).map_err(|err| match err.kind() {
+    decode_header(token).map_err(|err| match err.kind() {
         ErrorKind::InvalidAlgorithm | ErrorKind::InvalidAlgorithmName => {
             IdwickError::InvalidAlgorithm(err.to_string())
         }
@@ -67,45 +113,42 @@ pub async fn verify_jwt_with_jwks(
             }
         }
         _ => IdwickError::MalformedToken(err.to_string()),
-    })?;
+    })
+}
 
-    if !allowed_algorithms.contains(&header.alg) {
-        return Err(IdwickError::InvalidAlgorithm(format!("{:?}", header.alg)));
-    }
-
-    let kid = header.kid.as_deref().filter(|k| !k.is_empty());
-
-    // 2. Locate signing key in cache; on kid-miss perform at most one rate-limited refresh.
-    let keys = jwks.get_keys().await?;
-    let selected = match select_jwk(&keys, kid, header.alg)? {
-        Some(jwk) => jwk,
+async fn verify_with_key_set(
+    jwks: &JwksCache,
+    token: &str,
+    kid: Option<&str>,
+    header_alg: Algorithm,
+    validation: &Validation,
+) -> Result<IdwickClaims, IdwickError> {
+    // Locate pre-parsed signing key in cache; on kid-miss perform at most one rate-limited refresh.
+    let key_set = jwks.get_key_set().await?;
+    let decoding_key = match select_decoding_key(&key_set, kid, header_alg)? {
+        Some(key) => key,
         None => {
-            if let Some(refreshed_keys) = jwks.refresh_on_kid_miss().await?
-                && let Some(jwk) = select_jwk(&refreshed_keys, kid, header.alg)?
+            let refreshed = jwks.refresh_key_set_on_kid_miss().await?;
+            if let Some(refreshed_set) = refreshed.as_ref()
+                && let Some(key) = select_decoding_key(refreshed_set, kid, header_alg)?
             {
-                jwk
-            } else {
-                return Err(IdwickError::UnknownKey(
-                    kid.unwrap_or("<missing kid>").to_owned(),
-                ));
+                return decode_and_check_sub(token, key, validation);
             }
+            return Err(IdwickError::UnknownKey(
+                kid.unwrap_or("<missing kid>").to_owned(),
+            ));
         }
     };
 
-    let decoding_key = DecodingKey::from_jwk(&selected)
-        .map_err(|err| IdwickError::JwksFetch(format!("invalid JWK material: {err}")))?;
+    decode_and_check_sub(token, decoding_key, validation)
+}
 
-    // 3. Configure strict Validation: pinned to header.alg (already in allowlist), iss, aud, exp, nbf.
-    let mut validation = Validation::new(header.alg);
-    validation.leeway = leeway_secs;
-    validation.validate_exp = true;
-    validation.validate_nbf = true;
-    validation.validate_aud = true;
-    validation.set_issuer(&[issuer]);
-    validation.set_audience(audiences);
-    validation.set_required_spec_claims(&["exp", "iss", "sub", "aud"]);
-
-    let token_data = decode::<IdwickClaims>(token, &decoding_key, &validation).map_err(|err| {
+fn decode_and_check_sub(
+    token: &str,
+    decoding_key: &DecodingKey,
+    validation: &Validation,
+) -> Result<IdwickClaims, IdwickError> {
+    let token_data = decode::<IdwickClaims>(token, decoding_key, validation).map_err(|err| {
         match err.kind() {
             ErrorKind::ExpiredSignature => IdwickError::TokenExpired,
             ErrorKind::ImmatureSignature => IdwickError::TokenNotYetValid,
@@ -147,13 +190,7 @@ pub async fn verify_access_token(
     )
     .await?;
 
-    if claims.token_use.as_deref() != Some("access") {
-        return Err(IdwickError::InvalidTokenUse(
-            "expected token_use=\"access\" for access token".to_owned(),
-        ));
-    }
-
-    Ok(claims)
+    validate_access_token_claims(claims)
 }
 
 /// Verifies an idwick OIDC ID token (must NOT carry `token_use`; validates `nonce` if provided).
@@ -176,6 +213,24 @@ pub async fn verify_id_token(
     )
     .await?;
 
+    validate_id_token_claims(claims, expected_nonce)
+}
+
+pub(crate) fn validate_access_token_claims(
+    claims: IdwickClaims,
+) -> Result<IdwickClaims, IdwickError> {
+    if claims.token_use.as_deref() != Some("access") {
+        return Err(IdwickError::InvalidTokenUse(
+            "expected token_use=\"access\" for access token".to_owned(),
+        ));
+    }
+    Ok(claims)
+}
+
+pub(crate) fn validate_id_token_claims(
+    claims: IdwickClaims,
+    expected_nonce: Option<&str>,
+) -> Result<IdwickClaims, IdwickError> {
     if claims.token_use.is_some() {
         return Err(IdwickError::InvalidTokenUse(
             "ID token must not include token_use claim".to_owned(),
@@ -191,36 +246,28 @@ pub async fn verify_id_token(
     Ok(claims)
 }
 
-fn select_jwk(
-    keys: &[Jwk],
+fn select_decoding_key<'a>(
+    key_set: &'a CachedKeySet,
     kid: Option<&str>,
     expected_alg: Algorithm,
-) -> Result<Option<Jwk>, IdwickError> {
-    let sig_keys: Vec<&Jwk> = keys
-        .iter()
-        .filter(|k| {
-            matches!(
-                k.common.public_key_use,
-                None | Some(PublicKeyUse::Signature)
-            )
-        })
-        .collect();
-
-    let candidate = if let Some(target_kid) = kid {
-        sig_keys
-            .into_iter()
-            .find(|k| k.common.key_id.as_deref() == Some(target_kid))
-    } else if sig_keys.len() == 1 {
-        sig_keys.into_iter().next()
-    } else {
-        None
-    };
-
-    let Some(jwk) = candidate else {
+) -> Result<Option<&'a DecodingKey>, IdwickError> {
+    let Some(cached_key) = key_set.select(kid) else {
         return Ok(None);
     };
+    check_cached_key_alg(cached_key, expected_alg)?;
+    match &cached_key.decoding_key {
+        Ok(key) => Ok(Some(key)),
+        Err(err) => Err(IdwickError::JwksFetch(format!(
+            "invalid JWK material: {err}"
+        ))),
+    }
+}
 
-    if let Some(jwk_alg) = jwk.common.key_algorithm {
+fn check_cached_key_alg(
+    cached_key: &CachedKey,
+    expected_alg: Algorithm,
+) -> Result<(), IdwickError> {
+    if let Some(jwk_alg) = cached_key.key_algorithm {
         let matches_alg = matches!(
             (expected_alg, jwk_alg),
             (Algorithm::EdDSA, KeyAlgorithm::EdDSA)
@@ -233,8 +280,7 @@ fn select_jwk(
             )));
         }
     }
-
-    Ok(Some(jwk.clone()))
+    Ok(())
 }
 
 fn extract_raw_header_alg(token: &str) -> Option<String> {

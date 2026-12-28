@@ -1,13 +1,11 @@
 import {
-  createLocalJWKSet,
   decodeProtectedHeader,
   errors as joseErrors,
   jwtVerify,
-  type JSONWebKeySet,
   type JWTPayload,
 } from 'jose'
 import { IdwickConfigError, IdwickTokenError } from './errors.js'
-import { JwksCache, type FetchLike } from './jwks.js'
+import { JwksCache, type CachedKeySet, type FetchLike } from './jwks.js'
 
 export const DEFAULT_ALLOWED_ALGORITHMS = ['EdDSA', 'ES256', 'RS256'] as const
 const SUPPORTED_ASYMMETRIC_ALGORITHMS = new Set([
@@ -156,17 +154,11 @@ function mapJoseError(error: unknown): IdwickTokenError {
 }
 
 function assertJwkAlgorithmMatch(
-  jwks: JSONWebKeySet,
+  entry: CachedKeySet,
   kid: string | undefined,
   headerAlg: string,
 ): void {
-  const sigKeys = jwks.keys.filter((k) => k.use === undefined || k.use === 'sig')
-  const matched =
-    kid !== undefined
-      ? sigKeys.find((k) => k.kid === kid)
-      : sigKeys.length === 1
-        ? sigKeys[0]
-        : undefined
+  const matched = kid !== undefined ? entry.sigKeysByKid.get(kid) : entry.singleSigKey
   if (matched && typeof matched.alg === 'string' && matched.alg !== headerAlg) {
     throw new IdwickTokenError(
       'invalid_algorithm',
@@ -212,9 +204,9 @@ async function verifyJwtWithJwks(
   const jwksCache = resolveJwksCache(options)
   const kid = typeof header.kid === 'string' && header.kid.length > 0 ? header.kid : undefined
 
-  const verifyWithSet = async (jwks: JSONWebKeySet): Promise<JWTPayload> => {
-    assertJwkAlgorithmMatch(jwks, kid, headerAlg)
-    const { payload } = await jwtVerify(token, createLocalJWKSet(jwks), {
+  const verifyWithSet = async (entry: CachedKeySet): Promise<JWTPayload> => {
+    assertJwkAlgorithmMatch(entry, kid, headerAlg)
+    const { payload } = await jwtVerify(token, entry.localJwkSet, {
       issuer: options.issuer,
       audience: options.audience,
       algorithms: [headerAlg],
@@ -226,17 +218,20 @@ async function verifyJwtWithJwks(
   }
 
   let didRefresh = false
-  let jwks = await jwksCache.getKeySet()
+  let entry = await jwksCache.getCachedKeySet()
   if (kid && !jwksCache.hasKeyId(kid)) {
     didRefresh = true
-    jwks = await jwksCache.getKeySet({ forceRefresh: true, reason: 'unknown_kid' })
+    entry = await jwksCache.getCachedKeySet({ forceRefresh: true, reason: 'unknown_kid' })
   }
 
   try {
-    return await verifyWithSet(jwks)
+    return await verifyWithSet(entry)
   } catch (error) {
     if (!didRefresh && error instanceof joseErrors.JWKSNoMatchingKey) {
-      const refreshed = await jwksCache.getKeySet({ forceRefresh: true, reason: 'unknown_kid' })
+      const refreshed = await jwksCache.getCachedKeySet({
+        forceRefresh: true,
+        reason: 'unknown_kid',
+      })
       try {
         return await verifyWithSet(refreshed)
       } catch (retryError) {
