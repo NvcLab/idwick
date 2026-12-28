@@ -16,6 +16,7 @@ export function ResetPasswordPage() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
 
+  const [hasUrlToken] = useState(() => Boolean(searchParams.get('token')?.trim()))
   const [token, setToken] = useState(() => searchParams.get('token')?.trim() ?? '')
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
@@ -32,7 +33,7 @@ export function ResetPasswordPage() {
   const finishMutation = useMutation({
     mutationFn: async () => {
       const res = await passwordResetFinish({
-        token,
+        token: token.trim(),
         new_password: newPassword,
       })
       if (res.status !== 200) {
@@ -49,7 +50,7 @@ export function ResetPasswordPage() {
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault()
-    if (!token) {
+    if (!token.trim()) {
       setFormError({
         status: 400,
         code: 'invalid_reset_token',
@@ -105,7 +106,7 @@ export function ResetPasswordPage() {
             <ProblemAlert error={formError} />
 
             <form onSubmit={handleSubmit} className="flex flex-col gap-3">
-              {!token ? (
+              {!hasUrlToken ? (
                 <div className="flex flex-col gap-1.5">
                   <Label htmlFor="reset-token-input">{t('login.password.resetTokenLabel')}</Label>
                   <Input

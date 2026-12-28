@@ -10,7 +10,6 @@ export default defineConfig({
       mode: 'single',
       client: 'fetch',
       clean: false,
-      prettier: false,
       override: {
         mutator: {
           path: './src/api/mutator.ts',

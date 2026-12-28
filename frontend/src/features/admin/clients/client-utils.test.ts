@@ -14,10 +14,10 @@ import {
 
 function makeClient(overrides: Partial<QuickstartClient> = {}): QuickstartClient {
   return {
-    client_id: 'gamehub-web',
+    client_id: 'acme-web',
     is_public: true,
-    redirect_uris: ['https://gamehub.example.com/callback'],
-    post_logout_redirect_uris: ['https://gamehub.example.com/'],
+    redirect_uris: ['https://app.example.com/callback'],
+    post_logout_redirect_uris: ['https://app.example.com/'],
     allowed_scopes: ['openid', 'profile', 'email'],
     allowed_grants: [GRANT_AUTHORIZATION_CODE, GRANT_REFRESH_TOKEN],
     signing_algorithm: 'EdDSA',
@@ -77,8 +77,8 @@ describe('buildQuickstartSnippet', () => {
     const code = buildQuickstartSnippet('ts-spa', makeClient(), issuer, discoveryUrl)
     assert.match(code, /from '@idwick\/sdk'/)
     assert.match(code, /fetchDiscovery\('https:\/\/id\.example\.com'\)/)
-    assert.match(code, /clientId: 'gamehub-web'/)
-    assert.match(code, /redirectUri: 'https:\/\/gamehub\.example\.com\/callback'/)
+    assert.match(code, /clientId: 'acme-web'/)
+    assert.match(code, /redirectUri: 'https:\/\/app\.example\.com\/callback'/)
     assert.doesNotMatch(code, /clientSecret/)
   })
 

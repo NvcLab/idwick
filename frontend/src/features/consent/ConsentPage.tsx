@@ -33,8 +33,8 @@ function ConsentContent() {
     queryKey: ['oidc-consent', challenge],
     enabled: Boolean(challenge),
     retry: false,
-    queryFn: async () => {
-      const res = await getConsent(challenge)
+    queryFn: async ({ signal }) => {
+      const res = await getConsent(challenge, { signal })
       if (res.status !== 200) {
         throw normalizeApiError(res.data, res.status)
       }

@@ -28,7 +28,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Separator } from '@/components/ui/separator'
-import { PROFILE_QUERY_KEY } from '@/hooks/useProfile'
+import { clearSessionQueries } from '@/hooks/useProfile'
 import { useBranding } from '@/lib/branding-context'
 
 interface UserRolesAndImpersonationSectionProps {
@@ -62,8 +62,8 @@ export function UserRolesAndImpersonationSection({
 
   const clientsQuery = useQuery({
     queryKey: ['admin-clients'],
-    queryFn: async () => {
-      const res = await listClients()
+    queryFn: async ({ signal }) => {
+      const res = await listClients({ signal })
       if (res.status !== 200) {
         throw normalizeApiError(res.data, res.status)
       }
@@ -73,8 +73,8 @@ export function UserRolesAndImpersonationSection({
 
   const rolesQuery = useQuery({
     queryKey: ['admin-user-roles', userId],
-    queryFn: async () => {
-      const res = await listUserRoles(userId)
+    queryFn: async ({ signal }) => {
+      const res = await listUserRoles(userId, undefined, { signal })
       if (res.status !== 200) {
         throw normalizeApiError(res.data, res.status)
       }
@@ -86,9 +86,9 @@ export function UserRolesAndImpersonationSection({
     queryKey: ['admin-impersonation-req', pendingReq?.requestId],
     enabled: Boolean(pendingReq) && impMode === 'admin_request',
     refetchInterval: 3000,
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       if (!pendingReq) return null
-      const res = await getImpersonationRequestStatus(pendingReq.requestId)
+      const res = await getImpersonationRequestStatus(pendingReq.requestId, { signal })
       if (res.status !== 200) {
         throw normalizeApiError(res.data, res.status)
       }
@@ -131,10 +131,10 @@ export function UserRolesAndImpersonationSection({
     onError: (err) => onError(normalizeApiError(err)),
   })
 
-  const finishImpersonationStart = async () => {
+  const finishImpersonationStart = () => {
     onError(null)
     setPendingReq(null)
-    await queryClient.invalidateQueries({ queryKey: PROFILE_QUERY_KEY })
+    clearSessionQueries(queryClient)
     toast.success(t('impersonation.admin.startedToast'))
     onImpersonationStarted()
     void navigate('/profile', { replace: true })

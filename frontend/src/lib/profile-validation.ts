@@ -1,11 +1,11 @@
-export const MIN_USERNAME_LEN = 3
+const MIN_USERNAME_LEN = 3
 export const MAX_USERNAME_LEN = 64
 export const MAX_DISPLAY_NAME_LEN = 100
 
 /**
  * Mirrors backend `idwick_core::domain::RESERVED_USERNAMES` (case-insensitive).
  */
-export const RESERVED_USERNAMES = new Set<string>([
+const RESERVED_USERNAMES = new Set<string>([
   'about',
   'abuse',
   'account',

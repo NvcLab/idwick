@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
+import { useMemo, useState, type FormEvent } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
   ArrowLeft,
@@ -16,7 +16,7 @@ import { ProblemAlert } from '@/components/ProblemAlert'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { PROFILE_QUERY_KEY } from '@/hooks/useProfile'
+import { clearSessionQueries, PROFILE_QUERY_KEY } from '@/hooks/useProfile'
 import { cn } from '@/lib/utils'
 import { isWebAuthnSupported, performPasskeyAuthentication } from '@/lib/webauthn'
 
@@ -57,17 +57,13 @@ export function MfaVerifyStep({
   const queryClient = useQueryClient()
 
   const sortedMethods = useMemo(() => sortMfaMethods(methods), [methods])
-  const [activeMethod, setActiveMethod] = useState<MfaMethod>(sortedMethods[0] ?? 'totp')
+  const [selectedMethod, setSelectedMethod] = useState<MfaMethod>(sortedMethods[0] ?? 'totp')
+  const activeMethod: MfaMethod = sortedMethods.includes(selectedMethod)
+    ? selectedMethod
+    : (sortedMethods[0] ?? 'totp')
   const [code, setCode] = useState('')
   const [emailSent, setEmailSent] = useState(false)
   const [error, setError] = useState<NormalizedApiError | null>(null)
-
-  useEffect(() => {
-    const first = sortedMethods[0] ?? 'totp'
-    if (!sortedMethods.includes(activeMethod)) {
-      setActiveMethod(first)
-    }
-  }, [sortedMethods, activeMethod])
 
   const sendEmailMutation = useMutation({
     mutationFn: async () => {
@@ -101,8 +97,8 @@ export function MfaVerifyStep({
     },
     onSuccess: (data) => {
       setError(null)
+      clearSessionQueries(queryClient)
       queryClient.setQueryData(PROFILE_QUERY_KEY, data.user)
-      void queryClient.invalidateQueries({ queryKey: ['profile-check'] })
       onAuthenticated(data.redirect_to ?? returnTo)
     },
     onError: (err) => {
@@ -138,8 +134,8 @@ export function MfaVerifyStep({
     },
     onSuccess: (data) => {
       setError(null)
+      clearSessionQueries(queryClient)
       queryClient.setQueryData(PROFILE_QUERY_KEY, data.user)
-      void queryClient.invalidateQueries({ queryKey: ['profile-check'] })
       onAuthenticated(data.redirect_to ?? returnTo)
     },
     onError: (err) => setError(normalizeApiError(err)),
@@ -187,7 +183,7 @@ export function MfaVerifyStep({
                 role="tab"
                 aria-selected={selected}
                 onClick={() => {
-                  setActiveMethod(method)
+                  setSelectedMethod(method)
                   setCode('')
                   setError(null)
                 }}

@@ -12,15 +12,19 @@ import { defineConfig, type HtmlTagDescriptor, type Plugin, type ResolvedConfig 
  * without introducing any inline scripts.
  */
 function startupPreloadPlugin(): Plugin {
+  let base = '/'
+
   return {
     name: 'idwick-startup-preload',
     apply: 'build',
+    configResolved(config: ResolvedConfig) {
+      base = config.base.endsWith('/') ? config.base : `${config.base}/`
+    },
     transformIndexHtml: {
       order: 'post',
       handler(html, ctx) {
         if (!ctx.bundle) return html
         const tags: HtmlTagDescriptor[] = []
-        const base = '/'
 
         for (const output of Object.values(ctx.bundle)) {
           if (output.type === 'chunk' && output.isEntry) {

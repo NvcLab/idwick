@@ -105,8 +105,8 @@ export function SecuritySessionsSection() {
 
   const sessionsQuery = useQuery({
     queryKey: ['sessions'],
-    queryFn: async () => {
-      const res = await listSessions()
+    queryFn: async ({ signal }) => {
+      const res = await listSessions({ signal })
       if (res.status !== 200) {
         throw normalizeApiError(res.data, res.status)
       }

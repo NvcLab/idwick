@@ -6,7 +6,7 @@ import { toast } from '@/components/ui/toast'
 import { normalizeApiError, type ProfileResponse } from '@/api/client'
 import { stopImpersonation } from '@/api/generated'
 import { Button } from '@/components/ui/button'
-import { PROFILE_QUERY_KEY } from '@/hooks/useProfile'
+import { clearSessionQueries } from '@/hooks/useProfile'
 import { formatDateTime } from '@/lib/format'
 
 interface ImpersonationBannerProps {
@@ -27,8 +27,8 @@ export function ImpersonationBanner({ profile }: ImpersonationBannerProps) {
       }
       return res.data
     },
-    onSuccess: async (data) => {
-      await queryClient.invalidateQueries({ queryKey: PROFILE_QUERY_KEY })
+    onSuccess: (data) => {
+      clearSessionQueries(queryClient)
       toast.success(t('impersonation.banner.stopped'))
       if (data.restored_admin_session) {
         void navigate('/admin/users', { replace: true })
@@ -50,7 +50,7 @@ export function ImpersonationBanner({ profile }: ImpersonationBannerProps) {
   return (
     <div
       role="alert"
-      className="sticky top-0 z-50 w-full border-b border-amber-500/40 bg-amber-500/15 backdrop-blur-md text-amber-950 dark:text-amber-100"
+      className="w-full border-b border-amber-500/40 bg-amber-500/15 backdrop-blur-md text-amber-950 dark:text-amber-100"
     >
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-sm">
         <div className="flex items-center gap-2.5 min-w-0">

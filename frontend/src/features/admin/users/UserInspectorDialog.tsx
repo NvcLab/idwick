@@ -61,9 +61,9 @@ export function UserInspectorDialog({ userId, onClose }: UserInspectorDialogProp
   const detailQuery = useQuery({
     queryKey: ['admin-user-detail', userId],
     enabled: Boolean(userId),
-    queryFn: async () => {
+    queryFn: async ({ signal }) => {
       if (!userId) return null
-      const res = await getUserDetail(userId)
+      const res = await getUserDetail(userId, { signal })
       if (res.status !== 200) {
         throw normalizeApiError(res.data, res.status)
       }
@@ -296,7 +296,8 @@ export function UserInspectorDialog({ userId, onClose }: UserInspectorDialogProp
                       {detail.sessions.map((session) => {
                         const parsed = parseUserAgent(session.user_agent)
                         const isActive =
-                          !session.revoked_at && new Date(session.expires_at).getTime() > Date.now()
+                          !session.revoked_at &&
+                          new Date(session.expires_at).getTime() > detailQuery.dataUpdatedAt
                         return (
                           <div
                             key={session.id}

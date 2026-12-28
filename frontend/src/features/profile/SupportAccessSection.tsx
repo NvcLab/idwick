@@ -60,8 +60,8 @@ export function SupportAccessSection({
     queryKey: PROFILE_IMPERSONATION_QUERY_KEY,
     enabled: mode !== 'disabled' && !isImpersonated,
     refetchInterval: 10_000,
-    queryFn: async () => {
-      const res = await getProfileImpersonationStatus()
+    queryFn: async ({ signal }) => {
+      const res = await getProfileImpersonationStatus({ signal })
       if (res.status !== 200) {
         throw normalizeApiError(res.data, res.status)
       }

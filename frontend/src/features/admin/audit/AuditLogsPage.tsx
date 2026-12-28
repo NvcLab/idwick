@@ -68,13 +68,16 @@ export function AuditLogsPage() {
 
   const auditQuery = useQuery({
     queryKey: ['admin-audit-logs', urlEventType, urlUserId, offset],
-    queryFn: async () => {
-      const res = await listAuditLogs({
-        event_type: urlEventType || undefined,
-        user_id: urlUserId || undefined,
-        limit: PAGE_LIMIT,
-        offset,
-      })
+    queryFn: async ({ signal }) => {
+      const res = await listAuditLogs(
+        {
+          event_type: urlEventType || undefined,
+          user_id: urlUserId || undefined,
+          limit: PAGE_LIMIT,
+          offset,
+        },
+        { signal },
+      )
       if (res.status !== 200) {
         throw normalizeApiError(res.data, res.status)
       }

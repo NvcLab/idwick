@@ -41,14 +41,19 @@ async function loadLocale(lang: SupportedLanguage): Promise<Record<string, unkno
   return mod.default
 }
 
+let changeLanguageSeq = 0
 const originalChangeLanguage = i18n.changeLanguage.bind(i18n)
 i18n.changeLanguage = async (lng, callback) => {
+  const seq = ++changeLanguageSeq
   if (lng) {
     const target = normalizeLanguage(lng)
     if (!i18n.hasResourceBundle(target, 'translation')) {
       const bundle = await loadLocale(target)
       i18n.addResourceBundle(target, 'translation', bundle, true, true)
     }
+  }
+  if (seq !== changeLanguageSeq) {
+    return i18n.t
   }
   return originalChangeLanguage(lng, callback)
 }
@@ -83,7 +88,10 @@ export function initI18n(): Promise<typeof i18n> {
       })
 
     return i18n
-  })()
+  })().catch((err: unknown) => {
+    initPromise = null
+    throw err
+  })
   return initPromise
 }
 
