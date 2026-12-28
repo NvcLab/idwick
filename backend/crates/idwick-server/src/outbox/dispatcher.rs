@@ -65,7 +65,7 @@ pub fn compute_webhook_signature(secret: &SecretString, timestamp: &str, body: &
     signed_input.push('.');
     signed_input.push_str(body);
     let mac = hmac_sha256(secret.expose_secret().as_bytes(), signed_input.as_bytes());
-    format!("v1={}", hex::encode(mac))
+    format!("v1={}", base16ct::lower::encode_string(&mac))
 }
 
 /// Computes exponential backoff delay with deterministic bounded jitter (`0..=20%` of base delay)

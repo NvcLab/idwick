@@ -42,7 +42,7 @@ pub fn generate_master_key(format: KekFormat) -> Result<SecretString, CoreError>
         .map_err(|_| CoreError::Crypto("failed to generate random 256-bit KEK".into()))?;
 
     let encoded = match format {
-        KekFormat::Hex => hex::encode(raw.as_slice()),
+        KekFormat::Hex => base16ct::lower::encode_string(raw.as_slice()),
         KekFormat::Base64 => STANDARD.encode(raw.as_slice()),
     };
     Ok(SecretString::from(encoded))
@@ -65,7 +65,7 @@ pub fn parse_master_key(raw: &SecretString) -> Result<SecretBox<[u8; KEK_LEN_BYT
     }
 
     let decoded: Zeroizing<Vec<u8>> = if trimmed.len() == KEK_LEN_BYTES * 2 {
-        let bytes = hex::decode(trimmed).map_err(|_| {
+        let bytes = base16ct::mixed::decode_vec(trimmed).map_err(|_| {
             CoreError::Crypto(
                 "MASTER_ENCRYPTION_KEY has 64 characters but is not valid hexadecimal".into(),
             )

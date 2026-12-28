@@ -184,6 +184,6 @@ pub fn generate_rs256_keypair(kid: &KeyId) -> Result<(PublicJwk, SecretBox<[u8]>
 #[must_use]
 pub fn compute_jwks_etag(body: &[u8]) -> String {
     let digest = Sha256::digest(body);
-    let hex_prefix = hex::encode(&digest[..16]);
+    let hex_prefix = base16ct::lower::encode_string(&digest[..16]);
     format!("\"{hex_prefix}\"")
 }

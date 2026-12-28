@@ -46,7 +46,7 @@ pub fn sha256_bytes(data: &[u8]) -> [u8; 32] {
 #[must_use]
 pub fn sha256_hex(input: &str) -> String {
     let digest = Sha256::digest(input.as_bytes());
-    hex::encode(digest)
+    base16ct::lower::encode_string(digest.as_slice())
 }
 
 /// Computes HMAC-SHA256(`key`, `data`) using `aws-lc-rs`.
@@ -147,7 +147,7 @@ pub fn verify_client_secret_hash(plaintext: &SecretString, stored_hash: &SecretS
     let raw_stored = stored_hash.expose_secret().trim();
     let expected_hex = raw_stored.strip_prefix("sha256:").unwrap_or(raw_stored);
 
-    let Ok(expected_bytes) = hex::decode(expected_hex) else {
+    let Ok(expected_bytes) = base16ct::mixed::decode_vec(expected_hex) else {
         return false;
     };
     if expected_bytes.len() != 32 {

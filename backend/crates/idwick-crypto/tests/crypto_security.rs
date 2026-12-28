@@ -436,7 +436,7 @@ async fn secrets_never_appear_in_debug_or_tracing_logs() {
         let decrypted = cipher
             .decrypt(key.kek_version, &key.private_key_encrypted)
             .unwrap();
-        let priv_hex = hex::encode(decrypted.expose_secret());
+        let priv_hex = base16ct::lower::encode_string(decrypted.expose_secret());
         let priv_b64 = STANDARD.encode(decrypted.expose_secret());
         assert!(!logs.contains(&priv_hex));
         assert!(!logs.contains(&priv_b64));

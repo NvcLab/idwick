@@ -39,7 +39,7 @@ provider-apple = ["provider-http"]
 provider-oidc = ["provider-http"]
 provider-telegram = [
     "provider-http",
-    "dep:hex",
+    "dep:base16ct",
 ]
 provider-webauthn = [
     "dep:base64",
@@ -57,8 +57,8 @@ email-smtp = ["dep:lettre", "dep:tokio", "dep:tracing"]
 
 [dependencies]
 async-trait.workspace = true
+base16ct = { workspace = true, optional = true }
 base64 = { workspace = true, optional = true }
-hex = { workspace = true, optional = true }
 idwick-core.workspace = true
 idwick-crypto = { workspace = true, optional = true }
 lettre = { workspace = true, optional = true }

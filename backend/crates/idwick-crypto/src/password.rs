@@ -4,9 +4,8 @@
 //! All CPU-intensive Argon2id operations are executed on `tokio::task::spawn_blocking` so they
 //! never starve async HTTP worker threads.
 
-use argon2::password_hash::rand_core::OsRng;
-use argon2::password_hash::{PasswordHash, PasswordHasher, PasswordVerifier, SaltString};
-use argon2::{Algorithm, Argon2, Params, Version};
+use argon2::password_hash::{PasswordHasher, PasswordVerifier};
+use argon2::{Algorithm, Argon2, Params, PasswordHash, Version};
 use aws_lc_rs::digest;
 use idwick_core::CoreError;
 use idwick_core::secrets::{ExposeSecret, SecretString};
@@ -52,9 +51,8 @@ pub fn hash_password_sync(
     params: Argon2Params,
 ) -> Result<SecretString, CoreError> {
     let hasher = params.build_hasher()?;
-    let salt = SaltString::generate(&mut OsRng);
     let hash = hasher
-        .hash_password(password.expose_secret().as_bytes(), &salt)
+        .hash_password(password.expose_secret().as_bytes())
         .map_err(|err| CoreError::Crypto(format!("Argon2id hashing failed: {err}")))?
         .to_string();
     Ok(SecretString::from(hash))
@@ -69,7 +67,7 @@ pub fn verify_password_sync(
         .map_err(|err| CoreError::Crypto(format!("invalid PHC password hash: {err}")))?;
     match Argon2::default().verify_password(password.expose_secret().as_bytes(), &parsed) {
         Ok(()) => Ok(true),
-        Err(argon2::password_hash::Error::Password) => Ok(false),
+        Err(argon2::password_hash::Error::PasswordInvalid) => Ok(false),
         Err(err) => Err(CoreError::Crypto(format!(
             "Argon2id verification failed: {err}"
         ))),
@@ -111,7 +109,7 @@ pub fn generate_dummy_password_hash(params: Argon2Params) -> Result<SecretString
 #[must_use]
 pub fn sha1_hex_upper(input: &[u8]) -> String {
     let d = digest::digest(&digest::SHA1_FOR_LEGACY_USE_ONLY, input);
-    hex::encode_upper(d.as_ref())
+    base16ct::upper::encode_string(d.as_ref())
 }
 
 /// Verifies a SHA-256 Proof-of-Work solution (`SHA-256("idwick-pow:v1:{challenge}:{nonce}")`)
