@@ -35,6 +35,7 @@ declare global {
 
 interface TelegramAuthSectionProps {
   returnTo: string | null
+  inviteCode?: string
   onAuthenticated: (redirectTo?: string | null) => void
   onMfaRequired?: (challenge: string, methods: string[], redirectTo?: string | null) => void
   compact?: boolean
@@ -42,6 +43,7 @@ interface TelegramAuthSectionProps {
 
 export function TelegramAuthSection({
   returnTo,
+  inviteCode,
   onAuthenticated,
   onMfaRequired,
   compact = false,
@@ -77,6 +79,7 @@ export function TelegramAuthSection({
         auth_date: user.auth_date,
         hash: user.hash,
         return_to: returnTo ?? undefined,
+        invite_code: inviteCode?.trim() || undefined,
       })
       if (res.status !== 200) {
         throw normalizeApiError(res.data, res.status)
@@ -115,12 +118,14 @@ export function TelegramAuthSection({
         } satisfies NormalizedApiError
       }
 
-      let body: {
+      const body: {
         bot_id?: string
         telegram_user_id?: number
         telegram_username?: string
+        invite_code?: string
       } = {
         bot_id: config.telegram?.widget_bot_id ?? undefined,
+        invite_code: inviteCode?.trim() || undefined,
       }
 
       if (isNumeric) {
@@ -159,6 +164,7 @@ export function TelegramAuthSection({
         challenge_id: otpChallengeId,
         code: otpCode.trim(),
         return_to: returnTo ?? undefined,
+        invite_code: inviteCode?.trim() || undefined,
       })
       if (res.status !== 200) {
         throw normalizeApiError(res.data, res.status)

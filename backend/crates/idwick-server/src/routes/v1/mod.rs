@@ -1,5 +1,7 @@
 pub mod admin;
 pub mod admin_email;
+pub mod admin_governance;
+pub mod admin_invites;
 pub mod admin_moderation;
 pub mod admin_roles;
 pub mod admin_telegram;
@@ -230,6 +232,10 @@ pub fn router(state: AppState) -> Router<AppState> {
             post(password::create_pow_challenge),
         )
         .route(
+            "/api/v1/auth/invite/validate",
+            post(admin_invites::validate_invite),
+        )
+        .route(
             "/api/v1/auth/password/register",
             post(password::password_register),
         )
@@ -397,6 +403,20 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(
             "/api/v1/admin/email/smtp/test",
             post(admin_email::test_admin_email_smtp),
+        )
+        .route(
+            "/api/v1/admin/settings/governance",
+            get(admin_governance::get_admin_governance_settings)
+                .put(admin_governance::upsert_admin_governance_settings)
+                .delete(admin_governance::delete_admin_governance_settings),
+        )
+        .route(
+            "/api/v1/admin/invites",
+            get(admin_invites::list_admin_invites).post(admin_invites::create_admin_invite),
+        )
+        .route(
+            "/api/v1/admin/invites/{id}",
+            delete(admin_invites::revoke_admin_invite),
         )
         .route("/api/v1/admin/users", get(admin::list_users))
         .route("/api/v1/admin/users/{id}", get(admin::get_user_detail))

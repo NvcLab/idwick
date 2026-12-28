@@ -1,5 +1,14 @@
+pub mod governance;
 pub mod user_agent;
 
+pub use governance::{
+    InviteStatus, MAX_ALLOWED_EMAIL_DOMAINS, MAX_EMAIL_DOMAIN_LEN, MAX_INVITE_CODE_LEN,
+    MAX_INVITE_NOTE_LEN, MAX_INVITE_PREFIX_LEN, MAX_INVITE_USES, MIN_INVITE_CODE_LEN,
+    MIN_INVITE_PREFIX_LEN, RegistrationInvite, RegistrationInviteRedemption, RegistrationMode,
+    StoredGovernanceSettings, extract_email_domain, is_email_domain_allowed,
+    normalize_allowed_email_domains, normalize_email_domain, normalize_invite_code,
+    validate_invite_note,
+};
 pub use user_agent::{
     DeviceType, MAX_USER_AGENT_LEN, ParsedUserAgent, parse_user_agent, sanitize_user_agent,
 };
@@ -1390,6 +1399,8 @@ pub const OUTBOX_TOPIC_BACKCHANNEL_LOGOUT: &str = "oidc.backchannel_logout";
 pub const OUTBOX_TOPIC_WEBHOOK: &str = "webhook.delivery";
 /// Outbox topic for optional audit log exports (Webhook / RFC 5424 Syslog).
 pub const OUTBOX_TOPIC_AUDIT_EXPORT: &str = "audit.export";
+/// Outbox topic for localized registration invite emails (code encrypted at rest under active KEK).
+pub const OUTBOX_TOPIC_EMAIL_INVITE: &str = "email.invite";
 
 /// Default maximum delivery attempts before an outbox event moves to `dead_letter`.
 pub const DEFAULT_OUTBOX_MAX_ATTEMPTS: u32 = 8;

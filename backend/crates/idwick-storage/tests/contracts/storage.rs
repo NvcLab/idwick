@@ -1569,4 +1569,219 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
 
         tx.commit().await.unwrap();
     }
+
+    // 13. Governance settings singleton CRUD/reset and registration invites atomic lifecycle contract.
+    {
+        use idwick_core::domain::{
+            InviteStatus, RegistrationInvite, RegistrationInviteRedemption, RegistrationMode,
+            StoredGovernanceSettings,
+        };
+        use idwick_core::ids::{InviteId, InviteRedemptionId};
+        use idwick_core::ports::InviteListFilter;
+
+        let gov_now = now + Duration::hours(3);
+
+        // Governance settings singleton: absent initially -> upsert -> update -> delete.
+        let mut tx = storage.begin().await.unwrap();
+        let _ = tx.delete_governance_settings().await.unwrap();
+        assert!(tx.get_governance_settings().await.unwrap().is_none());
+
+        let initial_settings = StoredGovernanceSettings {
+            registration_mode: RegistrationMode::InviteOnly,
+            allowed_email_domains: vec!["example.com".to_owned(), "corp.io".to_owned()],
+            allow_existing_users_outside_domains: true,
+            updated_at: gov_now,
+        };
+        let saved = tx
+            .upsert_governance_settings(&initial_settings)
+            .await
+            .unwrap();
+        assert_eq!(saved, initial_settings);
+        assert_eq!(
+            tx.get_governance_settings().await.unwrap(),
+            Some(initial_settings.clone())
+        );
+
+        let updated_settings = StoredGovernanceSettings {
+            registration_mode: RegistrationMode::Closed,
+            allowed_email_domains: vec![],
+            allow_existing_users_outside_domains: false,
+            updated_at: gov_now + Duration::seconds(10),
+        };
+        let saved2 = tx
+            .upsert_governance_settings(&updated_settings)
+            .await
+            .unwrap();
+        assert_eq!(saved2, updated_settings);
+        assert!(tx.delete_governance_settings().await.unwrap());
+        assert!(!tx.delete_governance_settings().await.unwrap());
+        assert!(tx.get_governance_settings().await.unwrap().is_none());
+        tx.commit().await.unwrap();
+
+        // Registration invites: create, duplicate hash conflict, FOR UPDATE lookup, atomic increment,
+        // redemption tracking, status filtering (active/used/expired/revoked), and idempotent revoke.
+        let creator = sample_user(gov_now, &format!("inv-admin-{suffix}"));
+        let redeemer = sample_user(
+            gov_now + Duration::seconds(1),
+            &format!("inv-user-{suffix}"),
+        );
+
+        let mut tx = storage.begin().await.unwrap();
+        let creator = tx.create_user(&creator).await.unwrap();
+        let redeemer = tx.create_user(&redeemer).await.unwrap();
+
+        let active_hash = format!("hash-active-{suffix}");
+        let active_invite = RegistrationInvite {
+            id: InviteId::new_at(gov_now),
+            code_hash: active_hash.clone(),
+            code_prefix: "inv_actv".to_owned(),
+            bound_email: Some(format!("bound-{suffix}@example.com")),
+            max_uses: 1,
+            uses_count: 0,
+            note: Some("single-use VIP".to_owned()),
+            created_by: Some(creator.id),
+            expires_at: Some(gov_now + Duration::hours(24)),
+            revoked_at: None,
+            created_at: gov_now,
+        };
+        let created_active = tx.create_invite(&active_invite).await.unwrap();
+        assert_eq!(created_active, active_invite);
+
+        // Duplicate code_hash must fail with Conflict.
+        let dup_invite = RegistrationInvite {
+            id: InviteId::new_at(gov_now + Duration::seconds(1)),
+            ..active_invite.clone()
+        };
+        assert!(matches!(
+            tx.create_invite(&dup_invite).await,
+            Err(CoreError::Conflict(_))
+        ));
+
+        // Create expired and to-be-revoked invites for status filter coverage.
+        let expired_invite = RegistrationInvite {
+            id: InviteId::new_at(gov_now + Duration::seconds(2)),
+            code_hash: format!("hash-expired-{suffix}"),
+            code_prefix: "inv_expd".to_owned(),
+            bound_email: None,
+            max_uses: 2,
+            uses_count: 0,
+            note: None,
+            created_by: Some(creator.id),
+            expires_at: Some(gov_now - Duration::seconds(5)),
+            revoked_at: None,
+            created_at: gov_now + Duration::seconds(2),
+        };
+        tx.create_invite(&expired_invite).await.unwrap();
+
+        let revokable_invite = RegistrationInvite {
+            id: InviteId::new_at(gov_now + Duration::seconds(3)),
+            code_hash: format!("hash-revoke-{suffix}"),
+            code_prefix: "inv_revk".to_owned(),
+            bound_email: None,
+            max_uses: 5,
+            uses_count: 0,
+            note: None,
+            created_by: Some(creator.id),
+            expires_at: None,
+            revoked_at: None,
+            created_at: gov_now + Duration::seconds(3),
+        };
+        tx.create_invite(&revokable_invite).await.unwrap();
+
+        // Lookup by code_hash FOR UPDATE + atomic increment.
+        let locked = tx
+            .find_invite_by_code_hash_for_update(&active_hash)
+            .await
+            .unwrap()
+            .expect("invite must be found by code_hash");
+        assert_eq!(locked.id, active_invite.id);
+
+        let incremented = tx.increment_invite_uses(active_invite.id).await.unwrap();
+        assert_eq!(incremented.uses_count, 1);
+        assert_eq!(incremented.status_at(gov_now), InviteStatus::Used);
+
+        // Exceeding max_uses must fail with Conflict.
+        assert!(matches!(
+            tx.increment_invite_uses(active_invite.id).await,
+            Err(CoreError::Conflict(_))
+        ));
+
+        // Record redemption + duplicate redemption conflict + list redemptions.
+        let redemption = RegistrationInviteRedemption {
+            id: InviteRedemptionId::new_at(gov_now + Duration::seconds(4)),
+            invite_id: active_invite.id,
+            user_id: redeemer.id,
+            redeemed_at: gov_now + Duration::seconds(4),
+        };
+        tx.record_invite_redemption(&redemption).await.unwrap();
+        let dup_redemption = RegistrationInviteRedemption {
+            id: InviteRedemptionId::new_at(gov_now + Duration::seconds(5)),
+            ..redemption.clone()
+        };
+        assert!(matches!(
+            tx.record_invite_redemption(&dup_redemption).await,
+            Err(CoreError::Conflict(_))
+        ));
+        let redemptions = tx
+            .list_redemptions_for_invite(active_invite.id)
+            .await
+            .unwrap();
+        assert_eq!(redemptions, vec![redemption]);
+
+        // Revoke invite idempotently.
+        let revoked_at = gov_now + Duration::seconds(6);
+        let revoked = tx
+            .revoke_invite(revokable_invite.id, revoked_at)
+            .await
+            .unwrap()
+            .expect("revokable invite must exist");
+        assert_eq!(revoked.revoked_at, Some(revoked_at));
+        let revoked_again = tx
+            .revoke_invite(revokable_invite.id, revoked_at + Duration::seconds(10))
+            .await
+            .unwrap()
+            .expect("idempotent revoke returns invite");
+        assert_eq!(revoked_again.revoked_at, Some(revoked_at));
+
+        // Status filter queries find each lifecycle state accurately.
+        let used_page = tx
+            .list_invites(&InviteListFilter {
+                status: Some(InviteStatus::Used),
+                now: gov_now,
+                limit: 50,
+                offset: 0,
+            })
+            .await
+            .unwrap();
+        assert!(used_page.items.iter().any(|i| i.id == active_invite.id));
+
+        let expired_page = tx
+            .list_invites(&InviteListFilter {
+                status: Some(InviteStatus::Expired),
+                now: gov_now,
+                limit: 50,
+                offset: 0,
+            })
+            .await
+            .unwrap();
+        assert!(expired_page.items.iter().any(|i| i.id == expired_invite.id));
+
+        let revoked_page = tx
+            .list_invites(&InviteListFilter {
+                status: Some(InviteStatus::Revoked),
+                now: gov_now,
+                limit: 50,
+                offset: 0,
+            })
+            .await
+            .unwrap();
+        assert!(
+            revoked_page
+                .items
+                .iter()
+                .any(|i| i.id == revokable_invite.id)
+        );
+
+        tx.commit().await.unwrap();
+    }
 }

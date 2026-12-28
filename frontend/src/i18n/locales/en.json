@@ -110,7 +110,15 @@
     "last_admin_cannot_be_suspended": "Cannot suspend or ban the last remaining active administrator.",
     "invalid_suspension_expiry": "Please specify a valid future suspension duration or expiry time.",
     "invalid_reason": "Moderation reason must be 500 characters or fewer without control characters.",
-    "sse_connection_limit_exceeded": "Too many active session tabs are open. Close an extra tab and try again."
+    "sse_connection_limit_exceeded": "Too many active session tabs are open. Close an extra tab and try again.",
+    "registration_closed": "New account registration is currently closed. Existing users can still sign in.",
+    "invite_required": "A valid registration invite code is required to create an account.",
+    "invalid_invite_code": "This invite code is invalid, expired, revoked, or has already been used.",
+    "registration_email_domain_not_allowed": "Registration is restricted to approved email domains.",
+    "invite_email_mismatch": "This invite code is bound to a different email address.",
+    "bound_email_required": "Enter a bound email address to send an invite email.",
+    "email_not_configured": "Email delivery is not configured on this server.",
+    "invite_not_found": "Registration invite was not found."
   },
   "login": {
     "title": "Sign in to {{brand}}",
@@ -137,6 +145,21 @@
     "signIn": "Sign in",
     "noAccount": "Don't have an account?",
     "createAccount": "Create account",
+    "registrationClosedTitle": "Registration is closed",
+    "registrationClosedDesc": "New account registration is disabled right now. Existing users can still sign in below.",
+    "invite": {
+      "requiredLabel": "Invite code (required for new accounts)",
+      "optionalLabel": "Invite code (optional)",
+      "placeholder": "inv_...",
+      "requiredHint": "Existing users can sign in without an invite code.",
+      "optionalHint": "Have an invite code? Enter it before signing up with a provider.",
+      "haveInviteToggle": "Have an invite code?",
+      "validTitle": "Invite code applied",
+      "validDesc": "Your invitation is valid. Sign up with password or any enabled provider below.",
+      "validEmailBoundDesc": "Your invitation is valid and bound to a specific email address.",
+      "invalidTitle": "Invalid invite code",
+      "invalidDesc": "This invite link or code is invalid, expired, revoked, or already used."
+    },
     "showPassword": "Show password",
     "hidePassword": "Hide password",
     "telegramDivider": "or sign in with Telegram",
@@ -525,10 +548,104 @@
       "clients": "OIDC Clients",
       "tester": "OIDC Tester",
       "users": "Users & Sessions",
+      "invites": "Invites",
+      "settings": "Settings",
       "audit": "Audit Logs",
       "telegramBots": "Telegram Bots",
       "emailSmtp": "Email / SMTP",
       "webhooks": "Webhooks & Outbox"
+    },
+    "settings": {
+      "title": "Governance Settings",
+      "subtitle": "Manage runtime policies without restarting idwick. Database overrides take precedence over YAML/env defaults.",
+      "sourceLabel": "Source",
+      "sourceDatabase": "Database override",
+      "sourceConfig": "Config file / Env",
+      "resetToConfig": "Reset to Config",
+      "resetConfirmTitle": "Reset governance settings to config defaults?",
+      "resetConfirmDesc": "This deletes the database override and immediately restores your YAML and environment variable defaults.",
+      "tabs": {
+        "registration": "Registration"
+      },
+      "registration": {
+        "modeLabel": "Registration mode",
+        "modes": {
+          "open": "Open",
+          "invite_only": "Invite-Only",
+          "closed": "Closed"
+        },
+        "modeHints": {
+          "open": "Anyone can register (optionally restricted by allowed email domains below).",
+          "invite_only": "New accounts require a valid invite code. Existing users can still sign in.",
+          "closed": "All new account registrations are blocked (even with invite codes). Existing users can still sign in."
+        },
+        "allowedDomainsLabel": "Allowed email domains",
+        "allowedDomainsHint": "Exact lowercase domains (e.g. example.com). Leave empty to allow any email domain. Valid invite codes bypass this allowlist.",
+        "allowedDomainsPlaceholder": "example.com, corp.io",
+        "allowedDomainsEmpty": "Unrestricted — any valid email domain may register in Open mode.",
+        "addDomain": "Add",
+        "removeDomain": "Remove {{domain}}",
+        "allowExistingLabel": "Allow existing users outside allowed domains",
+        "allowExistingHint": "When enabled, already-registered accounts can always sign in even if their email domain is not in the allowlist.",
+        "saved": "Registration governance settings saved.",
+        "resetSuccess": "Database override removed; restored config file / env defaults."
+      }
+    },
+    "invites": {
+      "title": "Registration Invites",
+      "subtitle": "Create single-use or bounded invite codes for onboarding. Invites never grant admin privileges.",
+      "filterLabel": "Filter invites by status",
+      "filters": {
+        "all": "All statuses"
+      },
+      "statuses": {
+        "active": "Active",
+        "used": "Used",
+        "expired": "Expired",
+        "revoked": "Revoked"
+      },
+      "createButton": "Create Invite",
+      "createTitle": "Create registration invite",
+      "createDesc": "The raw invite code is shown once and never stored in plaintext.",
+      "boundEmailLabel": "Bound email (optional)",
+      "boundEmailHint": "Restrict this invite to a single email address (case-insensitive).",
+      "maxUsesLabel": "Max uses",
+      "expiresLabel": "Expires in",
+      "expiryPresets": {
+        "24h": "24 hours",
+        "7d": "7 days",
+        "30d": "30 days",
+        "never": "Never"
+      },
+      "noteLabel": "Note (optional)",
+      "notePlaceholder": "e.g. Contractor onboarding",
+      "sendEmailLabel": "Send invite email",
+      "sendEmailHint": "Queues a localized invite email to the bound address via the transactional outbox.",
+      "sendEmailDisabledHint": "Configure SMTP / email delivery in Admin Email settings to send invite emails.",
+      "createdToast": "Registration invite created.",
+      "revokedToast": "Registration invite revoked.",
+      "revealTitle": "Invite code created",
+      "revealWarning": "Copy this invite code or signup link now. For security, it will never be shown again.",
+      "emailQueuedNotice": "An invite email has been queued for delivery to {{email}}.",
+      "codeLabel": "Invite code",
+      "linkLabel": "Direct invite link",
+      "emptyTitle": "No registration invites yet",
+      "emptySubtitle": "Create an invite code to onboard new users in Invite-Only mode or bypass domain allowlists.",
+      "anyEmail": "Any",
+      "never": "Never",
+      "revokeButton": "Revoke",
+      "revokeConfirmTitle": "Revoke invite {{prefix}}…?",
+      "revokeConfirmDesc": "This invite ({{prefix}}…) will immediately stop working for new registrations.",
+      "columns": {
+        "prefix": "Prefix",
+        "status": "Status",
+        "boundEmail": "Bound Email",
+        "uses": "Uses",
+        "expires": "Expires",
+        "note": "Note",
+        "created": "Created",
+        "actions": "Actions"
+      }
     },
     "email": {
       "title": "Email & SMTP Settings",

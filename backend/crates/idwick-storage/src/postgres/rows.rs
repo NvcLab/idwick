@@ -3,13 +3,15 @@ use std::str::FromStr;
 use idwick_core::CoreError;
 use idwick_core::domain::{
     AuditLogEntry, ClientRoleAssignment, CustomClaimsConfig, OAuthClient, OidcClientSession,
-    OutboxEvent, OutboxStatus, RefreshToken, Session, SigningAlgorithm, SigningKey,
-    SigningKeyStatus, SmtpTlsMode, StoredEmailSmtpConfig, TelegramBot, User, UserAccountStatus,
+    OutboxEvent, OutboxStatus, RefreshToken, RegistrationInvite, RegistrationInviteRedemption,
+    RegistrationMode, Session, SigningAlgorithm, SigningKey, SigningKeyStatus, SmtpTlsMode,
+    StoredEmailSmtpConfig, StoredGovernanceSettings, TelegramBot, User, UserAccountStatus,
     UserCredential, UserIdentity, UserMfaSettings, UserRole, WebhookEndpoint,
 };
 use idwick_core::ids::{
-    AuditLogId, ClientId, ClientSessionId, CredentialId, IdentityId, KeyId, OutboxEventId,
-    RefreshTokenId, SessionId, TelegramBotId, TokenFamilyId, UserId, WebhookEndpointId,
+    AuditLogId, ClientId, ClientSessionId, CredentialId, IdentityId, InviteId, InviteRedemptionId,
+    KeyId, OutboxEventId, RefreshTokenId, SessionId, TelegramBotId, TokenFamilyId, UserId,
+    WebhookEndpointId,
 };
 use idwick_core::secrets::{SecretBox, SecretString};
 use serde_json::Value;
@@ -632,6 +634,79 @@ impl From<WebhookEndpointRow> for WebhookEndpoint {
             enabled: row.enabled,
             created_at: row.created_at,
             updated_at: row.updated_at,
+        }
+    }
+}
+
+#[derive(FromRow)]
+pub(crate) struct GovernanceSettingsRow {
+    pub registration_mode: String,
+    pub allowed_email_domains: Vec<String>,
+    pub allow_existing_users_outside_domains: bool,
+    pub updated_at: OffsetDateTime,
+}
+
+impl TryFrom<GovernanceSettingsRow> for StoredGovernanceSettings {
+    type Error = CoreError;
+
+    fn try_from(row: GovernanceSettingsRow) -> Result<Self, Self::Error> {
+        Ok(Self {
+            registration_mode: RegistrationMode::from_str(&row.registration_mode)?,
+            allowed_email_domains: row.allowed_email_domains,
+            allow_existing_users_outside_domains: row.allow_existing_users_outside_domains,
+            updated_at: row.updated_at,
+        })
+    }
+}
+
+#[derive(FromRow)]
+pub(crate) struct RegistrationInviteRow {
+    pub id: Uuid,
+    pub code_hash: String,
+    pub code_prefix: String,
+    pub bound_email: Option<String>,
+    pub max_uses: i32,
+    pub uses_count: i32,
+    pub note: Option<String>,
+    pub created_by: Option<Uuid>,
+    pub expires_at: Option<OffsetDateTime>,
+    pub revoked_at: Option<OffsetDateTime>,
+    pub created_at: OffsetDateTime,
+}
+
+impl From<RegistrationInviteRow> for RegistrationInvite {
+    fn from(row: RegistrationInviteRow) -> Self {
+        Self {
+            id: InviteId::from_uuid(row.id),
+            code_hash: row.code_hash,
+            code_prefix: row.code_prefix,
+            bound_email: row.bound_email,
+            max_uses: row.max_uses,
+            uses_count: row.uses_count,
+            note: row.note,
+            created_by: row.created_by.map(UserId::from_uuid),
+            expires_at: row.expires_at,
+            revoked_at: row.revoked_at,
+            created_at: row.created_at,
+        }
+    }
+}
+
+#[derive(FromRow)]
+pub(crate) struct RegistrationInviteRedemptionRow {
+    pub id: Uuid,
+    pub invite_id: Uuid,
+    pub user_id: Uuid,
+    pub redeemed_at: OffsetDateTime,
+}
+
+impl From<RegistrationInviteRedemptionRow> for RegistrationInviteRedemption {
+    fn from(row: RegistrationInviteRedemptionRow) -> Self {
+        Self {
+            id: InviteRedemptionId::from_uuid(row.id),
+            invite_id: InviteId::from_uuid(row.invite_id),
+            user_id: UserId::from_uuid(row.user_id),
+            redeemed_at: row.redeemed_at,
         }
     }
 }

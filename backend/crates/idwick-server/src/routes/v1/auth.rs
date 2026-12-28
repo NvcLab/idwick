@@ -25,6 +25,10 @@ use utoipa::{IntoParams, ToSchema};
 
 use crate::http::extract_ip_and_ua;
 use crate::http::problem::{ApiProblem, ensure_user_active_or_reset};
+use crate::http::registration::{
+    InviteCodeInput, ensure_existing_user_allowed_in_tx, finalize_new_user_registration,
+    hash_optional_invite_code, is_registration_redirect_error, prepare_new_user_registration,
+};
 use crate::http::session::{
     AUTH_TX_COOKIE_NAME, AuthenticatedSession, build_auth_tx_cookie_with_mode, build_csrf_cookie,
     build_session_cookie, clear_auth_tx_cookie_with_mode, clear_csrf_cookie, clear_session_cookie,
@@ -71,6 +75,8 @@ struct AuthTransactionState {
     code_verifier: SecretString,
     tx_binding_hash: String,
     return_to: Option<String>,
+    #[serde(default)]
+    invite_code_hash: Option<String>,
 }
 
 impl fmt::Debug for AuthTransactionState {
@@ -82,6 +88,10 @@ impl fmt::Debug for AuthTransactionState {
             .field("code_verifier", &"[REDACTED]")
             .field("tx_binding_hash", &"[REDACTED]")
             .field("return_to", &self.return_to)
+            .field(
+                "invite_code_hash",
+                &self.invite_code_hash.as_ref().map(|_| "[REDACTED]"),
+            )
             .finish()
     }
 }
@@ -92,6 +102,9 @@ impl fmt::Debug for AuthTransactionState {
 pub struct LoginStartQuery {
     /// Optional relative path (e.g. `/oauth/authorize?...`) to redirect to after login completes.
     pub return_to: Option<String>,
+    /// Optional registration invite code (hashed immediately and stored only in server-side cache).
+    #[serde(default)]
+    pub invite_code: Option<String>,
 }
 
 /// Query or `application/x-www-form-urlencoded` body parameters for `/api/v1/auth/{provider}/callback`.
@@ -156,6 +169,7 @@ pub(crate) async fn start_provider_auth_tx(
     provider_id: &str,
     mode: AuthTransactionMode,
     return_to: Option<String>,
+    invite_code_hash: Option<String>,
 ) -> Result<(String, HeaderValue), ApiProblem> {
     let provider = state.providers.get(provider_id).ok_or_else(|| {
         ApiProblem::not_found(
@@ -195,6 +209,7 @@ pub(crate) async fn start_provider_auth_tx(
         code_verifier,
         tx_binding_hash,
         return_to,
+        invite_code_hash,
     };
     let serialized = serde_json::to_string(&tx_state)
         .map_err(|_| ApiProblem::internal("failed to serialize auth transaction state"))?;
@@ -249,9 +264,16 @@ pub async fn login_start(
         Some(raw) => Some(validate_return_to(raw)?),
         None => None,
     };
+    let invite_code_hash = hash_optional_invite_code(query.invite_code.as_deref())?;
 
-    let (authorization_url, tx_cookie) =
-        start_provider_auth_tx(&state, &provider_id, AuthTransactionMode::Login, return_to).await?;
+    let (authorization_url, tx_cookie) = start_provider_auth_tx(
+        &state,
+        &provider_id,
+        AuthTransactionMode::Login,
+        return_to,
+        invite_code_hash,
+    )
+    .await?;
 
     let mut response = redirect_with_no_store(&authorization_url)?;
     response.headers_mut().append(SET_COOKIE, tx_cookie);
@@ -522,16 +544,17 @@ async fn complete_provider_callback(
         tx_state.return_to.clone(),
         Some(client_ip.to_string()),
         user_agent,
+        tx_state.invite_code_hash.as_deref(),
     )
     .await
     {
         Ok(res) => res,
         Err(problem)
             if !wants_json(&headers)
-                && matches!(
+                && (matches!(
                     problem.code.as_ref(),
                     "account_suspended" | "account_banned"
-                ) =>
+                ) || is_registration_redirect_error(problem.code.as_ref())) =>
         {
             let mut target = append_relative_query_param("/login", "error", &problem.code);
             if let Some(ref until) = problem.suspended_until
@@ -769,6 +792,7 @@ pub(crate) enum ResolvedUserSession {
     },
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn resolve_or_create_user_session(
     state: &AppState,
     ext: &ExternalIdentity,
@@ -776,6 +800,7 @@ pub(crate) async fn resolve_or_create_user_session(
     return_to: Option<String>,
     ip_address: Option<String>,
     user_agent: Option<String>,
+    invite_code_hash: Option<&str>,
 ) -> Result<ResolvedUserSession, ApiProblem> {
     let raw_session_token =
         generate_opaque_token(32).map_err(|err| ApiProblem::from_core_error(&err))?;
@@ -808,8 +833,33 @@ pub(crate) async fn resolve_or_create_user_session(
                     return Err(problem);
                 }
             };
+            if let Err(problem) =
+                ensure_existing_user_allowed_in_tx(state, tx.as_mut(), user.email.as_deref()).await
+            {
+                let _ = tx.rollback().await;
+                return Err(problem);
+            }
             (user, false)
         } else {
+            let invite_input = invite_code_hash
+                .map(InviteCodeInput::Hash)
+                .unwrap_or(InviteCodeInput::None);
+            let prepared = match prepare_new_user_registration(
+                state,
+                tx.as_mut(),
+                ext.email.as_deref(),
+                invite_input,
+                now,
+            )
+            .await
+            {
+                Ok(p) => p,
+                Err(problem) => {
+                    let _ = tx.rollback().await;
+                    return Err(problem);
+                }
+            };
+
             let new_user = User {
                 id: UserId::new_at(now),
                 username: None,
@@ -846,6 +896,19 @@ pub(crate) async fn resolve_or_create_user_session(
 
             match tx.create_identity(&new_identity).await {
                 Ok(_) => {
+                    if let Err(problem) = finalize_new_user_registration(
+                        tx.as_mut(),
+                        &prepared,
+                        created_user.id,
+                        ip_address.clone(),
+                        user_agent.clone(),
+                        now,
+                    )
+                    .await
+                    {
+                        let _ = tx.rollback().await;
+                        return Err(problem);
+                    }
                     tx.insert_audit_log(&AuditLogEntry {
                         id: AuditLogId::new_at(now),
                         user_id: Some(created_user.id),

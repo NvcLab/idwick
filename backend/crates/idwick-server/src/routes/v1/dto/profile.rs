@@ -363,6 +363,10 @@ pub struct UiConfigResponse {
     pub email_verification_enabled: bool,
     pub password_enabled: bool,
     pub password_registration_enabled: bool,
+    /// Active registration policy mode: `"open" | "invite_only" | "closed"`.
+    pub registration_mode: String,
+    /// Convenience flag (`true` when `registration_mode == "invite_only"`).
+    pub invite_required: bool,
     /// Active admin impersonation mode: `"disabled" | "admin_request" | "user_code" | "admin_only"`.
     pub impersonation_mode: String,
     pub anti_abuse: AntiAbuseUiConfigDto,

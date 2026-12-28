@@ -2,7 +2,10 @@ use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::response::Response;
 
+use idwick_core::domain::RegistrationMode;
+
 use crate::http::problem::ApiProblem;
+use crate::http::registration::resolve_effective_registration_policy;
 use crate::routes::v1::cached_public_json_response;
 use crate::routes::v1::dto::{
     AntiAbuseUiConfigDto, LanguageOptionDto, TelegramUiConfigDto, UiConfigResponse,
@@ -54,6 +57,10 @@ pub async fn get_ui_config(State(state): State<AppState>, request_headers: Heade
         .collect();
 
     let email_caps = resolve_email_capabilities(&state).await;
+    let registration_mode = resolve_effective_registration_policy(&state)
+        .await
+        .map(|p| p.registration_mode)
+        .unwrap_or(runtime.registration.mode);
 
     let payload = UiConfigResponse {
         brand_name: runtime.branding.name.clone(),
@@ -71,6 +78,8 @@ pub async fn get_ui_config(State(state): State<AppState>, request_headers: Heade
         password_enabled: runtime.password.enabled,
         password_registration_enabled: runtime.password.enabled
             && runtime.password.registration_enabled,
+        registration_mode: registration_mode.as_str().to_owned(),
+        invite_required: registration_mode == RegistrationMode::InviteOnly,
         impersonation_mode: runtime.impersonation.mode.as_str().to_owned(),
         anti_abuse: AntiAbuseUiConfigDto {
             provider: runtime.anti_abuse.provider.as_str().to_owned(),

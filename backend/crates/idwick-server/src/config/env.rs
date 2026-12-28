@@ -647,6 +647,21 @@ impl AppConfig {
                 .collect();
             figment = figment.merge(("anti_abuse.disposable_email_domains", list));
         }
+        if let Some(v) = non_empty_env("REGISTRATION_MODE") {
+            figment = figment.merge(("registration.mode", v.to_ascii_lowercase()));
+        }
+        if let Some(v) = non_empty_env("REGISTRATION_ALLOWED_EMAIL_DOMAINS") {
+            let list: Vec<String> = v
+                .split(',')
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| !s.is_empty())
+                .collect();
+            figment = figment.merge(("registration.allowed_email_domains", list));
+        }
+        if let Some(v) = non_empty_env("REGISTRATION_ALLOW_EXISTING_OUTSIDE_DOMAINS") {
+            let parsed = parse_bool_env("REGISTRATION_ALLOW_EXISTING_OUTSIDE_DOMAINS", &v)?;
+            figment = figment.merge(("registration.allow_existing_users_outside_domains", parsed));
+        }
 
         let mut config: Self = figment
             .extract()

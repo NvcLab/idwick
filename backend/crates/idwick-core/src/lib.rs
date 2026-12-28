@@ -18,7 +18,8 @@ pub use events::{
     SessionInvalidationReason,
 };
 pub use ids::{
-    AuditLogId, ClientId, ClientSessionId, CredentialId, IdentityId, KeyId, OutboxEventId,
-    RefreshTokenId, SessionId, TelegramBotId, TokenFamilyId, UserId, WebhookEndpointId,
+    AuditLogId, ClientId, ClientSessionId, CredentialId, IdentityId, InviteId, InviteRedemptionId,
+    KeyId, OutboxEventId, RefreshTokenId, SessionId, TelegramBotId, TokenFamilyId, UserId,
+    WebhookEndpointId,
 };
 pub use secrets::{ExposeSecret, SecretBox, SecretString};

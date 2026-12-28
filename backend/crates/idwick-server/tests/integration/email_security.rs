@@ -1099,6 +1099,7 @@ fn zero_secret_leakage_in_debug_outputs() {
     let ml_req = EmailMagicLinkVerifyRequest {
         token: "raw-magic-token-999".into(),
         return_to: None,
+        invite_code: None,
     };
     assert!(!format!("{ml_req:?}").contains("raw-magic-token-999"));
 
@@ -1106,6 +1107,7 @@ fn zero_secret_leakage_in_debug_outputs() {
         email: "user@example.com".into(),
         code: "987654".into(),
         return_to: None,
+        invite_code: None,
     };
     assert!(!format!("{otp_req:?}").contains("987654"));
 

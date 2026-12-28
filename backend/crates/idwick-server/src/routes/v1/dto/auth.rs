@@ -54,6 +54,9 @@ pub struct PasswordRegisterRequest {
     pub locale: Option<String>,
     #[serde(default)]
     pub anti_abuse: Option<AntiAbusePayloadDto>,
+    /// Optional registration invite code (required in `invite_only` mode; bypasses domain allowlist).
+    #[serde(default)]
+    pub invite_code: Option<String>,
 }
 
 impl std::fmt::Debug for PasswordRegisterRequest {
@@ -65,6 +68,10 @@ impl std::fmt::Debug for PasswordRegisterRequest {
             .field("return_to", &self.return_to)
             .field("locale", &self.locale)
             .field("anti_abuse", &self.anti_abuse)
+            .field(
+                "invite_code",
+                &self.invite_code.as_ref().map(|_| "[REDACTED]"),
+            )
             .finish()
     }
 }
@@ -228,6 +235,9 @@ pub struct InternalTelegramMiniAppRequest {
     pub bot_id: String,
     /// Raw URL-encoded `window.Telegram.WebApp.initData` query string.
     pub init_data: String,
+    /// Optional registration invite code for new Telegram users.
+    #[serde(default)]
+    pub invite_code: Option<String>,
 }
 
 impl std::fmt::Debug for InternalTelegramMiniAppRequest {
@@ -235,6 +245,10 @@ impl std::fmt::Debug for InternalTelegramMiniAppRequest {
         f.debug_struct("InternalTelegramMiniAppRequest")
             .field("bot_id", &self.bot_id)
             .field("init_data", &"[REDACTED]")
+            .field(
+                "invite_code",
+                &self.invite_code.as_ref().map(|_| "[REDACTED]"),
+            )
             .finish()
     }
 }
@@ -281,6 +295,9 @@ pub struct TelegramLoginWidgetRequest {
     /// Optional relative path (e.g. `/oauth/authorize?...`) to continue after sign-in.
     #[serde(default)]
     pub return_to: Option<String>,
+    /// Optional registration invite code for new Telegram users.
+    #[serde(default)]
+    pub invite_code: Option<String>,
 }
 
 impl std::fmt::Debug for TelegramLoginWidgetRequest {
@@ -295,6 +312,10 @@ impl std::fmt::Debug for TelegramLoginWidgetRequest {
             .field("auth_date", &self.auth_date)
             .field("hash", &"[REDACTED]")
             .field("return_to", &self.return_to)
+            .field(
+                "invite_code",
+                &self.invite_code.as_ref().map(|_| "[REDACTED]"),
+            )
             .finish()
     }
 }
@@ -320,7 +341,7 @@ pub struct TelegramAuthResponse {
 }
 
 /// Request body for `POST /api/v1/auth/telegram/otp/start`.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
 pub struct TelegramOtpStartRequest {
     /// Optional registered bot ID (defaults to `default_widget_bot_id` or first enabled bot).
     #[serde(default)]
@@ -331,6 +352,23 @@ pub struct TelegramOtpStartRequest {
     /// Optional Telegram `@username` (resolved against known/linked Telegram accounts when numeric ID is omitted).
     #[serde(default)]
     pub telegram_username: Option<String>,
+    /// Optional registration invite code (only its SHA-256 hash is stored in the OTP challenge).
+    #[serde(default)]
+    pub invite_code: Option<String>,
+}
+
+impl std::fmt::Debug for TelegramOtpStartRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TelegramOtpStartRequest")
+            .field("bot_id", &self.bot_id)
+            .field("telegram_user_id", &self.telegram_user_id)
+            .field("telegram_username", &self.telegram_username)
+            .field(
+                "invite_code",
+                &self.invite_code.as_ref().map(|_| "[REDACTED]"),
+            )
+            .finish()
+    }
 }
 
 /// Response body for `POST /api/v1/auth/telegram/otp/start`.
@@ -348,6 +386,9 @@ pub struct TelegramOtpVerifyRequest {
     /// Optional relative path (e.g. `/oauth/authorize?...`) to continue after sign-in.
     #[serde(default)]
     pub return_to: Option<String>,
+    /// Optional fallback registration invite code if not provided at OTP start.
+    #[serde(default)]
+    pub invite_code: Option<String>,
 }
 
 impl std::fmt::Debug for TelegramOtpVerifyRequest {
@@ -356,6 +397,10 @@ impl std::fmt::Debug for TelegramOtpVerifyRequest {
             .field("challenge_id", &self.challenge_id)
             .field("code", &"[REDACTED]")
             .field("return_to", &self.return_to)
+            .field(
+                "invite_code",
+                &self.invite_code.as_ref().map(|_| "[REDACTED]"),
+            )
             .finish()
     }
 }

@@ -5,19 +5,25 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use arc_swap::ArcSwap;
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use idwick_core::CoreError;
 use idwick_core::clock::Clock;
 use idwick_core::domain::{
     AuditLogEntry, OUTBOX_TOPIC_AUDIT_EXPORT, OUTBOX_TOPIC_BACKCHANNEL_LOGOUT,
-    OUTBOX_TOPIC_WEBHOOK, OutboxEvent, SigningAlgorithm,
+    OUTBOX_TOPIC_EMAIL_INVITE, OUTBOX_TOPIC_WEBHOOK, OutboxEvent, SigningAlgorithm,
 };
 use idwick_core::ids::{ClientId, UserId, WebhookEndpointId};
-use idwick_core::ports::Storage;
+use idwick_core::ports::{EmailMessage, EmailSender, Storage};
 use idwick_core::secrets::{ExposeSecret, SecretString};
 use idwick_crypto::{KeyManager, hmac_sha256};
 use idwick_oidc::{build_logout_token_claims, sign_logout_token};
+use idwick_providers::{EmailLocale, render_registration_invite};
+#[cfg(feature = "email-smtp")]
+use idwick_providers::{SmtpEmailConfig, SmtpEmailSender};
 use serde::Deserialize;
 use serde_json::{Value, json};
+use time::OffsetDateTime;
 use tokio::sync::{Notify, watch};
 use tokio::task::{JoinHandle, JoinSet};
 use tokio::time::MissedTickBehavior;
@@ -33,7 +39,7 @@ enum DispatchEventOutcome {
     DeadLettered,
 }
 
-use crate::config::{AuditExportSink, OutboundConfig, RuntimeConfig};
+use crate::config::{AuditExportSink, EmailProviderKind, OutboundConfig, RuntimeConfig};
 use crate::observability::Metrics;
 use crate::observability::metrics::OutboxDeliveryStatusLabel;
 use crate::outbox::ssrf::{build_ssrf_safe_http_client, resolve_and_validate_outbound_url};
@@ -65,6 +71,17 @@ struct WebhookDeliveryPayload {
     data: Value,
     #[serde(default)]
     occurred_at: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct InviteEmailPayload {
+    to: String,
+    #[serde(default)]
+    locale: Option<String>,
+    code_encrypted: String,
+    kek_version: i16,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    expires_at: Option<OffsetDateTime>,
 }
 
 /// Computes `v1=<hex-hmac-sha256(timestamp.body)>` using `aws-lc-rs`.
@@ -255,6 +272,7 @@ impl OutboxDispatcher {
             }
             OUTBOX_TOPIC_WEBHOOK => self.deliver_webhook(event, runtime).await,
             OUTBOX_TOPIC_AUDIT_EXPORT => self.deliver_audit_export(event, runtime).await,
+            OUTBOX_TOPIC_EMAIL_INVITE => self.deliver_invite_email(event, runtime).await,
             other => Err(format!("unknown outbox topic '{other}'")),
         }
     }
@@ -510,6 +528,132 @@ impl OutboxDispatcher {
                 )
                 .await
                 .map_err(|err| err.to_string())
+            }
+        }
+    }
+
+    async fn deliver_invite_email(
+        &self,
+        event: &OutboxEvent,
+        runtime: &RuntimeConfig,
+    ) -> Result<(), String> {
+        let payload: InviteEmailPayload = serde_json::from_value(event.payload.clone())
+            .map_err(|_| "malformed invite email outbox payload".to_owned())?;
+
+        let ciphertext = BASE64_STANDARD
+            .decode(&payload.code_encrypted)
+            .map_err(|_| "invalid base64 invite ciphertext in outbox payload".to_owned())?;
+        let decrypted = self
+            .key_manager
+            .cipher()
+            .decrypt(payload.kek_version, &ciphertext)
+            .map_err(|err| format!("failed to decrypt invite code: {err}"))?;
+        let raw_code = SecretString::from(
+            std::str::from_utf8(decrypted.expose_secret())
+                .map_err(|_| "decrypted invite code is not valid UTF-8".to_owned())?
+                .to_owned(),
+        );
+
+        let sender = self.resolve_email_sender(runtime).await?;
+
+        let invite_url = format!(
+            "{}?invite={}",
+            runtime.oidc.endpoint("/login"),
+            raw_code.expose_secret()
+        );
+        let expires_display = payload.expires_at.map(|ts| {
+            let fmt = time::format_description::parse_borrowed::<2>(
+                "[year]-[month]-[day] [hour]:[minute]",
+            );
+            match fmt {
+                Ok(desc) => ts.format(&desc).unwrap_or_else(|_| ts.to_string()),
+                Err(_) => ts.to_string(),
+            }
+        });
+        let locale = EmailLocale::from_hint(payload.locale.as_deref());
+        let rendered = render_registration_invite(
+            locale,
+            &runtime.branding.name,
+            raw_code.expose_secret(),
+            &invite_url,
+            expires_display.as_deref(),
+        );
+
+        sender
+            .send(EmailMessage {
+                to: payload.to,
+                subject: rendered.subject,
+                text_body: rendered.text_body,
+                html_body: Some(rendered.html_body),
+            })
+            .await
+            .map_err(|err| format!("invite email delivery failed: {err}"))
+    }
+
+    async fn resolve_email_sender(
+        &self,
+        runtime: &RuntimeConfig,
+    ) -> Result<Arc<dyn EmailSender>, String> {
+        let db_cfg = {
+            let mut tx = self
+                .storage
+                .begin()
+                .await
+                .map_err(|err| format!("storage begin failed: {err}"))?;
+            let cfg = tx
+                .get_email_smtp_config()
+                .await
+                .map_err(|err| format!("failed to load SMTP config: {err}"))?;
+            tx.commit()
+                .await
+                .map_err(|err| format!("storage commit failed: {err}"))?;
+            cfg
+        };
+
+        if let Some(cfg) = db_cfg {
+            if !cfg.enabled {
+                return Err("email delivery is disabled in admin SMTP settings".to_owned());
+            }
+            #[cfg(not(feature = "email-smtp"))]
+            {
+                let _ = cfg;
+                return Err("SMTP email support is not compiled into this binary".to_owned());
+            }
+            #[cfg(feature = "email-smtp")]
+            {
+                let password = match (cfg.kek_version, cfg.password_encrypted.as_deref()) {
+                    (Some(kek_version), Some(ciphertext)) => {
+                        let decrypted = self
+                            .key_manager
+                            .cipher()
+                            .decrypt(kek_version, ciphertext)
+                            .map_err(|err| format!("failed to decrypt SMTP password: {err}"))?;
+                        let pass_str = std::str::from_utf8(decrypted.expose_secret())
+                            .map_err(|_| "decrypted SMTP password is not valid UTF-8".to_owned())?;
+                        Some(SecretString::from(pass_str.to_owned()))
+                    }
+                    _ => None,
+                };
+                let smtp_cfg = SmtpEmailConfig {
+                    host: cfg.host,
+                    port: cfg.port,
+                    username: cfg.username,
+                    password,
+                    tls_mode: cfg.tls_mode,
+                    from_address: cfg.from_address,
+                    from_name: cfg.from_name,
+                    timeout_secs: cfg.timeout_secs,
+                };
+                let sender = SmtpEmailSender::new(&smtp_cfg)
+                    .map_err(|err| format!("invalid SMTP configuration: {err}"))?;
+                return Ok(Arc::new(sender));
+            }
+        }
+
+        match runtime.email.provider {
+            EmailProviderKind::None => Err("email delivery is not configured".to_owned()),
+            EmailProviderKind::Smtp | EmailProviderKind::DevLog => {
+                Ok(Arc::clone(&runtime.email.sender))
             }
         }
     }

@@ -180,6 +180,60 @@ export interface AdminEmailSmtpConfigResponse {
 }
 
 /**
+ * Effective governance settings returned by `GET`/`PUT`/`DELETE /api/v1/admin/settings/governance`.
+ */
+export interface AdminGovernanceSettingsResponse {
+  /** Whether existing users outside `allowed_email_domains` may still sign in. */
+  allow_existing_users_outside_domains: boolean;
+  /** Normalized lowercase exact email domains permitted for open registration (empty = unrestricted). */
+  allowed_email_domains: string[];
+  /** Active registration mode: `"open" | "invite_only" | "closed"`. */
+  registration_mode: string;
+  /**
+     * Active source: `"database"` when an admin runtime override exists, or `"config"` when
+     * YAML/env defaults are active.
+     */
+  source: string;
+  /** @nullable */
+  updated_at?: string | null;
+}
+
+/**
+ * Admin view of a registration invite (never contains the raw invite code or its hash).
+ */
+export interface AdminInviteDto {
+  /** @nullable */
+  bound_email?: string | null;
+  code_prefix: string;
+  created_at: string;
+  /** @nullable */
+  created_by?: string | null;
+  /** @nullable */
+  expires_at?: string | null;
+  id: string;
+  max_uses: number;
+  /** @nullable */
+  note?: string | null;
+  /** @nullable */
+  revoked_at?: string | null;
+  status: string;
+  uses_count: number;
+}
+
+/**
+ * Paginated response for `GET /api/v1/admin/invites`.
+ */
+export interface AdminInviteListResponse {
+  items: AdminInviteDto[];
+  /** @minimum 0 */
+  limit: number;
+  /** @minimum 0 */
+  offset: number;
+  /** @minimum 0 */
+  total: number;
+}
+
+/**
  * Outbox status counts summary.
  */
 export interface AdminOutboxCountsDto {
@@ -645,6 +699,35 @@ export interface CreateAdminClientResponse {
 }
 
 /**
+ * Request body for `POST /api/v1/admin/invites`.
+ */
+export interface CreateAdminInviteRequest {
+  /** @nullable */
+  bound_email?: string | null;
+  /**
+     * @minimum 0
+     * @nullable
+     */
+  expires_in_secs?: number | null;
+  /** @nullable */
+  locale?: string | null;
+  max_uses?: number;
+  /** @nullable */
+  note?: string | null;
+  send_email?: boolean;
+}
+
+/**
+ * Response body for `POST /api/v1/admin/invites` (raw `code` and `invite_url` are returned ONCE).
+ */
+export interface CreateAdminInviteResponse {
+  code: string;
+  email_queued: boolean;
+  invite: AdminInviteDto;
+  invite_url: string;
+}
+
+/**
  * Request body for `POST /api/v1/admin/telegram-bots`.
  */
 export interface CreateAdminTelegramBotRequest {
@@ -823,6 +906,11 @@ export interface EmailAuthResponse {
 export interface EmailAuthStartRequest {
   email: string;
   /**
+     * Optional registration invite code (only its SHA-256 hash is persisted in the challenge).
+     * @nullable
+     */
+  invite_code?: string | null;
+  /**
      * Optional locale hint (`en`, `ru`) for the outgoing email template.
      * @nullable
      */
@@ -839,6 +927,11 @@ export interface EmailAuthStartRequest {
  */
 export interface EmailMagicLinkVerifyRequest {
   /**
+     * Optional fallback registration invite code if not supplied at magic-link start.
+     * @nullable
+     */
+  invite_code?: string | null;
+  /**
      * Optional relative path (e.g. `/oauth/authorize?...`) overriding any stored `return_to`.
      * @nullable
      */
@@ -852,6 +945,11 @@ export interface EmailMagicLinkVerifyRequest {
 export interface EmailOtpVerifyRequest {
   code: string;
   email: string;
+  /**
+     * Optional fallback registration invite code if not supplied at OTP start.
+     * @nullable
+     */
+  invite_code?: string | null;
   /**
      * Optional relative path (e.g. `/oauth/authorize?...`) overriding any stored `return_to`.
      * @nullable
@@ -979,6 +1077,11 @@ export interface InternalTelegramMiniAppRequest {
   bot_id: string;
   /** Raw URL-encoded `window.Telegram.WebApp.initData` query string. */
   init_data: string;
+  /**
+     * Optional registration invite code for new Telegram users.
+     * @nullable
+     */
+  invite_code?: string | null;
 }
 
 /**
@@ -1382,6 +1485,11 @@ export interface PasswordRegisterRequest {
   /** @nullable */
   display_name?: string | null;
   email: string;
+  /**
+     * Optional registration invite code (required in `invite_only` mode; bypasses domain allowlist).
+     * @nullable
+     */
+  invite_code?: string | null;
   /** @nullable */
   locale?: string | null;
   password: string;
@@ -1565,6 +1673,13 @@ export interface RedeemSupportCodeRequest {
 }
 
 /**
+ * Response body for `DELETE /api/v1/admin/invites/{id}`.
+ */
+export interface RevokeAdminInviteResponse {
+  invite: AdminInviteDto;
+}
+
+/**
  * Response body for `DELETE /api/v1/sessions`.
  */
 export interface RevokeOtherSessionsResponse {
@@ -1694,6 +1809,11 @@ export interface TelegramLoginWidgetRequest {
   first_name: string;
   hash: string;
   id: number;
+  /**
+     * Optional registration invite code for new Telegram users.
+     * @nullable
+     */
+  invite_code?: string | null;
   /** @nullable */
   last_name?: string | null;
   /** @nullable */
@@ -1716,6 +1836,11 @@ export interface TelegramOtpStartRequest {
      * @nullable
      */
   bot_id?: string | null;
+  /**
+     * Optional registration invite code (only its SHA-256 hash is stored in the OTP challenge).
+     * @nullable
+     */
+  invite_code?: string | null;
   /**
      * Numeric Telegram user/chat ID (the user must have previously sent `/start` to the bot).
      * @nullable
@@ -1743,6 +1868,11 @@ export interface TelegramOtpStartResponse {
 export interface TelegramOtpVerifyRequest {
   challenge_id: string;
   code: string;
+  /**
+     * Optional fallback registration invite code if not provided at OTP start.
+     * @nullable
+     */
+  invite_code?: string | null;
   /**
      * Optional relative path (e.g. `/oauth/authorize?...`) to continue after sign-in.
      * @nullable
@@ -1801,6 +1931,8 @@ export interface UiConfigResponse {
   email_verification_enabled: boolean;
   /** Active admin impersonation mode: `"disabled" | "admin_request" | "user_code" | "admin_only"`. */
   impersonation_mode: string;
+  /** Convenience flag (`true` when `registration_mode == "invite_only"`). */
+  invite_required: boolean;
   issuer: string;
   languages: LanguageOptionDto[];
   /** @nullable */
@@ -1810,6 +1942,8 @@ export interface UiConfigResponse {
   password_enabled: boolean;
   password_registration_enabled: boolean;
   primary_color: string;
+  /** Active registration policy mode: `"open" | "invite_only" | "closed"`. */
+  registration_mode: string;
   telegram?: TelegramUiConfigDto | null;
 }
 
@@ -1955,6 +2089,35 @@ export interface UpsertAdminEmailSmtpRequest {
   username?: string | null;
 }
 
+/**
+ * Request body for `PUT /api/v1/admin/settings/governance`.
+ */
+export interface UpsertAdminGovernanceSettingsRequest {
+  /** Whether existing users outside `allowed_email_domains` may still sign in (default `true`). */
+  allow_existing_users_outside_domains?: boolean;
+  /** Exact email domains permitted for open registration (empty = unrestricted). */
+  allowed_email_domains?: string[];
+  /** Registration mode: `"open" | "invite_only" | "closed"`. */
+  registration_mode: string;
+}
+
+/**
+ * Request body for public `POST /api/v1/auth/invite/validate`.
+ */
+export interface ValidateInviteRequest {
+  code: string;
+}
+
+/**
+ * Response body for public `POST /api/v1/auth/invite/validate`.
+ *
+ * Intentionally omits `bound_email` and any failure reason to prevent enumeration.
+ */
+export interface ValidateInviteResponse {
+  email_bound: boolean;
+  valid: boolean;
+}
+
 export type ListAuditLogsParams = {
   /** Filter by actor/subject user UUID. */
   user_id?: string;
@@ -1973,6 +2136,14 @@ export type ListAuditLogsParams = {
    * Zero-based pagination offset (default `0`).
    * @minimum 0
    */
+  offset?: number;
+};
+
+export type ListAdminInvitesParams = {
+  status?: string;
+  /** @minimum 0 */
+  limit?: number;
+  /** @minimum 0 */
   offset?: number;
 };
 
@@ -2026,6 +2197,8 @@ export type LoginCallbackParams = {
 export type LoginStartParams = {
   /** Optional relative path (e.g. `/oauth/authorize?...`) to redirect to after login completes. */
   return_to?: string;
+  /** Optional registration invite code (hashed immediately and stored only in server-side cache). */
+  invite_code?: string;
 };
 
 export type GetDeviceVerificationParams = {

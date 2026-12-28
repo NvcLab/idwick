@@ -2,6 +2,8 @@ export { normalizeApiError, type NormalizedApiError } from './error'
 export { readCookie, setCsrfCookieName } from './mutator'
 export type {
   AdminClientDto,
+  AdminGovernanceSettingsResponse,
+  AdminInviteDto,
   AdminOutboxCountsDto,
   AdminOutboxEventDto,
   AdminSuspendUserRequest,
@@ -12,6 +14,7 @@ export type {
   ApiProblem,
   AuditLogEntryDto,
   ConsentChallengeResponse,
+  CreateAdminInviteResponse,
   DeletePasskeyResponse,
   DeviceDecisionResponse,
   DeviceVerificationInfoResponse,

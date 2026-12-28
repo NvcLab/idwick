@@ -7,14 +7,15 @@ use time::OffsetDateTime;
 
 use crate::CoreError;
 use crate::domain::{
-    AuditLogEntry, ClientRoleAssignment, OAuthClient, OidcClientSession, OutboxEvent, OutboxStatus,
-    OutboxStatusCounts, RefreshToken, RetentionCleanupReport, Session, SigningKey,
-    SigningKeyStatus, StoredEmailSmtpConfig, TelegramBot, User, UserAccountStatus, UserCredential,
-    UserIdentity, UserMfaBackupCode, UserMfaSettings, UserRole, WebhookEndpoint,
+    AuditLogEntry, ClientRoleAssignment, InviteStatus, OAuthClient, OidcClientSession, OutboxEvent,
+    OutboxStatus, OutboxStatusCounts, RefreshToken, RegistrationInvite,
+    RegistrationInviteRedemption, RetentionCleanupReport, Session, SigningKey, SigningKeyStatus,
+    StoredEmailSmtpConfig, StoredGovernanceSettings, TelegramBot, User, UserAccountStatus,
+    UserCredential, UserIdentity, UserMfaBackupCode, UserMfaSettings, UserRole, WebhookEndpoint,
 };
 use crate::ids::{
-    ClientId, ClientSessionId, CredentialId, IdentityId, KeyId, OutboxEventId, RefreshTokenId,
-    SessionId, TelegramBotId, TokenFamilyId, UserId, WebhookEndpointId,
+    ClientId, ClientSessionId, CredentialId, IdentityId, InviteId, KeyId, OutboxEventId,
+    RefreshTokenId, SessionId, TelegramBotId, TokenFamilyId, UserId, WebhookEndpointId,
 };
 use crate::secrets::{SecretBox, SecretString};
 
@@ -499,6 +500,72 @@ pub trait WebhookEndpointRepo: Send {
     async fn delete_webhook_endpoint(&mut self, id: WebhookEndpointId) -> Result<bool, CoreError>;
 }
 
+/// Filter and pagination parameters for listing `registration_invites`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InviteListFilter {
+    /// Optional derived status filter evaluated at `now`.
+    pub status: Option<InviteStatus>,
+    /// Reference timestamp used to evaluate invite expiration.
+    pub now: OffsetDateTime,
+    pub limit: u64,
+    pub offset: u64,
+}
+
+/// Transactional repository for Admin-managed singleton `governance_settings`.
+#[async_trait]
+pub trait GovernanceSettingsRepo: Send {
+    async fn get_governance_settings(
+        &mut self,
+    ) -> Result<Option<StoredGovernanceSettings>, CoreError>;
+    async fn upsert_governance_settings(
+        &mut self,
+        settings: &StoredGovernanceSettings,
+    ) -> Result<StoredGovernanceSettings, CoreError>;
+    async fn delete_governance_settings(&mut self) -> Result<bool, CoreError>;
+}
+
+/// Transactional repository for `registration_invites` and `registration_invite_redemptions`.
+#[async_trait]
+pub trait InviteRepo: Send {
+    async fn create_invite(
+        &mut self,
+        invite: &RegistrationInvite,
+    ) -> Result<RegistrationInvite, CoreError>;
+    async fn find_invite_by_id(
+        &mut self,
+        id: InviteId,
+    ) -> Result<Option<RegistrationInvite>, CoreError>;
+    /// Looks up a registration invite by `code_hash` acquiring a row-level lock (`FOR UPDATE`)
+    /// for atomic concurrent redemption checks.
+    async fn find_invite_by_code_hash_for_update(
+        &mut self,
+        code_hash: &str,
+    ) -> Result<Option<RegistrationInvite>, CoreError>;
+    /// Atomically increments `uses_count` while enforcing `uses_count < max_uses`.
+    async fn increment_invite_uses(
+        &mut self,
+        id: InviteId,
+    ) -> Result<RegistrationInvite, CoreError>;
+    async fn record_invite_redemption(
+        &mut self,
+        redemption: &RegistrationInviteRedemption,
+    ) -> Result<RegistrationInviteRedemption, CoreError>;
+    async fn list_invites(
+        &mut self,
+        filter: &InviteListFilter,
+    ) -> Result<Paginated<RegistrationInvite>, CoreError>;
+    /// Revokes an invite by setting `revoked_at` (idempotent if already revoked).
+    async fn revoke_invite(
+        &mut self,
+        id: InviteId,
+        revoked_at: OffsetDateTime,
+    ) -> Result<Option<RegistrationInvite>, CoreError>;
+    async fn list_redemptions_for_invite(
+        &mut self,
+        invite_id: InviteId,
+    ) -> Result<Vec<RegistrationInviteRedemption>, CoreError>;
+}
+
 /// Transactional unit of work ensuring multi-table mutations commit atomically.
 #[async_trait]
 pub trait UnitOfWork:
@@ -512,6 +579,8 @@ pub trait UnitOfWork:
     + AuditLogRepo
     + TelegramBotRepo
     + EmailSmtpConfigRepo
+    + GovernanceSettingsRepo
+    + InviteRepo
     + MfaRepo
     + UserClientRoleRepo
     + OidcClientSessionRepo

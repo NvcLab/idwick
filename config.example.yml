@@ -258,6 +258,17 @@ impersonation:
   default_duration_mins: 15
   max_duration_mins: 60
   request_ttl_secs: 300
+
+# Registration governance defaults (may be overridden at runtime via /admin/settings and reverted with DELETE).
+# Overridden by REGISTRATION_MODE, REGISTRATION_ALLOWED_EMAIL_DOMAINS, REGISTRATION_ALLOW_EXISTING_OUTSIDE_DOMAINS.
+registration:
+  # Mode: "open" | "invite_only" | "closed"
+  mode: "open"
+  # Optional list of exact lowercase email domains permitted for open registration (empty = unrestricted).
+  # Valid invite codes bypass this allowlist.
+  allowed_email_domains: []
+  # Whether existing users outside `allowed_email_domains` may still sign in (default: true).
+  allow_existing_users_outside_domains: true
   support_code_ttl_secs: 600
   max_code_attempts: 5
   allow_admin_target: false

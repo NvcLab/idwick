@@ -1,0 +1,230 @@
+//! RBAC-protected Admin API for runtime governance settings (`/api/v1/admin/settings/governance`)
+//! with PostgreSQL singleton override and `DELETE` reset back to YAML/env defaults.
+
+use std::str::FromStr;
+
+use axum::Json;
+use axum::extract::State;
+use axum::extract::rejection::JsonRejection;
+use axum::http::HeaderMap;
+use idwick_core::domain::{
+    AuditLogEntry, RegistrationMode, StoredGovernanceSettings, normalize_allowed_email_domains,
+};
+use idwick_core::ids::AuditLogId;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use time::OffsetDateTime;
+use utoipa::ToSchema;
+
+use crate::http::extract_ip_and_ua;
+use crate::http::problem::ApiProblem;
+use crate::http::registration::{
+    EffectiveRegistrationPolicy, resolve_effective_registration_policy,
+};
+use crate::http::session::{AdminSession, reject_if_impersonated, verify_csrf};
+use crate::routes::oidc::OptionalPeerIp;
+use crate::state::AppState;
+
+/// Effective governance settings returned by `GET`/`PUT`/`DELETE /api/v1/admin/settings/governance`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct AdminGovernanceSettingsResponse {
+    /// Active source: `"database"` when an admin runtime override exists, or `"config"` when
+    /// YAML/env defaults are active.
+    pub source: String,
+    /// Active registration mode: `"open" | "invite_only" | "closed"`.
+    pub registration_mode: String,
+    /// Normalized lowercase exact email domains permitted for open registration (empty = unrestricted).
+    pub allowed_email_domains: Vec<String>,
+    /// Whether existing users outside `allowed_email_domains` may still sign in.
+    pub allow_existing_users_outside_domains: bool,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        with = "time::serde::rfc3339::option"
+    )]
+    pub updated_at: Option<OffsetDateTime>,
+}
+
+impl From<EffectiveRegistrationPolicy> for AdminGovernanceSettingsResponse {
+    fn from(policy: EffectiveRegistrationPolicy) -> Self {
+        Self {
+            source: policy.source.to_owned(),
+            registration_mode: policy.registration_mode.as_str().to_owned(),
+            allowed_email_domains: policy.allowed_email_domains,
+            allow_existing_users_outside_domains: policy.allow_existing_users_outside_domains,
+            updated_at: policy.updated_at,
+        }
+    }
+}
+
+/// Request body for `PUT /api/v1/admin/settings/governance`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct UpsertAdminGovernanceSettingsRequest {
+    /// Registration mode: `"open" | "invite_only" | "closed"`.
+    pub registration_mode: String,
+    /// Exact email domains permitted for open registration (empty = unrestricted).
+    #[serde(default)]
+    pub allowed_email_domains: Vec<String>,
+    /// Whether existing users outside `allowed_email_domains` may still sign in (default `true`).
+    #[serde(default = "default_true")]
+    pub allow_existing_users_outside_domains: bool,
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+/// Returns the effective runtime governance settings (DB override if set, else YAML/env defaults).
+#[utoipa::path(
+    get,
+    path = "/api/v1/admin/settings/governance",
+    tag = "Admin",
+    security(("cookie_auth" = [])),
+    responses(
+        (status = 200, description = "Effective governance settings", body = AdminGovernanceSettingsResponse),
+        (status = 401, description = "Not authenticated", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 403, description = "Admin privileges required", body = ApiProblem, content_type = "application/problem+json"),
+    )
+)]
+pub async fn get_admin_governance_settings(
+    State(state): State<AppState>,
+    _admin: AdminSession,
+) -> Result<Json<AdminGovernanceSettingsResponse>, ApiProblem> {
+    let policy = resolve_effective_registration_policy(&state).await?;
+    Ok(Json(AdminGovernanceSettingsResponse::from(policy)))
+}
+
+/// Creates or updates the database-backed governance settings override. Takes effect immediately
+/// without server restart.
+#[utoipa::path(
+    put,
+    path = "/api/v1/admin/settings/governance",
+    tag = "Admin",
+    security(("cookie_auth" = [], "csrf_token" = [])),
+    request_body = UpsertAdminGovernanceSettingsRequest,
+    responses(
+        (status = 200, description = "Governance settings saved", body = AdminGovernanceSettingsResponse),
+        (status = 400, description = "Invalid governance settings", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 401, description = "Not authenticated", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 403, description = "Admin privileges, non-impersonated session, and valid CSRF token required", body = ApiProblem, content_type = "application/problem+json"),
+    )
+)]
+pub async fn upsert_admin_governance_settings(
+    State(state): State<AppState>,
+    admin: AdminSession,
+    OptionalPeerIp(peer_ip): OptionalPeerIp,
+    headers: HeaderMap,
+    payload: Result<Json<UpsertAdminGovernanceSettingsRequest>, JsonRejection>,
+) -> Result<Json<AdminGovernanceSettingsResponse>, ApiProblem> {
+    verify_csrf(&state, &headers)?;
+    reject_if_impersonated(&admin.session)?;
+
+    let Json(req) = payload
+        .map_err(|_| ApiProblem::bad_request("invalid_json", "request body must be valid JSON"))?;
+
+    let registration_mode = RegistrationMode::from_str(&req.registration_mode)
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+    let allowed_email_domains = normalize_allowed_email_domains(&req.allowed_email_domains)
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    let now = state.clock.now();
+    let (client_ip, user_agent) = extract_ip_and_ua(&state, peer_ip, &headers);
+
+    let stored = StoredGovernanceSettings {
+        registration_mode,
+        allowed_email_domains,
+        allow_existing_users_outside_domains: req.allow_existing_users_outside_domains,
+        updated_at: now,
+    };
+
+    let mut tx = state
+        .storage
+        .begin()
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+    let saved = tx
+        .upsert_governance_settings(&stored)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    tx.insert_audit_log(&AuditLogEntry {
+        id: AuditLogId::new_at(now),
+        user_id: Some(admin.user.id),
+        event_type: "governance.settings_updated".to_owned(),
+        ip_address: Some(client_ip.to_string()),
+        user_agent,
+        metadata: json!({
+            "registration_mode": saved.registration_mode.as_str(),
+            "allowed_email_domains_count": saved.allowed_email_domains.len(),
+            "allow_existing_users_outside_domains": saved.allow_existing_users_outside_domains,
+        }),
+        created_at: now,
+    })
+    .await
+    .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    tx.commit()
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    Ok(Json(AdminGovernanceSettingsResponse {
+        source: "database".to_owned(),
+        registration_mode: saved.registration_mode.as_str().to_owned(),
+        allowed_email_domains: saved.allowed_email_domains,
+        allow_existing_users_outside_domains: saved.allow_existing_users_outside_domains,
+        updated_at: Some(saved.updated_at),
+    }))
+}
+
+/// Deletes the database governance settings override so YAML/env defaults take effect immediately.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/admin/settings/governance",
+    tag = "Admin",
+    security(("cookie_auth" = [], "csrf_token" = [])),
+    responses(
+        (status = 200, description = "Database override removed; YAML/env defaults restored", body = AdminGovernanceSettingsResponse),
+        (status = 401, description = "Not authenticated", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 403, description = "Admin privileges, non-impersonated session, and valid CSRF token required", body = ApiProblem, content_type = "application/problem+json"),
+    )
+)]
+pub async fn delete_admin_governance_settings(
+    State(state): State<AppState>,
+    admin: AdminSession,
+    OptionalPeerIp(peer_ip): OptionalPeerIp,
+    headers: HeaderMap,
+) -> Result<Json<AdminGovernanceSettingsResponse>, ApiProblem> {
+    verify_csrf(&state, &headers)?;
+    reject_if_impersonated(&admin.session)?;
+
+    let now = state.clock.now();
+    let (client_ip, user_agent) = extract_ip_and_ua(&state, peer_ip, &headers);
+
+    let mut tx = state
+        .storage
+        .begin()
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+    let deleted = tx
+        .delete_governance_settings()
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    tx.insert_audit_log(&AuditLogEntry {
+        id: AuditLogId::new_at(now),
+        user_id: Some(admin.user.id),
+        event_type: "governance.settings_reset".to_owned(),
+        ip_address: Some(client_ip.to_string()),
+        user_agent,
+        metadata: json!({ "had_override": deleted }),
+        created_at: now,
+    })
+    .await
+    .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    tx.commit()
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    let effective = resolve_effective_registration_policy(&state).await?;
+    Ok(Json(AdminGovernanceSettingsResponse::from(effective)))
+}

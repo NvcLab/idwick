@@ -413,6 +413,7 @@ pub async fn start_link_identity(
             session_id: auth.session.id,
         },
         return_to,
+        None,
     )
     .await?;
 

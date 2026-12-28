@@ -7,9 +7,9 @@ use utoipa::{Modify, OpenApi};
 use crate::http::problem::ApiProblem;
 use crate::routes::internal;
 use crate::routes::v1::{
-    admin, admin_email, admin_moderation, admin_roles, admin_telegram, admin_webhooks, auth,
-    consent, device, dto, email, forward, impersonation, mfa, password, profile, session_events,
-    sessions, telegram, ui_config, webauthn,
+    admin, admin_email, admin_governance, admin_invites, admin_moderation, admin_roles,
+    admin_telegram, admin_webhooks, auth, consent, device, dto, email, forward, impersonation, mfa,
+    password, profile, session_events, sessions, telegram, ui_config, webauthn,
 };
 
 struct SecurityAddon;
@@ -75,6 +75,7 @@ impl Modify for SecurityAddon {
         email::profile_email_identity_link_start,
         email::profile_email_identity_link_confirm,
         password::create_pow_challenge,
+        admin_invites::validate_invite,
         password::password_register,
         password::password_login,
         password::password_reset_start,
@@ -127,6 +128,12 @@ impl Modify for SecurityAddon {
         admin_email::upsert_admin_email_smtp,
         admin_email::delete_admin_email_smtp,
         admin_email::test_admin_email_smtp,
+        admin_governance::get_admin_governance_settings,
+        admin_governance::upsert_admin_governance_settings,
+        admin_governance::delete_admin_governance_settings,
+        admin_invites::list_admin_invites,
+        admin_invites::create_admin_invite,
+        admin_invites::revoke_admin_invite,
         admin_webhooks::list_webhooks,
         admin_webhooks::get_webhook,
         admin_webhooks::create_webhook,
@@ -311,6 +318,15 @@ impl Modify for SecurityAddon {
             admin_webhooks::AdminOutboxEventDto,
             admin_webhooks::AdminOutboxCountsDto,
             admin_webhooks::AdminOutboxListResponse,
+            admin_governance::AdminGovernanceSettingsResponse,
+            admin_governance::UpsertAdminGovernanceSettingsRequest,
+            admin_invites::AdminInviteDto,
+            admin_invites::AdminInviteListResponse,
+            admin_invites::CreateAdminInviteRequest,
+            admin_invites::CreateAdminInviteResponse,
+            admin_invites::RevokeAdminInviteResponse,
+            admin_invites::ValidateInviteRequest,
+            admin_invites::ValidateInviteResponse,
         )
     ),
     tags(

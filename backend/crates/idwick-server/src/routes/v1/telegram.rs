@@ -24,6 +24,7 @@ use serde_json::json;
 
 use crate::http::problem::ApiProblem;
 use crate::http::rate_limit::normalize_rate_limit_ip;
+use crate::http::registration::hash_optional_invite_code;
 use crate::http::session::validate_return_to;
 use crate::http::{build_sso_json_response, extract_ip_and_ua};
 use crate::routes::oidc::OptionalPeerIp;
@@ -43,6 +44,8 @@ struct StoredTelegramOtp {
     bot_id: String,
     telegram_user_id: i64,
     code_hash: String,
+    #[serde(default)]
+    invite_code_hash: Option<String>,
 }
 
 /// Resolves an enabled `TelegramBot` by explicit `bot_id`, or falls back to
@@ -221,6 +224,7 @@ pub async fn telegram_widget_login(
             ));
         }
 
+        let invite_code_hash = hash_optional_invite_code(req.invite_code.as_deref())?;
         let (client_ip, user_agent) = extract_ip_and_ua(&state, peer_ip, &headers);
         let resolved = resolve_or_create_user_session(
             &state,
@@ -229,6 +233,7 @@ pub async fn telegram_widget_login(
             redirect_to.clone(),
             Some(client_ip.to_string()),
             user_agent,
+            invite_code_hash.as_deref(),
         )
         .await?;
 
@@ -448,10 +453,12 @@ pub async fn telegram_otp_start(
             .expose_secret()
             .to_owned();
 
+        let invite_code_hash = hash_optional_invite_code(req.invite_code.as_deref())?;
         let stored = StoredTelegramOtp {
             bot_id: bot.bot_id.as_str().to_owned(),
             telegram_user_id: resolved_telegram_user_id,
             code_hash: otp_code_hash(&challenge_id, otp_code.expose_secret()),
+            invite_code_hash,
         };
         let serialized = serde_json::to_string(&stored)
             .map_err(|_| ApiProblem::internal("failed to serialize OTP challenge"))?;
@@ -595,6 +602,10 @@ pub async fn telegram_otp_verify(
         }),
     };
 
+    let invite_code_hash = match stored.invite_code_hash {
+        Some(h) => Some(h),
+        None => hash_optional_invite_code(req.invite_code.as_deref())?,
+    };
     let resolved = resolve_or_create_user_session(
         &state,
         &external_identity,
@@ -602,6 +613,7 @@ pub async fn telegram_otp_verify(
         redirect_to.clone(),
         Some(client_ip.to_string()),
         user_agent,
+        invite_code_hash.as_deref(),
     )
     .await?;
 
