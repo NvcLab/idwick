@@ -1,6 +1,6 @@
 # idwick roadmap
 
-> **Status:** `v0.6.0` released (`v0.x` WIP). Milestones toward `v1.0.0`.
+> **Status:** `v0.7.0` released (`v0.x` WIP). Milestones toward `v1.0.0`.
 > Scope may adjust during dogfooding while keeping the core small (~18 MB RSS) and auditable.
 
 ---
@@ -48,14 +48,15 @@
 - [x] PostgreSQL Outbox for OIDC Back-Channel Logout, HMAC-SHA256 webhooks with retries, and `audit_logs` export (Webhook / Syslog).
 - [x] Optional OpenTelemetry (`OTLP`) export, Rust SDK crate (`idwick-sdk`), unified `/admin` & `/profile` SPA shell, route code-splitting, and Brotli/gzip precompressed static assets.
 
-## `v0.7` — Account governance, security alerts, and privacy (next)
+## `v0.7` — Account governance, security alerts, and privacy (released as `v0.7.0`)
 
-- **Registration policies and moderation:** invite-only sign-up (single-use invite codes in `/admin`), email domain allowlist, and user suspend/ban (reason, optional TTL, immediate revocation of sessions and refresh-token families).
-- **Step-up authentication:** OIDC `acr_values` and `max_age` enforcement requiring fresh Passkey/2FA confirmation before sensitive actions.
-- **Security alerts and activity feed:** new-device / new-IP login alerts via Email (`v0.5`) or Telegram (`v0.3`) with one-click session revoke, plus a personal security activity feed in `/profile`.
-- **GDPR self-service:** JSON personal data export ("Download my data") and self-service account deletion (configurable grace period or immediate cascade).
+- [x] **Registration policies and moderation:** invite-only & closed registration (single-use invite codes in `/admin/invites` with optional Outbox email delivery), email domain allowlist, `/admin/settings` typed runtime overrides, and user suspend/ban (`AccountStatusAuthPolicy`, real-time `/oauth/introspect`, instant revocation of sessions and refresh-token families).
+- [x] **Real-time instant session kickout:** SSE push (`GET /api/v1/auth/session/events`) over Valkey Pub/Sub with in-process broadcast fallback, global SPA `401`/`403` guard + `BroadcastChannel` tab sync, `sid`-aware `/oauth/introspect`, and immediate `Notify`-driven Outbox Back-Channel Logout.
+- [x] **Step-up authentication:** OIDC `acr_values` (`urn:idwick:aal:1`/`aal:2`) and `max_age` enforcement with mandatory `session_hash` rotation, on-the-fly AAL2 enrollment, OAuth-only re-auth, built-in `/profile` sensitive-action re-verification, and full support across TypeScript, Python, and Rust SDKs.
+- [x] **Security alerts and activity feed:** new-device / new-IP (`/24`, `/64`) login alerts via Email and Telegram (Outbox + KEK-encrypted revoke tokens) with prefetch-safe `POST` one-click session revoke, plus a sanitized personal security activity feed in `/profile/activity`.
+- [x] **GDPR self-service:** allowlisted JSON personal data export ("Download my data") and self-service account deletion (`disabled` by default, configurable `grace_period` with restricted `/profile` cancellation screen or `immediate` cascade).
 
-## `v0.8` — Self-host presets and SQLite mode
+## `v0.8` — Self-host presets and SQLite mode (next)
 
 - **Admin app presets:** one-click OIDC client templates and setup guides for Grafana, Forgejo/Gitea, Nextcloud/OpenCloud, Immich, Outline, Portainer, and Caddy ForwardAuth.
 - **Single-file mode:** optional `idwick-storage::sqlite` (WAL) + in-memory cache and rate limiter for single-container deployments without an external database (~15 MB RAM).

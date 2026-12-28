@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://idwick.nvclab.com"><img src="https://img.shields.io/badge/website-idwick.nvclab.com-EB550C.svg" alt="Website" /></a>
   <a href="https://id.nvclab.com"><img src="https://img.shields.io/badge/live%20demo-id.nvclab.com-10B981.svg" alt="Live Demo" /></a>
-  <a href="docs/roadmap.md"><img src="https://img.shields.io/badge/release-v0.6.0%20WIP-orange.svg" alt="Release: v0.6.0 WIP" /></a>
+  <a href="docs/roadmap.md"><img src="https://img.shields.io/badge/release-v0.7.0%20WIP-orange.svg" alt="Release: v0.7.0 WIP" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MPL_2.0-brightgreen.svg" alt="License: MPL 2.0" /></a>
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/backend-Rust%20%28Axum%29-000000.svg?logo=rust" alt="Rust (Axum)" /></a>
 </p>
@@ -19,8 +19,8 @@
 Use it as a headless API behind your own frontend (`SERVE_UI=false`), serve the built-in React UI from the same binary (`SERVE_UI=true`), or put it in front of homelab and internal apps with Caddy, Nginx, or Traefik `forward_auth`.
 
 > [!WARNING]
-> ### Status: `v0.6.0` (`v0.x` work in progress)
-> **idwick** is under active development and is not ready for production use. `v0.6.0` adds M2M Client Credentials, `/oauth/introspect` (RFC 7662), Device Authorization Grant (RFC 8628), `ES256`/`RS256` signing alongside `EdDSA`, per-client RBAC roles, Custom Claims, audited Impersonation, a PostgreSQL Outbox for OIDC Back-Channel Logout / HMAC-SHA256 Webhooks / Syslog audit export, optional OpenTelemetry (`OTLP`) export, the `idwick-sdk` Rust crate, and a redesigned SPA shell with precompressed Brotli/gzip assets. Account governance (invite-only, ban/suspend, step-up auth, GDPR export/delete) is scheduled for `v0.7`.
+> ### Status: `v0.7.0` (`v0.x` work in progress)
+> **idwick** is under active development and is not ready for production use. `v0.7.0` adds Account Governance, Security Alerts & Privacy: user suspend/ban with `AccountStatusAuthPolicy` and real-time `/oauth/introspect` enforcement, real-time instant session kickout (SSE over Valkey Pub/Sub, global SPA guard, `sid`-aware introspection, and immediate Back-Channel Logout), invite-only / closed registration with single-use invite codes, email domain allowlists and `/admin/settings` runtime overrides, OIDC Step-Up authentication (`acr_values`, `max_age`, session rotation, on-the-fly AAL2 enrollment, and SDK support), multi-channel Email & Telegram new-device login alerts with prefetch-safe one-click revoke and `/profile/activity`, and GDPR personal data export & self-service account deletion. Self-host presets and single-file SQLite mode are scheduled for `v0.8`.
 
 ---
 
@@ -89,8 +89,8 @@ See [`docs/roadmap.md`](docs/roadmap.md) for the full milestone breakdown and [G
 | `v0.4` | Passkeys / WebAuthn (`webauthn-rs`), Conditional UI passwordless sign-in | Released (`v0.4.0`) |
 | `v0.5` | Optional Email + Password (`Argon2id` + HIBP), Magic Links, Email OTP, anti-abuse, 2FA (TOTP / Email OTP / WebAuthn / Backup Codes) | Released (`v0.5.0`) |
 | `v0.6` | M2M Client Credentials, `/oauth/introspect`, Device Flow, RBAC/Custom Claims, Back-Channel Logout, HMAC Webhooks, OTLP, Rust SDK | Released (`v0.6.0`) |
-| `v0.7` | Invite-only / domain allowlist, user suspend/ban, OIDC step-up auth, new-device alerts, `/profile` activity feed, GDPR export/delete | Next |
-| `v0.8` | One-click Admin OIDC presets (Grafana, Forgejo, Immich, Nextcloud), single-file SQLite WAL mode, `keys rotate-kek`, offline GeoIP | Planned |
+| `v0.7` | Invite-only / domain allowlist, user suspend/ban, instant SSE session kickout, OIDC step-up auth, new-device alerts, `/profile/activity`, GDPR export/delete | Released (`v0.7.0`) |
+| `v0.8` | One-click Admin OIDC presets (Grafana, Forgejo, Immich, Nextcloud), single-file SQLite WAL mode, `keys rotate-kek`, offline GeoIP | Next |
 | `v0.9` | Pushed Authorization Requests (`PAR`, RFC 9126), user Personal Access Tokens (PATs), MCP OAuth 2.1 + Dynamic Client Registration | Planned |
 | `v1.0` | Production dogfooding, full docs, RAM/RPS benchmarks, stable release | Planned |
 

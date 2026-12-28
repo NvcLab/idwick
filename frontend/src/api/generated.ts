@@ -3,7 +3,7 @@
  * Do not edit manually.
  * idwick Headless API
  * Headless REST API for authentication, user profile, and SSO session management.
- * OpenAPI spec version: 0.6.0
+ * OpenAPI spec version: 0.7.0
  */
 import { customFetch } from './mutator';
 /**
