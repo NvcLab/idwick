@@ -12,7 +12,7 @@ use idwick_core::secrets::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use totp_rs::{Algorithm, Builder, Secret, Totp};
 
-use crate::oidc::{constant_time_eq, sha256_hex};
+use crate::oidc::sha256_hex;
 
 /// Standard RFC 6238 TOTP digit count.
 pub const TOTP_DIGITS: usize = 6;
@@ -121,32 +121,18 @@ pub fn verify_totp_code_at(
     }
 
     let totp = build_totp_instance(secret_base32, None, "user".to_owned())?;
-    let current_step = i64::try_from(unix_secs / TOTP_PERIOD_SECS)
+    let Some(matched_step) = totp.check(&normalized, unix_secs) else {
+        return Ok(None);
+    };
+    let candidate_step = i64::try_from(matched_step)
         .map_err(|_| CoreError::Crypto("timestamp out of range for TOTP step".into()))?;
-    let skew = i64::from(TOTP_SKEW_STEPS);
-
-    for delta in -skew..=skew {
-        let candidate_step = current_step.saturating_add(delta);
-        if candidate_step < 0 {
-            continue;
-        }
-        let Ok(step_u64) = u64::try_from(candidate_step) else {
-            continue;
-        };
-        let expected = totp
-            .generate(step_u64.saturating_mul(TOTP_PERIOD_SECS))
-            .to_string();
-        if constant_time_eq(expected.as_bytes(), normalized.as_bytes()) {
-            if let Some(last_step) = last_accepted_step
-                && candidate_step <= last_step
-            {
-                return Ok(None);
-            }
-            return Ok(Some(candidate_step));
-        }
+    if let Some(last_step) = last_accepted_step
+        && candidate_step <= last_step
+    {
+        return Ok(None);
     }
 
-    Ok(None)
+    Ok(Some(candidate_step))
 }
 
 /// Encrypts a Base32 TOTP secret at rest using `KeyCipher` (`AesGcmCipher` + `kek_version`).
