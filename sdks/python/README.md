@@ -87,7 +87,7 @@ with IdwickClient(
 uv sync --all-extras --dev
 uv run ruff check
 uv run ruff format --check
-uv run pyright
+uv run ty check
 uv run pytest
 ```
 
