@@ -16,3 +16,6 @@ frontend/dist
 docs
 *.md
 docker-compose*.yml
+sdks
+examples
+assets
