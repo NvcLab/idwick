@@ -1,7 +1,7 @@
 //! Storage and cache adapters for idwick.
 //!
 //! - `postgres`: PostgreSQL 16+ adapter using `sqlx`.
-//! - `valkey`: RESP-compatible Valkey/Redis adapter using `fred`.
+//! - `valkey`: RESP-compatible Valkey/Redis adapter using `redis` (`redis-rs`).
 //! - `memory`: Fast, Docker-free in-memory adapters for unit and contract tests.
 //! - `retention`: Periodic background retention cleanup worker.
 

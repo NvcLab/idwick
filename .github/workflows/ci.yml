@@ -52,13 +52,13 @@ jobs:
         run: |
           set -euo pipefail
           core_tree=$(cargo tree --locked -p idwick-core --edges normal --format "{p}" | sed 's/ (.*)$//')
-          if grep -E '\b(sqlx|axum|fred)\b' <<<"$core_tree"; then
+          if grep -E '\b(sqlx|axum|redis)\b' <<<"$core_tree"; then
             echo "ERROR: idwick-core must not depend on DB or HTTP crates"
             exit 1
           fi
           oidc_tree=$(cargo tree --locked -p idwick-oidc --edges normal --format "{p}" | sed 's/ (.*)$//')
-          if grep -E '\b(sqlx|axum|fred)\b' <<<"$oidc_tree"; then
-            echo "ERROR: idwick-oidc must not depend on sqlx, axum, or fred"
+          if grep -E '\b(sqlx|axum|redis)\b' <<<"$oidc_tree"; then
+            echo "ERROR: idwick-oidc must not depend on sqlx, axum, or redis"
             exit 1
           fi
           storage_tree=$(cargo tree --locked -p idwick-storage --edges normal --format "{p}" | sed 's/ (.*)$//')

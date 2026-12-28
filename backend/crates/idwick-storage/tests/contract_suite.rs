@@ -70,18 +70,15 @@ async fn retention_cleanup_worker_shuts_down_gracefully() {
 async fn valkey_cache_passes_contract_suite() {
     let valkey_url =
         std::env::var("TEST_VALKEY_URL").expect("TEST_VALKEY_URL must be set for Valkey test");
-    let cache = Arc::new(ValkeyCache::connect(&valkey_url, Duration::from_secs(5)).unwrap());
-
-    // Wait briefly for the background connection task to establish the RESP session.
-    let mut connected = false;
-    for _ in 0..20 {
-        if cache.health_check().await.is_ok() {
-            connected = true;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    assert!(connected, "Valkey did not become ready in time");
+    let cache = Arc::new(
+        ValkeyCache::connect(&valkey_url, Duration::from_secs(5))
+            .await
+            .expect("Valkey should connect"),
+    );
+    cache
+        .health_check()
+        .await
+        .expect("Valkey should pass health check");
 
     contracts::cache::run_cache_contract_suite(cache.clone()).await;
 

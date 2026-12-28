@@ -39,7 +39,7 @@ idwick is a 6-crate hexagonal Rust Cargo workspace (see [`docs/architecture.md`]
 
 - `idwick-core`: domain types, UUIDv7 IDs, repository/cache/cipher ports, `UnitOfWork`, `ClaimsEnricher`, `AuthPolicy` (no I/O).
 - `idwick-crypto`: `EdDSA` (`Ed25519`) JWT/JWKS, versioned `AES-256-GCM` KEK cipher, key rotation (`active` -> `verify_only` -> `retired`).
-- `idwick-storage`: PostgreSQL 16+ (`sqlx`), Valkey 9 (`fred`), and in-memory test adapters; `pg_advisory_lock` client sync and retention cleanup.
+- `idwick-storage`: PostgreSQL 16+ (`sqlx`), Valkey 9 (`redis-rs`), and in-memory test adapters; `pg_advisory_lock` client sync and retention cleanup.
 - `idwick-oidc`: OIDC Discovery, `/oauth/authorize`, `/oauth/token`, `/oauth/userinfo`, `/oauth/revoke`, and `/oauth/logout` (RP-Initiated Logout).
 - `idwick-providers`: `IdentityProvider` registry for Google, GitHub, Discord, Apple, custom OIDC, multi-bot Telegram Auth, Passkeys/WebAuthn, SMTP Email (Magic Links, OTP), optional `Argon2id` passwords with HIBP checks, and 2FA.
 - `idwick-server`: `axum` HTTP server, `ArcSwap<RuntimeConfig>`, hybrid Valkey + local `governor` rate limiter, and `clap` CLI (`serve`, `doctor`, `keys generate-kek`, `keys rotate`).
