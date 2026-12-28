@@ -493,6 +493,26 @@ pub trait UnitOfWork:
 #[async_trait]
 pub trait Storage: Send + Sync {
     async fn begin(&self) -> Result<Box<dyn UnitOfWork>, CoreError>;
+    /// Read-only pool-level lookup of an active (non-revoked, non-expired) session joined with its user.
+    ///
+    /// Pool-backed implementations (e.g. PostgreSQL) override this with a single `SELECT ... JOIN`
+    /// query without `BEGIN`/`COMMIT` transaction overhead.
+    async fn find_active_session_with_user(
+        &self,
+        session_hash: &str,
+        now: OffsetDateTime,
+    ) -> Result<Option<(Session, User)>, CoreError> {
+        let mut tx = self.begin().await?;
+        let result = match tx.find_session_by_hash(session_hash).await? {
+            Some(session) if session.revoked_at.is_none() && session.expires_at > now => tx
+                .find_user_by_id(session.user_id)
+                .await?
+                .map(|user| (session, user)),
+            _ => None,
+        };
+        tx.commit().await?;
+        Ok(result)
+    }
     /// Idempotently synchronizes declaratively configured OAuth clients.
     async fn sync_oauth_clients(&self, clients: &[OAuthClient]) -> Result<usize, CoreError>;
     /// Idempotently synchronizes declaratively configured Telegram bots.
@@ -753,6 +773,9 @@ impl AntiAbuseGuard for NoopAntiAbuseGuard {
 pub struct ClaimsContext {
     pub user: User,
     pub client_id: ClientId,
+    /// Optional pre-loaded `OAuthClient` to avoid a redundant `find_oauth_client` lookup when
+    /// the caller already fetched it.
+    pub client: Option<OAuthClient>,
     pub scopes: Vec<String>,
 }
 

@@ -167,27 +167,12 @@ pub async fn forward_auth(
         let session_hash = sha256_hex(raw_cookie.expose_secret());
         let now = state.clock.now();
 
-        let mut tx = state
+        let authenticated_user = state
             .storage
-            .begin()
-            .await
-            .map_err(|err| ApiProblem::from_core_error(&err))?;
-
-        let authenticated_user = match tx
-            .find_session_by_hash(&session_hash)
+            .find_active_session_with_user(&session_hash, now)
             .await
             .map_err(|err| ApiProblem::from_core_error(&err))?
-        {
-            Some(session) if session.revoked_at.is_none() && session.expires_at > now => tx
-                .find_user_by_id(session.user_id)
-                .await
-                .map_err(|err| ApiProblem::from_core_error(&err))?,
-            _ => None,
-        };
-
-        tx.commit()
-            .await
-            .map_err(|err| ApiProblem::from_core_error(&err))?;
+            .map(|(_session, user)| user);
 
         if let Some(user) = authenticated_user {
             let mut response = StatusCode::OK.into_response();

@@ -39,7 +39,7 @@ pub async fn jwks(State(state): State<AppState>, request_headers: HeaderMap) -> 
         return response;
     }
 
-    let mut response = Response::new(Body::from(cached.serialized_json.to_vec()));
+    let mut response = Response::new(Body::from(cached.serialized_json.clone()));
     *response.status_mut() = StatusCode::OK;
     response
         .headers_mut()

@@ -1386,6 +1386,7 @@ impl OidcService {
                 .enrich(&ClaimsContext {
                     user: user.clone(),
                     client_id,
+                    client: None,
                     scopes: scopes.iter().map(|s| (*s).to_owned()).collect(),
                 })
                 .await?
@@ -1818,6 +1819,7 @@ impl OidcService {
             .enrich(&ClaimsContext {
                 user: user.clone(),
                 client_id: client_id.clone(),
+                client: Some(client.clone()),
                 scopes: scopes.to_vec(),
             })
             .await?;

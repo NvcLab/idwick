@@ -1683,6 +1683,30 @@ impl Storage for MemoryStorage {
         Ok(Box::new(MemoryUnitOfWork { guard, staging }))
     }
 
+    async fn find_active_session_with_user(
+        &self,
+        session_hash: &str,
+        now: OffsetDateTime,
+    ) -> Result<Option<(Session, User)>, CoreError> {
+        if !self.healthy.load(Ordering::SeqCst) {
+            return Err(CoreError::Storage(
+                "in-memory storage marked unhealthy".into(),
+            ));
+        }
+        let guard = self.db.lock().await;
+        let Some(session) = guard.sessions.values().find(|s| {
+            s.session_hash.expose_secret() == session_hash
+                && s.revoked_at.is_none()
+                && s.expires_at > now
+        }) else {
+            return Ok(None);
+        };
+        let Some(user) = guard.users.get(&session.user_id) else {
+            return Ok(None);
+        };
+        Ok(Some((session.clone(), user.clone())))
+    }
+
     async fn sync_oauth_clients(&self, clients: &[OAuthClient]) -> Result<usize, CoreError> {
         if clients.is_empty() {
             return Ok(0);

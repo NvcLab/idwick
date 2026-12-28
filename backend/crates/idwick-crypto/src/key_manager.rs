@@ -4,13 +4,15 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
+use arc_swap::ArcSwapOption;
+use bytes::Bytes;
 use idwick_core::CoreError;
 use idwick_core::clock::Clock;
 use idwick_core::domain::{AuditLogEntry, SigningKey, SigningKeyStatus};
 use idwick_core::ids::{AuditLogId, KeyId};
 use idwick_core::ports::{KeyCipher, Storage};
-use idwick_core::secrets::{ExposeSecret, SecretBox};
-use jsonwebtoken::{TokenData, Validation};
+use idwick_core::secrets::ExposeSecret;
+use jsonwebtoken::{EncodingKey, TokenData, Validation};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use time::{Duration, OffsetDateTime};
@@ -18,7 +20,10 @@ use tokio::sync::Mutex;
 use uuid::{NoContext, Timestamp, Uuid};
 
 use crate::jwk::{JwkSet, PublicJwk, SigningAlgorithm, compute_jwks_etag, generate_keypair};
-use crate::jwt::{decode_jwt_header, sign_jwt, sign_jwt_with_typ, verify_jwt_with_decoded_header};
+use crate::jwt::{
+    PreparedDecodingKey, build_encoding_key, decode_jwt_header, prepare_decoding_key,
+    sign_jwt_with_encoding_key, verify_jwt_with_prepared_key,
+};
 
 /// Minimum cooldown between forced JWKS DB reloads triggered by unknown `kid`s,
 /// preventing unauthenticated PostgreSQL pool exhaustion DoS.
@@ -84,17 +89,18 @@ impl Default for KeyRotationPolicy {
 #[derive(Debug, Clone)]
 pub struct CachedJwks {
     pub jwk_set: JwkSet,
-    pub serialized_json: Arc<[u8]>,
+    pub serialized_json: Bytes,
     pub etag: String,
     pub cached_at: OffsetDateTime,
     /// Upper bound for cache validity (`min(cached_at + jwks_cache_ttl, earliest verify_only expiry)`).
     pub valid_until: OffsetDateTime,
+    decoding_keys: HashMap<String, PreparedDecodingKey>,
 }
 
 struct ActiveSigningMaterial {
     kid: KeyId,
     algorithm: SigningAlgorithm,
-    private_pkcs8: Arc<SecretBox<[u8]>>,
+    encoding_key: Arc<EncodingKey>,
 }
 
 struct CachedActiveKey {
@@ -131,7 +137,7 @@ pub struct KeyManager {
     cipher: Arc<dyn KeyCipher>,
     clock: Arc<dyn Clock>,
     policy: KeyRotationPolicy,
-    jwks_cache: Arc<RwLock<Option<CachedJwks>>>,
+    jwks_cache: Arc<ArcSwapOption<CachedJwks>>,
     active_key_cache: Arc<RwLock<HashMap<SigningAlgorithm, CachedActiveKey>>>,
     reload_lock: Arc<Mutex<()>>,
     jwks_cache_hits: AtomicU64,
@@ -157,7 +163,7 @@ impl KeyManager {
             cipher,
             clock,
             policy,
-            jwks_cache: Arc::new(RwLock::new(None)),
+            jwks_cache: Arc::new(ArcSwapOption::empty()),
             active_key_cache: Arc::new(RwLock::new(HashMap::new())),
             reload_lock: Arc::new(Mutex::new(())),
             jwks_cache_hits: AtomicU64::new(0),
@@ -316,8 +322,8 @@ impl KeyManager {
     }
 
     /// Returns the public JWKS (containing `active` and non-expired `verify_only` keys)
-    /// served from the in-process `Arc<RwLock<...>>` cache with singleflight reload coalescing.
-    pub async fn jwks(&self) -> Result<CachedJwks, CoreError> {
+    /// served from the lock-free `ArcSwapOption` cache with singleflight reload coalescing.
+    pub async fn jwks(&self) -> Result<Arc<CachedJwks>, CoreError> {
         let now = self.clock.now();
         if let Some(cached) = self.read_fresh_jwks_cache(now) {
             self.jwks_cache_hits.fetch_add(1, Ordering::Relaxed);
@@ -332,13 +338,7 @@ impl KeyManager {
     }
 
     fn invalidate_caches(&self) {
-        {
-            let mut guard = self
-                .jwks_cache
-                .write()
-                .unwrap_or_else(std::sync::PoisonError::into_inner);
-            *guard = None;
-        }
+        self.jwks_cache.store(None);
         {
             let mut guard = self
                 .active_key_cache
@@ -382,24 +382,20 @@ impl KeyManager {
         let now = self.clock.now();
         let jwks_has_kid = self
             .read_fresh_jwks_cache(now)
-            .is_some_and(|c| c.jwk_set.keys.iter().any(|k| k.kid == active.kid.as_str()));
+            .is_some_and(|c| c.decoding_keys.contains_key(active.kid.as_str()));
         if !jwks_has_kid {
             let _ = self
                 .reload_jwks_coalesced(ReloadMode::Unconditional)
                 .await?;
         }
 
-        if typ.is_some() {
-            sign_jwt_with_typ(
-                &active.kid,
-                active.algorithm,
-                &active.private_pkcs8,
-                claims,
-                typ,
-            )
-        } else {
-            sign_jwt(&active.kid, active.algorithm, &active.private_pkcs8, claims)
-        }
+        sign_jwt_with_encoding_key(
+            &active.kid,
+            active.algorithm,
+            &active.encoding_key,
+            claims,
+            typ,
+        )
     }
 
     /// Verifies a JWT against `active` or `verify_only` keys in the JWKS cache.
@@ -415,8 +411,8 @@ impl KeyManager {
         let (header, kid) = decode_jwt_header(token)?;
 
         let cached = self.jwks().await?;
-        if let Some(jwk) = cached.jwk_set.keys.iter().find(|k| k.kid == kid.as_str()) {
-            return verify_jwt_with_decoded_header(token, &header, jwk, validation);
+        if let Some(prepared) = cached.decoding_keys.get(kid.as_str()) {
+            return verify_jwt_with_prepared_key(token, &header, prepared, validation);
         }
 
         // Rate-limited reload for cross-process rotations (e.g. `idwick keys rotate`).
@@ -424,13 +420,8 @@ impl KeyManager {
         let now = self.clock.now();
         if now - cached.cached_at >= cooldown {
             let refreshed = self.reload_jwks_coalesced(ReloadMode::RateLimited).await?;
-            if let Some(jwk) = refreshed
-                .jwk_set
-                .keys
-                .iter()
-                .find(|k| k.kid == kid.as_str())
-            {
-                return verify_jwt_with_decoded_header(token, &header, jwk, validation);
+            if let Some(prepared) = refreshed.decoding_keys.get(kid.as_str()) {
+                return verify_jwt_with_prepared_key(token, &header, prepared, validation);
             }
         }
 
@@ -475,15 +466,15 @@ impl KeyManager {
                 "active signing key algorithm mismatch: expected {algorithm}, got {parsed_algorithm}"
             )));
         }
-        let private_pkcs8 = Arc::new(
-            self.cipher
-                .decrypt(active.kek_version, &active.private_key_encrypted)?,
-        );
+        let private_pkcs8 = self
+            .cipher
+            .decrypt(active.kek_version, &active.private_key_encrypted)?;
+        let encoding_key = Arc::new(build_encoding_key(parsed_algorithm, &private_pkcs8)?);
 
         let material = ActiveSigningMaterial {
             kid: active.kid,
             algorithm: parsed_algorithm,
-            private_pkcs8,
+            encoding_key,
         };
 
         let mut guard = self
@@ -496,7 +487,7 @@ impl KeyManager {
                 material: ActiveSigningMaterial {
                     kid: material.kid.clone(),
                     algorithm: material.algorithm,
-                    private_pkcs8: Arc::clone(&material.private_pkcs8),
+                    encoding_key: Arc::clone(&material.encoding_key),
                 },
                 cached_at: now,
             },
@@ -520,27 +511,23 @@ impl KeyManager {
             Some(ActiveSigningMaterial {
                 kid: cached.material.kid.clone(),
                 algorithm: cached.material.algorithm,
-                private_pkcs8: Arc::clone(&cached.material.private_pkcs8),
+                encoding_key: Arc::clone(&cached.material.encoding_key),
             })
         } else {
             None
         }
     }
 
-    fn read_fresh_jwks_cache(&self, now: OffsetDateTime) -> Option<CachedJwks> {
-        let guard = self
-            .jwks_cache
-            .read()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let cached = guard.as_ref()?;
+    fn read_fresh_jwks_cache(&self, now: OffsetDateTime) -> Option<Arc<CachedJwks>> {
+        let cached = self.jwks_cache.load_full()?;
         if now >= cached.cached_at && now < cached.valid_until {
-            Some(cached.clone())
+            Some(cached)
         } else {
             None
         }
     }
 
-    async fn reload_jwks_coalesced(&self, mode: ReloadMode) -> Result<CachedJwks, CoreError> {
+    async fn reload_jwks_coalesced(&self, mode: ReloadMode) -> Result<Arc<CachedJwks>, CoreError> {
         let _lock = self.reload_lock.lock().await;
         let now = self.clock.now();
 
@@ -568,6 +555,7 @@ impl KeyManager {
         self.jwks_reloads.fetch_add(1, Ordering::Relaxed);
 
         let mut public_keys = Vec::new();
+        let mut decoding_keys = HashMap::new();
         let mut valid_until = now + self.policy.jwks_cache_ttl;
 
         for key in all_keys {
@@ -584,6 +572,8 @@ impl KeyManager {
             let jwk: PublicJwk = serde_json::from_value(key.public_jwk).map_err(|err| {
                 CoreError::Crypto(format!("corrupt public_jwk for kid '{}': {err}", key.kid))
             })?;
+            let prepared = prepare_decoding_key(&jwk)?;
+            decoding_keys.insert(jwk.kid.clone(), prepared);
             public_keys.push(jwk);
         }
 
@@ -591,19 +581,16 @@ impl KeyManager {
         let serialized_vec = serde_json::to_vec(&jwk_set)
             .map_err(|err| CoreError::Crypto(format!("failed to serialize JWKS: {err}")))?;
         let etag = compute_jwks_etag(&serialized_vec);
-        let cached = CachedJwks {
+        let cached = Arc::new(CachedJwks {
             jwk_set,
-            serialized_json: Arc::from(serialized_vec),
+            serialized_json: Bytes::from(serialized_vec),
             etag,
             cached_at: now,
             valid_until,
-        };
+            decoding_keys,
+        });
 
-        let mut guard = self
-            .jwks_cache
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        *guard = Some(cached.clone());
+        self.jwks_cache.store(Some(Arc::clone(&cached)));
 
         Ok(cached)
     }
