@@ -1646,16 +1646,21 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
         };
         let created_active = tx.create_invite(&active_invite).await.unwrap();
         assert_eq!(created_active, active_invite);
+        tx.commit().await.unwrap();
 
-        // Duplicate code_hash must fail with Conflict.
+        // Duplicate code_hash must fail with Conflict (isolated tx so Postgres abort does not poison later queries).
+        let mut tx_dup_invite = storage.begin().await.unwrap();
         let dup_invite = RegistrationInvite {
             id: InviteId::new_at(gov_now + Duration::seconds(1)),
             ..active_invite.clone()
         };
         assert!(matches!(
-            tx.create_invite(&dup_invite).await,
+            tx_dup_invite.create_invite(&dup_invite).await,
             Err(CoreError::Conflict(_))
         ));
+        tx_dup_invite.rollback().await.unwrap();
+
+        let mut tx = storage.begin().await.unwrap();
 
         // Create expired and to-be-revoked invites for status filter coverage.
         let expired_invite = RegistrationInvite {
@@ -1714,14 +1719,23 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             redeemed_at: gov_now + Duration::seconds(4),
         };
         tx.record_invite_redemption(&redemption).await.unwrap();
+        tx.commit().await.unwrap();
+
+        // Duplicate redemption conflict in isolated tx (PostgreSQL aborts tx on unique violation).
+        let mut tx_dup_redemption = storage.begin().await.unwrap();
         let dup_redemption = RegistrationInviteRedemption {
             id: InviteRedemptionId::new_at(gov_now + Duration::seconds(5)),
             ..redemption.clone()
         };
         assert!(matches!(
-            tx.record_invite_redemption(&dup_redemption).await,
+            tx_dup_redemption
+                .record_invite_redemption(&dup_redemption)
+                .await,
             Err(CoreError::Conflict(_))
         ));
+        tx_dup_redemption.rollback().await.unwrap();
+
+        let mut tx = storage.begin().await.unwrap();
         let redemptions = tx
             .list_redemptions_for_invite(active_invite.id)
             .await
