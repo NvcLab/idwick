@@ -55,14 +55,17 @@ jobs:
 
       - name: Prune sha-*, sha256-*, and orphaned untagged GHCR versions
         env:
+          GH_ACTOR: ${{ github.actor }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           MIN_AGE_HOURS: ${{ inputs.min_age_hours || '24' }}
         run: |
           python3 - <<'PY'
+          import base64
           import datetime
           import json
           import os
           import re
+          import sys
           import urllib.error
           import urllib.request
 
@@ -80,7 +83,7 @@ jobs:
 
           def gh_request(method, url):
               req = urllib.request.Request(url, method=method, headers=gh_headers)
-              with urllib.request.urlopen(req) as resp:
+              with urllib.request.urlopen(req, timeout=30) as resp:
                   body = resp.read().decode("utf-8")
                   return json.loads(body) if body else None
 
@@ -109,9 +112,19 @@ jobs:
                   return False
 
           def get_ghcr_token():
-              url = f"https://ghcr.io/token?scope=repository:{org.lower()}/{pkg.lower()}:pull"
-              with urllib.request.urlopen(url) as resp:
-                  return json.loads(resp.read().decode("utf-8"))["token"]
+              url = f"https://ghcr.io/token?service=ghcr.io&scope=repository:{org.lower()}/{pkg.lower()}:pull"
+              headers = {}
+              if token:
+                  actor = os.environ.get("GH_ACTOR") or "token"
+                  creds = base64.b64encode(f"{actor}:{token}".encode("utf-8")).decode("ascii")
+                  headers["Authorization"] = f"Basic {creds}"
+              req = urllib.request.Request(url, headers=headers)
+              with urllib.request.urlopen(req, timeout=30) as resp:
+                  payload = json.loads(resp.read().decode("utf-8"))
+              ghcr_token = payload.get("token")
+              if not ghcr_token:
+                  raise RuntimeError("GHCR token response missing 'token' field")
+              return ghcr_token
 
           def get_manifest_children(ghcr_token, tag):
               url = f"https://ghcr.io/v2/{org.lower()}/{pkg.lower()}/manifests/{tag}"
@@ -128,12 +141,20 @@ jobs:
                   },
               )
               try:
-                  with urllib.request.urlopen(req) as resp:
+                  with urllib.request.urlopen(req, timeout=30) as resp:
                       data = json.loads(resp.read().decode("utf-8"))
-              except urllib.error.HTTPError as e:
-                  print(f"Warning: could not fetch manifest for tag {tag}: HTTP {e.code}")
-                  return set()
-              return {m["digest"] for m in data.get("manifests", []) if "digest" in m}
+              except (urllib.error.URLError, json.JSONDecodeError, TimeoutError) as e:
+                  print(
+                      f"ERROR: failed to fetch/parse manifest for kept tag {tag}: {e}; aborting before pruning untagged manifests",
+                      file=sys.stderr,
+                  )
+                  raise
+              if not isinstance(data, dict):
+                  raise RuntimeError(f"Unexpected manifest JSON type for tag {tag}: {type(data).__name__}")
+              manifests = data.get("manifests", [])
+              if not isinstance(manifests, list):
+                  raise RuntimeError(f"Unexpected 'manifests' field type for tag {tag}: {type(manifests).__name__}")
+              return {m["digest"] for m in manifests if isinstance(m, dict) and "digest" in m}
 
           legacy_re = re.compile(r"^(sha-[0-9a-f]+|sha256-[0-9a-f]+(\.att|\.sbom|\.sig)?)$")
 

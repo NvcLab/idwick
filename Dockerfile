@@ -12,7 +12,7 @@ RUN npm run build
 
 FROM rust:1-trixie AS chef
 
-RUN cargo install cargo-chef --locked
+RUN cargo install cargo-chef --locked --version 0.1.79
 WORKDIR /app/backend
 
 FROM chef AS planner
@@ -26,8 +26,7 @@ COPY --from=planner /app/backend/recipe.json recipe.json
 RUN cargo chef cook --release --locked --recipe-path recipe.json
 
 COPY backend/ ./
-RUN cargo build --release --locked --bin idwick \
-    && strip /app/backend/target/release/idwick
+RUN cargo build --release --locked --bin idwick
 
 FROM gcr.io/distroless/cc-debian13:nonroot AS runtime
 

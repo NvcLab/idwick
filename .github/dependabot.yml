@@ -24,6 +24,13 @@ updates:
       - "ci"
 
   - package-ecosystem: "npm"
+    directory: "/frontend"
+    schedule:
+      interval: "weekly"
+    labels:
+      - "dependencies"
+
+  - package-ecosystem: "npm"
     directory: "/sdks/typescript"
     schedule:
       interval: "weekly"
@@ -32,6 +39,13 @@ updates:
 
   - package-ecosystem: "uv"
     directory: "/sdks/python"
+    schedule:
+      interval: "weekly"
+    labels:
+      - "dependencies"
+
+  - package-ecosystem: "cargo"
+    directory: "/sdks/rust/idwick-sdk"
     schedule:
       interval: "weekly"
     labels:

@@ -48,7 +48,7 @@ Both light and dark themes avoid pure black (`#000000`) and support runtime `pri
 - **Navigation:** collapsible left sidebar (`248px` expanded, `68px` icon rail on desktop; slide-over `Sheet` drawer below `1024px`) with grouped sections (*Overview*, *Directory*, *Applications*, *Integrations*, *Security & Tools*) and a `layoutId` active indicator.
 - **Data tables (`@tanstack/react-table`):** shared `DataTable` component for Clients, Users, Audit Logs, and Telegram Bots with debounced search (300ms), filter chips, sticky headers, tabular numbers, empty states with actions, skeleton rows, and pagination footer (`Showing X–Y of Z • Page A of B`).
 - **Forms and dialogs:** label above input, inline Zod validation errors under invalid fields, API errors (`ProblemAlert`) rendered inside open dialogs. Destructive actions require `AlertDialog` confirmation.
-- **Feedback:** `Sonner` toasts at bottom-right for mutations (saved profile, copied snippet, rotated secret, revoked session).
+- **Feedback:** `@base-ui/react` toasts at bottom-right for mutations (saved profile, copied snippet, rotated secret, revoked session).
 - **Loaders:** dimension-matched `Skeleton` placeholders instead of raw `"Loading..."` strings.
 
 ## 5. Layout rules

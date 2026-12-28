@@ -17,7 +17,7 @@ Stateless, OpenAPI 3.1-backed SDKs for **[idwick](../README.md)**.
 
 ## Regenerating OpenAPI models
 
-Both SDKs generate DTO types from `idwick`'s OpenAPI 3.1 schema and are checked for drift in CI:
+The TypeScript (`@idwick/sdk`) and Python (`idwick`) SDKs generate DTO types from `idwick`'s OpenAPI 3.1 schema and are checked for drift in CI, while the Rust SDK (`idwick-sdk`) maintains hand-written typed structs verified by its own CI test suite:
 
 ```bash
 # 1. Export the current OpenAPI 3.1 schema (no DB/Valkey required)

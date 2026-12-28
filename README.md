@@ -84,7 +84,7 @@ See [`docs/roadmap.md`](docs/roadmap.md) for the full milestone breakdown and [G
 | Milestone | Scope | Status |
 | :--- | :--- | :--- |
 | `v0.1` | 6-crate workspace, PG 16+ / Valkey 9, EdDSA JWKS + KEK rotation, OIDC Core, rate limiting, security test suite, CLI | Released (`v0.1.0`) |
-| `v0.2` | Google OAuth2/OIDC, SSO sessions, OpenAPI 3.1, `/profile`, RBAC Admin API & optional React SPA, ForwardAuth, GHCR | Released (`v0.2.1`) |
+| `v0.2` | Google OAuth2/OIDC, SSO sessions, OpenAPI 3.1, `/profile`, RBAC Admin API & optional React SPA, ForwardAuth, GHCR | Released (`v0.2.0`) |
 | `v0.3` | Multi-bot Telegram Mini App / Widget / OTP, explicit account linking, GitHub/Discord/Apple/custom OIDC, Python & TS SDKs | Released (`v0.3.0`) |
 | `v0.4` | Passkeys / WebAuthn (`webauthn-rs`), Conditional UI passwordless sign-in | Released (`v0.4.0`) |
 | `v0.5` | Optional Email + Password (`Argon2id` + HIBP), Magic Links, Email OTP, anti-abuse, 2FA (TOTP / Email OTP / WebAuthn / Backup Codes) | Released (`v0.5.0`) |
