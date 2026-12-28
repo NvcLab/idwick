@@ -13,7 +13,7 @@
 - [x] **Cryptography and JWKS:** `EdDSA` (`Ed25519`), `AES-256-GCM` KEK encryption (`kek_version`), zero-downtime key rotation (`active` -> `verify_only` -> `retired`), in-process JWKS cache, `Cache-Control` + `ETag`.
 - [x] **OIDC core:** Discovery, `/oauth/authorize` (exact `redirect_uri`, mandatory PKCE `S256`, `state`/`nonce`, atomic `GETDEL` `auth_code`), `/oauth/token` (15m JWT + 30d rotating refresh tokens with family reuse detection), `/oauth/userinfo`, `/oauth/revoke`, `/oauth/logout` (RP-Initiated Logout), `TRUSTED_PROXIES`, Valkey/local-fallback rate limiting, and security test suite.
 
-## `v0.2` — Google auth, headless API, admin, and SPA UI (released as `v0.2.1`)
+## `v0.2` — Google auth, headless API, admin, and SPA UI (released as `v0.2.0`)
 
 - [x] **Authentication and sessions:** `IdentityProvider` trait + Google OAuth2/OIDC (`provider_user_id` matching, JIT provisioning, cached upstream Discovery/JWKS, `reqwest` timeouts), `HttpOnly; Secure; SameSite=Lax` SSO sessions.
 - [x] **Headless API:** OpenAPI 3.1 (`utoipa` + `/docs`), RFC 9457 Problem Details errors, generated TypeScript types/clients (`orval`), `/api/v1/profile`, and `/api/v1/sessions`.

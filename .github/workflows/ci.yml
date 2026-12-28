@@ -26,23 +26,23 @@ jobs:
         working-directory: backend
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install mold linker
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends mold
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
 
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2
         with:
           tool: cargo-nextest
 
       - name: Cache Cargo artifacts
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: "backend -> target"
 
@@ -65,7 +65,7 @@ jobs:
         run: cargo run --locked --bin idwick -- openapi > /tmp/idwick-openapi.json
 
       - name: Upload OpenAPI schema artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: idwick-openapi
           path: /tmp/idwick-openapi.json
@@ -125,13 +125,13 @@ jobs:
         working-directory: backend
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
 
       - name: Cache Cargo artifacts
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: "backend -> target"
           shared-key: "storage-integration"
@@ -151,18 +151,26 @@ jobs:
         working-directory: backend
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install cargo-audit and cargo-deny
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@b36b4e6350e00acc48a8ae693c5e5a637a0b4786 # v2
         with:
           tool: cargo-audit,cargo-deny
 
-      - name: Run cargo-audit
+      - name: Run cargo-audit (backend)
         run: cargo audit --file Cargo.lock
 
-      - name: Run cargo-deny
+      - name: Run cargo-deny (backend)
         run: cargo deny check
+
+      - name: Run cargo-audit (Rust SDK)
+        working-directory: .
+        run: cargo audit --file sdks/rust/idwick-sdk/Cargo.lock
+
+      - name: Run cargo-deny (Rust SDK)
+        working-directory: .
+        run: cargo deny --manifest-path sdks/rust/idwick-sdk/Cargo.toml --config backend/deny.toml check
 
   frontend:
     name: Frontend (OpenAPI drift, lint, typecheck, test, build)
@@ -170,18 +178,18 @@ jobs:
     needs: [rust]
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Download OpenAPI schema artifact
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: idwick-openapi
           path: /tmp
 
       - name: Setup Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: "22"
+          node-version: "24"
           cache: "npm"
           cache-dependency-path: "frontend/package-lock.json"
 
@@ -216,7 +224,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Validate docker-compose.yml
         env:
@@ -235,18 +243,18 @@ jobs:
     needs: [rust]
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Download OpenAPI schema artifact
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: idwick-openapi
           path: /tmp
 
       - name: Setup Node.js
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: "22"
+          node-version: "24"
           cache: "npm"
           cache-dependency-path: "sdks/typescript/package-lock.json"
 
@@ -278,16 +286,16 @@ jobs:
     needs: [rust]
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Download OpenAPI schema artifact
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: idwick-openapi
           path: /tmp
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v7
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
         with:
           enable-cache: true
           cache-dependency-glob: "sdks/python/uv.lock"
@@ -337,23 +345,29 @@ jobs:
         working-directory: sdks/rust/idwick-sdk
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
 
       - name: Cache Cargo artifacts
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: "sdks/rust/idwick-sdk -> target"
 
       - name: Check formatting
         run: cargo fmt -- --check
 
-      - name: Run Clippy
-        run: cargo clippy --all-targets --all-features --locked -- -D warnings
+      - name: Run Clippy (no default features)
+        run: cargo clippy --locked --no-default-features --all-targets -- -D warnings
 
-      - name: Run tests
-        run: cargo test --all-features --locked
+      - name: Run tests (no default features)
+        run: cargo test --locked --no-default-features
+
+      - name: Run Clippy (all features)
+        run: cargo clippy --locked --all-features --all-targets -- -D warnings
+
+      - name: Run tests (all features)
+        run: cargo test --locked --all-features
