@@ -15,9 +15,9 @@ use idwick_core::domain::{
     UserAccountStatus, UserAlertPreferences, UserCredential, UserIdentity, UserKnownDevice,
     UserMfaBackupCode, UserMfaSettings, UserRole, WebhookEndpoint, validate_client_role,
     validate_custom_claims_config, validate_default_acr_values, validate_default_max_age_secs,
-    validate_known_device_fields, validate_security_alerts_cooldown_secs,
-    validate_security_alerts_revoke_link_ttl_secs, validate_sensitive_action_max_age_secs,
-    validate_suspended_reason, validate_user_preferences,
+    validate_known_device_fields, validate_privacy_deletion_grace_period_days,
+    validate_security_alerts_cooldown_secs, validate_security_alerts_revoke_link_ttl_secs,
+    validate_sensitive_action_max_age_secs, validate_suspended_reason, validate_user_preferences,
 };
 use idwick_core::ids::{
     AuditLogId, ClientId, ClientSessionId, CredentialId, IdentityId, InviteId, InviteRedemptionId,
@@ -140,20 +140,51 @@ fn validate_user_status_fields(user: &User) -> Result<(), CoreError> {
                 || user.suspended_by.is_some()
                 || user.suspended_reason.is_some()
                 || user.suspended_reason_public
+                || user.deletion_requested_at.is_some()
+                || user.scheduled_deletion_at.is_some()
             {
                 return Err(CoreError::InvalidInput(
-                    "active user must not have suspension metadata".into(),
+                    "active user must not have suspension or deletion metadata".into(),
                 ));
             }
         }
         UserAccountStatus::Banned => {
-            if user.suspended_until.is_some() {
+            if user.suspended_until.is_some()
+                || user.deletion_requested_at.is_some()
+                || user.scheduled_deletion_at.is_some()
+            {
                 return Err(CoreError::InvalidInput(
-                    "banned user must not have suspended_until".into(),
+                    "banned user must not have suspended_until or deletion metadata".into(),
                 ));
             }
         }
-        UserAccountStatus::Suspended => {}
+        UserAccountStatus::Suspended => {
+            if user.deletion_requested_at.is_some() || user.scheduled_deletion_at.is_some() {
+                return Err(CoreError::InvalidInput(
+                    "suspended user must not have deletion metadata".into(),
+                ));
+            }
+        }
+        UserAccountStatus::PendingDeletion => {
+            if user.suspended_until.is_some()
+                || user.suspended_at.is_some()
+                || user.suspended_by.is_some()
+                || user.suspended_reason.is_some()
+                || user.suspended_reason_public
+            {
+                return Err(CoreError::InvalidInput(
+                    "pending_deletion user must not have suspension metadata".into(),
+                ));
+            }
+            match (user.deletion_requested_at, user.scheduled_deletion_at) {
+                (Some(requested), Some(scheduled)) if scheduled >= requested => {}
+                _ => {
+                    return Err(CoreError::InvalidInput(
+                        "pending_deletion user must have valid deletion_requested_at and scheduled_deletion_at".into(),
+                    ));
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -354,6 +385,8 @@ impl UserRepo for MemoryUnitOfWork {
         user.suspended_reason = validated_reason;
         user.suspended_by = actor_id;
         user.suspended_at = Some(now);
+        user.deletion_requested_at = None;
+        user.scheduled_deletion_at = None;
         user.updated_at = now;
         Ok(user.clone())
     }
@@ -376,6 +409,8 @@ impl UserRepo for MemoryUnitOfWork {
         user.suspended_reason = validated_reason;
         user.suspended_by = actor_id;
         user.suspended_at = Some(now);
+        user.deletion_requested_at = None;
+        user.scheduled_deletion_at = None;
         user.updated_at = now;
         Ok(user.clone())
     }
@@ -390,6 +425,8 @@ impl UserRepo for MemoryUnitOfWork {
         user.suspended_reason_public = false;
         user.suspended_by = None;
         user.suspended_at = None;
+        user.deletion_requested_at = None;
+        user.scheduled_deletion_at = None;
         user.updated_at = now;
         Ok(user.clone())
     }
@@ -404,11 +441,81 @@ impl UserRepo for MemoryUnitOfWork {
                 user.suspended_reason_public = false;
                 user.suspended_by = None;
                 user.suspended_at = None;
+                user.deletion_requested_at = None;
+                user.scheduled_deletion_at = None;
                 user.updated_at = now;
                 count = count.saturating_add(1);
             }
         }
         Ok(count)
+    }
+
+    async fn schedule_user_deletion(
+        &mut self,
+        id: UserId,
+        requested_at: OffsetDateTime,
+        scheduled_deletion_at: OffsetDateTime,
+        now: OffsetDateTime,
+    ) -> Result<User, CoreError> {
+        if scheduled_deletion_at < requested_at {
+            return Err(CoreError::InvalidInput(
+                "scheduled_deletion_at must not be before deletion_requested_at".into(),
+            ));
+        }
+        let Some(user) = self.staging.users.get_mut(&id) else {
+            return Err(CoreError::NotFound(format!("user {id}")));
+        };
+        user.status = UserAccountStatus::PendingDeletion;
+        user.suspended_until = None;
+        user.suspended_reason = None;
+        user.suspended_reason_public = false;
+        user.suspended_by = None;
+        user.suspended_at = None;
+        user.deletion_requested_at = Some(requested_at);
+        user.scheduled_deletion_at = Some(scheduled_deletion_at);
+        user.updated_at = now;
+        Ok(user.clone())
+    }
+
+    async fn cancel_user_deletion(
+        &mut self,
+        id: UserId,
+        now: OffsetDateTime,
+    ) -> Result<User, CoreError> {
+        let Some(user) = self.staging.users.get_mut(&id) else {
+            return Err(CoreError::NotFound(format!("user {id}")));
+        };
+        user.status = UserAccountStatus::Active;
+        user.suspended_until = None;
+        user.suspended_reason = None;
+        user.suspended_reason_public = false;
+        user.suspended_by = None;
+        user.suspended_at = None;
+        user.deletion_requested_at = None;
+        user.scheduled_deletion_at = None;
+        user.updated_at = now;
+        Ok(user.clone())
+    }
+
+    async fn find_users_due_for_deletion(
+        &mut self,
+        now: OffsetDateTime,
+        limit: u32,
+    ) -> Result<Vec<User>, CoreError> {
+        let cap = usize::try_from(limit.clamp(1, 500)).unwrap_or(100);
+        let mut due: Vec<User> = self
+            .staging
+            .users
+            .values()
+            .filter(|u| {
+                u.status == UserAccountStatus::PendingDeletion
+                    && u.scheduled_deletion_at.is_some_and(|at| at <= now)
+            })
+            .cloned()
+            .collect();
+        due.sort_by_key(|u| (u.scheduled_deletion_at, u.id));
+        due.truncate(cap);
+        Ok(due)
     }
 
     async fn delete_user(&mut self, id: UserId) -> Result<bool, CoreError> {
@@ -419,6 +526,9 @@ impl UserRepo for MemoryUnitOfWork {
             self.staging.sessions.retain(|_, row| row.user_id != id);
             self.staging
                 .refresh_tokens
+                .retain(|_, row| row.user_id != id);
+            self.staging
+                .oidc_client_sessions
                 .retain(|_, row| row.user_id != id);
             self.staging.mfa_settings.remove(&id);
             self.staging
@@ -1357,6 +1467,7 @@ impl GovernanceSettingsRepo for MemoryUnitOfWork {
             settings.security_alerts_revoke_link_ttl_secs,
         )?;
         validate_security_alerts_cooldown_secs(settings.security_alerts_cooldown_secs)?;
+        validate_privacy_deletion_grace_period_days(settings.privacy_deletion_grace_period_days)?;
         self.staging.governance_settings = Some(settings.clone());
         Ok(settings.clone())
     }

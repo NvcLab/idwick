@@ -1105,14 +1105,19 @@ pub async fn login_passkey_finish(
             ));
         };
 
-        let user =
-            match crate::http::problem::ensure_user_active_or_reset(tx.as_mut(), user, now).await {
-                Ok(active_user) => active_user,
-                Err(problem) => {
-                    let _ = tx.rollback().await;
-                    return Err(problem);
-                }
-            };
+        let user = match crate::http::problem::ensure_user_can_login_or_reset(
+            tx.as_mut(),
+            user,
+            now,
+        )
+        .await
+        {
+            Ok(active_user) => active_user,
+            Err(problem) => {
+                let _ = tx.rollback().await;
+                return Err(problem);
+            }
+        };
 
         let has_passkey_stepup = tx
             .get_mfa_settings(user.id)

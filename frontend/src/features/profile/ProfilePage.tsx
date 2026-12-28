@@ -16,6 +16,7 @@ import { ProtectedRoute } from '@/components/layout/ProtectedRoute'
 import { FadeIn } from '@/components/motion/MotionPrimitives'
 import { ConnectedAccountsSection } from '@/features/profile/ConnectedAccountsSection'
 import { PasswordSection } from '@/features/profile/PasswordSection'
+import { PendingDeletionScreen } from '@/features/profile/PrivacyDataSection'
 import { ProfileDetailsSection } from '@/features/profile/ProfileDetailsSection'
 import { PROFILE_QUERY_KEY } from '@/hooks/useProfile'
 import { useBranding } from '@/lib/branding-context'
@@ -46,6 +47,11 @@ const SupportAccessSection = lazy(() =>
     default: m.SupportAccessSection,
   })),
 )
+const PrivacyDataSection = lazy(() =>
+  import('@/features/profile/PrivacyDataSection').then((m) => ({
+    default: m.PrivacyDataSection,
+  })),
+)
 
 const SECTION_PATH: Record<ProfileSectionId, string> = {
   general: '/profile',
@@ -53,6 +59,7 @@ const SECTION_PATH: Record<ProfileSectionId, string> = {
   security: '/profile/security',
   sessions: '/profile/sessions',
   activity: '/profile/activity',
+  privacy: '/profile/privacy',
 }
 
 function ProfileContent({ profile }: { profile: ProfileResponse }) {
@@ -81,9 +88,11 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
     }
   })
 
+  const isPendingDeletion = profile.status === 'pending_deletion'
+
   const sessionsQuery = useQuery({
     queryKey: ['sessions'],
-    enabled: activeSection === 'general' || activeSection === 'sessions',
+    enabled: !isPendingDeletion && (activeSection === 'general' || activeSection === 'sessions'),
     queryFn: async ({ signal }) => {
       const res = await listSessions({ signal })
       if (res.status !== 200) {
@@ -96,7 +105,9 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
   const passkeysQuery = useQuery({
     queryKey: PASSKEYS_QUERY_KEY,
     enabled:
-      passkeysEnabled && (activeSection === 'security' || activeSection === 'connections'),
+      !isPendingDeletion &&
+      passkeysEnabled &&
+      (activeSection === 'security' || activeSection === 'connections'),
     queryFn: ({ signal }) => listPasskeys(signal),
   })
 
@@ -128,6 +139,8 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
       targetPath = SECTION_PATH.sessions
     } else if (tab === 'activity') {
       targetPath = SECTION_PATH.activity
+    } else if (tab === 'privacy') {
+      targetPath = SECTION_PATH.privacy
     }
 
     if (targetPath && location.pathname !== targetPath) {
@@ -169,6 +182,14 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
       title: t('profile.sections.activity'),
       subtitle: t('profile.sections.activityDesc'),
     },
+    privacy: {
+      title: t('profile.sections.privacy'),
+      subtitle: t('profile.sections.privacyDesc'),
+    },
+  }
+
+  if (isPendingDeletion) {
+    return <PendingDeletionScreen profile={profile} />
   }
 
   const currentHeader = headerMeta[activeSection]
@@ -222,6 +243,8 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
             </div>
           ) : activeSection === 'activity' ? (
             <SecurityActivitySection />
+          ) : activeSection === 'privacy' ? (
+            <PrivacyDataSection profile={profile} />
           ) : (
             <SecuritySessionsSection />
           )}

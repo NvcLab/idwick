@@ -928,6 +928,8 @@ pub async fn get_user_detail(
         suspended_reason_public: normalized.suspended_reason_public,
         suspended_by: normalized.suspended_by.map(|id| id.as_uuid()),
         suspended_at: normalized.suspended_at,
+        deletion_requested_at: normalized.deletion_requested_at,
+        scheduled_deletion_at: normalized.scheduled_deletion_at,
     }))
 }
 

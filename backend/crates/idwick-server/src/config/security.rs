@@ -124,6 +124,66 @@ pub fn validate_security_alerts_config(
     })
 }
 
+fn default_privacy_deletion_grace_period_days() -> u32 {
+    idwick_core::domain::DEFAULT_PRIVACY_DELETION_GRACE_PERIOD_DAYS
+}
+
+/// Declarative YAML/env defaults for GDPR personal data export and self-service account deletion
+/// (`privacy.*` / `PRIVACY_*`).
+///
+/// May be overridden at runtime via PostgreSQL `governance_settings` (`/admin/settings`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PrivacyServerConfig {
+    #[serde(default = "default_true")]
+    pub data_export_enabled: bool,
+    #[serde(default)]
+    pub account_deletion_mode: idwick_core::domain::AccountDeletionMode,
+    #[serde(default = "default_privacy_deletion_grace_period_days")]
+    pub deletion_grace_period_days: u32,
+}
+
+impl Default for PrivacyServerConfig {
+    fn default() -> Self {
+        Self {
+            data_export_enabled: idwick_core::domain::DEFAULT_PRIVACY_DATA_EXPORT_ENABLED,
+            account_deletion_mode: idwick_core::domain::AccountDeletionMode::Disabled,
+            deletion_grace_period_days: default_privacy_deletion_grace_period_days(),
+        }
+    }
+}
+
+/// Validated hot-reloadable privacy defaults stored in `RuntimeConfig`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrivacyRuntimeConfig {
+    pub data_export_enabled: bool,
+    pub account_deletion_mode: idwick_core::domain::AccountDeletionMode,
+    pub deletion_grace_period_days: u32,
+}
+
+impl Default for PrivacyRuntimeConfig {
+    fn default() -> Self {
+        Self {
+            data_export_enabled: idwick_core::domain::DEFAULT_PRIVACY_DATA_EXPORT_ENABLED,
+            account_deletion_mode: idwick_core::domain::AccountDeletionMode::Disabled,
+            deletion_grace_period_days: default_privacy_deletion_grace_period_days(),
+        }
+    }
+}
+
+/// Validates declarative `privacy.*` configuration.
+pub fn validate_privacy_config(cfg: &PrivacyServerConfig) -> anyhow::Result<PrivacyRuntimeConfig> {
+    let deletion_grace_period_days =
+        idwick_core::domain::validate_privacy_deletion_grace_period_days(
+            cfg.deletion_grace_period_days,
+        )
+        .map_err(|err| anyhow::anyhow!("invalid privacy.deletion_grace_period_days: {err}"))?;
+    Ok(PrivacyRuntimeConfig {
+        data_export_enabled: cfg.data_export_enabled,
+        account_deletion_mode: cfg.account_deletion_mode,
+        deletion_grace_period_days,
+    })
+}
+
 fn default_outbound_connect_timeout_secs() -> u64 {
     3
 }

@@ -303,6 +303,7 @@ fn config_fails_fast_when_master_encryption_key_missing_or_invalid() {
         registration: Default::default(),
         security: Default::default(),
         security_alerts: Default::default(),
+        privacy: Default::default(),
         outbound: Default::default(),
         audit_export: Default::default(),
         oauth_clients: Vec::new(),

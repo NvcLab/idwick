@@ -389,7 +389,10 @@ export function UserInspectorDialog({ userId, onClose }: UserInspectorDialogProp
                   suspendedReason={detail.suspended_reason}
                   suspendedReasonPublic={Boolean(detail.suspended_reason_public)}
                   suspendedAt={detail.suspended_at}
+                  deletionRequestedAt={detail.deletion_requested_at}
+                  scheduledDeletionAt={detail.scheduled_deletion_at}
                   onError={setActionError}
+                  onUserDeleted={onClose}
                 />
 
                 <UserRolesAndImpersonationSection

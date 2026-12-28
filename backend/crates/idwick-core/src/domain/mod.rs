@@ -19,12 +19,14 @@ pub use alerts::{
     validate_security_alerts_revoke_link_ttl_secs,
 };
 pub use governance::{
-    InviteStatus, MAX_ALLOWED_EMAIL_DOMAINS, MAX_EMAIL_DOMAIN_LEN, MAX_INVITE_CODE_LEN,
-    MAX_INVITE_NOTE_LEN, MAX_INVITE_PREFIX_LEN, MAX_INVITE_USES, MIN_INVITE_CODE_LEN,
-    MIN_INVITE_PREFIX_LEN, RegistrationInvite, RegistrationInviteRedemption, RegistrationMode,
-    StoredGovernanceSettings, extract_email_domain, is_email_domain_allowed,
-    normalize_allowed_email_domains, normalize_email_domain, normalize_invite_code,
-    validate_invite_note,
+    AccountDeletionMode, DEFAULT_PRIVACY_DATA_EXPORT_ENABLED,
+    DEFAULT_PRIVACY_DELETION_GRACE_PERIOD_DAYS, InviteStatus, MAX_ALLOWED_EMAIL_DOMAINS,
+    MAX_EMAIL_DOMAIN_LEN, MAX_INVITE_CODE_LEN, MAX_INVITE_NOTE_LEN, MAX_INVITE_PREFIX_LEN,
+    MAX_INVITE_USES, MAX_PRIVACY_DELETION_GRACE_PERIOD_DAYS, MIN_INVITE_CODE_LEN,
+    MIN_INVITE_PREFIX_LEN, MIN_PRIVACY_DELETION_GRACE_PERIOD_DAYS, RegistrationInvite,
+    RegistrationInviteRedemption, RegistrationMode, StoredGovernanceSettings, extract_email_domain,
+    is_email_domain_allowed, normalize_allowed_email_domains, normalize_email_domain,
+    normalize_invite_code, validate_invite_note, validate_privacy_deletion_grace_period_days,
 };
 pub use user_agent::{
     DeviceType, MAX_USER_AGENT_LEN, ParsedUserAgent, parse_user_agent, sanitize_user_agent,
@@ -357,7 +359,7 @@ impl FromStr for UserRole {
 /// Maximum allowed length (in Unicode scalar values) for `users.suspended_reason`.
 pub const MAX_SUSPENDED_REASON_LEN: usize = 500;
 
-/// Account moderation status for a user (`users.status`).
+/// Account moderation and lifecycle status for a user (`users.status`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum UserAccountStatus {
@@ -365,6 +367,7 @@ pub enum UserAccountStatus {
     Active,
     Suspended,
     Banned,
+    PendingDeletion,
 }
 
 impl UserAccountStatus {
@@ -374,6 +377,7 @@ impl UserAccountStatus {
             Self::Active => "active",
             Self::Suspended => "suspended",
             Self::Banned => "banned",
+            Self::PendingDeletion => "pending_deletion",
         }
     }
 }
@@ -392,6 +396,7 @@ impl FromStr for UserAccountStatus {
             "active" => Ok(Self::Active),
             "suspended" => Ok(Self::Suspended),
             "banned" => Ok(Self::Banned),
+            "pending_deletion" => Ok(Self::PendingDeletion),
             _ => Err(CoreError::InvalidInput(format!(
                 "unknown user account status: '{s}'"
             ))),
@@ -446,6 +451,10 @@ pub struct User {
     pub suspended_by: Option<UserId>,
     #[serde(default, with = "time::serde::rfc3339::option")]
     pub suspended_at: Option<OffsetDateTime>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub deletion_requested_at: Option<OffsetDateTime>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub scheduled_deletion_at: Option<OffsetDateTime>,
     pub locale: Option<String>,
     pub zoneinfo: Option<String>,
     pub preferences: Value,
@@ -465,6 +474,7 @@ impl User {
         match self.status {
             UserAccountStatus::Active => UserAccountStatus::Active,
             UserAccountStatus::Banned => UserAccountStatus::Banned,
+            UserAccountStatus::PendingDeletion => UserAccountStatus::PendingDeletion,
             UserAccountStatus::Suspended => {
                 if self.suspended_until.is_some_and(|until| until <= now) {
                     UserAccountStatus::Active
@@ -479,6 +489,12 @@ impl User {
     #[must_use]
     pub fn is_active(&self, now: OffsetDateTime) -> bool {
         self.effective_status(now) == UserAccountStatus::Active
+    }
+
+    /// Returns `true` when the user account is currently scheduled for deletion.
+    #[must_use]
+    pub fn is_pending_deletion(&self) -> bool {
+        self.status == UserAccountStatus::PendingDeletion
     }
 
     /// Returns `true` when the persisted row still holds an expired temporary suspension.
@@ -1426,6 +1442,8 @@ pub const OUTBOX_TOPIC_AUDIT_EXPORT: &str = "audit.export";
 pub const OUTBOX_TOPIC_EMAIL_INVITE: &str = "email.invite";
 /// Outbox topic for asynchronous multi-channel new-device/new-IP login security alerts.
 pub const OUTBOX_TOPIC_SECURITY_ALERT_NEW_LOGIN: &str = "security_alert.new_login";
+/// Outbox topic for localized account-deletion-scheduled confirmation emails.
+pub const OUTBOX_TOPIC_EMAIL_ACCOUNT_DELETION_SCHEDULED: &str = "email.account_deletion_scheduled";
 
 /// Default maximum delivery attempts before an outbox event moves to `dead_letter`.
 pub const DEFAULT_OUTBOX_MAX_ATTEMPTS: u32 = 8;
@@ -1439,6 +1457,8 @@ pub const SUPPORTED_WEBHOOK_EVENTS: &[&str] = &[
     "user.created",
     "user.updated",
     "user.deleted",
+    "user.deletion_scheduled",
+    "user.deletion_cancelled",
     "user.suspended",
     "user.banned",
     "user.unsuspended",

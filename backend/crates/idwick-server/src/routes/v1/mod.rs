@@ -16,6 +16,7 @@ pub mod forward;
 pub mod impersonation;
 pub mod mfa;
 pub mod password;
+pub mod privacy;
 pub mod profile;
 pub mod session_events;
 pub mod sessions;
@@ -387,6 +388,12 @@ pub fn router(state: AppState) -> Router<AppState> {
             "/api/v1/profile/alerts",
             get(alerts::get_profile_alerts).patch(alerts::patch_profile_alerts),
         )
+        .route("/api/v1/profile/export", get(privacy::export_profile_data))
+        .route("/api/v1/profile/delete", post(privacy::delete_account))
+        .route(
+            "/api/v1/profile/delete/cancel",
+            post(privacy::cancel_account_deletion),
+        )
         .route(
             "/api/v1/sessions",
             get(sessions::list_sessions).delete(sessions::revoke_other_sessions),
@@ -466,6 +473,14 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(
             "/api/v1/admin/users/{id}/unsuspend",
             post(admin_moderation::unsuspend_user),
+        )
+        .route(
+            "/api/v1/admin/users/{id}/deletion/cancel",
+            post(privacy::admin_cancel_user_deletion),
+        )
+        .route(
+            "/api/v1/admin/users/{id}/deletion/execute",
+            post(privacy::admin_execute_user_deletion),
         )
         .route(
             "/api/v1/admin/users/{id}/roles",

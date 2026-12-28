@@ -74,6 +74,18 @@ pub struct ProfileResponse {
     pub role: String,
     #[serde(default = "default_active_status")]
     pub status: String,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "time::serde::rfc3339::option"
+    )]
+    pub deletion_requested_at: Option<OffsetDateTime>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "time::serde::rfc3339::option"
+    )]
+    pub scheduled_deletion_at: Option<OffsetDateTime>,
     pub locale: Option<String>,
     pub zoneinfo: Option<String>,
     pub preferences: Value,
@@ -99,6 +111,8 @@ impl ProfileResponse {
             has_password: false,
             role: user.role.as_str().to_owned(),
             status: user.status.as_str().to_owned(),
+            deletion_requested_at: user.deletion_requested_at,
+            scheduled_deletion_at: user.scheduled_deletion_at,
             locale: user.locale.clone(),
             zoneinfo: user.zoneinfo.clone(),
             preferences: user.preferences.clone(),
@@ -381,6 +395,12 @@ pub struct UiConfigResponse {
     pub invite_required: bool,
     /// Active admin impersonation mode: `"disabled" | "admin_request" | "user_code" | "admin_only"`.
     pub impersonation_mode: String,
+    /// Whether signed-in users may download an allowlisted JSON personal data export.
+    pub data_export_enabled: bool,
+    /// Self-service account deletion mode: `"disabled" | "grace_period" | "immediate"`.
+    pub account_deletion_mode: String,
+    /// Grace period in days before scheduled account deletion executes (`1..=90`).
+    pub deletion_grace_period_days: u32,
     pub anti_abuse: AntiAbuseUiConfigDto,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub telegram: Option<TelegramUiConfigDto>,

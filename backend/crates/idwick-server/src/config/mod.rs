@@ -42,10 +42,10 @@ pub use registration::{
 pub use security::{
     AntiAbuseProviderKind, AntiAbuseRuntimeConfig, AntiAbuseServerConfig, AuditExportConfig,
     AuditExportSink, AuditExportSyslogConfig, AuditExportWebhookConfig, ImpersonationMode,
-    ImpersonationRuntimeConfig, ImpersonationServerConfig, OutboundConfig,
-    SecurityAlertsRuntimeConfig, SecurityAlertsServerConfig, SecurityRuntimeConfig,
-    SecurityServerConfig, SyslogTransport, validate_anti_abuse_config,
-    validate_security_alerts_config, validate_security_config,
+    ImpersonationRuntimeConfig, ImpersonationServerConfig, OutboundConfig, PrivacyRuntimeConfig,
+    PrivacyServerConfig, SecurityAlertsRuntimeConfig, SecurityAlertsServerConfig,
+    SecurityRuntimeConfig, SecurityServerConfig, SyslogTransport, validate_anti_abuse_config,
+    validate_privacy_config, validate_security_alerts_config, validate_security_config,
 };
 pub use server::{
     BrandingConfig, CryptoConfig, DatabaseConfig, DeclarativeOAuthClientConfig, InternalConfig,
@@ -95,6 +95,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub security_alerts: SecurityAlertsServerConfig,
     #[serde(default)]
+    pub privacy: PrivacyServerConfig,
+    #[serde(default)]
     pub outbound: OutboundConfig,
     #[serde(default)]
     pub audit_export: AuditExportConfig,
@@ -130,6 +132,7 @@ pub struct RuntimeConfig {
     pub registration: RegistrationRuntimeConfig,
     pub security: SecurityRuntimeConfig,
     pub security_alerts: SecurityAlertsRuntimeConfig,
+    pub privacy: PrivacyRuntimeConfig,
     pub outbound: OutboundConfig,
     pub audit_export: AuditExportConfig,
 }
@@ -169,6 +172,7 @@ impl RuntimeConfig {
             registration: RegistrationRuntimeConfig::default(),
             security: SecurityRuntimeConfig::default(),
             security_alerts: SecurityAlertsRuntimeConfig::default(),
+            privacy: PrivacyRuntimeConfig::default(),
             outbound: OutboundConfig::default(),
             audit_export: AuditExportConfig::default(),
         })

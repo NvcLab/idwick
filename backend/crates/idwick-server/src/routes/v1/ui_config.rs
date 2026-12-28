@@ -57,10 +57,23 @@ pub async fn get_ui_config(State(state): State<AppState>, request_headers: Heade
         .collect();
 
     let email_caps = resolve_email_capabilities(&state).await;
-    let registration_mode = resolve_effective_registration_policy(&state)
-        .await
+    let effective_policy = resolve_effective_registration_policy(&state).await.ok();
+    let registration_mode = effective_policy
+        .as_ref()
         .map(|p| p.registration_mode)
         .unwrap_or(runtime.registration.mode);
+    let data_export_enabled = effective_policy
+        .as_ref()
+        .map(|p| p.privacy_data_export_enabled)
+        .unwrap_or(runtime.privacy.data_export_enabled);
+    let account_deletion_mode = effective_policy
+        .as_ref()
+        .map(|p| p.privacy_account_deletion_mode)
+        .unwrap_or(runtime.privacy.account_deletion_mode);
+    let deletion_grace_period_days = effective_policy
+        .as_ref()
+        .map(|p| p.privacy_deletion_grace_period_days)
+        .unwrap_or(runtime.privacy.deletion_grace_period_days);
 
     let payload = UiConfigResponse {
         brand_name: runtime.branding.name.clone(),
@@ -81,6 +94,9 @@ pub async fn get_ui_config(State(state): State<AppState>, request_headers: Heade
         registration_mode: registration_mode.as_str().to_owned(),
         invite_required: registration_mode == RegistrationMode::InviteOnly,
         impersonation_mode: runtime.impersonation.mode.as_str().to_owned(),
+        data_export_enabled,
+        account_deletion_mode: account_deletion_mode.as_str().to_owned(),
+        deletion_grace_period_days,
         anti_abuse: AntiAbuseUiConfigDto {
             provider: runtime.anti_abuse.provider.as_str().to_owned(),
             site_key: runtime.anti_abuse.site_key.clone(),

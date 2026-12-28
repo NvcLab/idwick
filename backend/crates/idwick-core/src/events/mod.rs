@@ -99,6 +99,9 @@ impl SessionInvalidationEvent {
                     UserAccountStatus::Active => None,
                     UserAccountStatus::Suspended => Some(SessionInvalidationReason::Suspended),
                     UserAccountStatus::Banned => Some(SessionInvalidationReason::Banned),
+                    UserAccountStatus::PendingDeletion => {
+                        Some(SessionInvalidationReason::PendingDeletion)
+                    }
                 }
             }
         }

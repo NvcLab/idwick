@@ -166,6 +166,18 @@ pub struct AdminUserSummaryDto {
     pub suspended_reason_public: bool,
     #[serde(default, with = "time::serde::rfc3339::option")]
     pub suspended_at: Option<OffsetDateTime>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "time::serde::rfc3339::option"
+    )]
+    pub deletion_requested_at: Option<OffsetDateTime>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "time::serde::rfc3339::option"
+    )]
+    pub scheduled_deletion_at: Option<OffsetDateTime>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339")]
@@ -196,6 +208,8 @@ impl From<&User> for AdminUserSummaryDto {
             suspended_reason: user.suspended_reason.clone(),
             suspended_reason_public: user.suspended_reason_public,
             suspended_at: user.suspended_at,
+            deletion_requested_at: user.deletion_requested_at,
+            scheduled_deletion_at: user.scheduled_deletion_at,
             created_at: user.created_at,
             updated_at: user.updated_at,
         }
@@ -279,6 +293,18 @@ pub struct AdminUserDetailResponse {
     pub suspended_by: Option<Uuid>,
     #[serde(default, with = "time::serde::rfc3339::option")]
     pub suspended_at: Option<OffsetDateTime>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "time::serde::rfc3339::option"
+    )]
+    pub deletion_requested_at: Option<OffsetDateTime>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "time::serde::rfc3339::option"
+    )]
+    pub scheduled_deletion_at: Option<OffsetDateTime>,
 }
 
 /// Request body for `POST /api/v1/admin/users/{id}/suspend`.

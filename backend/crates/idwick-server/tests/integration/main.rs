@@ -20,6 +20,8 @@ mod oidc_security;
 mod outbox_webhooks_security;
 #[cfg(feature = "provider-password")]
 mod password_security;
+#[cfg(feature = "provider-password")]
+mod privacy_gdpr_security;
 mod providers_and_linking;
 mod rbac_impersonation_security;
 mod registration_governance_security;

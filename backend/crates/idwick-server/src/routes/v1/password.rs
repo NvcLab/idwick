@@ -39,7 +39,7 @@ use serde_json::json;
 
 use crate::config::AntiAbuseProviderKind;
 use crate::http::anti_abuse::{PowAntiAbuseGuard, issue_pow_challenge};
-use crate::http::problem::{ApiProblem, ensure_user_active_or_reset};
+use crate::http::problem::{ApiProblem, ensure_user_can_login_or_reset};
 use crate::http::rate_limit::normalize_rate_limit_ip;
 use crate::http::registration::{
     InviteCodeInput, ensure_existing_user_allowed_in_tx, finalize_new_user_registration,
@@ -424,6 +424,8 @@ pub async fn password_register(
         suspended_reason_public: false,
         suspended_by: None,
         suspended_at: None,
+        deletion_requested_at: None,
+        scheduled_deletion_at: None,
         locale: req.locale.clone(),
         zoneinfo: None,
         preferences: json!({}),
@@ -714,7 +716,7 @@ pub async fn password_login(
         ));
     };
 
-    let user = match ensure_user_active_or_reset(tx.as_mut(), user, now).await {
+    let user = match ensure_user_can_login_or_reset(tx.as_mut(), user, now).await {
         Ok(active_user) => active_user,
         Err(problem) => {
             let _ = tx.rollback().await;

@@ -80,6 +80,7 @@ const SESSIONS_ACTIVITY_EVENTS: &[&str] = &["session.revoked", "session.revoked_
 const ACCOUNT_ACTIVITY_EVENTS: &[&str] = &[
     "user.created",
     "profile.updated",
+    "profile.data_exported",
     "identity.linked",
     "identity.unlinked",
     "user.email_verified",
@@ -87,9 +88,11 @@ const ACCOUNT_ACTIVITY_EVENTS: &[&str] = &[
     "user.suspended",
     "user.banned",
     "user.unsuspended",
+    "user.deletion_scheduled",
+    "user.deletion_cancelled",
 ];
 
-const ALL_USER_ACTIVITY_EVENTS: &[&str] = &[
+pub(crate) const ALL_USER_ACTIVITY_EVENTS: &[&str] = &[
     // auth
     "auth.login.succeeded",
     "auth.email_magic_link_login",
@@ -128,6 +131,7 @@ const ALL_USER_ACTIVITY_EVENTS: &[&str] = &[
     // account
     "user.created",
     "profile.updated",
+    "profile.data_exported",
     "identity.linked",
     "identity.unlinked",
     "user.email_verified",
@@ -135,6 +139,8 @@ const ALL_USER_ACTIVITY_EVENTS: &[&str] = &[
     "user.suspended",
     "user.banned",
     "user.unsuspended",
+    "user.deletion_scheduled",
+    "user.deletion_cancelled",
 ];
 
 fn classify_activity_category(event_type: &str) -> &'static str {
@@ -196,7 +202,7 @@ pub struct ProfileActivityQuery {
 }
 
 /// Sanitized personal security activity log entry returned by `GET /api/v1/profile/activity`.
-#[derive(Debug, Clone, Serialize, ToSchema)]
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ProfileActivityEntryDto {
     pub id: Uuid,
     pub event_type: String,

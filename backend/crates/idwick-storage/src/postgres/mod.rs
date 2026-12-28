@@ -246,6 +246,8 @@ impl Storage for PostgresStorage {
                  u.suspended_reason_public AS u_suspended_reason_public, \
                  u.suspended_by AS u_suspended_by, \
                  u.suspended_at AS u_suspended_at, \
+                 u.deletion_requested_at AS u_deletion_requested_at, \
+                 u.scheduled_deletion_at AS u_scheduled_deletion_at, \
                  u.locale AS u_locale, \
                  u.zoneinfo AS u_zoneinfo, \
                  u.preferences AS u_preferences, \

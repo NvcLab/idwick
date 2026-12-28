@@ -25,6 +25,72 @@ pub const MIN_INVITE_PREFIX_LEN: usize = 4;
 /// Maximum allowed character length of `registration_invites.code_prefix`.
 pub const MAX_INVITE_PREFIX_LEN: usize = 16;
 
+/// Default setting for GDPR personal data export (`GET /api/v1/profile/export`).
+pub const DEFAULT_PRIVACY_DATA_EXPORT_ENABLED: bool = true;
+/// Default grace period (in days) before a pending account deletion is executed.
+pub const DEFAULT_PRIVACY_DELETION_GRACE_PERIOD_DAYS: u32 = 14;
+/// Minimum allowed grace period (in days).
+pub const MIN_PRIVACY_DELETION_GRACE_PERIOD_DAYS: u32 = 1;
+/// Maximum allowed grace period (in days).
+pub const MAX_PRIVACY_DELETION_GRACE_PERIOD_DAYS: u32 = 90;
+
+/// Self-service account deletion policy mode (`privacy.account_deletion_mode`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccountDeletionMode {
+    /// Self-service account deletion is disabled (default).
+    #[default]
+    Disabled,
+    /// Account enters `pending_deletion` for `deletion_grace_period_days` before cascading deletion.
+    GracePeriod,
+    /// Account is immediately deleted in a single transaction after step-up and confirmation.
+    Immediate,
+}
+
+impl AccountDeletionMode {
+    #[must_use]
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Disabled => "disabled",
+            Self::GracePeriod => "grace_period",
+            Self::Immediate => "immediate",
+        }
+    }
+}
+
+impl fmt::Display for AccountDeletionMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for AccountDeletionMode {
+    type Err = CoreError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "disabled" => Ok(Self::Disabled),
+            "grace_period" => Ok(Self::GracePeriod),
+            "immediate" => Ok(Self::Immediate),
+            other => Err(CoreError::InvalidInput(format!(
+                "invalid account_deletion_mode '{other}'; expected 'disabled', 'grace_period', or 'immediate'"
+            ))),
+        }
+    }
+}
+
+/// Validates `privacy_deletion_grace_period_days` (`1..=90`).
+pub fn validate_privacy_deletion_grace_period_days(days: u32) -> Result<u32, CoreError> {
+    if !(MIN_PRIVACY_DELETION_GRACE_PERIOD_DAYS..=MAX_PRIVACY_DELETION_GRACE_PERIOD_DAYS)
+        .contains(&days)
+    {
+        return Err(CoreError::InvalidInput(format!(
+            "privacy_deletion_grace_period_days must be between {MIN_PRIVACY_DELETION_GRACE_PERIOD_DAYS} and {MAX_PRIVACY_DELETION_GRACE_PERIOD_DAYS}"
+        )));
+    }
+    Ok(days)
+}
+
 /// Registration policy mode controlling whether new accounts may be created.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -80,6 +146,9 @@ pub struct StoredGovernanceSettings {
     pub security_alerts_enabled: bool,
     pub security_alerts_revoke_link_ttl_secs: u64,
     pub security_alerts_cooldown_secs: u64,
+    pub privacy_data_export_enabled: bool,
+    pub privacy_account_deletion_mode: AccountDeletionMode,
+    pub privacy_deletion_grace_period_days: u32,
     pub updated_at: OffsetDateTime,
 }
 

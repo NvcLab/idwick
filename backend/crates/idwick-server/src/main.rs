@@ -568,6 +568,13 @@ async fn run_server(
         outbox_wake,
     };
 
+    let mut account_deletion_handle =
+        idwick_server::routes::v1::privacy::spawn_account_deletion_worker_task(
+            state.clone(),
+            config.retention_cleanup_interval(),
+            worker_shutdown_rx.clone(),
+        );
+
     let mut metrics_server_handle: Option<tokio::task::JoinHandle<()>> = None;
     if config.observability.metrics.enabled {
         let metrics_addr = config.metrics_bind_address();
@@ -632,6 +639,13 @@ async fn run_server(
     {
         tracing::warn!("timed out waiting for retention cleanup worker shutdown; aborting task");
         retention_handle.abort();
+    }
+    if tokio::time::timeout(shutdown_timeout, &mut account_deletion_handle)
+        .await
+        .is_err()
+    {
+        tracing::warn!("timed out waiting for account deletion worker shutdown; aborting task");
+        account_deletion_handle.abort();
     }
     if tokio::time::timeout(shutdown_timeout, &mut key_retirement_handle)
         .await

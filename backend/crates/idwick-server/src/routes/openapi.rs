@@ -9,8 +9,8 @@ use crate::routes::internal;
 use crate::routes::v1::{
     admin, admin_email, admin_governance, admin_invites, admin_moderation, admin_roles,
     admin_telegram, admin_webhooks, alerts, auth, consent, device, dto, email, forward,
-    impersonation, mfa, password, profile, session_events, sessions, step_up, telegram, ui_config,
-    webauthn,
+    impersonation, mfa, password, privacy, profile, session_events, sessions, step_up, telegram,
+    ui_config, webauthn,
 };
 
 struct SecurityAddon;
@@ -116,6 +116,9 @@ impl Modify for SecurityAddon {
         alerts::get_profile_activity,
         alerts::get_profile_alerts,
         alerts::patch_profile_alerts,
+        privacy::export_profile_data,
+        privacy::delete_account,
+        privacy::cancel_account_deletion,
         admin::list_clients,
         admin::get_client,
         admin::create_client,
@@ -128,6 +131,8 @@ impl Modify for SecurityAddon {
         admin::revoke_user_sessions,
         admin_moderation::suspend_user,
         admin_moderation::unsuspend_user,
+        privacy::admin_cancel_user_deletion,
+        privacy::admin_execute_user_deletion,
         admin::list_audit_logs,
         admin_telegram::list_telegram_bots,
         admin_telegram::get_telegram_bot,
@@ -351,6 +356,18 @@ impl Modify for SecurityAddon {
             alerts::ProfileActivityListResponse,
             alerts::ProfileAlertPreferencesResponse,
             alerts::UpdateProfileAlertPreferencesRequest,
+            privacy::ExportedProfileDto,
+            privacy::ExportedIdentityDto,
+            privacy::ExportedCredentialSummaryDto,
+            privacy::ExportedMfaSummaryDto,
+            privacy::ExportedSessionDto,
+            privacy::ExportedClientRoleDto,
+            privacy::ExportedKnownDeviceDto,
+            privacy::ExportedAlertPreferencesDto,
+            privacy::PersonalDataExportResponse,
+            privacy::DeleteAccountRequest,
+            privacy::DeleteAccountResponse,
+            privacy::AdminExecuteDeletionResponse,
         )
     ),
     tags(
