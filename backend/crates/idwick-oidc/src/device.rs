@@ -662,6 +662,15 @@ impl OidcService {
                         tx.commit().await?;
                         user
                     };
+                    match user.effective_status(now) {
+                        idwick_core::domain::UserAccountStatus::Active => {}
+                        idwick_core::domain::UserAccountStatus::Suspended => {
+                            return Err(OidcError::AccessDenied("account_suspended".into()));
+                        }
+                        idwick_core::domain::UserAccountStatus::Banned => {
+                            return Err(OidcError::AccessDenied("account_banned".into()));
+                        }
+                    }
 
                     let issue_refresh = client
                         .allowed_grants
@@ -838,6 +847,12 @@ mod tests {
                 email: Some("alice@example.com".to_owned()),
                 email_verified_at: Some(now),
                 role: UserRole::User,
+                status: idwick_core::domain::UserAccountStatus::Active,
+                suspended_until: None,
+                suspended_reason: None,
+                suspended_reason_public: false,
+                suspended_by: None,
+                suspended_at: None,
                 locale: None,
                 zoneinfo: None,
                 preferences: json!({}),

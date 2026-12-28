@@ -9,9 +9,10 @@ use idwick_core::clock::{Clock, SystemClock};
 use idwick_core::domain::{
     AuditLogEntry, ClientRoleAssignment, MAX_OUTBOX_ERROR_LEN, OAuthClient, OidcClientSession,
     OutboxEvent, OutboxStatus, OutboxStatusCounts, RefreshToken, RetentionCleanupReport, Session,
-    SigningKey, SigningKeyStatus, StoredEmailSmtpConfig, TelegramBot, User, UserCredential,
-    UserIdentity, UserMfaBackupCode, UserMfaSettings, UserRole, WebhookEndpoint,
-    validate_client_role, validate_custom_claims_config, validate_user_preferences,
+    SigningKey, SigningKeyStatus, StoredEmailSmtpConfig, TelegramBot, User, UserAccountStatus,
+    UserCredential, UserIdentity, UserMfaBackupCode, UserMfaSettings, UserRole, WebhookEndpoint,
+    validate_client_role, validate_custom_claims_config, validate_suspended_reason,
+    validate_user_preferences,
 };
 use idwick_core::ids::{
     AuditLogId, ClientId, ClientSessionId, CredentialId, IdentityId, KeyId, MfaBackupCodeId,
@@ -114,11 +115,41 @@ fn upsert_client_in_db(db: &mut MemoryDb, client: &OAuthClient) -> Result<OAuthC
     Ok(stored)
 }
 
+fn validate_user_status_fields(user: &User) -> Result<(), CoreError> {
+    if let Some(ref reason) = user.suspended_reason {
+        let _ = validate_suspended_reason(Some(reason))?;
+    }
+    match user.status {
+        UserAccountStatus::Active => {
+            if user.suspended_until.is_some()
+                || user.suspended_at.is_some()
+                || user.suspended_by.is_some()
+                || user.suspended_reason.is_some()
+                || user.suspended_reason_public
+            {
+                return Err(CoreError::InvalidInput(
+                    "active user must not have suspension metadata".into(),
+                ));
+            }
+        }
+        UserAccountStatus::Banned => {
+            if user.suspended_until.is_some() {
+                return Err(CoreError::InvalidInput(
+                    "banned user must not have suspended_until".into(),
+                ));
+            }
+        }
+        UserAccountStatus::Suspended => {}
+    }
+    Ok(())
+}
+
 #[async_trait]
 impl UserRepo for MemoryUnitOfWork {
     async fn create_user(&mut self, user: &User) -> Result<User, CoreError> {
         validate_username(user.username.as_deref())?;
         validate_user_preferences(&user.preferences)?;
+        validate_user_status_fields(user)?;
 
         if self.staging.users.contains_key(&user.id) {
             return Err(CoreError::Conflict(format!(
@@ -202,6 +233,15 @@ impl UserRepo for MemoryUnitOfWork {
             .values()
             .filter(|u| filter.role.is_none_or(|r| u.role == r))
             .filter(|u| {
+                filter.status.is_none_or(|target_status| {
+                    let effective = match filter.now {
+                        Some(now) => u.effective_status(now),
+                        None => u.status,
+                    };
+                    effective == target_status
+                })
+            })
+            .filter(|u| {
                 needle.as_ref().is_none_or(|q| {
                     u.username
                         .as_deref()
@@ -237,6 +277,16 @@ impl UserRepo for MemoryUnitOfWork {
         Ok(u64::try_from(count).unwrap_or(u64::MAX))
     }
 
+    async fn count_active_admins(&mut self, now: OffsetDateTime) -> Result<u64, CoreError> {
+        let count = self
+            .staging
+            .users
+            .values()
+            .filter(|u| u.role == UserRole::Admin && u.is_active(now))
+            .count();
+        Ok(u64::try_from(count).unwrap_or(u64::MAX))
+    }
+
     async fn lock_admin_role_changes(&mut self) -> Result<(), CoreError> {
         // MemoryUnitOfWork already holds the exclusive Mutex guard for the full transaction.
         Ok(())
@@ -245,6 +295,7 @@ impl UserRepo for MemoryUnitOfWork {
     async fn update_user(&mut self, user: &User) -> Result<User, CoreError> {
         validate_username(user.username.as_deref())?;
         validate_user_preferences(&user.preferences)?;
+        validate_user_status_fields(user)?;
 
         let existing_created_at = self
             .staging
@@ -268,6 +319,82 @@ impl UserRepo for MemoryUnitOfWork {
         updated.created_at = existing_created_at;
         self.staging.users.insert(updated.id, updated.clone());
         Ok(updated)
+    }
+
+    async fn suspend_user(
+        &mut self,
+        id: UserId,
+        suspended_until: Option<OffsetDateTime>,
+        reason: Option<&str>,
+        reason_public: bool,
+        actor_id: Option<UserId>,
+        now: OffsetDateTime,
+    ) -> Result<User, CoreError> {
+        let validated_reason = validate_suspended_reason(reason)?;
+        let Some(user) = self.staging.users.get_mut(&id) else {
+            return Err(CoreError::NotFound(format!("user {id}")));
+        };
+        user.status = UserAccountStatus::Suspended;
+        user.suspended_until = suspended_until;
+        user.suspended_reason_public = reason_public && validated_reason.is_some();
+        user.suspended_reason = validated_reason;
+        user.suspended_by = actor_id;
+        user.suspended_at = Some(now);
+        user.updated_at = now;
+        Ok(user.clone())
+    }
+
+    async fn ban_user(
+        &mut self,
+        id: UserId,
+        reason: Option<&str>,
+        reason_public: bool,
+        actor_id: Option<UserId>,
+        now: OffsetDateTime,
+    ) -> Result<User, CoreError> {
+        let validated_reason = validate_suspended_reason(reason)?;
+        let Some(user) = self.staging.users.get_mut(&id) else {
+            return Err(CoreError::NotFound(format!("user {id}")));
+        };
+        user.status = UserAccountStatus::Banned;
+        user.suspended_until = None;
+        user.suspended_reason_public = reason_public && validated_reason.is_some();
+        user.suspended_reason = validated_reason;
+        user.suspended_by = actor_id;
+        user.suspended_at = Some(now);
+        user.updated_at = now;
+        Ok(user.clone())
+    }
+
+    async fn unsuspend_user(&mut self, id: UserId, now: OffsetDateTime) -> Result<User, CoreError> {
+        let Some(user) = self.staging.users.get_mut(&id) else {
+            return Err(CoreError::NotFound(format!("user {id}")));
+        };
+        user.status = UserAccountStatus::Active;
+        user.suspended_until = None;
+        user.suspended_reason = None;
+        user.suspended_reason_public = false;
+        user.suspended_by = None;
+        user.suspended_at = None;
+        user.updated_at = now;
+        Ok(user.clone())
+    }
+
+    async fn reset_expired_suspensions(&mut self, now: OffsetDateTime) -> Result<u64, CoreError> {
+        let mut count = 0_u64;
+        for user in self.staging.users.values_mut() {
+            if user.is_suspension_expired(now) {
+                user.status = UserAccountStatus::Active;
+                user.suspended_until = None;
+                user.suspended_reason = None;
+                user.suspended_reason_public = false;
+                user.suspended_by = None;
+                user.suspended_at = None;
+                user.updated_at = now;
+                count = count.saturating_add(1);
+            }
+        }
+        Ok(count)
     }
 
     async fn delete_user(&mut self, id: UserId) -> Result<bool, CoreError> {
@@ -299,6 +426,11 @@ impl UserRepo for MemoryUnitOfWork {
             for log in self.staging.audit_logs.values_mut() {
                 if log.user_id == Some(id) {
                     log.user_id = None;
+                }
+            }
+            for other_user in self.staging.users.values_mut() {
+                if other_user.suspended_by == Some(id) {
+                    other_user.suspended_by = None;
                 }
             }
         }
@@ -1791,6 +1923,18 @@ impl Storage for MemoryStorage {
         });
         let expired_outbox_events =
             u64::try_from(outbox_before - db.outbox_events.len()).unwrap_or(0);
+
+        for user in db.users.values_mut() {
+            if user.is_suspension_expired(now) {
+                user.status = UserAccountStatus::Active;
+                user.suspended_until = None;
+                user.suspended_reason = None;
+                user.suspended_reason_public = false;
+                user.suspended_by = None;
+                user.suspended_at = None;
+                user.updated_at = now;
+            }
+        }
 
         Ok(RetentionCleanupReport {
             expired_sessions,

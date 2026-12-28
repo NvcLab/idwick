@@ -1,6 +1,6 @@
 use idwick_core::domain::{
     AuditLogEntry, GRANT_AUTHORIZATION_CODE, GRANT_CLIENT_CREDENTIALS, GRANT_REFRESH_TOKEN,
-    OAuthClient, OidcClientSession, RefreshToken, User,
+    OAuthClient, OidcClientSession, RefreshToken, User, UserAccountStatus,
 };
 use idwick_core::events::DomainEvent;
 use idwick_core::ids::{AuditLogId, ClientId, ClientSessionId, RefreshTokenId, TokenFamilyId};
@@ -106,6 +106,15 @@ impl OidcService {
             tx.commit().await?;
             user
         };
+        match user.effective_status(now) {
+            UserAccountStatus::Active => {}
+            UserAccountStatus::Suspended => {
+                return Err(OidcError::AccessDenied("account_suspended".into()));
+            }
+            UserAccountStatus::Banned => {
+                return Err(OidcError::AccessDenied("account_banned".into()));
+            }
+        }
 
         let (act, max_ttl_override) = if let Some(actor_id) = record.impersonated_by {
             let cap = match record.impersonation_expires_at {
@@ -287,6 +296,15 @@ impl OidcService {
         let Some(user) = user else {
             return Err(OidcError::InvalidGrant("user no longer exists".into()));
         };
+        match user.effective_status(now) {
+            UserAccountStatus::Active => {}
+            UserAccountStatus::Suspended => {
+                return Err(OidcError::AccessDenied("account_suspended".into()));
+            }
+            UserAccountStatus::Banned => {
+                return Err(OidcError::AccessDenied("account_banned".into()));
+            }
+        }
 
         // 2. Mint fresh JWT bundle outside any open DB transaction.
         let (response, next_refresh) = self

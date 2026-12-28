@@ -23,8 +23,8 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use idwick_core::domain::{
     AuditLogEntry, CREDENTIAL_KIND_PASSWORD, MAX_DISPLAY_NAME_LEN, PASSWORD_MAX_BYTES, Session,
-    User, UserCredential, UserRole, is_disposable_email_domain, normalize_and_validate_email,
-    validate_password_policy,
+    User, UserAccountStatus, UserCredential, UserRole, is_disposable_email_domain,
+    normalize_and_validate_email, validate_password_policy,
 };
 use idwick_core::ids::{AuditLogId, CredentialId, SessionId, UserId};
 use idwick_core::ports::{AntiAbuseGuard, AntiAbuseVerificationRequest, EmailMessage};
@@ -39,7 +39,7 @@ use serde_json::json;
 
 use crate::config::AntiAbuseProviderKind;
 use crate::http::anti_abuse::{PowAntiAbuseGuard, issue_pow_challenge};
-use crate::http::problem::ApiProblem;
+use crate::http::problem::{ApiProblem, ensure_user_active_or_reset};
 use crate::http::rate_limit::normalize_rate_limit_ip;
 use crate::http::session::{AuthenticatedSession, validate_return_to, verify_csrf};
 use crate::http::{build_session_json_response, extract_ip_and_ua, resolve_locale};
@@ -398,6 +398,12 @@ pub async fn password_register(
         email: Some(email.clone()),
         email_verified_at: None,
         role: UserRole::User,
+        status: UserAccountStatus::Active,
+        suspended_until: None,
+        suspended_reason: None,
+        suspended_reason_public: false,
+        suspended_by: None,
+        suspended_at: None,
         locale: req.locale.clone(),
         zoneinfo: None,
         preferences: json!({}),
@@ -651,6 +657,14 @@ pub async fn password_login(
             "invalid_credentials",
             "invalid email or password",
         ));
+    };
+
+    let user = match ensure_user_active_or_reset(tx.as_mut(), user, now).await {
+        Ok(active_user) => active_user,
+        Err(problem) => {
+            let _ = tx.rollback().await;
+            return Err(problem);
+        }
     };
 
     if runtime.password.require_email_verification && user.email_verified_at.is_none() {

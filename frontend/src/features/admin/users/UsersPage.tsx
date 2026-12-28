@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import * as m from 'motion/react-m'
-import { Activity, Eye, RefreshCw, Search, ShieldCheck, Users, X } from 'lucide-react'
+import { Activity, Ban, Clock, Eye, RefreshCw, Search, ShieldCheck, Users, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 import { normalizeApiError, type AdminUserSummaryDto } from '@/api/client'
@@ -30,22 +30,85 @@ const ROLE_TABS: readonly { id: 'all' | 'admin' | 'user'; labelKey: string }[] =
   { id: 'user', labelKey: 'admin.users.role.user' },
 ]
 
+const STATUS_TABS: readonly {
+  id: 'all' | 'active' | 'suspended' | 'banned'
+  labelKey: string
+}[] = [
+  { id: 'all', labelKey: 'admin.users.allStatuses' },
+  { id: 'active', labelKey: 'admin.users.status.active' },
+  { id: 'suspended', labelKey: 'admin.users.status.suspended' },
+  { id: 'banned', labelKey: 'admin.users.status.banned' },
+]
+
+function AccountStatusBadge({
+  status,
+  suspendedUntil,
+  locale,
+}: {
+  status: string
+  suspendedUntil?: string | null
+  locale?: string
+}) {
+  const { t } = useTranslation()
+
+  if (status === 'banned') {
+    return (
+      <Badge variant="destructive" className="text-[11px] shrink-0 gap-1">
+        <Ban className="size-3" aria-hidden="true" />
+        {t('admin.users.status.banned')}
+      </Badge>
+    )
+  }
+
+  if (status === 'suspended') {
+    const badge = (
+      <Badge
+        variant="outline"
+        className="text-[11px] shrink-0 gap-1 border-amber-500/40 bg-amber-500/12 text-amber-700 dark:text-amber-300"
+      >
+        <Clock className="size-3" aria-hidden="true" />
+        {t('admin.users.status.suspended')}
+      </Badge>
+    )
+    if (suspendedUntil) {
+      return (
+        <Tooltip>
+          <TooltipTrigger render={badge} />
+          <TooltipContent>{formatDateTime(suspendedUntil, locale, true)}</TooltipContent>
+        </Tooltip>
+      )
+    }
+    return badge
+  }
+
+  return (
+    <Badge
+      variant="outline"
+      className="text-[11px] shrink-0 border-success/30 bg-success/10 text-success"
+    >
+      {t('admin.users.status.active')}
+    </Badge>
+  )
+}
+
 export function UsersPage() {
   const { t, i18n } = useTranslation()
   const locale = i18n.resolvedLanguage
   const [search, setSearch] = useState('')
   const debouncedSearch = useDebounce(search.trim(), 300)
   const [roleFilter, setRoleFilter] = useState<'all' | 'admin' | 'user'>('all')
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'suspended' | 'banned'>('all')
   const [offset, setOffset] = useState(0)
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null)
 
   const usersQuery = useQuery({
-    queryKey: ['admin-users', debouncedSearch, roleFilter, offset],
+    queryKey: ['admin-users', debouncedSearch, roleFilter, statusFilter, offset],
     queryFn: async ({ signal }) => {
       const res = await listUsers(
         {
           q: debouncedSearch || undefined,
           role: roleFilter === 'all' ? undefined : roleFilter,
+          status: statusFilter === 'all' ? undefined : statusFilter,
           limit: PAGE_LIMIT,
           offset,
         },
@@ -107,6 +170,17 @@ export function UsersPage() {
             ) : null}
             {t(`admin.users.role.${row.original.role}`, { defaultValue: row.original.role })}
           </Badge>
+        ),
+      },
+      {
+        accessorKey: 'status',
+        header: () => t('admin.users.statusColumn'),
+        cell: ({ row }) => (
+          <AccountStatusBadge
+            status={row.original.status}
+            suspendedUntil={row.original.suspended_until}
+            locale={locale}
+          />
         ),
       },
       {
@@ -237,39 +311,76 @@ export function UsersPage() {
           ) : null}
         </div>
 
-        <div
-          role="tablist"
-          aria-label={t('admin.users.roleColumn')}
-          className="inline-flex w-full sm:w-auto max-w-full overflow-x-auto no-scrollbar items-center rounded-lg border bg-muted/40 p-1"
-        >
-          {ROLE_TABS.map((tab) => {
-            const active = roleFilter === tab.id
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => {
-                  setRoleFilter(tab.id)
-                  setOffset(0)
-                }}
-                className={cn(
-                  'relative flex-1 sm:flex-initial whitespace-nowrap rounded-md px-2.5 sm:px-3 py-1.5 sm:py-1 text-xs font-medium transition-colors duration-150',
-                  active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                {active ? (
-                  <m.span
-                    layoutId="users-role-filter"
-                    transition={{ type: 'spring', stiffness: 440, damping: 34 }}
-                    className="absolute inset-0 rounded-md bg-card shadow-2xs ring-1 ring-border/80"
-                  />
-                ) : null}
-                <span className="relative z-10">{t(tab.labelKey)}</span>
-              </button>
-            )
-          })}
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            role="tablist"
+            aria-label={t('admin.users.statusColumn')}
+            className="inline-flex w-full sm:w-auto max-w-full overflow-x-auto no-scrollbar items-center rounded-lg border bg-muted/40 p-1"
+          >
+            {STATUS_TABS.map((tab) => {
+              const active = statusFilter === tab.id
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => {
+                    setStatusFilter(tab.id)
+                    setOffset(0)
+                  }}
+                  className={cn(
+                    'relative flex-1 sm:flex-initial whitespace-nowrap rounded-md px-2.5 sm:px-3 py-1.5 sm:py-1 text-xs font-medium transition-colors duration-150',
+                    active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  {active ? (
+                    <m.span
+                      layoutId="users-status-filter"
+                      transition={{ type: 'spring', stiffness: 440, damping: 34 }}
+                      className="absolute inset-0 rounded-md bg-card shadow-2xs ring-1 ring-border/80"
+                    />
+                  ) : null}
+                  <span className="relative z-10">{t(tab.labelKey)}</span>
+                </button>
+              )
+            })}
+          </div>
+
+          <div
+            role="tablist"
+            aria-label={t('admin.users.roleColumn')}
+            className="inline-flex w-full sm:w-auto max-w-full overflow-x-auto no-scrollbar items-center rounded-lg border bg-muted/40 p-1"
+          >
+            {ROLE_TABS.map((tab) => {
+              const active = roleFilter === tab.id
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={active}
+                  onClick={() => {
+                    setRoleFilter(tab.id)
+                    setOffset(0)
+                  }}
+                  className={cn(
+                    'relative flex-1 sm:flex-initial whitespace-nowrap rounded-md px-2.5 sm:px-3 py-1.5 sm:py-1 text-xs font-medium transition-colors duration-150',
+                    active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
+                  )}
+                >
+                  {active ? (
+                    <m.span
+                      layoutId="users-role-filter"
+                      transition={{ type: 'spring', stiffness: 440, damping: 34 }}
+                      className="absolute inset-0 rounded-md bg-card shadow-2xs ring-1 ring-border/80"
+                    />
+                  ) : null}
+                  <span className="relative z-10">{t(tab.labelKey)}</span>
+                </button>
+              )
+            })}
+          </div>
         </div>
       </div>
 
@@ -308,19 +419,28 @@ export function UsersPage() {
                     ) : null}
                   </div>
                 </div>
-                <Badge
-                  variant={user.role === 'admin' ? 'default' : 'secondary'}
-                  className={cn(
-                    'text-[11px] shrink-0',
-                    user.role === 'admin' &&
-                      'bg-primary/15 text-primary border border-primary/25 hover:bg-primary/15',
-                  )}
-                >
-                  {user.role === 'admin' ? (
-                    <ShieldCheck className="size-3" aria-hidden="true" />
+                <div className="flex flex-col items-end gap-1 shrink-0">
+                  <Badge
+                    variant={user.role === 'admin' ? 'default' : 'secondary'}
+                    className={cn(
+                      'text-[11px] shrink-0',
+                      user.role === 'admin' &&
+                        'bg-primary/15 text-primary border border-primary/25 hover:bg-primary/15',
+                    )}
+                  >
+                    {user.role === 'admin' ? (
+                      <ShieldCheck className="size-3" aria-hidden="true" />
+                    ) : null}
+                    {t(`admin.users.role.${user.role}`, { defaultValue: user.role })}
+                  </Badge>
+                  {user.status !== 'active' ? (
+                    <AccountStatusBadge
+                      status={user.status}
+                      suspendedUntil={user.suspended_until}
+                      locale={locale}
+                    />
                   ) : null}
-                  {t(`admin.users.role.${user.role}`, { defaultValue: user.role })}
-                </Badge>
+                </div>
               </div>
 
               <div className="flex items-center justify-between gap-2 pt-2 border-t border-border/60">
@@ -374,7 +494,7 @@ export function UsersPage() {
             title={t('admin.users.empty')}
             description={t('admin.users.emptyDesc')}
             action={
-              search || roleFilter !== 'all' ? (
+              search || roleFilter !== 'all' || statusFilter !== 'all' ? (
                 <Button
                   type="button"
                   variant="outline"
@@ -382,6 +502,7 @@ export function UsersPage() {
                   onClick={() => {
                     setSearch('')
                     setRoleFilter('all')
+                    setStatusFilter('all')
                     setOffset(0)
                   }}
                 >

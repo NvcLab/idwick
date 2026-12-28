@@ -328,6 +328,75 @@ impl FromStr for UserRole {
     }
 }
 
+/// Maximum allowed length (in Unicode scalar values) for `users.suspended_reason`.
+pub const MAX_SUSPENDED_REASON_LEN: usize = 500;
+
+/// Account moderation status for a user (`users.status`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UserAccountStatus {
+    #[default]
+    Active,
+    Suspended,
+    Banned,
+}
+
+impl UserAccountStatus {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Active => "active",
+            Self::Suspended => "suspended",
+            Self::Banned => "banned",
+        }
+    }
+}
+
+impl fmt::Display for UserAccountStatus {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for UserAccountStatus {
+    type Err = CoreError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "active" => Ok(Self::Active),
+            "suspended" => Ok(Self::Suspended),
+            "banned" => Ok(Self::Banned),
+            _ => Err(CoreError::InvalidInput(format!(
+                "unknown user account status: '{s}'"
+            ))),
+        }
+    }
+}
+
+/// Validates an optional moderation reason (`<= MAX_SUSPENDED_REASON_LEN`, no control characters).
+///
+/// Blank/whitespace-only strings normalize to `Ok(None)`.
+pub fn validate_suspended_reason(raw: Option<&str>) -> Result<Option<String>, CoreError> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.chars().count() > MAX_SUSPENDED_REASON_LEN {
+        return Err(CoreError::InvalidInput(format!(
+            "suspension reason must not exceed {MAX_SUSPENDED_REASON_LEN} characters"
+        )));
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err(CoreError::InvalidInput(
+            "suspension reason must not contain control characters".to_owned(),
+        ));
+    }
+    Ok(Some(trimmed.to_owned()))
+}
+
 /// Core user entity.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct User {
@@ -339,6 +408,18 @@ pub struct User {
     #[serde(with = "time::serde::rfc3339::option")]
     pub email_verified_at: Option<OffsetDateTime>,
     pub role: UserRole,
+    #[serde(default)]
+    pub status: UserAccountStatus,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub suspended_until: Option<OffsetDateTime>,
+    #[serde(default)]
+    pub suspended_reason: Option<String>,
+    #[serde(default)]
+    pub suspended_reason_public: bool,
+    #[serde(default)]
+    pub suspended_by: Option<UserId>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub suspended_at: Option<OffsetDateTime>,
     pub locale: Option<String>,
     pub zoneinfo: Option<String>,
     pub preferences: Value,
@@ -346,6 +427,57 @@ pub struct User {
     pub created_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339")]
     pub updated_at: OffsetDateTime,
+}
+
+impl User {
+    /// Returns the effective account status at `now`.
+    ///
+    /// A temporary suspension (`UserAccountStatus::Suspended`) with `suspended_until <= now`
+    /// is treated as `UserAccountStatus::Active`.
+    #[must_use]
+    pub fn effective_status(&self, now: OffsetDateTime) -> UserAccountStatus {
+        match self.status {
+            UserAccountStatus::Active => UserAccountStatus::Active,
+            UserAccountStatus::Banned => UserAccountStatus::Banned,
+            UserAccountStatus::Suspended => {
+                if self.suspended_until.is_some_and(|until| until <= now) {
+                    UserAccountStatus::Active
+                } else {
+                    UserAccountStatus::Suspended
+                }
+            }
+        }
+    }
+
+    /// Returns `true` when the user account is effectively active at `now`.
+    #[must_use]
+    pub fn is_active(&self, now: OffsetDateTime) -> bool {
+        self.effective_status(now) == UserAccountStatus::Active
+    }
+
+    /// Returns `true` when the persisted row still holds an expired temporary suspension.
+    #[must_use]
+    pub fn is_suspension_expired(&self, now: OffsetDateTime) -> bool {
+        self.status == UserAccountStatus::Suspended
+            && self.suspended_until.is_some_and(|until| until <= now)
+    }
+
+    /// Returns a clone with expired temporary suspension fields cleared at `now`.
+    #[must_use]
+    pub fn normalized_at(&self, now: OffsetDateTime) -> Self {
+        if self.is_suspension_expired(now) {
+            let mut copy = self.clone();
+            copy.status = UserAccountStatus::Active;
+            copy.suspended_until = None;
+            copy.suspended_reason = None;
+            copy.suspended_reason_public = false;
+            copy.suspended_by = None;
+            copy.suspended_at = None;
+            copy
+        } else {
+            self.clone()
+        }
+    }
 }
 
 /// External or local identity linked strictly by `(provider, provider_user_id)`.
@@ -1271,6 +1403,9 @@ pub const SUPPORTED_WEBHOOK_EVENTS: &[&str] = &[
     "user.created",
     "user.updated",
     "user.deleted",
+    "user.suspended",
+    "user.banned",
+    "user.unsuspended",
     "login.succeeded",
     "session.revoked",
     "mfa.changed",

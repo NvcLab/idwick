@@ -1,8 +1,8 @@
 use async_trait::async_trait;
 use idwick_core::CoreError;
 use idwick_core::domain::{
-    User, UserCredential, UserIdentity, UserMfaBackupCode, UserMfaSettings,
-    validate_user_preferences,
+    User, UserAccountStatus, UserCredential, UserIdentity, UserMfaBackupCode, UserMfaSettings,
+    validate_suspended_reason, validate_user_preferences,
 };
 use idwick_core::ids::{CredentialId, IdentityId, UserId};
 use idwick_core::ports::{
@@ -44,22 +44,54 @@ fn validate_username(username: Option<&str>) -> Result<(), CoreError> {
     Ok(())
 }
 
+fn validate_user_status_fields(user: &User) -> Result<(), CoreError> {
+    if let Some(ref reason) = user.suspended_reason {
+        let _ = validate_suspended_reason(Some(reason))?;
+    }
+    match user.status {
+        UserAccountStatus::Active => {
+            if user.suspended_until.is_some()
+                || user.suspended_at.is_some()
+                || user.suspended_by.is_some()
+                || user.suspended_reason.is_some()
+                || user.suspended_reason_public
+            {
+                return Err(CoreError::InvalidInput(
+                    "active user must not have suspension metadata".into(),
+                ));
+            }
+        }
+        UserAccountStatus::Banned => {
+            if user.suspended_until.is_some() {
+                return Err(CoreError::InvalidInput(
+                    "banned user must not have suspended_until".into(),
+                ));
+            }
+        }
+        UserAccountStatus::Suspended => {}
+    }
+    Ok(())
+}
+
 #[async_trait]
 impl UserRepo for PostgresUnitOfWork {
     async fn create_user(&mut self, user: &User) -> Result<User, CoreError> {
         validate_username(user.username.as_deref())?;
         validate_user_preferences(&user.preferences)?;
+        validate_user_status_fields(user)?;
 
         let row = sqlx::query_as::<_, UserRow>(
             r#"
             INSERT INTO users (
                 id, username, display_name, avatar_url, email, email_verified_at,
-                role, locale, zoneinfo, preferences, created_at, updated_at
+                role, status, suspended_until, suspended_reason, suspended_reason_public,
+                suspended_by, suspended_at, locale, zoneinfo, preferences, created_at, updated_at
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
             RETURNING
                 id, username, display_name, avatar_url, email, email_verified_at,
-                role, locale, zoneinfo, preferences, created_at, updated_at
+                role, status, suspended_until, suspended_reason, suspended_reason_public,
+                suspended_by, suspended_at, locale, zoneinfo, preferences, created_at, updated_at
             "#,
         )
         .bind(user.id.as_uuid())
@@ -69,6 +101,12 @@ impl UserRepo for PostgresUnitOfWork {
         .bind(&user.email)
         .bind(user.email_verified_at)
         .bind(user.role.as_str())
+        .bind(user.status.as_str())
+        .bind(user.suspended_until)
+        .bind(&user.suspended_reason)
+        .bind(user.suspended_reason_public)
+        .bind(user.suspended_by.map(|id| id.as_uuid()))
+        .bind(user.suspended_at)
         .bind(&user.locale)
         .bind(&user.zoneinfo)
         .bind(Json(&user.preferences))
@@ -86,7 +124,8 @@ impl UserRepo for PostgresUnitOfWork {
             r#"
             SELECT
                 id, username, display_name, avatar_url, email, email_verified_at,
-                role, locale, zoneinfo, preferences, created_at, updated_at
+                role, status, suspended_until, suspended_reason, suspended_reason_public,
+                suspended_by, suspended_at, locale, zoneinfo, preferences, created_at, updated_at
             FROM users
             WHERE id = $1
             "#,
@@ -104,7 +143,8 @@ impl UserRepo for PostgresUnitOfWork {
             r#"
             SELECT
                 id, username, display_name, avatar_url, email, email_verified_at,
-                role, locale, zoneinfo, preferences, created_at, updated_at
+                role, status, suspended_until, suspended_reason, suspended_reason_public,
+                suspended_by, suspended_at, locale, zoneinfo, preferences, created_at, updated_at
             FROM users
             WHERE id = $1
             FOR UPDATE
@@ -127,7 +167,8 @@ impl UserRepo for PostgresUnitOfWork {
             r#"
             SELECT
                 id, username, display_name, avatar_url, email, email_verified_at,
-                role, locale, zoneinfo, preferences, created_at, updated_at
+                role, status, suspended_until, suspended_reason, suspended_reason_public,
+                suspended_by, suspended_at, locale, zoneinfo, preferences, created_at, updated_at
             FROM users
             WHERE id = ANY($1)
             ORDER BY created_at DESC, id DESC
@@ -146,7 +187,8 @@ impl UserRepo for PostgresUnitOfWork {
             r#"
             SELECT
                 id, username, display_name, avatar_url, email, email_verified_at,
-                role, locale, zoneinfo, preferences, created_at, updated_at
+                role, status, suspended_until, suspended_reason, suspended_reason_public,
+                suspended_by, suspended_at, locale, zoneinfo, preferences, created_at, updated_at
             FROM users
             WHERE LOWER(username) = LOWER($1)
             "#,
@@ -164,7 +206,8 @@ impl UserRepo for PostgresUnitOfWork {
             r#"
             SELECT
                 id, username, display_name, avatar_url, email, email_verified_at,
-                role, locale, zoneinfo, preferences, created_at, updated_at
+                role, status, suspended_until, suspended_reason, suspended_reason_public,
+                suspended_by, suspended_at, locale, zoneinfo, preferences, created_at, updated_at
             FROM users
             WHERE LOWER(email) = LOWER($1)
             ORDER BY created_at ASC, id ASC
@@ -186,6 +229,7 @@ impl UserRepo for PostgresUnitOfWork {
             .filter(|q| !q.is_empty())
             .map(escape_like_pattern);
         let role_str = filter.role.map(|r| r.as_str());
+        let status_str = filter.status.map(|s| s.as_str());
         let limit = i64::from(filter.limit.min(500));
         let offset = i64::try_from(filter.offset)
             .map_err(|_| CoreError::InvalidInput("offset out of range".into()))?;
@@ -201,10 +245,24 @@ impl UserRepo for PostgresUnitOfWork {
                     OR email ILIKE $2 ESCAPE '\'
                     OR display_name ILIKE $2 ESCAPE '\'
                   )
+              AND (
+                    $3::text IS NULL
+                    OR ($4::timestamptz IS NULL AND status = $3)
+                    OR (
+                        $4::timestamptz IS NOT NULL
+                        AND (
+                            ($3 = 'active' AND (status = 'active' OR (status = 'suspended' AND suspended_until IS NOT NULL AND suspended_until <= $4)))
+                            OR ($3 = 'suspended' AND status = 'suspended' AND (suspended_until IS NULL OR suspended_until > $4))
+                            OR ($3 = 'banned' AND status = 'banned')
+                        )
+                    )
+                  )
             "#,
         )
         .bind(role_str)
         .bind(&search_pattern)
+        .bind(status_str)
+        .bind(filter.now)
         .fetch_one(self.conn())
         .await
         .map_err(|err| map_sqlx_error(&err, "list_users_count"))?;
@@ -213,7 +271,8 @@ impl UserRepo for PostgresUnitOfWork {
             r#"
             SELECT
                 id, username, display_name, avatar_url, email, email_verified_at,
-                role, locale, zoneinfo, preferences, created_at, updated_at
+                role, status, suspended_until, suspended_reason, suspended_reason_public,
+                suspended_by, suspended_at, locale, zoneinfo, preferences, created_at, updated_at
             FROM users
             WHERE ($1::text IS NULL OR role = $1)
               AND (
@@ -222,12 +281,26 @@ impl UserRepo for PostgresUnitOfWork {
                     OR email ILIKE $2 ESCAPE '\'
                     OR display_name ILIKE $2 ESCAPE '\'
                   )
+              AND (
+                    $3::text IS NULL
+                    OR ($4::timestamptz IS NULL AND status = $3)
+                    OR (
+                        $4::timestamptz IS NOT NULL
+                        AND (
+                            ($3 = 'active' AND (status = 'active' OR (status = 'suspended' AND suspended_until IS NOT NULL AND suspended_until <= $4)))
+                            OR ($3 = 'suspended' AND status = 'suspended' AND (suspended_until IS NULL OR suspended_until > $4))
+                            OR ($3 = 'banned' AND status = 'banned')
+                        )
+                    )
+                  )
             ORDER BY created_at DESC, id DESC
-            LIMIT $3 OFFSET $4
+            LIMIT $5 OFFSET $6
             "#,
         )
         .bind(role_str)
         .bind(&search_pattern)
+        .bind(status_str)
+        .bind(filter.now)
         .bind(limit)
         .bind(offset)
         .fetch_all(self.conn())
@@ -252,6 +325,25 @@ impl UserRepo for PostgresUnitOfWork {
         Ok(u64::try_from(count).unwrap_or(0))
     }
 
+    async fn count_active_admins(&mut self, now: OffsetDateTime) -> Result<u64, CoreError> {
+        let count: i64 = sqlx::query_scalar(
+            r#"
+            SELECT COUNT(*)
+            FROM users
+            WHERE role = 'admin'
+              AND (
+                    status = 'active'
+                    OR (status = 'suspended' AND suspended_until IS NOT NULL AND suspended_until <= $1)
+                  )
+            "#,
+        )
+        .bind(now)
+        .fetch_one(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "count_active_admins"))?;
+        Ok(u64::try_from(count).unwrap_or(0))
+    }
+
     async fn lock_admin_role_changes(&mut self) -> Result<(), CoreError> {
         sqlx::query("SELECT pg_advisory_xact_lock($1)")
             .bind(ADMIN_ROLE_ADVISORY_LOCK_KEY)
@@ -264,6 +356,7 @@ impl UserRepo for PostgresUnitOfWork {
     async fn update_user(&mut self, user: &User) -> Result<User, CoreError> {
         validate_username(user.username.as_deref())?;
         validate_user_preferences(&user.preferences)?;
+        validate_user_status_fields(user)?;
 
         let row = sqlx::query_as::<_, UserRow>(
             r#"
@@ -275,14 +368,21 @@ impl UserRepo for PostgresUnitOfWork {
                 email = $5,
                 email_verified_at = $6,
                 role = $7,
-                locale = $8,
-                zoneinfo = $9,
-                preferences = $10,
-                updated_at = $11
+                status = $8,
+                suspended_until = $9,
+                suspended_reason = $10,
+                suspended_reason_public = $11,
+                suspended_by = $12,
+                suspended_at = $13,
+                locale = $14,
+                zoneinfo = $15,
+                preferences = $16,
+                updated_at = $17
             WHERE id = $1
             RETURNING
                 id, username, display_name, avatar_url, email, email_verified_at,
-                role, locale, zoneinfo, preferences, created_at, updated_at
+                role, status, suspended_until, suspended_reason, suspended_reason_public,
+                suspended_by, suspended_at, locale, zoneinfo, preferences, created_at, updated_at
             "#,
         )
         .bind(user.id.as_uuid())
@@ -292,6 +392,12 @@ impl UserRepo for PostgresUnitOfWork {
         .bind(&user.email)
         .bind(user.email_verified_at)
         .bind(user.role.as_str())
+        .bind(user.status.as_str())
+        .bind(user.suspended_until)
+        .bind(&user.suspended_reason)
+        .bind(user.suspended_reason_public)
+        .bind(user.suspended_by.map(|id| id.as_uuid()))
+        .bind(user.suspended_at)
         .bind(&user.locale)
         .bind(&user.zoneinfo)
         .bind(Json(&user.preferences))
@@ -302,6 +408,142 @@ impl UserRepo for PostgresUnitOfWork {
         .ok_or_else(|| CoreError::NotFound(format!("user {}", user.id)))?;
 
         User::try_from(row)
+    }
+
+    async fn suspend_user(
+        &mut self,
+        id: UserId,
+        suspended_until: Option<OffsetDateTime>,
+        reason: Option<&str>,
+        reason_public: bool,
+        actor_id: Option<UserId>,
+        now: OffsetDateTime,
+    ) -> Result<User, CoreError> {
+        let validated_reason = validate_suspended_reason(reason)?;
+        let row = sqlx::query_as::<_, UserRow>(
+            r#"
+            UPDATE users
+            SET
+                status = 'suspended',
+                suspended_until = $2,
+                suspended_reason = $3,
+                suspended_reason_public = $4,
+                suspended_by = $5,
+                suspended_at = $6,
+                updated_at = $6
+            WHERE id = $1
+            RETURNING
+                id, username, display_name, avatar_url, email, email_verified_at,
+                role, status, suspended_until, suspended_reason, suspended_reason_public,
+                suspended_by, suspended_at, locale, zoneinfo, preferences, created_at, updated_at
+            "#,
+        )
+        .bind(id.as_uuid())
+        .bind(suspended_until)
+        .bind(&validated_reason)
+        .bind(reason_public && validated_reason.is_some())
+        .bind(actor_id.map(|uid| uid.as_uuid()))
+        .bind(now)
+        .fetch_optional(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "suspend_user"))?
+        .ok_or_else(|| CoreError::NotFound(format!("user {id}")))?;
+
+        User::try_from(row)
+    }
+
+    async fn ban_user(
+        &mut self,
+        id: UserId,
+        reason: Option<&str>,
+        reason_public: bool,
+        actor_id: Option<UserId>,
+        now: OffsetDateTime,
+    ) -> Result<User, CoreError> {
+        let validated_reason = validate_suspended_reason(reason)?;
+        let row = sqlx::query_as::<_, UserRow>(
+            r#"
+            UPDATE users
+            SET
+                status = 'banned',
+                suspended_until = NULL,
+                suspended_reason = $2,
+                suspended_reason_public = $3,
+                suspended_by = $4,
+                suspended_at = $5,
+                updated_at = $5
+            WHERE id = $1
+            RETURNING
+                id, username, display_name, avatar_url, email, email_verified_at,
+                role, status, suspended_until, suspended_reason, suspended_reason_public,
+                suspended_by, suspended_at, locale, zoneinfo, preferences, created_at, updated_at
+            "#,
+        )
+        .bind(id.as_uuid())
+        .bind(&validated_reason)
+        .bind(reason_public && validated_reason.is_some())
+        .bind(actor_id.map(|uid| uid.as_uuid()))
+        .bind(now)
+        .fetch_optional(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "ban_user"))?
+        .ok_or_else(|| CoreError::NotFound(format!("user {id}")))?;
+
+        User::try_from(row)
+    }
+
+    async fn unsuspend_user(&mut self, id: UserId, now: OffsetDateTime) -> Result<User, CoreError> {
+        let row = sqlx::query_as::<_, UserRow>(
+            r#"
+            UPDATE users
+            SET
+                status = 'active',
+                suspended_until = NULL,
+                suspended_reason = NULL,
+                suspended_reason_public = FALSE,
+                suspended_by = NULL,
+                suspended_at = NULL,
+                updated_at = $2
+            WHERE id = $1
+            RETURNING
+                id, username, display_name, avatar_url, email, email_verified_at,
+                role, status, suspended_until, suspended_reason, suspended_reason_public,
+                suspended_by, suspended_at, locale, zoneinfo, preferences, created_at, updated_at
+            "#,
+        )
+        .bind(id.as_uuid())
+        .bind(now)
+        .fetch_optional(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "unsuspend_user"))?
+        .ok_or_else(|| CoreError::NotFound(format!("user {id}")))?;
+
+        User::try_from(row)
+    }
+
+    async fn reset_expired_suspensions(&mut self, now: OffsetDateTime) -> Result<u64, CoreError> {
+        let res = sqlx::query(
+            r#"
+            UPDATE users
+            SET
+                status = 'active',
+                suspended_until = NULL,
+                suspended_reason = NULL,
+                suspended_reason_public = FALSE,
+                suspended_by = NULL,
+                suspended_at = NULL,
+                updated_at = $1
+            WHERE status = 'suspended'
+              AND suspended_until IS NOT NULL
+              AND suspended_until <= $1
+            "#,
+        )
+        .bind(now)
+        .execute(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "reset_expired_suspensions"))?;
+
+        Ok(res.rows_affected())
     }
 
     async fn delete_user(&mut self, id: UserId) -> Result<bool, CoreError> {

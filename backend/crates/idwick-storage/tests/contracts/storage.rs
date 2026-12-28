@@ -28,6 +28,12 @@ fn sample_user(now: OffsetDateTime, suffix: &str) -> User {
         email: Some(format!("alice+{suffix}@example.com")),
         email_verified_at: Some(now),
         role: UserRole::User,
+        status: idwick_core::domain::UserAccountStatus::Active,
+        suspended_until: None,
+        suspended_reason: None,
+        suspended_reason_public: false,
+        suspended_by: None,
+        suspended_at: None,
         locale: Some("en-US".into()),
         zoneinfo: Some("UTC".into()),
         preferences: json!({"theme": "dark"}),
@@ -938,6 +944,8 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             .list_users(&idwick_core::ports::UserListFilter {
                 query: user.username.clone(),
                 role: Some(UserRole::User),
+                status: None,
+                now: None,
                 limit: 10,
                 offset: 0,
             })
@@ -1305,6 +1313,171 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
         tx.mark_outbox_delivered(outbox_id, now + Duration::seconds(122))
             .await
             .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    // 11. User account moderation contract: suspend, ban, unsuspend, effective status filter,
+    //     active admin count, automatic expiry reset, and ON DELETE SET NULL on suspended_by.
+    {
+        let mod_now = now + Duration::hours(1);
+        let actor_admin = {
+            let mut u = sample_user(mod_now, &format!("mod-admin-{suffix}"));
+            u.role = UserRole::Admin;
+            u
+        };
+        let target_user = sample_user(
+            mod_now + Duration::seconds(1),
+            &format!("mod-user-{suffix}"),
+        );
+        let second_admin = {
+            let mut u = sample_user(
+                mod_now + Duration::seconds(2),
+                &format!("mod-admin2-{suffix}"),
+            );
+            u.role = UserRole::Admin;
+            u
+        };
+
+        let mut tx = storage.begin().await.unwrap();
+        let actor_admin = tx.create_user(&actor_admin).await.unwrap();
+        let target_user = tx.create_user(&target_user).await.unwrap();
+        let second_admin = tx.create_user(&second_admin).await.unwrap();
+        let active_admins_baseline = tx.count_active_admins(mod_now).await.unwrap();
+        assert!(active_admins_baseline >= 2);
+
+        // Temporary suspension with TTL + private reason.
+        let until = mod_now + Duration::hours(2);
+        let suspended = tx
+            .suspend_user(
+                target_user.id,
+                Some(until),
+                Some("suspicious activity"),
+                false,
+                Some(actor_admin.id),
+                mod_now,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            suspended.status,
+            idwick_core::domain::UserAccountStatus::Suspended
+        );
+        assert_eq!(suspended.suspended_until, Some(until));
+        assert_eq!(
+            suspended.suspended_reason.as_deref(),
+            Some("suspicious activity")
+        );
+        assert!(!suspended.suspended_reason_public);
+        assert_eq!(suspended.suspended_by, Some(actor_admin.id));
+        assert_eq!(suspended.suspended_at, Some(mod_now));
+        assert!(!suspended.is_active(mod_now));
+        assert!(suspended.is_active(until));
+
+        // Status filtering respects `now` for expired temporary suspensions.
+        let listed_suspended = tx
+            .list_users(&idwick_core::ports::UserListFilter {
+                query: target_user.username.clone(),
+                role: None,
+                status: Some(idwick_core::domain::UserAccountStatus::Suspended),
+                now: Some(mod_now + Duration::hours(1)),
+                limit: 10,
+                offset: 0,
+            })
+            .await
+            .unwrap();
+        assert_eq!(listed_suspended.items.len(), 1);
+        assert_eq!(listed_suspended.items[0].id, target_user.id);
+
+        let listed_after_expiry = tx
+            .list_users(&idwick_core::ports::UserListFilter {
+                query: target_user.username.clone(),
+                role: None,
+                status: Some(idwick_core::domain::UserAccountStatus::Active),
+                now: Some(until + Duration::seconds(1)),
+                limit: 10,
+                offset: 0,
+            })
+            .await
+            .unwrap();
+        assert_eq!(listed_after_expiry.items.len(), 1);
+        assert_eq!(listed_after_expiry.items[0].id, target_user.id);
+
+        // Suspending second_admin drops active admin count until its suspension expires.
+        let admin_until = mod_now + Duration::minutes(30);
+        tx.suspend_user(
+            second_admin.id,
+            Some(admin_until),
+            Some("temporary lock"),
+            true,
+            Some(actor_admin.id),
+            mod_now,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            tx.count_active_admins(mod_now).await.unwrap(),
+            active_admins_baseline - 1
+        );
+        assert_eq!(
+            tx.count_active_admins(admin_until).await.unwrap(),
+            active_admins_baseline
+        );
+
+        // Banning clears suspended_until and persists public reason flag.
+        let banned = tx
+            .ban_user(
+                target_user.id,
+                Some("permanent policy breach"),
+                true,
+                Some(actor_admin.id),
+                mod_now + Duration::minutes(5),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            banned.status,
+            idwick_core::domain::UserAccountStatus::Banned
+        );
+        assert_eq!(banned.suspended_until, None);
+        assert!(banned.suspended_reason_public);
+        assert!(!banned.is_active(mod_now + Duration::days(365)));
+
+        // Resetting expired suspensions restores second_admin while leaving banned target_user banned.
+        let reset_count = tx
+            .reset_expired_suspensions(admin_until + Duration::seconds(1))
+            .await
+            .unwrap();
+        assert!(reset_count >= 1);
+        let reloaded_admin2 = tx.find_user_by_id(second_admin.id).await.unwrap().unwrap();
+        assert_eq!(
+            reloaded_admin2.status,
+            idwick_core::domain::UserAccountStatus::Active
+        );
+        assert!(reloaded_admin2.suspended_reason.is_none());
+
+        // Deleting actor_admin sets suspended_by = NULL on target_user (ON DELETE SET NULL).
+        assert!(tx.delete_user(actor_admin.id).await.unwrap());
+        let reloaded_target = tx.find_user_by_id(target_user.id).await.unwrap().unwrap();
+        assert_eq!(reloaded_target.suspended_by, None);
+        assert_eq!(
+            reloaded_target.status,
+            idwick_core::domain::UserAccountStatus::Banned
+        );
+
+        // Unsuspend restores banned target_user cleanly.
+        let restored = tx
+            .unsuspend_user(target_user.id, mod_now + Duration::hours(1))
+            .await
+            .unwrap();
+        assert_eq!(
+            restored.status,
+            idwick_core::domain::UserAccountStatus::Active
+        );
+        assert!(restored.suspended_until.is_none());
+        assert!(restored.suspended_reason.is_none());
+        assert!(!restored.suspended_reason_public);
+        assert!(restored.suspended_at.is_none());
+
         tx.commit().await.unwrap();
     }
 }

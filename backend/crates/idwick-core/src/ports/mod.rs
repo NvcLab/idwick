@@ -9,8 +9,8 @@ use crate::CoreError;
 use crate::domain::{
     AuditLogEntry, ClientRoleAssignment, OAuthClient, OidcClientSession, OutboxEvent, OutboxStatus,
     OutboxStatusCounts, RefreshToken, RetentionCleanupReport, Session, SigningKey,
-    SigningKeyStatus, StoredEmailSmtpConfig, TelegramBot, User, UserCredential, UserIdentity,
-    UserMfaBackupCode, UserMfaSettings, UserRole, WebhookEndpoint,
+    SigningKeyStatus, StoredEmailSmtpConfig, TelegramBot, User, UserAccountStatus, UserCredential,
+    UserIdentity, UserMfaBackupCode, UserMfaSettings, UserRole, WebhookEndpoint,
 };
 use crate::ids::{
     ClientId, CredentialId, IdentityId, KeyId, OutboxEventId, RefreshTokenId, SessionId,
@@ -32,6 +32,11 @@ pub struct UserListFilter {
     pub query: Option<String>,
     /// Optional exact role filter.
     pub role: Option<UserRole>,
+    /// Optional effective account status filter (`active`, `suspended`, `banned`).
+    pub status: Option<UserAccountStatus>,
+    /// Optional reference timestamp for evaluating expired temporary suspensions.
+    /// When `Some(now)`, expired suspensions (`suspended_until <= now`) match `Active` instead of `Suspended`.
+    pub now: Option<OffsetDateTime>,
     /// Maximum number of users to return.
     pub limit: u32,
     /// Zero-based offset into the ordered result set.
@@ -63,10 +68,36 @@ pub trait UserRepo: Send {
     async fn find_users_by_email(&mut self, email: &str) -> Result<Vec<User>, CoreError>;
     async fn list_users(&mut self, filter: &UserListFilter) -> Result<Paginated<User>, CoreError>;
     async fn count_admins(&mut self) -> Result<u64, CoreError>;
+    /// Counts administrators whose effective account status is `Active` at `now`.
+    async fn count_active_admins(&mut self, now: OffsetDateTime) -> Result<u64, CoreError>;
     /// Acquires a transaction-scoped exclusive lock serializing admin role promotions/demotions
     /// so concurrent requests cannot violate the last-admin invariant.
     async fn lock_admin_role_changes(&mut self) -> Result<(), CoreError>;
     async fn update_user(&mut self, user: &User) -> Result<User, CoreError>;
+    /// Temporarily suspends a user account (optionally until `suspended_until`).
+    async fn suspend_user(
+        &mut self,
+        id: UserId,
+        suspended_until: Option<OffsetDateTime>,
+        reason: Option<&str>,
+        reason_public: bool,
+        actor_id: Option<UserId>,
+        now: OffsetDateTime,
+    ) -> Result<User, CoreError>;
+    /// Permanently bans a user account (`suspended_until` is cleared).
+    async fn ban_user(
+        &mut self,
+        id: UserId,
+        reason: Option<&str>,
+        reason_public: bool,
+        actor_id: Option<UserId>,
+        now: OffsetDateTime,
+    ) -> Result<User, CoreError>;
+    /// Restores a suspended or banned user account to `Active`, clearing all moderation fields.
+    async fn unsuspend_user(&mut self, id: UserId, now: OffsetDateTime) -> Result<User, CoreError>;
+    /// Resets expired temporary suspensions (`status = 'suspended' AND suspended_until <= now`)
+    /// back to `Active`, returning the number of restored accounts.
+    async fn reset_expired_suspensions(&mut self, now: OffsetDateTime) -> Result<u64, CoreError>;
     async fn delete_user(&mut self, id: UserId) -> Result<bool, CoreError>;
 }
 

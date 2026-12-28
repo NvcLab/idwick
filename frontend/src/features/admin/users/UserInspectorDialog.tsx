@@ -2,6 +2,8 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Activity,
+  Ban,
+  Clock,
   Fingerprint,
   Laptop,
   Shield,
@@ -19,6 +21,7 @@ import { ConfirmDialog } from '@/components/feedback/ConfirmDialog'
 import { EmptyState } from '@/components/feedback/EmptyState'
 import { CopyButton } from '@/components/motion/MotionPrimitives'
 import { ProblemAlert } from '@/components/ProblemAlert'
+import { UserModerationSection } from '@/features/admin/users/UserModerationSection'
 import { UserRolesAndImpersonationSection } from '@/features/admin/users/UserRolesAndImpersonationSection'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
@@ -34,6 +37,7 @@ import {
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useClipboard } from '@/hooks/useClipboard'
+import { useProfile } from '@/hooks/useProfile'
 import { formatDateTime, formatRelativeTime } from '@/lib/format'
 import { safeHttpsUrl } from '@/lib/security'
 import { parseUserAgent } from '@/lib/user-agent'
@@ -54,6 +58,7 @@ export function UserInspectorDialog({ userId, onClose }: UserInspectorDialogProp
   const { t, i18n } = useTranslation()
   const queryClient = useQueryClient()
   const clipboard = useClipboard()
+  const currentProfile = useProfile()
   const [actionError, setActionError] = useState<NormalizedApiError | null>(null)
   const [confirmRevoke, setConfirmRevoke] = useState(false)
   const locale = i18n.resolvedLanguage
@@ -155,6 +160,20 @@ export function UserInspectorDialog({ userId, onClose }: UserInspectorDialogProp
                         defaultValue: detail.user.role,
                       })}
                     </Badge>
+                    {detail.status === 'banned' ? (
+                      <Badge variant="destructive" className="text-[11px] shrink-0 gap-1">
+                        <Ban className="size-3" aria-hidden="true" />
+                        {t('admin.users.status.banned')}
+                      </Badge>
+                    ) : detail.status === 'suspended' ? (
+                      <Badge
+                        variant="outline"
+                        className="text-[11px] shrink-0 gap-1 border-amber-500/40 bg-amber-500/12 text-amber-700 dark:text-amber-300"
+                      >
+                        <Clock className="size-3" aria-hidden="true" />
+                        {t('admin.users.status.suspended')}
+                      </Badge>
+                    ) : null}
                     {passkeyCount !== null ? (
                       <Badge variant="outline" className="text-[11px] shrink-0 gap-1 font-mono">
                         <Fingerprint className="size-3 text-primary" aria-hidden="true" />
@@ -360,6 +379,18 @@ export function UserInspectorDialog({ userId, onClose }: UserInspectorDialogProp
                     </div>
                   )}
                 </div>
+
+                <UserModerationSection
+                  userId={detail.user.id}
+                  displayName={displayName}
+                  isSelf={currentProfile.data?.id === detail.user.id}
+                  status={detail.status}
+                  suspendedUntil={detail.suspended_until}
+                  suspendedReason={detail.suspended_reason}
+                  suspendedReasonPublic={Boolean(detail.suspended_reason_public)}
+                  suspendedAt={detail.suspended_at}
+                  onError={setActionError}
+                />
 
                 <UserRolesAndImpersonationSection
                   userId={detail.user.id}

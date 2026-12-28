@@ -7,8 +7,9 @@ use utoipa::{Modify, OpenApi};
 use crate::http::problem::ApiProblem;
 use crate::routes::internal;
 use crate::routes::v1::{
-    admin, admin_email, admin_roles, admin_telegram, admin_webhooks, auth, consent, device, dto,
-    email, forward, impersonation, mfa, password, profile, sessions, telegram, ui_config, webauthn,
+    admin, admin_email, admin_moderation, admin_roles, admin_telegram, admin_webhooks, auth,
+    consent, device, dto, email, forward, impersonation, mfa, password, profile, sessions,
+    telegram, ui_config, webauthn,
 };
 
 struct SecurityAddon;
@@ -113,6 +114,8 @@ impl Modify for SecurityAddon {
         admin::get_user_detail,
         admin::update_user_role,
         admin::revoke_user_sessions,
+        admin_moderation::suspend_user,
+        admin_moderation::unsuspend_user,
         admin::list_audit_logs,
         admin_telegram::list_telegram_bots,
         admin_telegram::get_telegram_bot,
@@ -180,6 +183,7 @@ impl Modify for SecurityAddon {
             dto::AdminUsersListResponse,
             dto::AdminSessionDto,
             dto::AdminUserDetailResponse,
+            dto::AdminSuspendUserRequest,
             dto::UpdateUserRoleRequest,
             dto::UpdateUserRoleResponse,
             dto::AdminRevokeUserSessionsResponse,

@@ -10,9 +10,7 @@ use idwick_core::ExposeSecret;
 use idwick_core::clock::{Clock, SystemClock};
 use idwick_core::domain::UserRole;
 use idwick_core::events::{EventBus, NoopEventBus};
-use idwick_core::ports::{
-    AuthPolicy, CacheStore, ClaimsEnricher, KeyCipher, NoopAuthPolicy, Storage,
-};
+use idwick_core::ports::{AuthPolicy, CacheStore, ClaimsEnricher, KeyCipher, Storage};
 use idwick_crypto::{AesGcmCipher, KekFormat, KeyManager, SigningAlgorithm, generate_master_key};
 use idwick_oidc::OidcService;
 use idwick_providers::DevMockProvider;
@@ -477,7 +475,10 @@ async fn run_server(
     ));
     let claims_enricher: Arc<dyn ClaimsEnricher> =
         Arc::new(idwick_oidc::RbacClaimsEnricher::new(Arc::clone(&storage)));
-    let auth_policy: Arc<dyn AuthPolicy> = Arc::new(NoopAuthPolicy);
+    let auth_policy: Arc<dyn AuthPolicy> = Arc::new(idwick_oidc::AccountStatusAuthPolicy::new(
+        Arc::clone(&storage),
+        Arc::clone(&clock),
+    ));
     let oidc = Arc::new(OidcService::with_hooks(
         Arc::clone(&storage),
         Arc::clone(&cache),

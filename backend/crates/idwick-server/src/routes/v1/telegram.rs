@@ -365,6 +365,8 @@ pub async fn telegram_otp_start(
                 .list_users(&idwick_core::ports::UserListFilter {
                     query: Some(target_lower.clone()),
                     role: None,
+                    status: None,
+                    now: None,
                     limit: 25,
                     offset: 0,
                 })

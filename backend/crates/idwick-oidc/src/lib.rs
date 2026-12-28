@@ -6,11 +6,13 @@ pub mod claims;
 pub mod config;
 pub mod device;
 pub mod error;
+pub mod policy;
 pub mod service;
 pub mod tokens;
 pub mod validation;
 
 pub use claims::RbacClaimsEnricher;
+pub use policy::AccountStatusAuthPolicy;
 
 pub use config::{
     DEFAULT_ACCESS_TOKEN_TTL_SECS, DEFAULT_AUTH_CODE_TTL_SECS, DEFAULT_DEVICE_CODE_TTL_SECS,

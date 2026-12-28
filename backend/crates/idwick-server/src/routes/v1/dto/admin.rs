@@ -134,7 +134,7 @@ pub struct DeleteAdminClientResponse {
     pub client_id: String,
 }
 
-/// Summary user DTO returned in paginated admin listings.
+/// Summary user DTO returned in paginated admin listings and moderation responses.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct AdminUserSummaryDto {
     pub id: Uuid,
@@ -144,10 +144,28 @@ pub struct AdminUserSummaryDto {
     pub email: Option<String>,
     pub email_verified: bool,
     pub role: String,
+    pub status: String,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub suspended_until: Option<OffsetDateTime>,
+    #[serde(default)]
+    pub suspended_reason: Option<String>,
+    #[serde(default)]
+    pub suspended_reason_public: bool,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub suspended_at: Option<OffsetDateTime>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339")]
     pub updated_at: OffsetDateTime,
+}
+
+impl AdminUserSummaryDto {
+    /// Builds an admin user summary normalized against `now` (treating expired temporary suspensions as active).
+    #[must_use]
+    pub fn from_domain_at(user: &User, now: OffsetDateTime) -> Self {
+        let normalized = user.normalized_at(now);
+        Self::from(&normalized)
+    }
 }
 
 impl From<&User> for AdminUserSummaryDto {
@@ -160,6 +178,11 @@ impl From<&User> for AdminUserSummaryDto {
             email: user.email.clone(),
             email_verified: user.email_verified_at.is_some(),
             role: user.role.as_str().to_owned(),
+            status: user.status.as_str().to_owned(),
+            suspended_until: user.suspended_until,
+            suspended_reason: user.suspended_reason.clone(),
+            suspended_reason_public: user.suspended_reason_public,
+            suspended_at: user.suspended_at,
             created_at: user.created_at,
             updated_at: user.updated_at,
         }
@@ -220,6 +243,37 @@ impl From<&Session> for AdminSessionDto {
 pub struct AdminUserDetailResponse {
     pub user: ProfileResponse,
     pub sessions: Vec<AdminSessionDto>,
+    pub status: String,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub suspended_until: Option<OffsetDateTime>,
+    #[serde(default)]
+    pub suspended_reason: Option<String>,
+    #[serde(default)]
+    pub suspended_reason_public: bool,
+    #[serde(default)]
+    pub suspended_by: Option<Uuid>,
+    #[serde(default, with = "time::serde::rfc3339::option")]
+    pub suspended_at: Option<OffsetDateTime>,
+}
+
+/// Request body for `POST /api/v1/admin/users/{id}/suspend`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]
+pub struct AdminSuspendUserRequest {
+    /// When `true`, permanently bans the user (`status = "banned"`, no expiration).
+    #[serde(default)]
+    pub permanent: bool,
+    /// Optional temporary suspension duration in seconds (cannot be combined with `permanent = true` or `expires_at`).
+    #[serde(default)]
+    pub duration_secs: Option<u64>,
+    /// Optional RFC 3339 expiration timestamp for temporary suspension (cannot be combined with `permanent = true` or `duration_secs`).
+    #[serde(default)]
+    pub expires_at: Option<String>,
+    /// Optional moderation reason (max 500 characters; admin/audit-only unless `show_reason_to_user` is `true`).
+    #[serde(default)]
+    pub reason: Option<String>,
+    /// Whether `reason` may be disclosed to the blocked user on sign-in (defaults to `false`).
+    #[serde(default)]
+    pub show_reason_to_user: bool,
 }
 
 /// Request body for `PATCH /api/v1/admin/users/{id}/role`.

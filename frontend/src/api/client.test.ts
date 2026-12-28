@@ -28,6 +28,30 @@ describe('normalizeApiError', () => {
     assert.deepEqual(normalizeApiError(problem, 500), problem)
   })
 
+  it('preserves optional account suspension extensions when present', () => {
+    assert.deepEqual(
+      normalizeApiError(
+        {
+          status: 403,
+          code: 'account_suspended',
+          title: 'Forbidden',
+          detail: 'your account is temporarily suspended',
+          suspended_until: '2026-12-31T00:00:00Z',
+          suspended_reason: 'Cool-off period',
+        },
+        500,
+      ),
+      {
+        status: 403,
+        code: 'account_suspended',
+        title: 'Forbidden',
+        detail: 'your account is temporarily suspended',
+        suspendedUntil: '2026-12-31T00:00:00Z',
+        suspendedReason: 'Cool-off period',
+      },
+    )
+  })
+
   it('fills missing fields on partial objects using fallbackStatus', () => {
     assert.deepEqual(normalizeApiError({ code: 'rate_limited' }, 429), {
       status: 429,

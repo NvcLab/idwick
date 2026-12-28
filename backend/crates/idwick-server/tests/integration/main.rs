@@ -3,6 +3,7 @@
 #[allow(dead_code)]
 mod common;
 
+mod account_governance_security;
 mod admin_api;
 #[cfg(feature = "provider-google")]
 mod auth_profile_sessions;

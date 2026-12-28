@@ -57,6 +57,10 @@ impl From<&UserIdentity> for LinkedIdentityDto {
     }
 }
 
+fn default_active_status() -> String {
+    "active".to_owned()
+}
+
 /// Authenticated user profile DTO returned by `GET /api/v1/profile` and `PATCH /api/v1/profile`.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct ProfileResponse {
@@ -68,6 +72,8 @@ pub struct ProfileResponse {
     pub email_verified: bool,
     pub has_password: bool,
     pub role: String,
+    #[serde(default = "default_active_status")]
+    pub status: String,
     pub locale: Option<String>,
     pub zoneinfo: Option<String>,
     pub preferences: Value,
@@ -92,6 +98,7 @@ impl ProfileResponse {
             email_verified: user.email_verified_at.is_some(),
             has_password: false,
             role: user.role.as_str().to_owned(),
+            status: user.status.as_str().to_owned(),
             locale: user.locale.clone(),
             zoneinfo: user.zoneinfo.clone(),
             preferences: user.preferences.clone(),
