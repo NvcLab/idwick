@@ -1,3 +1,4 @@
+mod alerts;
 mod governance;
 mod oidc;
 mod ops;

@@ -8,8 +8,9 @@ use crate::http::problem::ApiProblem;
 use crate::routes::internal;
 use crate::routes::v1::{
     admin, admin_email, admin_governance, admin_invites, admin_moderation, admin_roles,
-    admin_telegram, admin_webhooks, auth, consent, device, dto, email, forward, impersonation, mfa,
-    password, profile, session_events, sessions, step_up, telegram, ui_config, webauthn,
+    admin_telegram, admin_webhooks, alerts, auth, consent, device, dto, email, forward,
+    impersonation, mfa, password, profile, session_events, sessions, step_up, telegram, ui_config,
+    webauthn,
 };
 
 struct SecurityAddon;
@@ -111,6 +112,10 @@ impl Modify for SecurityAddon {
         sessions::revoke_session,
         sessions::revoke_other_sessions,
         sessions::revoke_other_sessions_alias,
+        alerts::revoke_session_by_token,
+        alerts::get_profile_activity,
+        alerts::get_profile_alerts,
+        alerts::patch_profile_alerts,
         admin::list_clients,
         admin::get_client,
         admin::create_client,
@@ -340,6 +345,12 @@ impl Modify for SecurityAddon {
             step_up::StepUpVerifyResponse,
             step_up::StepUpReauthRequest,
             step_up::StepUpReauthStartResponse,
+            alerts::RevokeSessionByTokenRequest,
+            alerts::RevokeSessionByTokenResponse,
+            alerts::ProfileActivityEntryDto,
+            alerts::ProfileActivityListResponse,
+            alerts::ProfileAlertPreferencesResponse,
+            alerts::UpdateProfileAlertPreferencesRequest,
         )
     ),
     tags(

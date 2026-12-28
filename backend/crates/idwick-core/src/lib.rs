@@ -19,7 +19,7 @@ pub use events::{
 };
 pub use ids::{
     AuditLogId, ClientId, ClientSessionId, CredentialId, IdentityId, InviteId, InviteRedemptionId,
-    KeyId, OutboxEventId, RefreshTokenId, SessionId, TelegramBotId, TokenFamilyId, UserId,
-    WebhookEndpointId,
+    KeyId, KnownDeviceId, OutboxEventId, RefreshTokenId, SessionId, TelegramBotId, TokenFamilyId,
+    UserId, WebhookEndpointId,
 };
 pub use secrets::{ExposeSecret, SecretBox, SecretString};

@@ -27,6 +27,9 @@ pub struct EffectiveRegistrationPolicy {
     pub allowed_email_domains: Vec<String>,
     pub allow_existing_users_outside_domains: bool,
     pub sensitive_action_max_age_secs: u64,
+    pub security_alerts_enabled: bool,
+    pub security_alerts_revoke_link_ttl_secs: u64,
+    pub security_alerts_cooldown_secs: u64,
     pub updated_at: Option<OffsetDateTime>,
 }
 
@@ -46,6 +49,9 @@ pub async fn resolve_effective_registration_policy_in_tx(
             allowed_email_domains: db.allowed_email_domains,
             allow_existing_users_outside_domains: db.allow_existing_users_outside_domains,
             sensitive_action_max_age_secs: db.sensitive_action_max_age_secs,
+            security_alerts_enabled: db.security_alerts_enabled,
+            security_alerts_revoke_link_ttl_secs: db.security_alerts_revoke_link_ttl_secs,
+            security_alerts_cooldown_secs: db.security_alerts_cooldown_secs,
             updated_at: Some(db.updated_at),
         });
     }
@@ -59,6 +65,9 @@ pub async fn resolve_effective_registration_policy_in_tx(
             .registration
             .allow_existing_users_outside_domains,
         sensitive_action_max_age_secs: runtime.security.sensitive_action_max_age_secs,
+        security_alerts_enabled: runtime.security_alerts.enabled,
+        security_alerts_revoke_link_ttl_secs: runtime.security_alerts.revoke_link_ttl_secs,
+        security_alerts_cooldown_secs: runtime.security_alerts.cooldown_secs,
         updated_at: None,
     })
 }

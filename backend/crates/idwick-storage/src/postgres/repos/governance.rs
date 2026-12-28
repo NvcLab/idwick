@@ -2,6 +2,7 @@ use async_trait::async_trait;
 use idwick_core::CoreError;
 use idwick_core::domain::{
     RegistrationInvite, RegistrationInviteRedemption, StoredGovernanceSettings,
+    validate_security_alerts_cooldown_secs, validate_security_alerts_revoke_link_ttl_secs,
     validate_sensitive_action_max_age_secs,
 };
 use idwick_core::ids::InviteId;
@@ -25,6 +26,9 @@ impl GovernanceSettingsRepo for PostgresUnitOfWork {
                 allowed_email_domains,
                 allow_existing_users_outside_domains,
                 sensitive_action_max_age_secs,
+                security_alerts_enabled,
+                security_alerts_revoke_link_ttl_secs,
+                security_alerts_cooldown_secs,
                 updated_at
             FROM governance_settings
             WHERE id = 'default'
@@ -42,9 +46,22 @@ impl GovernanceSettingsRepo for PostgresUnitOfWork {
         settings: &StoredGovernanceSettings,
     ) -> Result<StoredGovernanceSettings, CoreError> {
         validate_sensitive_action_max_age_secs(settings.sensitive_action_max_age_secs)?;
+        validate_security_alerts_revoke_link_ttl_secs(
+            settings.security_alerts_revoke_link_ttl_secs,
+        )?;
+        validate_security_alerts_cooldown_secs(settings.security_alerts_cooldown_secs)?;
+
         let sensitive_max_age_i32 =
             i32::try_from(settings.sensitive_action_max_age_secs).map_err(|_| {
                 CoreError::InvalidInput("sensitive_action_max_age_secs out of range".into())
+            })?;
+        let revoke_link_ttl_i32 = i32::try_from(settings.security_alerts_revoke_link_ttl_secs)
+            .map_err(|_| {
+                CoreError::InvalidInput("security_alerts_revoke_link_ttl_secs out of range".into())
+            })?;
+        let cooldown_secs_i32 =
+            i32::try_from(settings.security_alerts_cooldown_secs).map_err(|_| {
+                CoreError::InvalidInput("security_alerts_cooldown_secs out of range".into())
             })?;
 
         let row = sqlx::query_as::<_, GovernanceSettingsRow>(
@@ -55,20 +72,29 @@ impl GovernanceSettingsRepo for PostgresUnitOfWork {
                 allowed_email_domains,
                 allow_existing_users_outside_domains,
                 sensitive_action_max_age_secs,
+                security_alerts_enabled,
+                security_alerts_revoke_link_ttl_secs,
+                security_alerts_cooldown_secs,
                 updated_at
             )
-            VALUES ('default', $1, $2, $3, $4, $5)
+            VALUES ('default', $1, $2, $3, $4, $5, $6, $7, $8)
             ON CONFLICT (id) DO UPDATE SET
                 registration_mode = EXCLUDED.registration_mode,
                 allowed_email_domains = EXCLUDED.allowed_email_domains,
                 allow_existing_users_outside_domains = EXCLUDED.allow_existing_users_outside_domains,
                 sensitive_action_max_age_secs = EXCLUDED.sensitive_action_max_age_secs,
+                security_alerts_enabled = EXCLUDED.security_alerts_enabled,
+                security_alerts_revoke_link_ttl_secs = EXCLUDED.security_alerts_revoke_link_ttl_secs,
+                security_alerts_cooldown_secs = EXCLUDED.security_alerts_cooldown_secs,
                 updated_at = EXCLUDED.updated_at
             RETURNING
                 registration_mode,
                 allowed_email_domains,
                 allow_existing_users_outside_domains,
                 sensitive_action_max_age_secs,
+                security_alerts_enabled,
+                security_alerts_revoke_link_ttl_secs,
+                security_alerts_cooldown_secs,
                 updated_at
             "#,
         )
@@ -76,6 +102,9 @@ impl GovernanceSettingsRepo for PostgresUnitOfWork {
         .bind(&settings.allowed_email_domains)
         .bind(settings.allow_existing_users_outside_domains)
         .bind(sensitive_max_age_i32)
+        .bind(settings.security_alerts_enabled)
+        .bind(revoke_link_ttl_i32)
+        .bind(cooldown_secs_i32)
         .bind(settings.updated_at)
         .fetch_one(self.conn())
         .await

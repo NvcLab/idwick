@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Loader2, Plus, RotateCcw, Save, Shield, ShieldCheck, X } from 'lucide-react'
+import { Bell, Loader2, Plus, RotateCcw, Save, Shield, ShieldCheck, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { normalizeApiError, type NormalizedApiError } from '@/api/client'
 import {
@@ -490,6 +490,251 @@ function SecurityStepUpForm({
   )
 }
 
+const REVOKE_LINK_TTL_PRESETS = [3600, 86400, 604800] as const
+const ALERT_COOLDOWN_PRESETS = [0, 300, 900, 3600] as const
+
+function SecurityAlertsForm({
+  current,
+  onError,
+}: {
+  current: AdminGovernanceSettingsResponse
+  onError: (err: NormalizedApiError | null) => void
+}) {
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+
+  const [enabled, setEnabled] = useState(current.security_alerts_enabled)
+  const [revokeLinkTtlSecs, setRevokeLinkTtlSecs] = useState(
+    String(current.security_alerts_revoke_link_ttl_secs),
+  )
+  const [cooldownSecs, setCooldownSecs] = useState(String(current.security_alerts_cooldown_secs))
+  const [resetDialogOpen, setResetDialogOpen] = useState(false)
+
+  const parsedTtl = /^\d+$/.test(revokeLinkTtlSecs.trim()) ? Number(revokeLinkTtlSecs.trim()) : NaN
+  const parsedCooldown = /^\d+$/.test(cooldownSecs.trim()) ? Number(cooldownSecs.trim()) : NaN
+  const isTtlValid = Number.isInteger(parsedTtl) && parsedTtl >= 300 && parsedTtl <= 604800
+  const isCooldownValid =
+    Number.isInteger(parsedCooldown) && parsedCooldown >= 0 && parsedCooldown <= 86400
+  const isValid = isTtlValid && isCooldownValid
+
+  const saveMutation = useMutation({
+    mutationFn: async () => {
+      const res = await upsertAdminGovernanceSettings({
+        registration_mode: current.registration_mode,
+        allowed_email_domains: current.allowed_email_domains,
+        allow_existing_users_outside_domains: current.allow_existing_users_outside_domains,
+        sensitive_action_max_age_secs: current.sensitive_action_max_age_secs,
+        security_alerts_enabled: enabled,
+        security_alerts_revoke_link_ttl_secs: parsedTtl,
+        security_alerts_cooldown_secs: parsedCooldown,
+      })
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
+      }
+      return res.data
+    },
+    onSuccess: (saved) => {
+      onError(null)
+      queryClient.setQueryData(ADMIN_GOVERNANCE_SETTINGS_QUERY_KEY, saved)
+      toast.success(t('admin.settings.alerts.saved'))
+    },
+    onError: (err) => onError(normalizeApiError(err)),
+  })
+
+  const resetMutation = useMutation({
+    mutationFn: async () => {
+      const res = await deleteAdminGovernanceSettings()
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
+      }
+      return res.data
+    },
+    onSuccess: (reverted) => {
+      onError(null)
+      setResetDialogOpen(false)
+      queryClient.setQueryData(ADMIN_GOVERNANCE_SETTINGS_QUERY_KEY, reverted)
+      toast.success(t('admin.settings.registration.resetSuccess'))
+    },
+    onError: (err) => {
+      setResetDialogOpen(false)
+      onError(normalizeApiError(err))
+    },
+  })
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault()
+    if (!isValid) return
+    saveMutation.mutate()
+  }
+
+  return (
+    <>
+      <form
+        onSubmit={handleSubmit}
+        className="rounded-xl border bg-card p-5 sm:p-6 flex flex-col gap-5"
+      >
+        <div className="flex items-start justify-between gap-4">
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="governance-alerts-enabled" className="cursor-pointer">
+              {t('admin.settings.alerts.enabledLabel')}
+            </Label>
+            <p className="text-xs text-muted-foreground">
+              {t('admin.settings.alerts.enabledHint')}
+            </p>
+          </div>
+          <Switch
+            id="governance-alerts-enabled"
+            checked={enabled}
+            onCheckedChange={setEnabled}
+          />
+        </div>
+
+        <Separator />
+
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="governance-alerts-revoke-ttl">
+            {t('admin.settings.alerts.revokeLinkTtlLabel')}
+          </Label>
+          <p className="text-xs text-muted-foreground">
+            {t('admin.settings.alerts.revokeLinkTtlHint')}
+          </p>
+          <div className="flex flex-wrap gap-1.5 pt-1">
+            {REVOKE_LINK_TTL_PRESETS.map((preset) => (
+              <Button
+                key={preset}
+                type="button"
+                size="sm"
+                variant={parsedTtl === preset ? 'default' : 'outline'}
+                onClick={() => setRevokeLinkTtlSecs(String(preset))}
+              >
+                {t(`admin.settings.alerts.ttlPresets.${preset}`)}
+              </Button>
+            ))}
+          </div>
+          <div className="flex items-center gap-2 pt-2 max-w-xs">
+            <Input
+              id="governance-alerts-revoke-ttl"
+              type="number"
+              min={300}
+              max={604800}
+              step={1}
+              value={revokeLinkTtlSecs}
+              onChange={(e) => setRevokeLinkTtlSecs(e.target.value)}
+              className="font-mono"
+            />
+            <span className="text-xs text-muted-foreground shrink-0">
+              {t('admin.settings.security.secondsUnit')}
+            </span>
+          </div>
+          {!isTtlValid ? (
+            <p className="text-xs text-destructive">
+              {t('admin.settings.alerts.invalidTtlRange')}
+            </p>
+          ) : null}
+        </div>
+
+        <Separator />
+
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="governance-alerts-cooldown">
+            {t('admin.settings.alerts.cooldownLabel')}
+          </Label>
+          <p className="text-xs text-muted-foreground">
+            {t('admin.settings.alerts.cooldownHint')}
+          </p>
+          <div className="flex flex-wrap gap-1.5 pt-1">
+            {ALERT_COOLDOWN_PRESETS.map((preset) => (
+              <Button
+                key={preset}
+                type="button"
+                size="sm"
+                variant={parsedCooldown === preset ? 'default' : 'outline'}
+                onClick={() => setCooldownSecs(String(preset))}
+              >
+                {t(`admin.settings.security.presets.${preset}`)}
+              </Button>
+            ))}
+          </div>
+          <div className="flex items-center gap-2 pt-2 max-w-xs">
+            <Input
+              id="governance-alerts-cooldown"
+              type="number"
+              min={0}
+              max={86400}
+              step={1}
+              value={cooldownSecs}
+              onChange={(e) => setCooldownSecs(e.target.value)}
+              className="font-mono"
+            />
+            <span className="text-xs text-muted-foreground shrink-0">
+              {t('admin.settings.security.secondsUnit')}
+            </span>
+          </div>
+          {!isCooldownValid ? (
+            <p className="text-xs text-destructive">
+              {t('admin.settings.security.invalidRange')}
+            </p>
+          ) : null}
+        </div>
+
+        <Separator />
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            {current.source === 'database' ? (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setResetDialogOpen(true)}
+                disabled={resetMutation.isPending || saveMutation.isPending}
+              >
+                <RotateCcw className="size-4" aria-hidden="true" />
+                {t('admin.settings.resetToConfig')}
+              </Button>
+            ) : null}
+          </div>
+
+          <Button
+            type="submit"
+            disabled={!isValid || saveMutation.isPending || resetMutation.isPending}
+          >
+            {saveMutation.isPending ? (
+              <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <Save className="size-4" aria-hidden="true" />
+            )}
+            {t('common.save')}
+          </Button>
+        </div>
+      </form>
+
+      <AlertDialog open={resetDialogOpen} onOpenChange={setResetDialogOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('admin.settings.resetConfirmTitle')}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t('admin.settings.resetConfirmDesc')}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => resetMutation.mutate()}
+              disabled={resetMutation.isPending}
+            >
+              {resetMutation.isPending ? (
+                <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+              ) : null}
+              {t('admin.settings.resetToConfig')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  )
+}
+
 export function AdminSettingsPage() {
   const { t } = useTranslation()
   const [actionError, setActionError] = useState<NormalizedApiError | null>(null)
@@ -547,6 +792,10 @@ export function AdminSettingsPage() {
             <ShieldCheck className="size-3.5" aria-hidden="true" />
             {t('admin.settings.tabs.security')}
           </TabsTrigger>
+          <TabsTrigger value="alerts">
+            <Bell className="size-3.5" aria-hidden="true" />
+            {t('admin.settings.tabs.alerts')}
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="registration" className="mt-4">
@@ -563,6 +812,16 @@ export function AdminSettingsPage() {
           {current ? (
             <SecurityStepUpForm
               key={`sec-${current.source}-${current.updated_at ?? 'cfg'}-${settingsQuery.dataUpdatedAt}`}
+              current={current}
+              onError={setActionError}
+            />
+          ) : null}
+        </TabsContent>
+
+        <TabsContent value="alerts" className="mt-4">
+          {current ? (
+            <SecurityAlertsForm
+              key={`alerts-${current.source}-${current.updated_at ?? 'cfg'}-${settingsQuery.dataUpdatedAt}`}
               current={current}
               onError={setActionError}
             />

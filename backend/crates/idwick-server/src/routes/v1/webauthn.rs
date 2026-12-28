@@ -1179,11 +1179,28 @@ pub async fn login_passkey_finish(
             .await
             .map_err(|err| ApiProblem::from_core_error(&err))?;
 
+        let client_ip_str = client_ip.to_string();
+        let alert_enqueued = crate::http::alerts::maybe_record_device_and_enqueue_login_alert(
+            &state,
+            tx.as_mut(),
+            crate::http::alerts::LoginAlertContext {
+                user_id: user.id,
+                session_id: created_session.id,
+                ip_address: Some(&client_ip_str),
+                user_agent: user_agent.as_deref(),
+                sign_in_method: "passkey",
+                locale_hint: None,
+                is_new_user: false,
+                now,
+            },
+        )
+        .await?;
+
         tx.insert_audit_log(&AuditLogEntry {
             id: AuditLogId::new_at(now),
             user_id: Some(user.id),
             event_type: "auth.login.succeeded".to_owned(),
-            ip_address: Some(client_ip.to_string()),
+            ip_address: Some(client_ip_str),
             user_agent,
             metadata: json!({
                 "provider": "webauthn",
@@ -1203,6 +1220,10 @@ pub async fn login_passkey_finish(
         tx.commit()
             .await
             .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+        if alert_enqueued {
+            state.notify_outbox();
+        }
 
         let _ = state
             .events

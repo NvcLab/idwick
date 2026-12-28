@@ -668,6 +668,22 @@ impl AppConfig {
             })?;
             figment = figment.merge(("security.sensitive_action_max_age_secs", parsed));
         }
+        if let Some(v) = non_empty_env("SECURITY_ALERTS_ENABLED") {
+            let parsed = parse_bool_env("SECURITY_ALERTS_ENABLED", &v)?;
+            figment = figment.merge(("security_alerts.enabled", parsed));
+        }
+        if let Some(v) = non_empty_env("SECURITY_ALERTS_REVOKE_LINK_TTL_SECS") {
+            let parsed = v.parse::<u64>().with_context(|| {
+                format!("invalid SECURITY_ALERTS_REVOKE_LINK_TTL_SECS value: '{v}'")
+            })?;
+            figment = figment.merge(("security_alerts.revoke_link_ttl_secs", parsed));
+        }
+        if let Some(v) = non_empty_env("SECURITY_ALERTS_COOLDOWN_SECS") {
+            let parsed = v
+                .parse::<u64>()
+                .with_context(|| format!("invalid SECURITY_ALERTS_COOLDOWN_SECS value: '{v}'"))?;
+            figment = figment.merge(("security_alerts.cooldown_secs", parsed));
+        }
 
         let mut config: Self = figment
             .extract()

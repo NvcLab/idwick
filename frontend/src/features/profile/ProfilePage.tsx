@@ -31,6 +31,16 @@ const SecuritySessionsSection = lazy(() =>
     default: m.SecuritySessionsSection,
   })),
 )
+const SecurityActivitySection = lazy(() =>
+  import('@/features/profile/SecurityActivitySection').then((m) => ({
+    default: m.SecurityActivitySection,
+  })),
+)
+const AlertPreferencesSection = lazy(() =>
+  import('@/features/profile/AlertPreferencesSection').then((m) => ({
+    default: m.AlertPreferencesSection,
+  })),
+)
 const SupportAccessSection = lazy(() =>
   import('@/features/profile/SupportAccessSection').then((m) => ({
     default: m.SupportAccessSection,
@@ -42,6 +52,7 @@ const SECTION_PATH: Record<ProfileSectionId, string> = {
   connections: '/profile/connections',
   security: '/profile/security',
   sessions: '/profile/sessions',
+  activity: '/profile/activity',
 }
 
 function ProfileContent({ profile }: { profile: ProfileResponse }) {
@@ -115,6 +126,8 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
       targetPath = SECTION_PATH.security
     } else if (tab === 'sessions') {
       targetPath = SECTION_PATH.sessions
+    } else if (tab === 'activity') {
+      targetPath = SECTION_PATH.activity
     }
 
     if (targetPath && location.pathname !== targetPath) {
@@ -151,6 +164,10 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
     sessions: {
       title: t('profile.sections.sessions'),
       subtitle: t('profile.sessionsDesc'),
+    },
+    activity: {
+      title: t('profile.sections.activity'),
+      subtitle: t('profile.sections.activityDesc'),
     },
   }
 
@@ -200,8 +217,11 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
               ) : null}
               <MfaSection />
               {config.password_enabled ? <PasswordSection profile={profile} /> : null}
+              <AlertPreferencesSection isImpersonated={Boolean(profile.impersonation)} />
               <SupportAccessSection isImpersonated={Boolean(profile.impersonation)} />
             </div>
+          ) : activeSection === 'activity' ? (
+            <SecurityActivitySection />
           ) : (
             <SecuritySessionsSection />
           )}

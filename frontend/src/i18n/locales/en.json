@@ -65,6 +65,8 @@
     "forbidden": "You do not have permission to perform this action.",
     "csrf_invalid": "Security token mismatch. Please refresh the page and try again.",
     "rate_limited": "Too many requests. Please wait a moment and try again.",
+    "invalid_or_expired_revoke_token": "This session revoke link is invalid, expired, or has already been used.",
+    "invalid_activity_category": "Invalid activity category filter.",
     "consent_challenge_invalid": "This authorization request has expired or was already used.",
     "device_code_invalid": "This device code is invalid, expired, or has already been used.",
     "invalid_user_code": "Enter a valid device verification code.",
@@ -397,7 +399,77 @@
       "security": "Security",
       "securityDesc": "Configure passkeys, two-factor authentication, and password settings.",
       "sessions": "Active Sessions",
+      "activity": "Activity",
+      "activityDesc": "Review recent sign-ins, security changes, and session events for your account.",
       "passkeys": "Passkeys"
+    },
+    "alerts": {
+      "title": "Login Security Alerts",
+      "subtitle": "Get notified when someone signs in to your account from an unrecognized device or network.",
+      "globallyDisabledNotice": "Security login alerts are currently disabled by the administrator.",
+      "emailLabel": "Email login alerts",
+      "emailDesc": "Send an email alert with a one-click session revoke link on sign-ins from a new device or subnet.",
+      "emailNotVerifiedHint": "Verify your email address in Profile to receive email login alerts.",
+      "telegramLabel": "Telegram login alerts",
+      "telegramDesc": "Send a Telegram bot message with a revoke button when a new device or subnet signs in.",
+      "telegramNotLinkedHint": "Connect a Telegram account under Connected Accounts to receive Telegram alerts.",
+      "savedToast": "Login alert preferences saved."
+    },
+    "activity": {
+      "filterLabel": "Filter activity by category",
+      "categories": {
+        "all": "All",
+        "auth": "Sign-ins",
+        "security": "Security",
+        "sessions": "Sessions",
+        "account": "Account"
+      },
+      "emptyTitle": "No matching activity",
+      "emptyDesc": "Security events for your account will appear here as they happen.",
+      "showingRange": "Showing {{start}}–{{end}} of {{total}} events",
+      "events": {
+        "auth_login_succeeded": "Signed in",
+        "auth_email_magic_link_login": "Signed in with magic link",
+        "auth_email_otp_login": "Signed in with email code",
+        "password_login_succeeded": "Signed in with password",
+        "password_login_failed": "Failed password sign-in",
+        "auth_step_up_succeeded": "Step-up verification succeeded",
+        "auth_step_up_failed": "Step-up verification failed",
+        "mfa_challenge_issued": "2FA challenge requested",
+        "mfa_verify_succeeded": "2FA verification succeeded",
+        "mfa_verify_failed": "2FA verification failed",
+        "mfa_challenge_locked": "2FA challenge locked",
+        "password_registered": "Password account created",
+        "password_set": "Password set",
+        "password_changed": "Password changed",
+        "password_removed": "Password removed",
+        "password_reset_completed": "Password reset completed",
+        "passkey_registered": "Passkey registered",
+        "passkey_renamed": "Passkey renamed",
+        "passkey_deleted": "Passkey removed",
+        "mfa_totp_enabled": "Authenticator app enabled",
+        "mfa_totp_disabled": "Authenticator app disabled",
+        "mfa_backup_codes_regenerated": "Backup codes regenerated",
+        "mfa_preferences_updated": "2FA preferences updated",
+        "profile_alert_preferences_updated": "Login alert preferences updated",
+        "session_revoked_by_alert": "Session revoked via security alert",
+        "impersonation_requested": "Support access requested",
+        "impersonation_approved": "Support access approved",
+        "impersonation_denied": "Support access denied",
+        "impersonation_started": "Support session started",
+        "impersonation_ended": "Support session ended",
+        "session_revoked": "Session signed out",
+        "session_revoked_others": "Other sessions signed out",
+        "user_created": "Account created",
+        "profile_updated": "Profile updated",
+        "identity_linked": "Provider linked",
+        "identity_unlinked": "Provider unlinked",
+        "user_email_verified": "Email verified",
+        "invite_redeemed": "Registration invite redeemed",
+        "user_suspended": "Account suspended",
+        "user_banned": "Account banned",
+        "user_unsuspended": "Account restored"
+      }
     },
     "nav": {
       "groupAccount": "Account",
@@ -608,7 +680,23 @@
       "resetConfirmDesc": "This deletes the database override and immediately restores your YAML and environment variable defaults.",
       "tabs": {
         "registration": "Registration",
-        "security": "Security & Step-Up"
+        "security": "Security & Step-Up",
+        "alerts": "Alerts"
+      },
+      "alerts": {
+        "enabledLabel": "Enable new-device / new-IP login alerts",
+        "enabledHint": "Asynchronously notify users via Email and/or linked Telegram when a sign-in occurs from an unseen device or subnet.",
+        "revokeLinkTtlLabel": "One-click revoke link lifetime",
+        "revokeLinkTtlHint": "How long single-use session revoke links included in login alerts remain valid (300 to 604800 seconds).",
+        "invalidTtlRange": "Enter a whole number between 300 and 604800 seconds.",
+        "cooldownLabel": "Per-user alert cooldown",
+        "cooldownHint": "Minimum interval between consecutive new-login alerts for the same user (0 disables throttling).",
+        "saved": "Security alert settings saved.",
+        "ttlPresets": {
+          "3600": "1 hour",
+          "86400": "24 hours",
+          "604800": "7 days"
+        }
       },
       "security": {
         "sensitiveMaxAgeLabel": "Sensitive profile action re-authentication window",
@@ -1077,6 +1165,21 @@
       "revokeCodeButton": "Revoke Code",
       "codeGeneratedToast": "Support code generated.",
       "codeRevokedToast": "Support code revoked."
+    }
+  },
+  "securityAlerts": {
+    "revoke": {
+      "title": "Revoke unrecognized sign-in",
+      "description": "Confirm below to immediately sign out the session referenced in your security alert. Visiting this page alone does not revoke anything.",
+      "revokeAllLabel": "Also sign out all other active sessions",
+      "revokeAllHint": "Revokes every active SSO session and OAuth refresh token across all your devices.",
+      "confirmButton": "Revoke Session",
+      "successTitle": "Session revoked",
+      "successDesc": "Successfully revoked {{count}} active session(s) and triggered instant sign-out.",
+      "nextStepsHint": "If you suspect unauthorized access, update your password and review your 2FA methods right away.",
+      "goToSecurity": "Review security settings",
+      "invalidTitle": "Invalid revoke link",
+      "missingTokenDesc": "This security revoke link is missing its token or is incomplete."
     }
   }
 }

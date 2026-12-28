@@ -11,14 +11,17 @@ use idwick_core::CoreError;
 use idwick_core::clock::Clock;
 use idwick_core::domain::{
     AuditLogEntry, OUTBOX_TOPIC_AUDIT_EXPORT, OUTBOX_TOPIC_BACKCHANNEL_LOGOUT,
-    OUTBOX_TOPIC_EMAIL_INVITE, OUTBOX_TOPIC_WEBHOOK, OutboxEvent, SigningAlgorithm,
+    OUTBOX_TOPIC_EMAIL_INVITE, OUTBOX_TOPIC_SECURITY_ALERT_NEW_LOGIN, OUTBOX_TOPIC_WEBHOOK,
+    OutboxEvent, SigningAlgorithm,
 };
 use idwick_core::ids::{ClientId, UserId, WebhookEndpointId};
 use idwick_core::ports::{EmailMessage, EmailSender, Storage};
 use idwick_core::secrets::{ExposeSecret, SecretString};
 use idwick_crypto::{KeyManager, hmac_sha256};
 use idwick_oidc::{build_logout_token_claims, sign_logout_token};
-use idwick_providers::{EmailLocale, render_registration_invite};
+#[cfg(feature = "provider-telegram")]
+use idwick_providers::TelegramBotApiClient;
+use idwick_providers::{EmailLocale, render_new_login_alert, render_registration_invite};
 #[cfg(feature = "email-smtp")]
 use idwick_providers::{SmtpEmailConfig, SmtpEmailSender};
 use serde::Deserialize;
@@ -82,6 +85,21 @@ struct InviteEmailPayload {
     kek_version: i16,
     #[serde(default, with = "time::serde::rfc3339::option")]
     expires_at: Option<OffsetDateTime>,
+}
+
+#[derive(Deserialize)]
+struct SecurityAlertNewLoginPayload {
+    #[serde(default)]
+    channel: Option<String>,
+    user_id: Uuid,
+    device_summary: String,
+    ip_address: String,
+    sign_in_method: String,
+    occurred_at: String,
+    #[serde(default)]
+    locale: Option<String>,
+    revoke_token_encrypted: String,
+    kek_version: i16,
 }
 
 /// Computes `v1=<hex-hmac-sha256(timestamp.body)>` using `aws-lc-rs`.
@@ -273,6 +291,9 @@ impl OutboxDispatcher {
             OUTBOX_TOPIC_WEBHOOK => self.deliver_webhook(event, runtime).await,
             OUTBOX_TOPIC_AUDIT_EXPORT => self.deliver_audit_export(event, runtime).await,
             OUTBOX_TOPIC_EMAIL_INVITE => self.deliver_invite_email(event, runtime).await,
+            OUTBOX_TOPIC_SECURITY_ALERT_NEW_LOGIN => {
+                self.deliver_security_alert_new_login(event, runtime).await
+            }
             other => Err(format!("unknown outbox topic '{other}'")),
         }
     }
@@ -588,6 +609,258 @@ impl OutboxDispatcher {
             })
             .await
             .map_err(|err| format!("invite email delivery failed: {err}"))
+    }
+
+    async fn deliver_security_alert_new_login(
+        &self,
+        event: &OutboxEvent,
+        runtime: &RuntimeConfig,
+    ) -> Result<(), String> {
+        let payload: SecurityAlertNewLoginPayload =
+            serde_json::from_value(event.payload.clone())
+                .map_err(|_| "malformed security alert outbox payload".to_owned())?;
+
+        let ciphertext = BASE64_STANDARD
+            .decode(&payload.revoke_token_encrypted)
+            .map_err(|_| "invalid base64 revoke token ciphertext in outbox payload".to_owned())?;
+        let decrypted = self
+            .key_manager
+            .cipher()
+            .decrypt(payload.kek_version, &ciphertext)
+            .map_err(|err| format!("failed to decrypt security alert revoke token: {err}"))?;
+        let raw_token = SecretString::from(
+            std::str::from_utf8(decrypted.expose_secret())
+                .map_err(|_| "decrypted security alert revoke token is not valid UTF-8".to_owned())?
+                .to_owned(),
+        );
+
+        let user_id = UserId::from_uuid(payload.user_id);
+        let (user, prefs, identities) = {
+            let mut tx = self
+                .storage
+                .begin()
+                .await
+                .map_err(|err| format!("storage begin failed: {err}"))?;
+            let user = tx
+                .find_user_by_id(user_id)
+                .await
+                .map_err(|err| format!("failed to load alert target user: {err}"))?;
+            let prefs = tx
+                .get_alert_preferences(user_id)
+                .await
+                .map_err(|err| format!("failed to load user alert preferences: {err}"))?;
+            let identities = tx
+                .list_identities_for_user(user_id)
+                .await
+                .map_err(|err| format!("failed to load user identities: {err}"))?;
+            tx.commit()
+                .await
+                .map_err(|err| format!("storage commit failed: {err}"))?;
+            (user, prefs, identities)
+        };
+
+        let Some(user) = user else {
+            return Ok(());
+        };
+
+        let email_enabled = prefs.as_ref().is_none_or(|p| p.new_login_email);
+        let telegram_enabled = prefs.as_ref().is_none_or(|p| p.new_login_telegram);
+        let locale = EmailLocale::from_hint(payload.locale.as_deref().or(user.locale.as_deref()));
+        let occurred_display = time::OffsetDateTime::parse(
+            &payload.occurred_at,
+            &time::format_description::well_known::Rfc3339,
+        )
+        .ok()
+        .and_then(|ts| {
+            let fmt = time::format_description::parse_borrowed::<2>(
+                "[year]-[month]-[day] [hour]:[minute] UTC",
+            )
+            .ok()?;
+            ts.format(&fmt).ok()
+        })
+        .unwrap_or_else(|| payload.occurred_at.clone());
+        let revoke_url = format!(
+            "{}?token={}",
+            runtime.oidc.endpoint("/security/revoke-session"),
+            raw_token.expose_secret()
+        );
+
+        let target_channel = payload.channel.as_deref().unwrap_or("all");
+        let mut errors: Vec<String> = Vec::new();
+
+        if matches!(target_channel, "all" | "email")
+            && email_enabled
+            && user.email_verified_at.is_some()
+            && let Some(ref target_email) = user.email
+        {
+            match self.resolve_email_sender(runtime).await {
+                Ok(sender) => {
+                    let rendered = render_new_login_alert(
+                        locale,
+                        &runtime.branding.name,
+                        &payload.device_summary,
+                        &payload.ip_address,
+                        &occurred_display,
+                        &payload.sign_in_method,
+                        &revoke_url,
+                    );
+                    if let Err(err) = sender
+                        .send(EmailMessage {
+                            to: target_email.clone(),
+                            subject: rendered.subject,
+                            text_body: rendered.text_body,
+                            html_body: Some(rendered.html_body),
+                        })
+                        .await
+                    {
+                        errors.push(format!("email alert delivery failed: {err}"));
+                    }
+                }
+                Err(reason) => {
+                    tracing::debug!(
+                        user_id = %user_id,
+                        reason = %reason,
+                        "skipping email security alert because email delivery is not configured"
+                    );
+                }
+            }
+        }
+
+        if matches!(target_channel, "all" | "telegram")
+            && telegram_enabled
+            && let Some(tg_ident) = identities.iter().find(|i| i.provider == "telegram")
+            && let Ok(chat_id) = tg_ident.provider_user_id.trim().parse::<i64>()
+            && let Err(err) = self
+                .deliver_telegram_security_alert(
+                    runtime,
+                    chat_id,
+                    locale,
+                    &payload,
+                    &occurred_display,
+                    &revoke_url,
+                )
+                .await
+        {
+            errors.push(err);
+        }
+
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors.join("; "))
+        }
+    }
+
+    async fn deliver_telegram_security_alert(
+        &self,
+        runtime: &RuntimeConfig,
+        chat_id: i64,
+        locale: EmailLocale,
+        payload: &SecurityAlertNewLoginPayload,
+        occurred_display: &str,
+        revoke_url: &str,
+    ) -> Result<(), String> {
+        #[cfg(not(feature = "provider-telegram"))]
+        {
+            let _ = (
+                runtime,
+                chat_id,
+                locale,
+                payload,
+                occurred_display,
+                revoke_url,
+            );
+            tracing::debug!("skipping telegram security alert: provider-telegram feature disabled");
+            Ok(())
+        }
+
+        #[cfg(feature = "provider-telegram")]
+        {
+            let bot = {
+                let mut tx = self
+                    .storage
+                    .begin()
+                    .await
+                    .map_err(|err| format!("storage begin failed: {err}"))?;
+                let found =
+                    if let Some(default_id) = runtime.telegram.default_widget_bot_id.as_ref() {
+                        tx.find_telegram_bot(default_id)
+                            .await
+                            .map_err(|err| format!("failed to load default telegram bot: {err}"))?
+                            .filter(|b| b.enabled)
+                    } else {
+                        tx.list_telegram_bots()
+                            .await
+                            .map_err(|err| format!("failed to list telegram bots: {err}"))?
+                            .into_iter()
+                            .find(|b| b.enabled)
+                    };
+                tx.commit()
+                    .await
+                    .map_err(|err| format!("storage commit failed: {err}"))?;
+                found
+            };
+
+            let Some(bot) = bot else {
+                tracing::debug!(
+                    "skipping telegram security alert because no enabled Telegram bot is configured"
+                );
+                return Ok(());
+            };
+
+            let raw_token = self
+                .key_manager
+                .cipher()
+                .decrypt(bot.kek_version, &bot.bot_token_encrypted)
+                .map_err(|err| format!("failed to decrypt telegram bot token: {err}"))?;
+            let token_str = std::str::from_utf8(raw_token.expose_secret())
+                .map_err(|_| "decrypted telegram bot token is not valid UTF-8".to_owned())?;
+            let bot_token = SecretString::from(token_str.to_owned());
+
+            let client = match runtime.telegram.bot_api_client.as_ref() {
+                Some(existing) => existing.clone(),
+                None => TelegramBotApiClient::new(&runtime.telegram.api_base_url)
+                    .map_err(|err| format!("invalid telegram api_base_url: {err}"))?,
+            };
+
+            let (text, button_label) = match locale {
+                EmailLocale::En => (
+                    format!(
+                        "New sign-in to your {} account\n\nDevice: {}\nIP: {}\nTime: {}\nMethod: {}\n\nIf this wasn't you, revoke this session:\n{}",
+                        runtime.branding.name,
+                        payload.device_summary,
+                        payload.ip_address,
+                        occurred_display,
+                        payload.sign_in_method,
+                        revoke_url
+                    ),
+                    "This wasn't me — revoke session",
+                ),
+                EmailLocale::Ru => (
+                    format!(
+                        "Новый вход в ваш аккаунт {}\n\nУстройство: {}\nIP: {}\nВремя: {}\nСпособ входа: {}\n\nЕсли это были не вы, отзовите сессию:\n{}",
+                        runtime.branding.name,
+                        payload.device_summary,
+                        payload.ip_address,
+                        occurred_display,
+                        payload.sign_in_method,
+                        revoke_url
+                    ),
+                    "Это был не я — отозвать сессию",
+                ),
+            };
+
+            client
+                .send_security_alert_message(
+                    &bot_token,
+                    chat_id,
+                    &text,
+                    Some(button_label),
+                    Some(revoke_url),
+                )
+                .await
+                .map_err(|err| format!("telegram alert delivery failed: {err}"))
+        }
     }
 
     async fn resolve_email_sender(

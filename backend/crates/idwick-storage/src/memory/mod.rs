@@ -12,22 +12,24 @@ use idwick_core::domain::{
     OidcClientSession, OutboxEvent, OutboxStatus, OutboxStatusCounts, RefreshToken,
     RegistrationInvite, RegistrationInviteRedemption, RetentionCleanupReport, Session, SigningKey,
     SigningKeyStatus, StoredEmailSmtpConfig, StoredGovernanceSettings, TelegramBot, User,
-    UserAccountStatus, UserCredential, UserIdentity, UserMfaBackupCode, UserMfaSettings, UserRole,
-    WebhookEndpoint, validate_client_role, validate_custom_claims_config,
-    validate_default_acr_values, validate_default_max_age_secs,
-    validate_sensitive_action_max_age_secs, validate_suspended_reason, validate_user_preferences,
+    UserAccountStatus, UserAlertPreferences, UserCredential, UserIdentity, UserKnownDevice,
+    UserMfaBackupCode, UserMfaSettings, UserRole, WebhookEndpoint, validate_client_role,
+    validate_custom_claims_config, validate_default_acr_values, validate_default_max_age_secs,
+    validate_known_device_fields, validate_security_alerts_cooldown_secs,
+    validate_security_alerts_revoke_link_ttl_secs, validate_sensitive_action_max_age_secs,
+    validate_suspended_reason, validate_user_preferences,
 };
 use idwick_core::ids::{
     AuditLogId, ClientId, ClientSessionId, CredentialId, IdentityId, InviteId, InviteRedemptionId,
-    KeyId, MfaBackupCodeId, OutboxEventId, RefreshTokenId, SessionId, TelegramBotId, TokenFamilyId,
-    UserId, WebhookEndpointId,
+    KeyId, KnownDeviceId, MfaBackupCodeId, OutboxEventId, RefreshTokenId, SessionId, TelegramBotId,
+    TokenFamilyId, UserId, WebhookEndpointId,
 };
 use idwick_core::ports::{
-    AuditLogFilter, AuditLogRepo, CacheStore, CredentialRepo, EmailSmtpConfigRepo,
-    GovernanceSettingsRepo, IdentityRepo, InviteListFilter, InviteRepo, MfaRepo, OAuthClientRepo,
-    OidcClientSessionRepo, OutboxListFilter, OutboxRepo, Paginated, RateLimitOutcome,
-    RefreshTokenRepo, SessionRepo, SigningKeyRepo, Storage, TelegramBotRepo, UnitOfWork,
-    UserClientRoleRepo, UserListFilter, UserRepo, WebhookEndpointRepo,
+    AlertPreferencesRepo, AuditLogFilter, AuditLogRepo, CacheStore, CredentialRepo,
+    EmailSmtpConfigRepo, GovernanceSettingsRepo, IdentityRepo, InviteListFilter, InviteRepo,
+    KnownDeviceRepo, MfaRepo, OAuthClientRepo, OidcClientSessionRepo, OutboxListFilter, OutboxRepo,
+    Paginated, RateLimitOutcome, RefreshTokenRepo, SessionRepo, SigningKeyRepo, Storage,
+    TelegramBotRepo, UnitOfWork, UserClientRoleRepo, UserListFilter, UserRepo, WebhookEndpointRepo,
 };
 use idwick_core::secrets::ExposeSecret;
 use std::str::FromStr;
@@ -49,6 +51,8 @@ struct MemoryDb {
     governance_settings: Option<StoredGovernanceSettings>,
     registration_invites: HashMap<InviteId, RegistrationInvite>,
     registration_invite_redemptions: HashMap<InviteRedemptionId, RegistrationInviteRedemption>,
+    known_devices: HashMap<KnownDeviceId, UserKnownDevice>,
+    alert_preferences: HashMap<UserId, UserAlertPreferences>,
     mfa_settings: HashMap<UserId, UserMfaSettings>,
     mfa_backup_codes: HashMap<MfaBackupCodeId, UserMfaBackupCode>,
     user_client_roles: HashMap<(UserId, ClientId, String), ClientRoleAssignment>,
@@ -451,6 +455,10 @@ impl UserRepo for MemoryUnitOfWork {
             self.staging
                 .registration_invite_redemptions
                 .retain(|_, row| row.user_id != id);
+            self.staging
+                .known_devices
+                .retain(|_, row| row.user_id != id);
+            self.staging.alert_preferences.remove(&id);
         }
         Ok(existed)
     }
@@ -1146,6 +1154,39 @@ impl AuditLogRepo for MemoryUnitOfWork {
         Ok(items)
     }
 
+    async fn list_user_activity_logs(
+        &mut self,
+        user_id: UserId,
+        event_types: &[&str],
+        limit: u32,
+        offset: u64,
+    ) -> Result<Paginated<AuditLogEntry>, CoreError> {
+        if i64::try_from(offset).is_err() {
+            return Err(CoreError::InvalidInput("offset out of range".into()));
+        }
+        if event_types.is_empty() {
+            return Ok(Paginated {
+                items: Vec::new(),
+                total: 0,
+            });
+        }
+        let mut items: Vec<AuditLogEntry> = self
+            .staging
+            .audit_logs
+            .values()
+            .filter(|e| {
+                e.user_id == Some(user_id) && event_types.iter().any(|et| *et == e.event_type)
+            })
+            .cloned()
+            .collect();
+        items.sort_by_key(|a| std::cmp::Reverse((a.created_at, a.id)));
+        let total = u64::try_from(items.len()).unwrap_or(u64::MAX);
+        let offset = usize::try_from(offset).unwrap_or(usize::MAX);
+        let limit = usize::try_from(limit.min(500)).unwrap_or(usize::MAX);
+        let page = items.into_iter().skip(offset).take(limit).collect();
+        Ok(Paginated { items: page, total })
+    }
+
     async fn list_audit_logs(
         &mut self,
         filter: &AuditLogFilter,
@@ -1312,12 +1353,97 @@ impl GovernanceSettingsRepo for MemoryUnitOfWork {
         settings: &StoredGovernanceSettings,
     ) -> Result<StoredGovernanceSettings, CoreError> {
         validate_sensitive_action_max_age_secs(settings.sensitive_action_max_age_secs)?;
+        validate_security_alerts_revoke_link_ttl_secs(
+            settings.security_alerts_revoke_link_ttl_secs,
+        )?;
+        validate_security_alerts_cooldown_secs(settings.security_alerts_cooldown_secs)?;
         self.staging.governance_settings = Some(settings.clone());
         Ok(settings.clone())
     }
 
     async fn delete_governance_settings(&mut self) -> Result<bool, CoreError> {
         Ok(self.staging.governance_settings.take().is_some())
+    }
+}
+
+#[async_trait]
+impl KnownDeviceRepo for MemoryUnitOfWork {
+    async fn record_or_touch_known_device(
+        &mut self,
+        device: &UserKnownDevice,
+    ) -> Result<(UserKnownDevice, bool), CoreError> {
+        validate_known_device_fields(
+            &device.device_fingerprint_hash,
+            &device.ip_prefix,
+            &device.device_summary,
+        )?;
+        if !self.staging.users.contains_key(&device.user_id) {
+            return Err(CoreError::NotFound(format!(
+                "user {} not found",
+                device.user_id
+            )));
+        }
+
+        if let Some(existing) = self.staging.known_devices.values_mut().find(|d| {
+            d.user_id == device.user_id
+                && d.device_fingerprint_hash == device.device_fingerprint_hash
+                && d.ip_prefix == device.ip_prefix
+        }) {
+            existing.device_summary = device.device_summary.clone();
+            if device.last_seen_at > existing.last_seen_at {
+                existing.last_seen_at = device.last_seen_at;
+            }
+            return Ok((existing.clone(), false));
+        }
+
+        if self.staging.known_devices.contains_key(&device.id) {
+            return Err(CoreError::Conflict("known device id already exists".into()));
+        }
+        self.staging.known_devices.insert(device.id, device.clone());
+        Ok((device.clone(), true))
+    }
+
+    async fn list_known_devices_for_user(
+        &mut self,
+        user_id: UserId,
+        limit: u32,
+    ) -> Result<Vec<UserKnownDevice>, CoreError> {
+        let mut items: Vec<UserKnownDevice> = self
+            .staging
+            .known_devices
+            .values()
+            .filter(|d| d.user_id == user_id)
+            .cloned()
+            .collect();
+        items.sort_by_key(|d| std::cmp::Reverse((d.last_seen_at, d.id)));
+        items.truncate(usize::try_from(limit.min(500)).unwrap_or(usize::MAX));
+        Ok(items)
+    }
+}
+
+#[async_trait]
+impl AlertPreferencesRepo for MemoryUnitOfWork {
+    async fn get_alert_preferences(
+        &mut self,
+        user_id: UserId,
+    ) -> Result<Option<UserAlertPreferences>, CoreError> {
+        Ok(self.staging.alert_preferences.get(&user_id).cloned())
+    }
+
+    async fn upsert_alert_preferences(
+        &mut self,
+        prefs: &UserAlertPreferences,
+    ) -> Result<UserAlertPreferences, CoreError> {
+        if !self.staging.users.contains_key(&prefs.user_id) {
+            return Err(CoreError::NotFound(format!(
+                "user {} not found",
+                prefs.user_id
+            )));
+        }
+        self.staging
+            .alert_preferences
+            .insert(prefs.user_id, prefs.clone());
+        Ok(prefs.clone())
     }
 }
 

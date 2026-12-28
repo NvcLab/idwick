@@ -1639,6 +1639,9 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             allowed_email_domains: vec!["example.com".to_owned(), "corp.io".to_owned()],
             allow_existing_users_outside_domains: true,
             sensitive_action_max_age_secs: 300,
+            security_alerts_enabled: true,
+            security_alerts_revoke_link_ttl_secs: 86_400,
+            security_alerts_cooldown_secs: 300,
             updated_at: gov_now,
         };
         let saved = tx
@@ -1656,6 +1659,9 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             allowed_email_domains: vec![],
             allow_existing_users_outside_domains: false,
             sensitive_action_max_age_secs: 0,
+            security_alerts_enabled: false,
+            security_alerts_revoke_link_ttl_secs: 3600,
+            security_alerts_cooldown_secs: 60,
             updated_at: gov_now + Duration::seconds(10),
         };
         let saved2 = tx
@@ -1914,5 +1920,205 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
         );
 
         tx.commit().await.unwrap();
+    }
+
+    // 14. Security alerts: user_known_devices, user_alert_preferences, cascade delete,
+    //     and scoped list_user_activity_logs contract.
+    {
+        use idwick_core::domain::{
+            StoredGovernanceSettings, UserAlertPreferences, UserKnownDevice,
+        };
+        use idwick_core::ids::KnownDeviceId;
+
+        let alerts_now = now + Duration::hours(4);
+        let alert_user = sample_user(alerts_now, &format!("alerts-u1-{suffix}"));
+        let other_user = sample_user(alerts_now, &format!("alerts-u2-{suffix}"));
+
+        let mut tx = storage.begin().await.unwrap();
+        tx.create_user(&alert_user).await.unwrap();
+        tx.create_user(&other_user).await.unwrap();
+
+        // Alert preferences default absent -> upsert -> update.
+        assert!(
+            tx.get_alert_preferences(alert_user.id)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let prefs1 = UserAlertPreferences {
+            user_id: alert_user.id,
+            new_login_email: true,
+            new_login_telegram: false,
+            updated_at: alerts_now,
+        };
+        assert_eq!(tx.upsert_alert_preferences(&prefs1).await.unwrap(), prefs1);
+        assert_eq!(
+            tx.get_alert_preferences(alert_user.id).await.unwrap(),
+            Some(prefs1)
+        );
+        let prefs2 = UserAlertPreferences {
+            user_id: alert_user.id,
+            new_login_email: false,
+            new_login_telegram: true,
+            updated_at: alerts_now + Duration::seconds(5),
+        };
+        assert_eq!(tx.upsert_alert_preferences(&prefs2).await.unwrap(), prefs2);
+
+        // Known devices: first insert returns is_new = true; repeat same (fp, ip_prefix) touches
+        // last_seen_at and device_summary while preserving id & first_seen_at with is_new = false.
+        let dev1 = UserKnownDevice {
+            id: KnownDeviceId::new_at(alerts_now),
+            user_id: alert_user.id,
+            device_fingerprint_hash: "fp-desktop-macos-chrome-123456".to_owned(),
+            ip_prefix: "198.51.100.0/24".to_owned(),
+            device_summary: "Chrome 132 on macOS".to_owned(),
+            first_seen_at: alerts_now,
+            last_seen_at: alerts_now,
+        };
+        let (inserted, is_new) = tx.record_or_touch_known_device(&dev1).await.unwrap();
+        assert!(is_new);
+        assert_eq!(inserted, dev1);
+
+        let dev1_touch = UserKnownDevice {
+            id: KnownDeviceId::new_at(alerts_now + Duration::seconds(30)),
+            user_id: alert_user.id,
+            device_fingerprint_hash: dev1.device_fingerprint_hash.clone(),
+            ip_prefix: dev1.ip_prefix.clone(),
+            device_summary: "Chrome 133 on macOS".to_owned(),
+            first_seen_at: alerts_now + Duration::seconds(30),
+            last_seen_at: alerts_now + Duration::seconds(30),
+        };
+        let (touched, is_new_touch) = tx.record_or_touch_known_device(&dev1_touch).await.unwrap();
+        assert!(!is_new_touch);
+        assert_eq!(touched.id, dev1.id);
+        assert_eq!(touched.first_seen_at, dev1.first_seen_at);
+        assert_eq!(touched.last_seen_at, alerts_now + Duration::seconds(30));
+        assert_eq!(touched.device_summary, "Chrome 133 on macOS");
+
+        // Different subnet for same fingerprint is a new device record.
+        let dev2 = UserKnownDevice {
+            id: KnownDeviceId::new_at(alerts_now + Duration::seconds(60)),
+            user_id: alert_user.id,
+            device_fingerprint_hash: dev1.device_fingerprint_hash.clone(),
+            ip_prefix: "203.0.113.0/24".to_owned(),
+            device_summary: "Chrome 133 on macOS".to_owned(),
+            first_seen_at: alerts_now + Duration::seconds(60),
+            last_seen_at: alerts_now + Duration::seconds(60),
+        };
+        let (inserted2, is_new2) = tx.record_or_touch_known_device(&dev2).await.unwrap();
+        assert!(is_new2);
+        assert_eq!(inserted2, dev2);
+
+        let listed = tx
+            .list_known_devices_for_user(alert_user.id, 10)
+            .await
+            .unwrap();
+        assert_eq!(listed.len(), 2);
+        assert_eq!(listed[0].id, dev2.id);
+        assert_eq!(listed[1].id, dev1.id);
+
+        // User activity logs: strictly scoped to user_id and allowlisted event_types.
+        tx.insert_audit_log(&AuditLogEntry {
+            id: AuditLogId::new_at(alerts_now + Duration::seconds(1)),
+            user_id: Some(alert_user.id),
+            event_type: "auth.login.succeeded".to_owned(),
+            ip_address: Some("198.51.100.10".to_owned()),
+            user_agent: Some("Mozilla/5.0".to_owned()),
+            metadata: json!({ "provider": "google" }),
+            created_at: alerts_now + Duration::seconds(1),
+        })
+        .await
+        .unwrap();
+        tx.insert_audit_log(&AuditLogEntry {
+            id: AuditLogId::new_at(alerts_now + Duration::seconds(2)),
+            user_id: Some(alert_user.id),
+            event_type: "admin.client_created".to_owned(),
+            ip_address: Some("198.51.100.10".to_owned()),
+            user_agent: None,
+            metadata: json!({ "secret_internal": "nope" }),
+            created_at: alerts_now + Duration::seconds(2),
+        })
+        .await
+        .unwrap();
+        tx.insert_audit_log(&AuditLogEntry {
+            id: AuditLogId::new_at(alerts_now + Duration::seconds(3)),
+            user_id: Some(other_user.id),
+            event_type: "auth.login.succeeded".to_owned(),
+            ip_address: Some("203.0.113.9".to_owned()),
+            user_agent: None,
+            metadata: json!({}),
+            created_at: alerts_now + Duration::seconds(3),
+        })
+        .await
+        .unwrap();
+
+        let activity = tx
+            .list_user_activity_logs(
+                alert_user.id,
+                &["auth.login.succeeded", "session.revoked"],
+                10,
+                0,
+            )
+            .await
+            .unwrap();
+        assert_eq!(activity.total, 1);
+        assert_eq!(activity.items.len(), 1);
+        assert_eq!(activity.items[0].event_type, "auth.login.succeeded");
+        assert_eq!(activity.items[0].user_id, Some(alert_user.id));
+
+        tx.commit().await.unwrap();
+
+        // Isolated rolled-back transactions for validation / constraint rejection checks.
+        let mut tx_bad_gov = storage.begin().await.unwrap();
+        let bad_gov = StoredGovernanceSettings {
+            registration_mode: idwick_core::domain::RegistrationMode::Open,
+            allowed_email_domains: vec![],
+            allow_existing_users_outside_domains: true,
+            sensitive_action_max_age_secs: 300,
+            security_alerts_enabled: true,
+            security_alerts_revoke_link_ttl_secs: 60, // below min 300
+            security_alerts_cooldown_secs: 300,
+            updated_at: alerts_now,
+        };
+        assert!(matches!(
+            tx_bad_gov.upsert_governance_settings(&bad_gov).await,
+            Err(CoreError::InvalidInput(_))
+        ));
+        tx_bad_gov.rollback().await.unwrap();
+
+        let mut tx_bad_dev = storage.begin().await.unwrap();
+        let bad_dev = UserKnownDevice {
+            id: KnownDeviceId::new_at(alerts_now),
+            user_id: alert_user.id,
+            device_fingerprint_hash: "too-short".to_owned(),
+            ip_prefix: "198.51.100.0/24".to_owned(),
+            device_summary: "Chrome".to_owned(),
+            first_seen_at: alerts_now,
+            last_seen_at: alerts_now,
+        };
+        assert!(matches!(
+            tx_bad_dev.record_or_touch_known_device(&bad_dev).await,
+            Err(CoreError::InvalidInput(_))
+        ));
+        tx_bad_dev.rollback().await.unwrap();
+
+        // Cascade delete on user deletion removes known devices and alert preferences.
+        let mut tx_del = storage.begin().await.unwrap();
+        assert!(tx_del.delete_user(alert_user.id).await.unwrap());
+        assert!(
+            tx_del
+                .list_known_devices_for_user(alert_user.id, 10)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(
+            tx_del
+                .get_alert_preferences(alert_user.id)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        tx_del.commit().await.unwrap();
     }
 }

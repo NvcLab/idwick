@@ -23,6 +23,8 @@ mod password_security;
 mod providers_and_linking;
 mod rbac_impersonation_security;
 mod registration_governance_security;
+#[cfg(all(feature = "provider-password", feature = "provider-telegram"))]
+mod security_alerts_activity;
 mod session_kickout_security;
 #[cfg(feature = "provider-password")]
 mod step_up_security;

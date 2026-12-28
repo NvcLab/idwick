@@ -188,6 +188,61 @@ impl AuditLogRepo for PostgresUnitOfWork {
         Ok(rows.into_iter().map(AuditLogEntry::from).collect())
     }
 
+    async fn list_user_activity_logs(
+        &mut self,
+        user_id: UserId,
+        event_types: &[&str],
+        limit: u32,
+        offset: u64,
+    ) -> Result<Paginated<AuditLogEntry>, CoreError> {
+        let limit = i64::from(limit.min(500));
+        let offset = i64::try_from(offset)
+            .map_err(|_| CoreError::InvalidInput("offset out of range".into()))?;
+        if event_types.is_empty() {
+            return Ok(Paginated {
+                items: Vec::new(),
+                total: 0,
+            });
+        }
+
+        let total: i64 = sqlx::query_scalar(
+            r#"
+            SELECT COUNT(*)
+            FROM audit_logs
+            WHERE user_id = $1
+              AND event_type = ANY($2)
+            "#,
+        )
+        .bind(user_id.as_uuid())
+        .bind(event_types)
+        .fetch_one(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "list_user_activity_logs_count"))?;
+
+        let rows = sqlx::query_as::<_, AuditLogRow>(
+            r#"
+            SELECT id, user_id, event_type, ip_address, user_agent, metadata, created_at
+            FROM audit_logs
+            WHERE user_id = $1
+              AND event_type = ANY($2)
+            ORDER BY created_at DESC, id DESC
+            LIMIT $3 OFFSET $4
+            "#,
+        )
+        .bind(user_id.as_uuid())
+        .bind(event_types)
+        .bind(limit)
+        .bind(offset)
+        .fetch_all(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "list_user_activity_logs"))?;
+
+        Ok(Paginated {
+            items: rows.into_iter().map(AuditLogEntry::from).collect(),
+            total: u64::try_from(total).unwrap_or(0),
+        })
+    }
+
     async fn list_audit_logs(
         &mut self,
         filter: &AuditLogFilter,

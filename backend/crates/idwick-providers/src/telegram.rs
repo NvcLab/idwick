@@ -468,6 +468,85 @@ impl TelegramBotApiClient {
 
         Ok(())
     }
+
+    /// Sends a security alert message via Telegram Bot API `sendMessage`, optionally attaching an
+    /// inline keyboard button linking to `revoke_url` when `revoke_url` uses `https://`.
+    pub async fn send_security_alert_message(
+        &self,
+        bot_token: &SecretString,
+        chat_id: i64,
+        text: &str,
+        revoke_button_label: Option<&str>,
+        revoke_url: Option<&str>,
+    ) -> Result<(), CoreError> {
+        if chat_id <= 0 {
+            return Err(CoreError::InvalidInput(
+                "telegram_user_id must be a positive integer".into(),
+            ));
+        }
+        let token = validate_telegram_bot_token(bot_token.expose_secret())?;
+
+        let mut payload = json!({
+            "chat_id": chat_id,
+            "text": text,
+            "disable_web_page_preview": true,
+        });
+        if let (Some(label), Some(url)) = (revoke_button_label, revoke_url)
+            && url.starts_with("https://")
+        {
+            payload["reply_markup"] = json!({
+                "inline_keyboard": [[{
+                    "text": label,
+                    "url": url,
+                }]]
+            });
+        }
+
+        let endpoint = format!("{}/bot{}/sendMessage", self.base_url, token);
+        let resp = self
+            .http
+            .post(&endpoint)
+            .json(&payload)
+            .send()
+            .await
+            .map_err(|err| {
+                // Never log `err` directly because reqwest errors include the URL containing bot_token.
+                tracing::warn!(
+                    provider = "telegram",
+                    is_timeout = err.is_timeout(),
+                    is_connect = err.is_connect(),
+                    "telegram bot API security alert sendMessage request failed"
+                );
+                CoreError::Internal("failed to deliver Telegram security alert".into())
+            })?;
+
+        let status = resp.status();
+        let body: BotApiResponse = read_bounded_json(resp, "telegram", "bot_api")
+            .await
+            .map_err(|_| {
+                tracing::warn!(
+                    provider = "telegram",
+                    http_status = status.as_u16(),
+                    "telegram bot API returned malformed JSON for security alert"
+                );
+                CoreError::Internal("telegram security alert delivery failed".into())
+            })?;
+
+        if !status.is_success() || !body.ok {
+            tracing::warn!(
+                provider = "telegram",
+                http_status = status.as_u16(),
+                telegram_error_code = body.error_code,
+                "telegram bot API rejected security alert sendMessage"
+            );
+            return Err(CoreError::Internal(format!(
+                "telegram bot API rejected security alert (status {})",
+                status.as_u16()
+            )));
+        }
+
+        Ok(())
+    }
 }
 
 /// Configuration for the modern Telegram OpenID Connect (`oauth.telegram.org`) provider.

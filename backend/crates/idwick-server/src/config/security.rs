@@ -56,6 +56,74 @@ pub fn validate_security_config(
     })
 }
 
+fn default_security_alerts_revoke_link_ttl_secs() -> u64 {
+    idwick_core::domain::DEFAULT_SECURITY_ALERTS_REVOKE_LINK_TTL_SECS
+}
+
+fn default_security_alerts_cooldown_secs() -> u64 {
+    idwick_core::domain::DEFAULT_SECURITY_ALERTS_COOLDOWN_SECS
+}
+
+/// Declarative YAML/env defaults for new-device/new-IP login security alerts
+/// (`security_alerts.*` / `SECURITY_ALERTS_*`).
+///
+/// May be overridden at runtime via PostgreSQL `governance_settings` (`/admin/settings`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SecurityAlertsServerConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default = "default_security_alerts_revoke_link_ttl_secs")]
+    pub revoke_link_ttl_secs: u64,
+    #[serde(default = "default_security_alerts_cooldown_secs")]
+    pub cooldown_secs: u64,
+}
+
+impl Default for SecurityAlertsServerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: idwick_core::domain::DEFAULT_SECURITY_ALERTS_ENABLED,
+            revoke_link_ttl_secs: default_security_alerts_revoke_link_ttl_secs(),
+            cooldown_secs: default_security_alerts_cooldown_secs(),
+        }
+    }
+}
+
+/// Validated hot-reloadable security alert defaults stored in `RuntimeConfig`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SecurityAlertsRuntimeConfig {
+    pub enabled: bool,
+    pub revoke_link_ttl_secs: u64,
+    pub cooldown_secs: u64,
+}
+
+impl Default for SecurityAlertsRuntimeConfig {
+    fn default() -> Self {
+        Self {
+            enabled: idwick_core::domain::DEFAULT_SECURITY_ALERTS_ENABLED,
+            revoke_link_ttl_secs: default_security_alerts_revoke_link_ttl_secs(),
+            cooldown_secs: default_security_alerts_cooldown_secs(),
+        }
+    }
+}
+
+/// Validates declarative `security_alerts.*` configuration.
+pub fn validate_security_alerts_config(
+    cfg: &SecurityAlertsServerConfig,
+) -> anyhow::Result<SecurityAlertsRuntimeConfig> {
+    let revoke_link_ttl_secs = idwick_core::domain::validate_security_alerts_revoke_link_ttl_secs(
+        cfg.revoke_link_ttl_secs,
+    )
+    .map_err(|err| anyhow::anyhow!("invalid security_alerts.revoke_link_ttl_secs: {err}"))?;
+    let cooldown_secs =
+        idwick_core::domain::validate_security_alerts_cooldown_secs(cfg.cooldown_secs)
+            .map_err(|err| anyhow::anyhow!("invalid security_alerts.cooldown_secs: {err}"))?;
+    Ok(SecurityAlertsRuntimeConfig {
+        enabled: cfg.enabled,
+        revoke_link_ttl_secs,
+        cooldown_secs,
+    })
+}
+
 fn default_outbound_connect_timeout_secs() -> u64 {
     3
 }

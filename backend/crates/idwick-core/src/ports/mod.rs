@@ -11,7 +11,8 @@ use crate::domain::{
     OutboxStatus, OutboxStatusCounts, RefreshToken, RegistrationInvite,
     RegistrationInviteRedemption, RetentionCleanupReport, Session, SigningKey, SigningKeyStatus,
     StoredEmailSmtpConfig, StoredGovernanceSettings, TelegramBot, User, UserAccountStatus,
-    UserCredential, UserIdentity, UserMfaBackupCode, UserMfaSettings, UserRole, WebhookEndpoint,
+    UserAlertPreferences, UserCredential, UserIdentity, UserKnownDevice, UserMfaBackupCode,
+    UserMfaSettings, UserRole, WebhookEndpoint,
 };
 use crate::ids::{
     ClientId, ClientSessionId, CredentialId, IdentityId, InviteId, KeyId, OutboxEventId,
@@ -300,6 +301,14 @@ pub trait AuditLogRepo: Send {
         user_id: UserId,
         limit: u32,
     ) -> Result<Vec<AuditLogEntry>, CoreError>;
+    /// Lists paginated audit log entries strictly scoped to `user_id` and allowlisted `event_types`.
+    async fn list_user_activity_logs(
+        &mut self,
+        user_id: UserId,
+        event_types: &[&str],
+        limit: u32,
+        offset: u64,
+    ) -> Result<Paginated<AuditLogEntry>, CoreError>;
     async fn list_audit_logs(
         &mut self,
         filter: &AuditLogFilter,
@@ -577,6 +586,39 @@ pub trait InviteRepo: Send {
     ) -> Result<Vec<RegistrationInviteRedemption>, CoreError>;
 }
 
+/// Transactional repository for `user_known_devices`.
+#[async_trait]
+pub trait KnownDeviceRepo: Send {
+    /// Atomically inserts a new `(user_id, device_fingerprint_hash, ip_prefix)` entry or updates
+    /// `last_seen_at` and `device_summary` on an existing entry.
+    ///
+    /// Returns `(device, is_new)` where `is_new` is `true` only when a brand-new row was inserted.
+    async fn record_or_touch_known_device(
+        &mut self,
+        device: &UserKnownDevice,
+    ) -> Result<(UserKnownDevice, bool), CoreError>;
+
+    async fn list_known_devices_for_user(
+        &mut self,
+        user_id: UserId,
+        limit: u32,
+    ) -> Result<Vec<UserKnownDevice>, CoreError>;
+}
+
+/// Transactional repository for per-user login alert preferences (`user_alert_preferences`).
+#[async_trait]
+pub trait AlertPreferencesRepo: Send {
+    async fn get_alert_preferences(
+        &mut self,
+        user_id: UserId,
+    ) -> Result<Option<UserAlertPreferences>, CoreError>;
+
+    async fn upsert_alert_preferences(
+        &mut self,
+        prefs: &UserAlertPreferences,
+    ) -> Result<UserAlertPreferences, CoreError>;
+}
+
 /// Transactional unit of work ensuring multi-table mutations commit atomically.
 #[async_trait]
 pub trait UnitOfWork:
@@ -592,6 +634,8 @@ pub trait UnitOfWork:
     + EmailSmtpConfigRepo
     + GovernanceSettingsRepo
     + InviteRepo
+    + KnownDeviceRepo
+    + AlertPreferencesRepo
     + MfaRepo
     + UserClientRoleRepo
     + OidcClientSessionRepo

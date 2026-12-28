@@ -64,6 +64,17 @@ class AdminGovernanceSettingsResponse(BaseModel):
     registration_mode: str = Field(
         ..., description='Active registration mode: `"open" | "invite_only" | "closed"`.'
     )
+    security_alerts_cooldown_secs: conint(ge=0) = Field(
+        ...,
+        description="Per-user cooldown (in seconds) between consecutive new-login alerts (`0..=86400`).",
+    )
+    security_alerts_enabled: bool = Field(
+        ..., description="Whether new-device / new-IP login security alerts are globally enabled."
+    )
+    security_alerts_revoke_link_ttl_secs: conint(ge=0) = Field(
+        ...,
+        description="Lifetime (in seconds) of single-use one-click session revoke links (`300..=604800`).",
+    )
     sensitive_action_max_age_secs: conint(ge=0) = Field(
         ...,
         description="Maximum elapsed seconds since active authentication for sensitive `/profile` actions (`0` disables).",
@@ -883,6 +894,36 @@ class PowChallengeResponse(BaseModel):
     expires_in_secs: conint(ge=0)
 
 
+class ProfileActivityEntryDto(BaseModel):
+    category: str = Field(
+        ..., description='Event category: `"auth" | "security" | "sessions" | "account"`.'
+    )
+    device_summary: str | None = None
+    event_type: str
+    id: UUID
+    ip_address: str | None = None
+    method: str | None = None
+    occurred_at: AwareDatetime
+    provider: str | None = None
+    reason_code: str | None = None
+
+
+class ProfileActivityListResponse(BaseModel):
+    items: list[ProfileActivityEntryDto]
+    limit: conint(ge=0)
+    offset: conint(ge=0)
+    total: conint(ge=0)
+
+
+class ProfileAlertPreferencesResponse(BaseModel):
+    alerts_globally_enabled: bool
+    has_telegram_identity: bool
+    has_verified_email: bool
+    new_login_email: bool
+    new_login_telegram: bool
+    updated_at: AwareDatetime | None = None
+
+
 class ProfileImpersonationStatusResponse(BaseModel):
     active_sessions: list[ActiveSupportSessionDto]
     active_support_code: ActiveSupportCodeSummaryDto | None = None
@@ -952,6 +993,22 @@ class RevokeAdminInviteResponse(BaseModel):
 
 class RevokeOtherSessionsResponse(BaseModel):
     revoked_count: conint(ge=0)
+
+
+class RevokeSessionByTokenRequest(BaseModel):
+    revoke_all_other_sessions: bool | None = Field(
+        None,
+        description="When `true`, revokes all active SSO sessions and refresh tokens for the account instead of\nonly the session referenced by the alert.",
+    )
+    token: str = Field(
+        ...,
+        description="Single-use opaque revoke token delivered via login alert Email or Telegram message.",
+    )
+
+
+class RevokeSessionByTokenResponse(BaseModel):
+    revoked: bool
+    revoked_sessions_count: conint(ge=0)
 
 
 class RevokeSessionResponse(BaseModel):
@@ -1228,6 +1285,11 @@ class UpdatePasskeyLabelRequest(BaseModel):
     )
 
 
+class UpdateProfileAlertPreferencesRequest(BaseModel):
+    new_login_email: bool | None = None
+    new_login_telegram: bool | None = None
+
+
 class UpdateUserRoleRequest(BaseModel):
     role: str = Field(..., description='Target role: `"user"` or `"admin"`.')
 
@@ -1270,6 +1332,18 @@ class UpsertAdminGovernanceSettingsRequest(BaseModel):
     )
     registration_mode: str = Field(
         ..., description='Registration mode: `"open" | "invite_only" | "closed"`.'
+    )
+    security_alerts_cooldown_secs: conint(ge=0) | None = Field(
+        None,
+        description="Optional override for per-user alert cooldown in seconds (`0..=86400`).\nWhen omitted, preserves the current effective value.",
+    )
+    security_alerts_enabled: bool | None = Field(
+        None,
+        description="Optional override enabling or disabling new-device/new-IP login security alerts globally.\nWhen omitted, preserves the current effective value.",
+    )
+    security_alerts_revoke_link_ttl_secs: conint(ge=0) | None = Field(
+        None,
+        description="Optional override for single-use revoke link TTL in seconds (`300..=604800`).\nWhen omitted, preserves the current effective value.",
     )
     sensitive_action_max_age_secs: conint(ge=0) | None = Field(
         None,

@@ -535,9 +535,27 @@ pub async fn password_register(
         revoked_at: None,
         created_at: now,
     };
-    tx.create_session(&session)
+    let created_session = tx
+        .create_session(&session)
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    let client_ip_str = client_ip.to_string();
+    let _ = crate::http::alerts::maybe_record_device_and_enqueue_login_alert(
+        &state,
+        tx.as_mut(),
+        crate::http::alerts::LoginAlertContext {
+            user_id: created_user.id,
+            session_id: created_session.id,
+            ip_address: Some(&client_ip_str),
+            user_agent: user_agent.as_deref(),
+            sign_in_method: "password",
+            locale_hint: req.locale.as_deref(),
+            is_new_user: true,
+            now,
+        },
+    )
+    .await?;
 
     tx.commit()
         .await
@@ -786,15 +804,33 @@ pub async fn password_login(
         revoked_at: None,
         created_at: now,
     };
-    tx.create_session(&session)
+    let created_session = tx
+        .create_session(&session)
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    let client_ip_str = client_ip.to_string();
+    let alert_enqueued = crate::http::alerts::maybe_record_device_and_enqueue_login_alert(
+        &state,
+        tx.as_mut(),
+        crate::http::alerts::LoginAlertContext {
+            user_id: user.id,
+            session_id: created_session.id,
+            ip_address: Some(&client_ip_str),
+            user_agent: user_agent.as_deref(),
+            sign_in_method: "password",
+            locale_hint: None,
+            is_new_user: false,
+            now,
+        },
+    )
+    .await?;
 
     tx.insert_audit_log(&AuditLogEntry {
         id: AuditLogId::new_at(now),
         user_id: Some(user.id),
         event_type: "password.login.succeeded".to_owned(),
-        ip_address: Some(client_ip.to_string()),
+        ip_address: Some(client_ip_str),
         user_agent,
         metadata: json!({ "provider": "password" }),
         created_at: now,
@@ -805,6 +841,10 @@ pub async fn password_login(
     tx.commit()
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
+
+    if alert_enqueued {
+        state.notify_outbox();
+    }
 
     let profile = ProfileResponse::from_domain(&user, &identities).with_has_password(true);
     build_session_json_response(

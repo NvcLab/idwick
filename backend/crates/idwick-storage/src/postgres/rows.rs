@@ -6,12 +6,13 @@ use idwick_core::domain::{
     OutboxEvent, OutboxStatus, RefreshToken, RegistrationInvite, RegistrationInviteRedemption,
     RegistrationMode, Session, SigningAlgorithm, SigningKey, SigningKeyStatus, SmtpTlsMode,
     StoredEmailSmtpConfig, StoredGovernanceSettings, TelegramBot, User, UserAccountStatus,
-    UserCredential, UserIdentity, UserMfaSettings, UserRole, WebhookEndpoint,
+    UserAlertPreferences, UserCredential, UserIdentity, UserKnownDevice, UserMfaSettings, UserRole,
+    WebhookEndpoint,
 };
 use idwick_core::ids::{
     AuditLogId, ClientId, ClientSessionId, CredentialId, IdentityId, InviteId, InviteRedemptionId,
-    KeyId, OutboxEventId, RefreshTokenId, SessionId, TelegramBotId, TokenFamilyId, UserId,
-    WebhookEndpointId,
+    KeyId, KnownDeviceId, OutboxEventId, RefreshTokenId, SessionId, TelegramBotId, TokenFamilyId,
+    UserId, WebhookEndpointId,
 };
 use idwick_core::secrets::{SecretBox, SecretString};
 use serde_json::Value;
@@ -668,6 +669,9 @@ pub(crate) struct GovernanceSettingsRow {
     pub allowed_email_domains: Vec<String>,
     pub allow_existing_users_outside_domains: bool,
     pub sensitive_action_max_age_secs: i32,
+    pub security_alerts_enabled: bool,
+    pub security_alerts_revoke_link_ttl_secs: i32,
+    pub security_alerts_cooldown_secs: i32,
     pub updated_at: OffsetDateTime,
 }
 
@@ -681,13 +685,98 @@ impl TryFrom<GovernanceSettingsRow> for StoredGovernanceSettings {
                     "governance_settings.sensitive_action_max_age_secs is negative".into(),
                 )
             })?;
+        let security_alerts_revoke_link_ttl_secs =
+            u64::try_from(row.security_alerts_revoke_link_ttl_secs).map_err(|_| {
+                CoreError::Storage(
+                    "governance_settings.security_alerts_revoke_link_ttl_secs is negative".into(),
+                )
+            })?;
+        let security_alerts_cooldown_secs = u64::try_from(row.security_alerts_cooldown_secs)
+            .map_err(|_| {
+                CoreError::Storage(
+                    "governance_settings.security_alerts_cooldown_secs is negative".into(),
+                )
+            })?;
         Ok(Self {
             registration_mode: RegistrationMode::from_str(&row.registration_mode)?,
             allowed_email_domains: row.allowed_email_domains,
             allow_existing_users_outside_domains: row.allow_existing_users_outside_domains,
             sensitive_action_max_age_secs,
+            security_alerts_enabled: row.security_alerts_enabled,
+            security_alerts_revoke_link_ttl_secs,
+            security_alerts_cooldown_secs,
             updated_at: row.updated_at,
         })
+    }
+}
+
+#[derive(FromRow)]
+pub(crate) struct UserKnownDeviceRow {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub device_fingerprint_hash: String,
+    pub ip_prefix: String,
+    pub device_summary: String,
+    pub first_seen_at: OffsetDateTime,
+    pub last_seen_at: OffsetDateTime,
+}
+
+impl From<UserKnownDeviceRow> for UserKnownDevice {
+    fn from(row: UserKnownDeviceRow) -> Self {
+        Self {
+            id: KnownDeviceId::from_uuid(row.id),
+            user_id: UserId::from_uuid(row.user_id),
+            device_fingerprint_hash: row.device_fingerprint_hash,
+            ip_prefix: row.ip_prefix,
+            device_summary: row.device_summary,
+            first_seen_at: row.first_seen_at,
+            last_seen_at: row.last_seen_at,
+        }
+    }
+}
+
+#[derive(FromRow)]
+pub(crate) struct UserKnownDeviceUpsertRow {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub device_fingerprint_hash: String,
+    pub ip_prefix: String,
+    pub device_summary: String,
+    pub first_seen_at: OffsetDateTime,
+    pub last_seen_at: OffsetDateTime,
+    pub is_new: bool,
+}
+
+impl From<UserKnownDeviceUpsertRow> for UserKnownDevice {
+    fn from(row: UserKnownDeviceUpsertRow) -> Self {
+        Self {
+            id: KnownDeviceId::from_uuid(row.id),
+            user_id: UserId::from_uuid(row.user_id),
+            device_fingerprint_hash: row.device_fingerprint_hash,
+            ip_prefix: row.ip_prefix,
+            device_summary: row.device_summary,
+            first_seen_at: row.first_seen_at,
+            last_seen_at: row.last_seen_at,
+        }
+    }
+}
+
+#[derive(FromRow)]
+pub(crate) struct UserAlertPreferencesRow {
+    pub user_id: Uuid,
+    pub new_login_email: bool,
+    pub new_login_telegram: bool,
+    pub updated_at: OffsetDateTime,
+}
+
+impl From<UserAlertPreferencesRow> for UserAlertPreferences {
+    fn from(row: UserAlertPreferencesRow) -> Self {
+        Self {
+            user_id: UserId::from_uuid(row.user_id),
+            new_login_email: row.new_login_email,
+            new_login_telegram: row.new_login_telegram,
+            updated_at: row.updated_at,
+        }
     }
 }
 

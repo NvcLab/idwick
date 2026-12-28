@@ -42,8 +42,10 @@ pub use registration::{
 pub use security::{
     AntiAbuseProviderKind, AntiAbuseRuntimeConfig, AntiAbuseServerConfig, AuditExportConfig,
     AuditExportSink, AuditExportSyslogConfig, AuditExportWebhookConfig, ImpersonationMode,
-    ImpersonationRuntimeConfig, ImpersonationServerConfig, OutboundConfig, SecurityRuntimeConfig,
-    SecurityServerConfig, SyslogTransport, validate_anti_abuse_config, validate_security_config,
+    ImpersonationRuntimeConfig, ImpersonationServerConfig, OutboundConfig,
+    SecurityAlertsRuntimeConfig, SecurityAlertsServerConfig, SecurityRuntimeConfig,
+    SecurityServerConfig, SyslogTransport, validate_anti_abuse_config,
+    validate_security_alerts_config, validate_security_config,
 };
 pub use server::{
     BrandingConfig, CryptoConfig, DatabaseConfig, DeclarativeOAuthClientConfig, InternalConfig,
@@ -91,6 +93,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub security: SecurityServerConfig,
     #[serde(default)]
+    pub security_alerts: SecurityAlertsServerConfig,
+    #[serde(default)]
     pub outbound: OutboundConfig,
     #[serde(default)]
     pub audit_export: AuditExportConfig,
@@ -125,6 +129,7 @@ pub struct RuntimeConfig {
     pub impersonation: ImpersonationRuntimeConfig,
     pub registration: RegistrationRuntimeConfig,
     pub security: SecurityRuntimeConfig,
+    pub security_alerts: SecurityAlertsRuntimeConfig,
     pub outbound: OutboundConfig,
     pub audit_export: AuditExportConfig,
 }
@@ -163,6 +168,7 @@ impl RuntimeConfig {
             impersonation: ImpersonationRuntimeConfig::default(),
             registration: RegistrationRuntimeConfig::default(),
             security: SecurityRuntimeConfig::default(),
+            security_alerts: SecurityAlertsRuntimeConfig::default(),
             outbound: OutboundConfig::default(),
             audit_export: AuditExportConfig::default(),
         })
