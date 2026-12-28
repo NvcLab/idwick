@@ -670,6 +670,9 @@ impl OidcService {
                         idwick_core::domain::UserAccountStatus::Banned => {
                             return Err(OidcError::AccessDenied("account_banned".into()));
                         }
+                        idwick_core::domain::UserAccountStatus::PendingDeletion => {
+                            return Err(OidcError::AccessDenied("account_pending_deletion".into()));
+                        }
                     }
 
                     let issue_refresh = client
@@ -857,6 +860,8 @@ mod tests {
                 suspended_reason_public: false,
                 suspended_by: None,
                 suspended_at: None,
+                deletion_requested_at: None,
+                scheduled_deletion_at: None,
                 locale: None,
                 zoneinfo: None,
                 preferences: json!({}),

@@ -127,7 +127,14 @@
     "step_up_challenge_invalid": "This verification challenge is invalid or has expired. Please request a new code.",
     "unmet_authentication_requirements": "This application requires stronger authentication (Passkey or Authenticator App 2FA).",
     "unsupported_step_up_method": "The selected verification method is not supported.",
-    "provider_not_linked": "This provider is not linked to your account."
+    "provider_not_linked": "This provider is not linked to your account.",
+    "account_pending_deletion": "Your account is scheduled for deletion. Cancel the deletion request in your profile to restore full access.",
+    "data_export_disabled": "Personal data export is disabled by the administrator.",
+    "account_deletion_disabled": "Self-service account deletion is disabled by the administrator.",
+    "invalid_confirmation": "Type DELETE exactly to confirm account deletion.",
+    "last_admin_cannot_delete": "Cannot delete the last remaining active administrator.",
+    "account_not_pending_deletion": "This account does not have a pending deletion request.",
+    "cannot_delete_self": "Administrators cannot execute deletion on their own account via the admin endpoint."
   },
   "stepUp": {
     "title": "Verify your identity",
@@ -401,7 +408,38 @@
       "sessions": "Active Sessions",
       "activity": "Activity",
       "activityDesc": "Review recent sign-ins, security changes, and session events for your account.",
+      "privacy": "Privacy & Data",
+      "privacyDesc": "Download a copy of your personal data or manage account deletion.",
       "passkeys": "Passkeys"
+    },
+    "privacy": {
+      "impersonationDisabledNotice": "Privacy actions (data export and account deletion) are disabled during an active support impersonation session.",
+      "exportTitle": "Download my data",
+      "exportDesc": "Export an allowlisted JSON archive of your profile, linked providers, sessions, devices, preferences, and security activity.",
+      "exportDetails": "Password hashes, session tokens, 2FA secrets, and backup codes are never included. Limited to 3 exports per hour.",
+      "exportButton": "Download personal data (JSON)",
+      "exportSuccess": "Personal data export downloaded.",
+      "disabledBadge": "Disabled",
+      "dangerZoneTitle": "Delete account",
+      "modeBadgeImmediate": "Immediate",
+      "modeBadgeGracePeriod": "{{days}}-day grace period",
+      "deleteDescImmediate": "Permanently deletes your account, sessions, credentials, and linked identities immediately. This action cannot be undone.",
+      "deleteDescGracePeriod": "Schedules your account for permanent deletion in {{days}} days. Other sessions and connected apps will be signed out immediately; you can cancel any time before the deadline.",
+      "deleteButton": "Delete my account",
+      "deleteDialogTitle": "Confirm account deletion",
+      "deleteDialogDescImmediate": "This permanently erases your account right away. Type DELETE below to continue.",
+      "deleteDialogDescGracePeriod": "Your account will enter a {{days}}-day grace period and be permanently erased afterward. Type DELETE below to confirm.",
+      "deleteConfirmLabel": "Type DELETE to confirm",
+      "deleteConfirmSubmit": "Confirm deletion",
+      "deletedImmediateToast": "Your account has been permanently deleted.",
+      "deletionScheduledToast": "Account deletion scheduled. Other sessions have been signed out.",
+      "deletionCancelledToast": "Account deletion cancelled. Full access restored.",
+      "pendingBadge": "Pending deletion",
+      "pendingTitle": "Your account is scheduled for deletion",
+      "pendingSubtitle": "All connected apps and other devices have been signed out while your account awaits permanent removal.",
+      "scheduledAtLabel": "Scheduled permanent deletion",
+      "pendingRestrictedNotice": "While deletion is pending, profile edits and connected applications are blocked. You can cancel deletion, download a copy of your personal data, or sign out.",
+      "cancelDeletionButton": "Cancel deletion & restore account"
     },
     "alerts": {
       "title": "Login Security Alerts",
@@ -468,7 +506,10 @@
         "invite_redeemed": "Registration invite redeemed",
         "user_suspended": "Account suspended",
         "user_banned": "Account banned",
-        "user_unsuspended": "Account restored"
+        "user_unsuspended": "Account restored",
+        "profile_data_exported": "Personal data exported",
+        "user_deletion_scheduled": "Account deletion scheduled",
+        "user_deletion_cancelled": "Account deletion cancelled"
       }
     },
     "nav": {
@@ -681,7 +722,8 @@
       "tabs": {
         "registration": "Registration",
         "security": "Security & Step-Up",
-        "alerts": "Alerts"
+        "alerts": "Alerts",
+        "privacy": "Privacy"
       },
       "alerts": {
         "enabledLabel": "Enable new-device / new-IP login alerts",
@@ -697,6 +739,22 @@
           "86400": "24 hours",
           "604800": "7 days"
         }
+      },
+      "privacy": {
+        "dataExportLabel": "Allow personal data export (GDPR Art. 15 / 20)",
+        "dataExportHint": "Allows signed-in users to download an allowlisted JSON copy of their personal data (max 3 exports per hour, requires fresh step-up).",
+        "deletionModeLabel": "Self-service account deletion mode",
+        "deletionModeHint": "Controls whether users can delete their own accounts from /profile/privacy. Defaults to disabled.",
+        "modes": {
+          "disabled": "Disabled (default)",
+          "grace_period": "Grace period (cancellable before permanent deletion)",
+          "immediate": "Immediate (permanent deletion right away)"
+        },
+        "gracePeriodLabel": "Deletion grace period",
+        "gracePeriodHint": "Number of days a pending_deletion account remains recoverable before the background worker deletes it permanently (1 to 90 days).",
+        "daysUnit": "days",
+        "gracePeriodInvalid": "Enter a whole number between 1 and 90 days.",
+        "saved": "Privacy settings saved."
       },
       "security": {
         "sensitiveMaxAgeLabel": "Sensitive profile action re-authentication window",
@@ -945,7 +1003,8 @@
       "status": {
         "active": "Active",
         "suspended": "Suspended",
-        "banned": "Banned"
+        "banned": "Banned",
+        "pending_deletion": "Pending deletion"
       },
       "moderation": {
         "heading": "Account Moderation",
@@ -983,7 +1042,18 @@
         "suspendedToast": "User account suspended and all sessions revoked.",
         "bannedToast": "User account permanently banned and all sessions revoked.",
         "unsuspendedToast": "User account restored to active status.",
-        "invalidCustomDate": "Choose a valid future date and time."
+        "invalidCustomDate": "Choose a valid future date and time.",
+        "pendingDeletionSummary": "This user has requested self-service account deletion. OIDC and ForwardAuth access is blocked until cancelled or finalized.",
+        "deletionRequestedAtLabel": "Requested at",
+        "scheduledDeletionAtLabel": "Scheduled deletion",
+        "cancelDeletionButton": "Cancel deletion",
+        "executeDeletionButton": "Execute deletion now",
+        "cancelDeletionConfirmTitle": "Cancel pending account deletion?",
+        "cancelDeletionConfirmDesc": "Restore {{name}} to active status and cancel their scheduled deletion.",
+        "executeDeletionConfirmTitle": "Permanently delete user now?",
+        "executeDeletionConfirmDesc": "Immediately and permanently delete {{name}} and all associated credentials, sessions, and linked identities. This cannot be undone.",
+        "deletionCancelledToast": "Pending account deletion cancelled.",
+        "deletionExecutedToast": "User account permanently deleted."
       },
       "passkeyCount": "{{count}} passkeys",
       "clientRolesTitle": "Per-Client RBAC Roles",

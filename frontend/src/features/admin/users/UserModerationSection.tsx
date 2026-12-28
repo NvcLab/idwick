@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { Ban, CheckCircle2, Clock, Eye, EyeOff, ShieldBan } from 'lucide-react'
+import { Ban, CheckCircle2, Clock, Eye, EyeOff, ShieldBan, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from '@/components/ui/toast'
 import {
@@ -8,7 +8,12 @@ import {
   type AdminSuspendUserRequest,
   type NormalizedApiError,
 } from '@/api/client'
-import { suspendUser, unsuspendUser } from '@/api/generated'
+import {
+  adminCancelUserDeletion,
+  adminExecuteUserDeletion,
+  suspendUser,
+  unsuspendUser,
+} from '@/api/generated'
 import { ConfirmDialog } from '@/components/feedback/ConfirmDialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -55,7 +60,10 @@ interface UserModerationSectionProps {
   suspendedReason?: string | null
   suspendedReasonPublic: boolean
   suspendedAt?: string | null
+  deletionRequestedAt?: string | null
+  scheduledDeletionAt?: string | null
   onError: (err: NormalizedApiError | null) => void
+  onUserDeleted?: () => void
 }
 
 export function UserModerationSection({
@@ -67,7 +75,10 @@ export function UserModerationSection({
   suspendedReason,
   suspendedReasonPublic,
   suspendedAt,
+  deletionRequestedAt,
+  scheduledDeletionAt,
   onError,
+  onUserDeleted,
 }: UserModerationSectionProps) {
   const { t, i18n } = useTranslation()
   const locale = i18n.resolvedLanguage
@@ -75,6 +86,8 @@ export function UserModerationSection({
 
   const [dialogOpen, setDialogOpen] = useState(false)
   const [confirmUnsuspend, setConfirmUnsuspend] = useState(false)
+  const [confirmCancelDeletion, setConfirmCancelDeletion] = useState(false)
+  const [confirmExecuteDeletion, setConfirmExecuteDeletion] = useState(false)
   const [permanent, setPermanent] = useState(false)
   const [preset, setPreset] = useState<DurationPreset>('24h')
   const [customExpiresAt, setCustomExpiresAt] = useState('')
@@ -83,6 +96,7 @@ export function UserModerationSection({
   const [localError, setLocalError] = useState<string | null>(null)
 
   const isModerated = status === 'suspended' || status === 'banned'
+  const isPendingDeletion = status === 'pending_deletion'
 
   const resetDialogForm = () => {
     setPermanent(false)
@@ -140,6 +154,48 @@ export function UserModerationSection({
     },
   })
 
+  const cancelDeletionMutation = useMutation({
+    mutationFn: async () => {
+      const res = await adminCancelUserDeletion(userId)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
+      }
+      return res.data
+    },
+    onSuccess: () => {
+      onError(null)
+      setConfirmCancelDeletion(false)
+      toast.success(t('admin.users.moderation.deletionCancelledToast'))
+      void queryClient.invalidateQueries({ queryKey: ['admin-users'] })
+      void queryClient.invalidateQueries({ queryKey: ['admin-user-detail', userId] })
+    },
+    onError: (err) => {
+      setConfirmCancelDeletion(false)
+      onError(normalizeApiError(err))
+    },
+  })
+
+  const executeDeletionMutation = useMutation({
+    mutationFn: async () => {
+      const res = await adminExecuteUserDeletion(userId)
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
+      }
+      return res.data
+    },
+    onSuccess: () => {
+      onError(null)
+      setConfirmExecuteDeletion(false)
+      toast.success(t('admin.users.moderation.deletionExecutedToast'))
+      void queryClient.invalidateQueries({ queryKey: ['admin-users'] })
+      onUserDeleted?.()
+    },
+    onError: (err) => {
+      setConfirmExecuteDeletion(false)
+      onError(normalizeApiError(err))
+    },
+  })
+
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault()
     setLocalError(null)
@@ -176,7 +232,15 @@ export function UserModerationSection({
           <p className="font-mono text-[11px] uppercase tracking-wider text-muted-foreground">
             {t('admin.users.moderation.heading')}
           </p>
-          {status === 'banned' ? (
+          {status === 'pending_deletion' ? (
+            <Badge
+              variant="outline"
+              className="text-[11px] gap-1 border-destructive/40 bg-destructive/10 text-destructive"
+            >
+              <Clock className="size-3" aria-hidden="true" />
+              {t('admin.users.status.pending_deletion')}
+            </Badge>
+          ) : status === 'banned' ? (
             <Badge variant="destructive" className="text-[11px] gap-1">
               <Ban className="size-3" aria-hidden="true" />
               {t('admin.users.status.banned')}
@@ -200,7 +264,29 @@ export function UserModerationSection({
         </div>
 
         <div className="rounded-xl border bg-background/50 p-3.5 flex flex-col gap-2.5 text-xs">
-          {!isModerated ? (
+          {isPendingDeletion ? (
+            <div className="flex flex-col gap-2">
+              <p className="text-muted-foreground">
+                {t('admin.users.moderation.pendingDeletionSummary')}
+              </p>
+              {deletionRequestedAt ? (
+                <div className="flex flex-wrap items-center justify-between gap-1 text-muted-foreground">
+                  <span>{t('admin.users.moderation.deletionRequestedAtLabel')}</span>
+                  <span className="font-mono text-foreground">
+                    {formatDateTime(deletionRequestedAt, locale, true)}
+                  </span>
+                </div>
+              ) : null}
+              {scheduledDeletionAt ? (
+                <div className="flex flex-wrap items-center justify-between gap-1 text-muted-foreground">
+                  <span>{t('admin.users.moderation.scheduledDeletionAtLabel')}</span>
+                  <span className="font-mono text-destructive font-medium">
+                    {formatDateTime(scheduledDeletionAt, locale, true)}
+                  </span>
+                </div>
+              ) : null}
+            </div>
+          ) : !isModerated ? (
             <p className="text-muted-foreground">{t('admin.users.moderation.activeSummary')}</p>
           ) : (
             <div className="flex flex-col gap-2">
@@ -253,36 +339,65 @@ export function UserModerationSection({
           )}
 
           <div className="flex flex-wrap items-center gap-2 pt-1">
-            {isModerated ? (
-              <Button
-                type="button"
-                variant="default"
-                size="sm"
-                className="flex-1 h-8 justify-center"
-                disabled={unsuspendMutation.isPending}
-                onClick={() => setConfirmUnsuspend(true)}
-              >
-                <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
-                {t('admin.users.moderation.unsuspendButton')}
-              </Button>
-            ) : null}
+            {isPendingDeletion ? (
+              <>
+                <Button
+                  type="button"
+                  variant="default"
+                  size="sm"
+                  className="flex-1 h-8 justify-center"
+                  disabled={cancelDeletionMutation.isPending}
+                  onClick={() => setConfirmCancelDeletion(true)}
+                >
+                  <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
+                  {t('admin.users.moderation.cancelDeletionButton')}
+                </Button>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  size="sm"
+                  className="flex-1 h-8 justify-center"
+                  disabled={isSelf || executeDeletionMutation.isPending}
+                  onClick={() => setConfirmExecuteDeletion(true)}
+                >
+                  <Trash2 className="size-3.5 shrink-0" aria-hidden="true" />
+                  {t('admin.users.moderation.executeDeletionButton')}
+                </Button>
+              </>
+            ) : (
+              <>
+                {isModerated ? (
+                  <Button
+                    type="button"
+                    variant="default"
+                    size="sm"
+                    className="flex-1 h-8 justify-center"
+                    disabled={unsuspendMutation.isPending}
+                    onClick={() => setConfirmUnsuspend(true)}
+                  >
+                    <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
+                    {t('admin.users.moderation.unsuspendButton')}
+                  </Button>
+                ) : null}
 
-            <Button
-              type="button"
-              variant={isModerated ? 'outline' : 'destructive'}
-              size="sm"
-              className="flex-1 h-8 justify-center"
-              disabled={isSelf || suspendMutation.isPending}
-              onClick={() => {
-                resetDialogForm()
-                setDialogOpen(true)
-              }}
-            >
-              <ShieldBan className="size-3.5 shrink-0" aria-hidden="true" />
-              {isModerated
-                ? t('admin.users.moderation.updateModerationButton')
-                : t('admin.users.moderation.suspendButton')}
-            </Button>
+                <Button
+                  type="button"
+                  variant={isModerated ? 'outline' : 'destructive'}
+                  size="sm"
+                  className="flex-1 h-8 justify-center"
+                  disabled={isSelf || suspendMutation.isPending}
+                  onClick={() => {
+                    resetDialogForm()
+                    setDialogOpen(true)
+                  }}
+                >
+                  <ShieldBan className="size-3.5 shrink-0" aria-hidden="true" />
+                  {isModerated
+                    ? t('admin.users.moderation.updateModerationButton')
+                    : t('admin.users.moderation.suspendButton')}
+                </Button>
+              </>
+            )}
           </div>
 
           {isSelf ? (
@@ -453,6 +568,30 @@ export function UserModerationSection({
         variant="default"
         isPending={unsuspendMutation.isPending}
         onConfirm={() => unsuspendMutation.mutate()}
+      />
+
+      <ConfirmDialog
+        open={confirmCancelDeletion}
+        onOpenChange={setConfirmCancelDeletion}
+        title={t('admin.users.moderation.cancelDeletionConfirmTitle')}
+        description={t('admin.users.moderation.cancelDeletionConfirmDesc', { name: displayName })}
+        confirmLabel={t('admin.users.moderation.cancelDeletionButton')}
+        cancelLabel={t('common.cancel')}
+        variant="default"
+        isPending={cancelDeletionMutation.isPending}
+        onConfirm={() => cancelDeletionMutation.mutate()}
+      />
+
+      <ConfirmDialog
+        open={confirmExecuteDeletion}
+        onOpenChange={setConfirmExecuteDeletion}
+        title={t('admin.users.moderation.executeDeletionConfirmTitle')}
+        description={t('admin.users.moderation.executeDeletionConfirmDesc', { name: displayName })}
+        confirmLabel={t('admin.users.moderation.executeDeletionButton')}
+        cancelLabel={t('common.cancel')}
+        variant="destructive"
+        isPending={executeDeletionMutation.isPending}
+        onConfirm={() => executeDeletionMutation.mutate()}
       />
     </>
   )

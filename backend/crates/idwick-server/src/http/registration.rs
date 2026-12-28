@@ -6,8 +6,8 @@
 
 use idwick_core::CoreError;
 use idwick_core::domain::{
-    AuditLogEntry, RegistrationInviteRedemption, RegistrationMode, is_email_domain_allowed,
-    normalize_invite_code,
+    AccountDeletionMode, AuditLogEntry, RegistrationInviteRedemption, RegistrationMode,
+    is_email_domain_allowed, normalize_invite_code,
 };
 use idwick_core::ids::{AuditLogId, InviteId, InviteRedemptionId, UserId};
 use idwick_core::ports::UnitOfWork;
@@ -30,6 +30,9 @@ pub struct EffectiveRegistrationPolicy {
     pub security_alerts_enabled: bool,
     pub security_alerts_revoke_link_ttl_secs: u64,
     pub security_alerts_cooldown_secs: u64,
+    pub privacy_data_export_enabled: bool,
+    pub privacy_account_deletion_mode: AccountDeletionMode,
+    pub privacy_deletion_grace_period_days: u32,
     pub updated_at: Option<OffsetDateTime>,
 }
 
@@ -52,6 +55,9 @@ pub async fn resolve_effective_registration_policy_in_tx(
             security_alerts_enabled: db.security_alerts_enabled,
             security_alerts_revoke_link_ttl_secs: db.security_alerts_revoke_link_ttl_secs,
             security_alerts_cooldown_secs: db.security_alerts_cooldown_secs,
+            privacy_data_export_enabled: db.privacy_data_export_enabled,
+            privacy_account_deletion_mode: db.privacy_account_deletion_mode,
+            privacy_deletion_grace_period_days: db.privacy_deletion_grace_period_days,
             updated_at: Some(db.updated_at),
         });
     }
@@ -68,6 +74,9 @@ pub async fn resolve_effective_registration_policy_in_tx(
         security_alerts_enabled: runtime.security_alerts.enabled,
         security_alerts_revoke_link_ttl_secs: runtime.security_alerts.revoke_link_ttl_secs,
         security_alerts_cooldown_secs: runtime.security_alerts.cooldown_secs,
+        privacy_data_export_enabled: runtime.privacy.data_export_enabled,
+        privacy_account_deletion_mode: runtime.privacy.account_deletion_mode,
+        privacy_deletion_grace_period_days: runtime.privacy.deletion_grace_period_days,
         updated_at: None,
     })
 }

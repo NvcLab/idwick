@@ -100,6 +100,28 @@ pub trait UserRepo: Send {
     /// Resets expired temporary suspensions (`status = 'suspended' AND suspended_until <= now`)
     /// back to `Active`, returning the number of restored accounts.
     async fn reset_expired_suspensions(&mut self, now: OffsetDateTime) -> Result<u64, CoreError>;
+    /// Marks a user account as `PendingDeletion` with request and scheduled deletion timestamps,
+    /// clearing any suspension metadata.
+    async fn schedule_user_deletion(
+        &mut self,
+        id: UserId,
+        requested_at: OffsetDateTime,
+        scheduled_deletion_at: OffsetDateTime,
+        now: OffsetDateTime,
+    ) -> Result<User, CoreError>;
+    /// Cancels a pending account deletion and restores the user account to `Active`.
+    async fn cancel_user_deletion(
+        &mut self,
+        id: UserId,
+        now: OffsetDateTime,
+    ) -> Result<User, CoreError>;
+    /// Lists users whose `status = 'pending_deletion'` and `scheduled_deletion_at <= now`,
+    /// ordered oldest-due first, up to `limit`.
+    async fn find_users_due_for_deletion(
+        &mut self,
+        now: OffsetDateTime,
+        limit: u32,
+    ) -> Result<Vec<User>, CoreError>;
     async fn delete_user(&mut self, id: UserId) -> Result<bool, CoreError>;
 }
 

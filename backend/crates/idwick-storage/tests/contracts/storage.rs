@@ -6,13 +6,14 @@ use idwick_core::CoreError;
 use idwick_core::domain::{
     AuditLogEntry, DEFAULT_OAUTH_GRANTS, GRANT_AUTHORIZATION_CODE, GRANT_CLIENT_CREDENTIALS,
     GRANT_DEVICE_CODE, MAX_USER_PREFERENCES_BYTES, OAuthClient, RefreshToken, Session,
-    SigningAlgorithm, SigningKey, SigningKeyStatus, User, UserCredential, UserIdentity, UserRole,
+    SigningAlgorithm, SigningKey, SigningKeyStatus, User, UserAccountStatus, UserCredential,
+    UserIdentity, UserRole,
 };
 use idwick_core::ids::{
     AuditLogId, ClientId, CredentialId, IdentityId, KeyId, RefreshTokenId, SessionId,
     TokenFamilyId, UserId,
 };
-use idwick_core::ports::Storage;
+use idwick_core::ports::{Storage, UserListFilter};
 use idwick_core::secrets::{ExposeSecret, SecretBox, SecretString};
 use serde_json::json;
 use time::{Duration, OffsetDateTime};
@@ -34,6 +35,8 @@ fn sample_user(now: OffsetDateTime, suffix: &str) -> User {
         suspended_reason_public: false,
         suspended_by: None,
         suspended_at: None,
+        deletion_requested_at: None,
+        scheduled_deletion_at: None,
         locale: Some("en-US".into()),
         zoneinfo: Some("UTC".into()),
         preferences: json!({"theme": "dark"}),
@@ -1642,6 +1645,9 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             security_alerts_enabled: true,
             security_alerts_revoke_link_ttl_secs: 86_400,
             security_alerts_cooldown_secs: 300,
+            privacy_data_export_enabled: true,
+            privacy_account_deletion_mode: idwick_core::domain::AccountDeletionMode::GracePeriod,
+            privacy_deletion_grace_period_days: 14,
             updated_at: gov_now,
         };
         let saved = tx
@@ -1662,6 +1668,9 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             security_alerts_enabled: false,
             security_alerts_revoke_link_ttl_secs: 3600,
             security_alerts_cooldown_secs: 60,
+            privacy_data_export_enabled: false,
+            privacy_account_deletion_mode: idwick_core::domain::AccountDeletionMode::Immediate,
+            privacy_deletion_grace_period_days: 30,
             updated_at: gov_now + Duration::seconds(10),
         };
         let saved2 = tx
@@ -2078,6 +2087,9 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             security_alerts_enabled: true,
             security_alerts_revoke_link_ttl_secs: 60, // below min 300
             security_alerts_cooldown_secs: 300,
+            privacy_data_export_enabled: true,
+            privacy_account_deletion_mode: idwick_core::domain::AccountDeletionMode::Disabled,
+            privacy_deletion_grace_period_days: 14,
             updated_at: alerts_now,
         };
         assert!(matches!(
@@ -2120,5 +2132,141 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
                 .is_none()
         );
         tx_del.commit().await.unwrap();
+
+        // 15. Account deletion lifecycle (`pending_deletion`, due-for-deletion sweep, active admin count,
+        //     and privacy grace period bounds).
+        let del_now = alerts_now + Duration::hours(1);
+        let mut del_admin = sample_user(del_now, &format!("del_admin_{suffix}"));
+        del_admin.role = UserRole::Admin;
+        let del_user = sample_user(del_now, &format!("del_user_{suffix}"));
+
+        let mut tx = storage.begin().await.unwrap();
+        let del_admin = tx.create_user(&del_admin).await.unwrap();
+        let del_user = tx.create_user(&del_user).await.unwrap();
+        let active_admins_before = tx.count_active_admins(del_now).await.unwrap();
+
+        let scheduled_admin = del_now + Duration::days(7);
+        let scheduled_user = del_now + Duration::days(14);
+
+        let pending_admin = tx
+            .schedule_user_deletion(del_admin.id, del_now, scheduled_admin, del_now)
+            .await
+            .unwrap();
+        assert_eq!(pending_admin.status, UserAccountStatus::PendingDeletion);
+        assert_eq!(pending_admin.deletion_requested_at, Some(del_now));
+        assert_eq!(pending_admin.scheduled_deletion_at, Some(scheduled_admin));
+        assert!(!pending_admin.is_active(del_now));
+        assert!(pending_admin.is_pending_deletion());
+
+        // `count_active_admins` MUST exclude `PendingDeletion` admins.
+        let active_admins_after_schedule = tx.count_active_admins(del_now).await.unwrap();
+        assert_eq!(active_admins_after_schedule, active_admins_before - 1);
+
+        let pending_user = tx
+            .schedule_user_deletion(del_user.id, del_now, scheduled_user, del_now)
+            .await
+            .unwrap();
+        assert_eq!(pending_user.status, UserAccountStatus::PendingDeletion);
+
+        // `list_users` filters by `PendingDeletion`.
+        let listed_pending = tx
+            .list_users(&UserListFilter {
+                query: Some(format!("del_user_{suffix}")),
+                role: None,
+                status: Some(UserAccountStatus::PendingDeletion),
+                now: Some(del_now),
+                limit: 10,
+                offset: 0,
+            })
+            .await
+            .unwrap();
+        assert_eq!(listed_pending.total, 1);
+        assert_eq!(listed_pending.items[0].id, del_user.id);
+
+        // Before deadlines, neither user is due.
+        let due_none = tx
+            .find_users_due_for_deletion(del_now + Duration::days(6), 50)
+            .await
+            .unwrap();
+        assert!(
+            !due_none
+                .iter()
+                .any(|u| u.id == del_admin.id || u.id == del_user.id)
+        );
+
+        // At +7d, only `del_admin` is due; at +14d both are due in oldest-due-first order.
+        let due_admin_only = tx
+            .find_users_due_for_deletion(scheduled_admin, 50)
+            .await
+            .unwrap();
+        assert!(due_admin_only.iter().any(|u| u.id == del_admin.id));
+        assert!(!due_admin_only.iter().any(|u| u.id == del_user.id));
+
+        let due_both = tx
+            .find_users_due_for_deletion(scheduled_user, 50)
+            .await
+            .unwrap();
+        let pos_admin = due_both.iter().position(|u| u.id == del_admin.id).unwrap();
+        let pos_user = due_both.iter().position(|u| u.id == del_user.id).unwrap();
+        assert!(pos_admin < pos_user);
+
+        // Cancelling deletion restores `Active` and clears deletion timestamps.
+        let restored_admin = tx
+            .cancel_user_deletion(del_admin.id, del_now + Duration::hours(1))
+            .await
+            .unwrap();
+        assert_eq!(restored_admin.status, UserAccountStatus::Active);
+        assert_eq!(restored_admin.deletion_requested_at, None);
+        assert_eq!(restored_admin.scheduled_deletion_at, None);
+        assert_eq!(
+            tx.count_active_admins(del_now + Duration::hours(1))
+                .await
+                .unwrap(),
+            active_admins_before
+        );
+
+        tx.commit().await.unwrap();
+
+        // Isolated rolled-back transactions for invalid deletion & privacy bounds checks.
+        let mut tx_bad_sched = storage.begin().await.unwrap();
+        assert!(matches!(
+            tx_bad_sched
+                .schedule_user_deletion(
+                    del_user.id,
+                    del_now,
+                    del_now - Duration::seconds(1),
+                    del_now,
+                )
+                .await,
+            Err(CoreError::InvalidInput(_))
+        ));
+        tx_bad_sched.rollback().await.unwrap();
+
+        let mut tx_bad_privacy = storage.begin().await.unwrap();
+        let bad_privacy = StoredGovernanceSettings {
+            registration_mode: idwick_core::domain::RegistrationMode::Open,
+            allowed_email_domains: vec![],
+            allow_existing_users_outside_domains: true,
+            sensitive_action_max_age_secs: 300,
+            security_alerts_enabled: true,
+            security_alerts_revoke_link_ttl_secs: 86_400,
+            security_alerts_cooldown_secs: 300,
+            privacy_data_export_enabled: true,
+            privacy_account_deletion_mode: idwick_core::domain::AccountDeletionMode::GracePeriod,
+            privacy_deletion_grace_period_days: 91, // above max 90
+            updated_at: del_now,
+        };
+        assert!(matches!(
+            tx_bad_privacy
+                .upsert_governance_settings(&bad_privacy)
+                .await,
+            Err(CoreError::InvalidInput(_))
+        ));
+        tx_bad_privacy.rollback().await.unwrap();
+
+        let mut tx_cleanup = storage.begin().await.unwrap();
+        assert!(tx_cleanup.delete_user(del_admin.id).await.unwrap());
+        assert!(tx_cleanup.delete_user(del_user.id).await.unwrap());
+        tx_cleanup.commit().await.unwrap();
     }
 }

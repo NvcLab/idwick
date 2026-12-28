@@ -285,6 +285,16 @@ security_alerts:
   revoke_link_ttl_secs: 86400
   # Per-user cooldown between consecutive new-login alerts (0..=86400, default: 300 = 5m).
   cooldown_secs: 300
+
+# GDPR self-service privacy defaults (may be overridden at runtime via /admin/settings).
+# Overridden by PRIVACY_DATA_EXPORT_ENABLED, PRIVACY_ACCOUNT_DELETION_MODE, PRIVACY_DELETION_GRACE_PERIOD_DAYS.
+privacy:
+  # Allow signed-in users to export an allowlisted JSON copy of their personal data (default: true).
+  data_export_enabled: true
+  # Self-service account deletion mode: disabled (default) | grace_period | immediate.
+  account_deletion_mode: disabled
+  # Grace period (days) before pending_deletion accounts are permanently deleted (1..=90, default: 14).
+  deletion_grace_period_days: 14
   support_code_ttl_secs: 600
   max_code_attempts: 5
   allow_admin_target: false

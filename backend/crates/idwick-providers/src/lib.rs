@@ -39,9 +39,9 @@ pub use discord::{
 };
 pub use email::{
     DevLogEmailSender, EmailLocale, MemoryEmailSender, NoopEmailSender, RenderedEmail,
-    render_email_otp, render_email_verification, render_magic_link, render_mfa_email_otp,
-    render_new_login_alert, render_password_recovery, render_password_reset,
-    render_registration_invite, render_smtp_test,
+    render_account_deletion_scheduled, render_email_otp, render_email_verification,
+    render_magic_link, render_mfa_email_otp, render_new_login_alert, render_password_recovery,
+    render_password_reset, render_registration_invite, render_smtp_test,
 };
 #[cfg(feature = "email-smtp")]
 pub use email::{SmtpEmailConfig, SmtpEmailSender};

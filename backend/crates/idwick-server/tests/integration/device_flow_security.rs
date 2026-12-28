@@ -87,6 +87,8 @@ async fn make_harness(runtime_cfg: RuntimeConfig) -> TestHarness {
         suspended_reason_public: false,
         suspended_by: None,
         suspended_at: None,
+        deletion_requested_at: None,
+        scheduled_deletion_at: None,
         locale: Some("en-US".into()),
         zoneinfo: Some("UTC".into()),
         preferences: json!({}),

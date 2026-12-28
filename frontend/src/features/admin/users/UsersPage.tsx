@@ -31,25 +31,49 @@ const ROLE_TABS: readonly { id: 'all' | 'admin' | 'user'; labelKey: string }[] =
 ]
 
 const STATUS_TABS: readonly {
-  id: 'all' | 'active' | 'suspended' | 'banned'
+  id: 'all' | 'active' | 'suspended' | 'banned' | 'pending_deletion'
   labelKey: string
 }[] = [
   { id: 'all', labelKey: 'admin.users.allStatuses' },
   { id: 'active', labelKey: 'admin.users.status.active' },
   { id: 'suspended', labelKey: 'admin.users.status.suspended' },
   { id: 'banned', labelKey: 'admin.users.status.banned' },
+  { id: 'pending_deletion', labelKey: 'admin.users.status.pending_deletion' },
 ]
 
 function AccountStatusBadge({
   status,
   suspendedUntil,
+  scheduledDeletionAt,
   locale,
 }: {
   status: string
   suspendedUntil?: string | null
+  scheduledDeletionAt?: string | null
   locale?: string
 }) {
   const { t } = useTranslation()
+
+  if (status === 'pending_deletion') {
+    const badge = (
+      <Badge
+        variant="outline"
+        className="text-[11px] shrink-0 gap-1 border-destructive/40 bg-destructive/10 text-destructive"
+      >
+        <Clock className="size-3" aria-hidden="true" />
+        {t('admin.users.status.pending_deletion')}
+      </Badge>
+    )
+    if (scheduledDeletionAt) {
+      return (
+        <Tooltip>
+          <TooltipTrigger render={badge} />
+          <TooltipContent>{formatDateTime(scheduledDeletionAt, locale, true)}</TooltipContent>
+        </Tooltip>
+      )
+    }
+    return badge
+  }
 
   if (status === 'banned') {
     return (
@@ -97,7 +121,9 @@ export function UsersPage() {
   const [search, setSearch] = useState('')
   const debouncedSearch = useDebounce(search.trim(), 300)
   const [roleFilter, setRoleFilter] = useState<'all' | 'admin' | 'user'>('all')
-  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'suspended' | 'banned'>('all')
+  const [statusFilter, setStatusFilter] = useState<
+    'all' | 'active' | 'suspended' | 'banned' | 'pending_deletion'
+  >('all')
   const [offset, setOffset] = useState(0)
   const [selectedUserId, setSelectedUserId] = useState<string | null>(null)
 
@@ -179,6 +205,7 @@ export function UsersPage() {
           <AccountStatusBadge
             status={row.original.status}
             suspendedUntil={row.original.suspended_until}
+            scheduledDeletionAt={row.original.scheduled_deletion_at}
             locale={locale}
           />
         ),

@@ -11,8 +11,8 @@ use idwick_core::CoreError;
 use idwick_core::clock::Clock;
 use idwick_core::domain::{
     AuditLogEntry, OUTBOX_TOPIC_AUDIT_EXPORT, OUTBOX_TOPIC_BACKCHANNEL_LOGOUT,
-    OUTBOX_TOPIC_EMAIL_INVITE, OUTBOX_TOPIC_SECURITY_ALERT_NEW_LOGIN, OUTBOX_TOPIC_WEBHOOK,
-    OutboxEvent, SigningAlgorithm,
+    OUTBOX_TOPIC_EMAIL_ACCOUNT_DELETION_SCHEDULED, OUTBOX_TOPIC_EMAIL_INVITE,
+    OUTBOX_TOPIC_SECURITY_ALERT_NEW_LOGIN, OUTBOX_TOPIC_WEBHOOK, OutboxEvent, SigningAlgorithm,
 };
 use idwick_core::ids::{ClientId, UserId, WebhookEndpointId};
 use idwick_core::ports::{EmailMessage, EmailSender, Storage};
@@ -21,7 +21,10 @@ use idwick_crypto::{KeyManager, hmac_sha256};
 use idwick_oidc::{build_logout_token_claims, sign_logout_token};
 #[cfg(feature = "provider-telegram")]
 use idwick_providers::TelegramBotApiClient;
-use idwick_providers::{EmailLocale, render_new_login_alert, render_registration_invite};
+use idwick_providers::{
+    EmailLocale, render_account_deletion_scheduled, render_new_login_alert,
+    render_registration_invite,
+};
 #[cfg(feature = "email-smtp")]
 use idwick_providers::{SmtpEmailConfig, SmtpEmailSender};
 use serde::Deserialize;
@@ -100,6 +103,15 @@ struct SecurityAlertNewLoginPayload {
     locale: Option<String>,
     revoke_token_encrypted: String,
     kek_version: i16,
+}
+
+#[derive(Deserialize)]
+struct AccountDeletionScheduledEmailPayload {
+    to: String,
+    #[serde(default)]
+    locale: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    scheduled_deletion_at: OffsetDateTime,
 }
 
 /// Computes `v1=<hex-hmac-sha256(timestamp.body)>` using `aws-lc-rs`.
@@ -293,6 +305,10 @@ impl OutboxDispatcher {
             OUTBOX_TOPIC_EMAIL_INVITE => self.deliver_invite_email(event, runtime).await,
             OUTBOX_TOPIC_SECURITY_ALERT_NEW_LOGIN => {
                 self.deliver_security_alert_new_login(event, runtime).await
+            }
+            OUTBOX_TOPIC_EMAIL_ACCOUNT_DELETION_SCHEDULED => {
+                self.deliver_account_deletion_scheduled_email(event, runtime)
+                    .await
             }
             other => Err(format!("unknown outbox topic '{other}'")),
         }
@@ -609,6 +625,43 @@ impl OutboxDispatcher {
             })
             .await
             .map_err(|err| format!("invite email delivery failed: {err}"))
+    }
+
+    async fn deliver_account_deletion_scheduled_email(
+        &self,
+        event: &OutboxEvent,
+        runtime: &RuntimeConfig,
+    ) -> Result<(), String> {
+        let payload: AccountDeletionScheduledEmailPayload =
+            serde_json::from_value(event.payload.clone()).map_err(|_| {
+                "malformed account deletion scheduled email outbox payload".to_owned()
+            })?;
+
+        let sender = self.resolve_email_sender(runtime).await?;
+        let cancel_url = runtime.oidc.endpoint("/profile");
+        let scheduled_display = time::format_description::parse_borrowed::<2>(
+            "[year]-[month]-[day] [hour]:[minute] UTC",
+        )
+        .ok()
+        .and_then(|desc| payload.scheduled_deletion_at.format(&desc).ok())
+        .unwrap_or_else(|| payload.scheduled_deletion_at.to_string());
+        let locale = EmailLocale::from_hint(payload.locale.as_deref());
+        let rendered = render_account_deletion_scheduled(
+            locale,
+            &runtime.branding.name,
+            &scheduled_display,
+            &cancel_url,
+        );
+
+        sender
+            .send(EmailMessage {
+                to: payload.to,
+                subject: rendered.subject,
+                text_body: rendered.text_body,
+                html_body: Some(rendered.html_body),
+            })
+            .await
+            .map_err(|err| format!("account deletion scheduled email delivery failed: {err}"))
     }
 
     async fn deliver_security_alert_new_login(

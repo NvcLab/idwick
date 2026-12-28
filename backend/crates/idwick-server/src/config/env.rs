@@ -684,6 +684,23 @@ impl AppConfig {
                 .with_context(|| format!("invalid SECURITY_ALERTS_COOLDOWN_SECS value: '{v}'"))?;
             figment = figment.merge(("security_alerts.cooldown_secs", parsed));
         }
+        if let Some(v) = non_empty_env("PRIVACY_DATA_EXPORT_ENABLED") {
+            let parsed = parse_bool_env("PRIVACY_DATA_EXPORT_ENABLED", &v)?;
+            figment = figment.merge(("privacy.data_export_enabled", parsed));
+        }
+        if let Some(v) = non_empty_env("PRIVACY_ACCOUNT_DELETION_MODE") {
+            let mode = v.trim().to_ascii_lowercase();
+            let parsed = mode
+                .parse::<idwick_core::domain::AccountDeletionMode>()
+                .with_context(|| format!("invalid PRIVACY_ACCOUNT_DELETION_MODE value: '{v}'"))?;
+            figment = figment.merge(("privacy.account_deletion_mode", parsed.as_str()));
+        }
+        if let Some(v) = non_empty_env("PRIVACY_DELETION_GRACE_PERIOD_DAYS") {
+            let parsed = v.parse::<u32>().with_context(|| {
+                format!("invalid PRIVACY_DELETION_GRACE_PERIOD_DAYS value: '{v}'")
+            })?;
+            figment = figment.merge(("privacy.deletion_grace_period_days", parsed));
+        }
 
         let mut config: Self = figment
             .extract()

@@ -2,8 +2,8 @@ use async_trait::async_trait;
 use idwick_core::CoreError;
 use idwick_core::domain::{
     RegistrationInvite, RegistrationInviteRedemption, StoredGovernanceSettings,
-    validate_security_alerts_cooldown_secs, validate_security_alerts_revoke_link_ttl_secs,
-    validate_sensitive_action_max_age_secs,
+    validate_privacy_deletion_grace_period_days, validate_security_alerts_cooldown_secs,
+    validate_security_alerts_revoke_link_ttl_secs, validate_sensitive_action_max_age_secs,
 };
 use idwick_core::ids::InviteId;
 use idwick_core::ports::{GovernanceSettingsRepo, InviteListFilter, InviteRepo, Paginated};
@@ -29,6 +29,9 @@ impl GovernanceSettingsRepo for PostgresUnitOfWork {
                 security_alerts_enabled,
                 security_alerts_revoke_link_ttl_secs,
                 security_alerts_cooldown_secs,
+                privacy_data_export_enabled,
+                privacy_account_deletion_mode,
+                privacy_deletion_grace_period_days,
                 updated_at
             FROM governance_settings
             WHERE id = 'default'
@@ -50,6 +53,7 @@ impl GovernanceSettingsRepo for PostgresUnitOfWork {
             settings.security_alerts_revoke_link_ttl_secs,
         )?;
         validate_security_alerts_cooldown_secs(settings.security_alerts_cooldown_secs)?;
+        validate_privacy_deletion_grace_period_days(settings.privacy_deletion_grace_period_days)?;
 
         let sensitive_max_age_i32 =
             i32::try_from(settings.sensitive_action_max_age_secs).map_err(|_| {
@@ -63,6 +67,10 @@ impl GovernanceSettingsRepo for PostgresUnitOfWork {
             i32::try_from(settings.security_alerts_cooldown_secs).map_err(|_| {
                 CoreError::InvalidInput("security_alerts_cooldown_secs out of range".into())
             })?;
+        let grace_days_i32 =
+            i32::try_from(settings.privacy_deletion_grace_period_days).map_err(|_| {
+                CoreError::InvalidInput("privacy_deletion_grace_period_days out of range".into())
+            })?;
 
         let row = sqlx::query_as::<_, GovernanceSettingsRow>(
             r#"
@@ -75,9 +83,12 @@ impl GovernanceSettingsRepo for PostgresUnitOfWork {
                 security_alerts_enabled,
                 security_alerts_revoke_link_ttl_secs,
                 security_alerts_cooldown_secs,
+                privacy_data_export_enabled,
+                privacy_account_deletion_mode,
+                privacy_deletion_grace_period_days,
                 updated_at
             )
-            VALUES ('default', $1, $2, $3, $4, $5, $6, $7, $8)
+            VALUES ('default', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
             ON CONFLICT (id) DO UPDATE SET
                 registration_mode = EXCLUDED.registration_mode,
                 allowed_email_domains = EXCLUDED.allowed_email_domains,
@@ -86,6 +97,9 @@ impl GovernanceSettingsRepo for PostgresUnitOfWork {
                 security_alerts_enabled = EXCLUDED.security_alerts_enabled,
                 security_alerts_revoke_link_ttl_secs = EXCLUDED.security_alerts_revoke_link_ttl_secs,
                 security_alerts_cooldown_secs = EXCLUDED.security_alerts_cooldown_secs,
+                privacy_data_export_enabled = EXCLUDED.privacy_data_export_enabled,
+                privacy_account_deletion_mode = EXCLUDED.privacy_account_deletion_mode,
+                privacy_deletion_grace_period_days = EXCLUDED.privacy_deletion_grace_period_days,
                 updated_at = EXCLUDED.updated_at
             RETURNING
                 registration_mode,
@@ -95,6 +109,9 @@ impl GovernanceSettingsRepo for PostgresUnitOfWork {
                 security_alerts_enabled,
                 security_alerts_revoke_link_ttl_secs,
                 security_alerts_cooldown_secs,
+                privacy_data_export_enabled,
+                privacy_account_deletion_mode,
+                privacy_deletion_grace_period_days,
                 updated_at
             "#,
         )
@@ -105,6 +122,9 @@ impl GovernanceSettingsRepo for PostgresUnitOfWork {
         .bind(settings.security_alerts_enabled)
         .bind(revoke_link_ttl_i32)
         .bind(cooldown_secs_i32)
+        .bind(settings.privacy_data_export_enabled)
+        .bind(settings.privacy_account_deletion_mode.as_str())
+        .bind(grace_days_i32)
         .bind(settings.updated_at)
         .fetch_one(self.conn())
         .await

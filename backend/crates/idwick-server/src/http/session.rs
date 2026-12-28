@@ -14,7 +14,7 @@ use url::Url;
 /// Minimum interval between persisted `sessions.last_seen_at` updates (5 minutes).
 pub const SESSION_LAST_SEEN_THROTTLE_SECS: i64 = 300;
 
-use crate::http::problem::{ApiProblem, ensure_user_active};
+use crate::http::problem::{ApiProblem, ensure_user_active, ensure_user_can_login};
 use crate::state::AppState;
 
 /// Cookie name used to bind an interactive OAuth login transaction to the initiating browser (Login-CSRF).
@@ -370,11 +370,24 @@ pub struct AuthenticatedSession {
     pub user: User,
 }
 
-/// Resolves and validates an active SSO session from `headers`.
-pub async fn resolve_authenticated_session(
+/// Axum extractor that authenticates an incoming `/api/v1/*` request via the SSO session cookie,
+/// permitting BOTH `Active` and `PendingDeletion` users.
+///
+/// SECURITY: Must ONLY be used on the explicitly allowlisted restricted endpoints for accounts
+/// in `pending_deletion` state (`GET /api/v1/profile`, `POST /api/v1/profile/delete/cancel`,
+/// `GET /api/v1/profile/export`, `POST /api/v1/auth/logout`, `GET /api/v1/auth/session/events`,
+/// and step-up verification routes).
+#[derive(Debug, Clone)]
+pub struct AllowPendingDeletionSession {
+    pub session: Session,
+    pub user: User,
+}
+
+async fn resolve_session_internal(
     state: &AppState,
     headers: &HeaderMap,
-) -> Result<AuthenticatedSession, ApiProblem> {
+    allow_pending_deletion: bool,
+) -> Result<(Session, User), ApiProblem> {
     let runtime = state.runtime_config.load();
     let raw_cookie = extract_cookie(headers, &runtime.session_cookie_name)
         .ok_or_else(|| ApiProblem::unauthorized("unauthorized", "authentication required"))?;
@@ -394,7 +407,11 @@ pub async fn resolve_authenticated_session(
         ));
     };
 
-    ensure_user_active(&user, now)?;
+    if allow_pending_deletion {
+        ensure_user_can_login(&user, now)?;
+    } else {
+        ensure_user_active(&user, now)?;
+    }
     if user.is_suspension_expired(now) {
         if let Ok(mut tx) = state.storage.begin().await
             && let Ok(updated) = tx.unsuspend_user(user.id, now).await
@@ -414,7 +431,26 @@ pub async fn resolve_authenticated_session(
         session.last_seen_at = now;
     }
 
+    Ok((session, user))
+}
+
+/// Resolves and validates an active SSO session from `headers` (rejecting `PendingDeletion`).
+pub async fn resolve_authenticated_session(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<AuthenticatedSession, ApiProblem> {
+    let (session, user) = resolve_session_internal(state, headers, false).await?;
     Ok(AuthenticatedSession { session, user })
+}
+
+/// Resolves and validates an active SSO session from `headers`, permitting `PendingDeletion`
+/// on explicitly allowlisted endpoints.
+pub async fn resolve_session_allowing_pending_deletion(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<AllowPendingDeletionSession, ApiProblem> {
+    let (session, user) = resolve_session_internal(state, headers, true).await?;
+    Ok(AllowPendingDeletionSession { session, user })
 }
 
 impl FromRequestParts<AppState> for AuthenticatedSession {
@@ -425,6 +461,18 @@ impl FromRequestParts<AppState> for AuthenticatedSession {
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
         resolve_authenticated_session(state, &parts.headers).await
+    }
+}
+
+impl FromRequestParts<AppState> for AllowPendingDeletionSession {
+    type Rejection = ApiProblem;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        let (session, user) = resolve_session_internal(state, &parts.headers, true).await?;
+        Ok(Self { session, user })
     }
 }
 

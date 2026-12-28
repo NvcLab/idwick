@@ -16,7 +16,9 @@ use uuid::Uuid;
 
 use crate::http::client_ip::extract_client_ip;
 use crate::http::problem::ApiProblem;
-use crate::http::session::{AuthenticatedSession, validate_return_to, verify_csrf};
+use crate::http::session::{
+    AllowPendingDeletionSession, AuthenticatedSession, validate_return_to, verify_csrf,
+};
 use crate::routes::oidc::OptionalPeerIp;
 use crate::routes::v1::auth::{AuthTransactionMode, start_provider_auth_tx};
 use crate::routes::v1::dto::{
@@ -39,7 +41,7 @@ use crate::state::AppState;
 )]
 pub async fn get_profile(
     State(state): State<AppState>,
-    auth: AuthenticatedSession,
+    auth: AllowPendingDeletionSession,
 ) -> Result<Json<ProfileResponse>, ApiProblem> {
     let mut tx = state
         .storage

@@ -24,15 +24,16 @@ use serde_json::json;
 use utoipa::{IntoParams, ToSchema};
 
 use crate::http::extract_ip_and_ua;
-use crate::http::problem::{ApiProblem, ensure_user_active_or_reset};
+use crate::http::problem::{ApiProblem, ensure_user_can_login_or_reset};
 use crate::http::registration::{
     InviteCodeInput, ensure_existing_user_allowed_in_tx, finalize_new_user_registration,
     hash_optional_invite_code, is_registration_redirect_error, prepare_new_user_registration,
 };
 use crate::http::session::{
-    AUTH_TX_COOKIE_NAME, AuthenticatedSession, build_auth_tx_cookie_with_mode, build_csrf_cookie,
-    build_session_cookie, clear_auth_tx_cookie_with_mode, clear_csrf_cookie, clear_session_cookie,
-    extract_cookie, resolve_authenticated_session, validate_return_to, verify_csrf,
+    AUTH_TX_COOKIE_NAME, AllowPendingDeletionSession, build_auth_tx_cookie_with_mode,
+    build_csrf_cookie, build_session_cookie, clear_auth_tx_cookie_with_mode, clear_csrf_cookie,
+    clear_session_cookie, extract_cookie, resolve_authenticated_session,
+    resolve_session_allowing_pending_deletion, validate_return_to, verify_csrf,
 };
 use crate::outbox::{enqueue_audit_export_if_enabled, enqueue_webhook_event};
 use crate::routes::oidc::OptionalPeerIp;
@@ -543,7 +544,7 @@ async fn complete_provider_callback(
     {
         let has_session_cookie = extract_cookie(&headers, &runtime.session_cookie_name).is_some();
         let active = if !is_form_post || has_session_cookie {
-            let active = resolve_authenticated_session(&state, &headers)
+            let active = resolve_session_allowing_pending_deletion(&state, &headers)
                 .await
                 .map_err(|_| {
                     ApiProblem::unauthorized(
@@ -1043,7 +1044,7 @@ pub(crate) async fn resolve_or_create_user_session(
                 .await
                 .map_err(|err| ApiProblem::from_core_error(&err))?
                 .ok_or_else(|| ApiProblem::internal("linked identity references missing user"))?;
-            let user = match ensure_user_active_or_reset(tx.as_mut(), user, now).await {
+            let user = match ensure_user_can_login_or_reset(tx.as_mut(), user, now).await {
                 Ok(active_user) => active_user,
                 Err(problem) => {
                     let _ = tx.rollback().await;
@@ -1091,6 +1092,8 @@ pub(crate) async fn resolve_or_create_user_session(
                 suspended_reason_public: false,
                 suspended_by: None,
                 suspended_at: None,
+                deletion_requested_at: None,
+                scheduled_deletion_at: None,
                 locale: ext.locale.clone(),
                 zoneinfo: None,
                 preferences: json!({}),
@@ -1328,7 +1331,7 @@ pub(crate) async fn resolve_or_create_user_session(
 pub async fn logout(
     State(state): State<AppState>,
     OptionalPeerIp(peer_ip): OptionalPeerIp,
-    auth: AuthenticatedSession,
+    auth: AllowPendingDeletionSession,
     headers: HeaderMap,
 ) -> Result<Response, ApiProblem> {
     let (client_ip, user_agent) = extract_ip_and_ua(&state, peer_ip, &headers);

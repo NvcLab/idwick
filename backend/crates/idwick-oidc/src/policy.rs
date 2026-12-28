@@ -49,6 +49,9 @@ impl AuthPolicy for AccountStatusAuthPolicy {
             UserAccountStatus::Banned => AuthPolicyDecision::Deny {
                 reason: "account_banned".to_owned(),
             },
+            UserAccountStatus::PendingDeletion => AuthPolicyDecision::Deny {
+                reason: "account_pending_deletion".to_owned(),
+            },
         };
         tx.commit().await?;
         Ok(decision)

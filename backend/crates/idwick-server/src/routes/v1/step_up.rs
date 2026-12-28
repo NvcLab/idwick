@@ -45,7 +45,7 @@ use crate::http::problem::ApiProblem;
 use crate::http::rate_limit::RateLimitBucket;
 use crate::http::registration::resolve_effective_registration_policy_in_tx;
 use crate::http::session::{
-    AuthenticatedSession, reject_if_impersonated, validate_return_to, verify_csrf,
+    AllowPendingDeletionSession, reject_if_impersonated, validate_return_to, verify_csrf,
 };
 use crate::http::{build_sso_json_response, extract_ip_and_ua, resolve_locale};
 use crate::routes::oidc::OptionalPeerIp;
@@ -248,7 +248,7 @@ async fn enforce_step_up_rate_limit(
 )]
 pub async fn get_step_up_methods(
     State(state): State<AppState>,
-    auth: AuthenticatedSession,
+    auth: AllowPendingDeletionSession,
 ) -> Result<Json<StepUpMethodsResponse>, ApiProblem> {
     reject_if_impersonated(&auth.session)?;
 
@@ -345,7 +345,7 @@ pub async fn get_step_up_methods(
 pub async fn step_up_passkey_start(
     State(state): State<AppState>,
     OptionalPeerIp(peer_ip): OptionalPeerIp,
-    auth: AuthenticatedSession,
+    auth: AllowPendingDeletionSession,
     headers: HeaderMap,
 ) -> Result<Json<StepUpPasskeyStartResponse>, ApiProblem> {
     verify_csrf(&state, &headers)?;
@@ -450,7 +450,7 @@ pub async fn step_up_passkey_start(
 pub async fn step_up_email_otp_start(
     State(state): State<AppState>,
     OptionalPeerIp(peer_ip): OptionalPeerIp,
-    auth: AuthenticatedSession,
+    auth: AllowPendingDeletionSession,
     headers: HeaderMap,
     raw_body: Bytes,
 ) -> Result<Json<StepUpEmailOtpStartResponse>, ApiProblem> {
@@ -577,7 +577,7 @@ pub async fn step_up_email_otp_start(
 pub async fn step_up_verify(
     State(state): State<AppState>,
     OptionalPeerIp(peer_ip): OptionalPeerIp,
-    auth: AuthenticatedSession,
+    auth: AllowPendingDeletionSession,
     headers: HeaderMap,
     payload: Result<Json<StepUpVerifyRequest>, JsonRejection>,
 ) -> Result<Response, ApiProblem> {
@@ -1120,7 +1120,7 @@ pub async fn step_up_reauth_start(
     State(state): State<AppState>,
     OptionalPeerIp(peer_ip): OptionalPeerIp,
     Path(provider_id): Path<String>,
-    auth: AuthenticatedSession,
+    auth: AllowPendingDeletionSession,
     headers: HeaderMap,
     raw_body: Bytes,
 ) -> Result<Response, ApiProblem> {

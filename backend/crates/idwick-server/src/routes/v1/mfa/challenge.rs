@@ -18,7 +18,7 @@ use idwick_crypto::{
 use idwick_providers::render_mfa_email_otp;
 use serde_json::json;
 
-use crate::http::problem::{ApiProblem, ensure_user_active, ensure_user_active_or_reset};
+use crate::http::problem::{ApiProblem, ensure_user_can_login, ensure_user_can_login_or_reset};
 use crate::http::rate_limit::normalize_rate_limit_ip;
 use crate::http::{build_sso_json_response, extract_ip_and_ua, resolve_locale};
 use crate::routes::oidc::OptionalPeerIp;
@@ -204,7 +204,7 @@ pub async fn mfa_email_send(
         user
     }
     .ok_or_else(|| ApiProblem::unauthorized("mfa_challenge_invalid", "user no longer exists"))?;
-    ensure_user_active(&user, now)?;
+    ensure_user_can_login(&user, now)?;
 
     let Some(email) = user.email.filter(|_| user.email_verified_at.is_some()) else {
         return Err(ApiProblem::bad_request(
@@ -503,7 +503,7 @@ pub async fn mfa_verify(
         ));
     };
 
-    let user = match ensure_user_active_or_reset(tx.as_mut(), user, now).await {
+    let user = match ensure_user_can_login_or_reset(tx.as_mut(), user, now).await {
         Ok(active_user) => active_user,
         Err(problem) => {
             let _ = tx.rollback().await;

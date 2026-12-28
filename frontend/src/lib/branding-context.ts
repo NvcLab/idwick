@@ -37,6 +37,9 @@ export const DEFAULT_UI_CONFIG: UiConfigResponse = {
   registration_mode: 'open',
   invite_required: false,
   impersonation_mode: 'disabled',
+  data_export_enabled: true,
+  account_deletion_mode: 'disabled',
+  deletion_grace_period_days: 14,
   anti_abuse: {
     provider: 'none',
   },

@@ -147,6 +147,8 @@ async fn seed_user_with_session(
         suspended_reason_public: false,
         suspended_by: None,
         suspended_at: None,
+        deletion_requested_at: None,
+        scheduled_deletion_at: None,
         preferences: json!({}),
         created_at: now,
         updated_at: now,

@@ -177,6 +177,7 @@ pub async fn forward_auth(
 
         if let Some(mut user) = authenticated_user {
             if let Err(problem) = ensure_user_active(&user, now) {
+                let is_pending_deletion = user.is_pending_deletion();
                 let clear_sess =
                     clear_session_cookie(&runtime.session_cookie_name, &runtime.oidc.issuer)?;
                 let clear_csrf =
@@ -230,8 +231,10 @@ pub async fn forward_auth(
                     })?;
                     let mut response = StatusCode::FOUND.into_response();
                     response.headers_mut().insert(LOCATION, loc_header);
-                    response.headers_mut().append(SET_COOKIE, clear_sess);
-                    response.headers_mut().append(SET_COOKIE, clear_csrf);
+                    if !is_pending_deletion {
+                        response.headers_mut().append(SET_COOKIE, clear_sess);
+                        response.headers_mut().append(SET_COOKIE, clear_csrf);
+                    }
                     response
                         .headers_mut()
                         .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -242,8 +245,10 @@ pub async fn forward_auth(
                 }
 
                 let mut response = problem.into_response();
-                response.headers_mut().append(SET_COOKIE, clear_sess);
-                response.headers_mut().append(SET_COOKIE, clear_csrf);
+                if !is_pending_deletion {
+                    response.headers_mut().append(SET_COOKIE, clear_sess);
+                    response.headers_mut().append(SET_COOKIE, clear_csrf);
+                }
                 return Ok(response);
             }
             if user.is_suspension_expired(now) {

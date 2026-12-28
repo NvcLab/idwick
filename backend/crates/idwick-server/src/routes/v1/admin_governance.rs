@@ -8,7 +8,8 @@ use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
 use axum::http::HeaderMap;
 use idwick_core::domain::{
-    AuditLogEntry, RegistrationMode, StoredGovernanceSettings, normalize_allowed_email_domains,
+    AccountDeletionMode, AuditLogEntry, RegistrationMode, StoredGovernanceSettings,
+    normalize_allowed_email_domains, validate_privacy_deletion_grace_period_days,
     validate_security_alerts_cooldown_secs, validate_security_alerts_revoke_link_ttl_secs,
     validate_sensitive_action_max_age_secs,
 };
@@ -47,6 +48,12 @@ pub struct AdminGovernanceSettingsResponse {
     pub security_alerts_revoke_link_ttl_secs: u64,
     /// Per-user cooldown (in seconds) between consecutive new-login alerts (`0..=86400`).
     pub security_alerts_cooldown_secs: u64,
+    /// Whether GDPR personal data export (`GET /api/v1/profile/export`) is enabled.
+    pub privacy_data_export_enabled: bool,
+    /// Self-service account deletion mode: `"disabled" | "grace_period" | "immediate"`.
+    pub privacy_account_deletion_mode: String,
+    /// Grace period in days before scheduled account deletion executes (`1..=90`).
+    pub privacy_deletion_grace_period_days: u32,
     #[serde(
         skip_serializing_if = "Option::is_none",
         with = "time::serde::rfc3339::option"
@@ -65,6 +72,9 @@ impl From<EffectiveRegistrationPolicy> for AdminGovernanceSettingsResponse {
             security_alerts_enabled: policy.security_alerts_enabled,
             security_alerts_revoke_link_ttl_secs: policy.security_alerts_revoke_link_ttl_secs,
             security_alerts_cooldown_secs: policy.security_alerts_cooldown_secs,
+            privacy_data_export_enabled: policy.privacy_data_export_enabled,
+            privacy_account_deletion_mode: policy.privacy_account_deletion_mode.as_str().to_owned(),
+            privacy_deletion_grace_period_days: policy.privacy_deletion_grace_period_days,
             updated_at: policy.updated_at,
         }
     }
@@ -97,6 +107,18 @@ pub struct UpsertAdminGovernanceSettingsRequest {
     /// When omitted, preserves the current effective value.
     #[serde(default)]
     pub security_alerts_cooldown_secs: Option<u64>,
+    /// Optional override enabling or disabling GDPR personal data export.
+    /// When omitted, preserves the current effective value.
+    #[serde(default)]
+    pub privacy_data_export_enabled: Option<bool>,
+    /// Optional override for self-service account deletion mode: `"disabled" | "grace_period" | "immediate"`.
+    /// When omitted, preserves the current effective value.
+    #[serde(default)]
+    pub privacy_account_deletion_mode: Option<String>,
+    /// Optional override for account deletion grace period in days (`1..=90`).
+    /// When omitted, preserves the current effective value.
+    #[serde(default)]
+    pub privacy_deletion_grace_period_days: Option<u32>,
 }
 
 const fn default_true() -> bool {
@@ -187,6 +209,20 @@ pub async fn upsert_admin_governance_settings(
             .map_err(|err| ApiProblem::from_core_error(&err))?,
         None => current_policy.security_alerts_cooldown_secs,
     };
+    let privacy_data_export_enabled = req
+        .privacy_data_export_enabled
+        .unwrap_or(current_policy.privacy_data_export_enabled);
+    let privacy_account_deletion_mode = match req.privacy_account_deletion_mode.as_deref() {
+        Some(raw) => {
+            AccountDeletionMode::from_str(raw).map_err(|err| ApiProblem::from_core_error(&err))?
+        }
+        None => current_policy.privacy_account_deletion_mode,
+    };
+    let privacy_deletion_grace_period_days = match req.privacy_deletion_grace_period_days {
+        Some(days) => validate_privacy_deletion_grace_period_days(days)
+            .map_err(|err| ApiProblem::from_core_error(&err))?,
+        None => current_policy.privacy_deletion_grace_period_days,
+    };
 
     let stored = StoredGovernanceSettings {
         registration_mode,
@@ -196,6 +232,9 @@ pub async fn upsert_admin_governance_settings(
         security_alerts_enabled,
         security_alerts_revoke_link_ttl_secs,
         security_alerts_cooldown_secs,
+        privacy_data_export_enabled,
+        privacy_account_deletion_mode,
+        privacy_deletion_grace_period_days,
         updated_at: now,
     };
 
@@ -218,6 +257,9 @@ pub async fn upsert_admin_governance_settings(
             "security_alerts_enabled": saved.security_alerts_enabled,
             "security_alerts_revoke_link_ttl_secs": saved.security_alerts_revoke_link_ttl_secs,
             "security_alerts_cooldown_secs": saved.security_alerts_cooldown_secs,
+            "privacy_data_export_enabled": saved.privacy_data_export_enabled,
+            "privacy_account_deletion_mode": saved.privacy_account_deletion_mode.as_str(),
+            "privacy_deletion_grace_period_days": saved.privacy_deletion_grace_period_days,
         }),
         created_at: now,
     })
@@ -237,6 +279,9 @@ pub async fn upsert_admin_governance_settings(
         security_alerts_enabled: saved.security_alerts_enabled,
         security_alerts_revoke_link_ttl_secs: saved.security_alerts_revoke_link_ttl_secs,
         security_alerts_cooldown_secs: saved.security_alerts_cooldown_secs,
+        privacy_data_export_enabled: saved.privacy_data_export_enabled,
+        privacy_account_deletion_mode: saved.privacy_account_deletion_mode.as_str().to_owned(),
+        privacy_deletion_grace_period_days: saved.privacy_deletion_grace_period_days,
         updated_at: Some(saved.updated_at),
     }))
 }

@@ -2,12 +2,12 @@ use std::str::FromStr;
 
 use idwick_core::CoreError;
 use idwick_core::domain::{
-    AuditLogEntry, ClientRoleAssignment, CustomClaimsConfig, OAuthClient, OidcClientSession,
-    OutboxEvent, OutboxStatus, RefreshToken, RegistrationInvite, RegistrationInviteRedemption,
-    RegistrationMode, Session, SigningAlgorithm, SigningKey, SigningKeyStatus, SmtpTlsMode,
-    StoredEmailSmtpConfig, StoredGovernanceSettings, TelegramBot, User, UserAccountStatus,
-    UserAlertPreferences, UserCredential, UserIdentity, UserKnownDevice, UserMfaSettings, UserRole,
-    WebhookEndpoint,
+    AccountDeletionMode, AuditLogEntry, ClientRoleAssignment, CustomClaimsConfig, OAuthClient,
+    OidcClientSession, OutboxEvent, OutboxStatus, RefreshToken, RegistrationInvite,
+    RegistrationInviteRedemption, RegistrationMode, Session, SigningAlgorithm, SigningKey,
+    SigningKeyStatus, SmtpTlsMode, StoredEmailSmtpConfig, StoredGovernanceSettings, TelegramBot,
+    User, UserAccountStatus, UserAlertPreferences, UserCredential, UserIdentity, UserKnownDevice,
+    UserMfaSettings, UserRole, WebhookEndpoint,
 };
 use idwick_core::ids::{
     AuditLogId, ClientId, ClientSessionId, CredentialId, IdentityId, InviteId, InviteRedemptionId,
@@ -100,6 +100,8 @@ pub(crate) struct UserRow {
     pub suspended_reason_public: bool,
     pub suspended_by: Option<Uuid>,
     pub suspended_at: Option<OffsetDateTime>,
+    pub deletion_requested_at: Option<OffsetDateTime>,
+    pub scheduled_deletion_at: Option<OffsetDateTime>,
     pub locale: Option<String>,
     pub zoneinfo: Option<String>,
     pub preferences: Json<Value>,
@@ -125,6 +127,8 @@ impl TryFrom<UserRow> for User {
             suspended_reason_public: row.suspended_reason_public,
             suspended_by: row.suspended_by.map(UserId::from_uuid),
             suspended_at: row.suspended_at,
+            deletion_requested_at: row.deletion_requested_at,
+            scheduled_deletion_at: row.scheduled_deletion_at,
             locale: row.locale,
             zoneinfo: row.zoneinfo,
             preferences: row.preferences.0,
@@ -337,6 +341,8 @@ pub(crate) struct ActiveSessionWithUserRow {
     pub u_suspended_reason_public: bool,
     pub u_suspended_by: Option<Uuid>,
     pub u_suspended_at: Option<OffsetDateTime>,
+    pub u_deletion_requested_at: Option<OffsetDateTime>,
+    pub u_scheduled_deletion_at: Option<OffsetDateTime>,
     pub u_locale: Option<String>,
     pub u_zoneinfo: Option<String>,
     pub u_preferences: Json<Value>,
@@ -379,6 +385,8 @@ impl TryFrom<ActiveSessionWithUserRow> for (Session, User) {
             suspended_reason_public: row.u_suspended_reason_public,
             suspended_by: row.u_suspended_by.map(UserId::from_uuid),
             suspended_at: row.u_suspended_at,
+            deletion_requested_at: row.u_deletion_requested_at,
+            scheduled_deletion_at: row.u_scheduled_deletion_at,
             locale: row.u_locale,
             zoneinfo: row.u_zoneinfo,
             preferences: row.u_preferences.0,
@@ -672,6 +680,9 @@ pub(crate) struct GovernanceSettingsRow {
     pub security_alerts_enabled: bool,
     pub security_alerts_revoke_link_ttl_secs: i32,
     pub security_alerts_cooldown_secs: i32,
+    pub privacy_data_export_enabled: bool,
+    pub privacy_account_deletion_mode: String,
+    pub privacy_deletion_grace_period_days: i32,
     pub updated_at: OffsetDateTime,
 }
 
@@ -697,6 +708,12 @@ impl TryFrom<GovernanceSettingsRow> for StoredGovernanceSettings {
                     "governance_settings.security_alerts_cooldown_secs is negative".into(),
                 )
             })?;
+        let privacy_deletion_grace_period_days =
+            u32::try_from(row.privacy_deletion_grace_period_days).map_err(|_| {
+                CoreError::Storage(
+                    "governance_settings.privacy_deletion_grace_period_days is negative".into(),
+                )
+            })?;
         Ok(Self {
             registration_mode: RegistrationMode::from_str(&row.registration_mode)?,
             allowed_email_domains: row.allowed_email_domains,
@@ -705,6 +722,11 @@ impl TryFrom<GovernanceSettingsRow> for StoredGovernanceSettings {
             security_alerts_enabled: row.security_alerts_enabled,
             security_alerts_revoke_link_ttl_secs,
             security_alerts_cooldown_secs,
+            privacy_data_export_enabled: row.privacy_data_export_enabled,
+            privacy_account_deletion_mode: AccountDeletionMode::from_str(
+                &row.privacy_account_deletion_mode,
+            )?,
+            privacy_deletion_grace_period_days,
             updated_at: row.updated_at,
         })
     }

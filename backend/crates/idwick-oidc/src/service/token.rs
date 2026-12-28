@@ -114,6 +114,9 @@ impl OidcService {
             UserAccountStatus::Banned => {
                 return Err(OidcError::AccessDenied("account_banned".into()));
             }
+            UserAccountStatus::PendingDeletion => {
+                return Err(OidcError::AccessDenied("account_pending_deletion".into()));
+            }
         }
 
         let (act, max_ttl_override) = if let Some(actor_id) = record.impersonated_by {
@@ -304,6 +307,9 @@ impl OidcService {
             }
             UserAccountStatus::Banned => {
                 return Err(OidcError::AccessDenied("account_banned".into()));
+            }
+            UserAccountStatus::PendingDeletion => {
+                return Err(OidcError::AccessDenied("account_pending_deletion".into()));
             }
         }
 

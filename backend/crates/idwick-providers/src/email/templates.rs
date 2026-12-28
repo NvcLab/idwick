@@ -608,6 +608,74 @@ pub fn render_new_login_alert(
     }
 }
 
+/// Renders an account-deletion-scheduled confirmation email (grace period mode).
+#[must_use]
+pub fn render_account_deletion_scheduled(
+    locale: EmailLocale,
+    brand: &str,
+    scheduled_at_display: &str,
+    cancel_url: &str,
+) -> RenderedEmail {
+    let brand_esc = escape_html(brand);
+    let scheduled_esc = escape_html(scheduled_at_display);
+    let url_esc = escape_html(cancel_url);
+
+    match locale {
+        EmailLocale::En => {
+            let subject = format!("Account deletion scheduled for your {brand} account");
+            let text_body = format!(
+                "Your {brand} account has been scheduled for permanent deletion.\n\nScheduled deletion time (UTC): {scheduled_at_display}\n\nAll other active sessions and connected app authorizations have been signed out. You can still sign in to your profile before the scheduled time to cancel deletion or download a copy of your personal data:\n{cancel_url}\n\nIf you did not request this, sign in immediately and cancel the deletion."
+            );
+            let body_html = format!(
+                r#"<p style="font-size:14px;color:#334155;margin:0 0 16px 0;">Your <strong>{brand_esc}</strong> account has been scheduled for permanent deletion.</p>
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#fef2f2;border:1px solid #fecaca;border-radius:8px;margin:0 0 20px 0;">
+      <tr><td style="padding:12px 16px;font-size:13px;color:#991b1b;"><strong>Scheduled deletion (UTC):</strong> {scheduled_esc}</td></tr>
+    </table>
+    <p style="font-size:14px;color:#334155;margin:0 0 20px 0;">You can sign in to your profile before this time to cancel deletion or download a copy of your personal data.</p>
+    <p style="margin:0 0 20px 0;"><a href="{url_esc}" style="display:inline-block;background:#0f172a;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 22px;border-radius:8px;">Manage deletion request</a></p>
+    <p style="font-size:12px;color:#64748b;margin:0;word-break:break-all;">If the button does not work, open this link in your browser:<br>{url_esc}</p>"#
+            );
+            let html_body = wrap_html(
+                brand,
+                "Account deletion scheduled",
+                &body_html,
+                "If you did not request account deletion, sign in immediately to cancel it and secure your account.",
+            );
+            RenderedEmail {
+                subject,
+                text_body,
+                html_body,
+            }
+        }
+        EmailLocale::Ru => {
+            let subject = format!("Запланировано удаление вашего аккаунта {brand}");
+            let text_body = format!(
+                "Ваш аккаунт {brand} запланирован к безвозвратному удалению.\n\nЗапланированное время удаления (UTC): {scheduled_at_display}\n\nВсе остальные активные сессии и авторизации подключённых приложений были завершены. До наступления указанного времени вы можете войти в профиль, чтобы отменить удаление или скачать копию ваших данных:\n{cancel_url}\n\nЕсли вы не запрашивали удаление, немедленно войдите в профиль и отмените запрос."
+            );
+            let body_html = format!(
+                r#"<p style="font-size:14px;color:#334155;margin:0 0 16px 0;">Ваш аккаунт <strong>{brand_esc}</strong> запланирован к безвозвратному удалению.</p>
+    <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#fef2f2;border:1px solid #fecaca;border-radius:8px;margin:0 0 20px 0;">
+      <tr><td style="padding:12px 16px;font-size:13px;color:#991b1b;"><strong>Запланированное удаление (UTC):</strong> {scheduled_esc}</td></tr>
+    </table>
+    <p style="font-size:14px;color:#334155;margin:0 0 20px 0;">До этого момента вы можете войти в профиль, чтобы отменить удаление или скачать копию ваших персональных данных.</p>
+    <p style="margin:0 0 20px 0;"><a href="{url_esc}" style="display:inline-block;background:#0f172a;color:#ffffff;text-decoration:none;font-size:14px;font-weight:600;padding:12px 22px;border-radius:8px;">Управлять запросом на удаление</a></p>
+    <p style="font-size:12px;color:#64748b;margin:0;word-break:break-all;">Если кнопка не работает, откройте эту ссылку в браузере:<br>{url_esc}</p>"#
+            );
+            let html_body = wrap_html(
+                brand,
+                "Запланировано удаление аккаунта",
+                &body_html,
+                "Если вы не запрашивали удаление аккаунта, немедленно войдите и отмените запрос.",
+            );
+            RenderedEmail {
+                subject,
+                text_body,
+                html_body,
+            }
+        }
+    }
+}
+
 /// Renders an Admin SMTP connectivity test email.
 #[must_use]
 pub fn render_smtp_test(locale: EmailLocale, brand: &str) -> RenderedEmail {

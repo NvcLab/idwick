@@ -1,5 +1,12 @@
 import { useMemo, type ReactNode } from 'react'
-import { Activity, Link2, MonitorSmartphone, Shield, User as UserIcon } from 'lucide-react'
+import {
+  Activity,
+  Database,
+  Link2,
+  MonitorSmartphone,
+  Shield,
+  User as UserIcon,
+} from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useLocation } from 'react-router'
 import type { ProfileResponse } from '@/api/client'
@@ -9,7 +16,13 @@ import {
 } from '@/components/layout/WorkspaceShell'
 import { useSessionGuard } from '@/hooks/useSessionGuard'
 
-export type ProfileSectionId = 'general' | 'security' | 'connections' | 'sessions' | 'activity'
+export type ProfileSectionId =
+  | 'general'
+  | 'security'
+  | 'connections'
+  | 'sessions'
+  | 'activity'
+  | 'privacy'
 
 interface ProfileNavItemConfig {
   id: ProfileSectionId
@@ -55,6 +68,13 @@ const PROFILE_NAV_ITEMS: readonly ProfileNavItemConfig[] = [
     icon: Activity,
     group: 'security',
   },
+  {
+    id: 'privacy',
+    to: '/profile/privacy',
+    labelKey: 'profile.sections.privacy',
+    icon: Database,
+    group: 'security',
+  },
 ]
 
 const NAV_GROUPS: readonly { id: ProfileNavItemConfig['group']; labelKey: string }[] = [
@@ -67,6 +87,7 @@ export function getActiveProfileSection(pathname: string): ProfileSectionId {
   if (pathname.startsWith('/profile/connections')) return 'connections'
   if (pathname.startsWith('/profile/sessions')) return 'sessions'
   if (pathname.startsWith('/profile/activity')) return 'activity'
+  if (pathname.startsWith('/profile/privacy')) return 'privacy'
   return 'general'
 }
 

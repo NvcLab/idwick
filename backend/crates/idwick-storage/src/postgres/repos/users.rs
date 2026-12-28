@@ -55,20 +55,51 @@ fn validate_user_status_fields(user: &User) -> Result<(), CoreError> {
                 || user.suspended_by.is_some()
                 || user.suspended_reason.is_some()
                 || user.suspended_reason_public
+                || user.deletion_requested_at.is_some()
+                || user.scheduled_deletion_at.is_some()
             {
                 return Err(CoreError::InvalidInput(
-                    "active user must not have suspension metadata".into(),
+                    "active user must not have suspension or deletion metadata".into(),
                 ));
             }
         }
         UserAccountStatus::Banned => {
-            if user.suspended_until.is_some() {
+            if user.suspended_until.is_some()
+                || user.deletion_requested_at.is_some()
+                || user.scheduled_deletion_at.is_some()
+            {
                 return Err(CoreError::InvalidInput(
-                    "banned user must not have suspended_until".into(),
+                    "banned user must not have suspended_until or deletion metadata".into(),
                 ));
             }
         }
-        UserAccountStatus::Suspended => {}
+        UserAccountStatus::Suspended => {
+            if user.deletion_requested_at.is_some() || user.scheduled_deletion_at.is_some() {
+                return Err(CoreError::InvalidInput(
+                    "suspended user must not have deletion metadata".into(),
+                ));
+            }
+        }
+        UserAccountStatus::PendingDeletion => {
+            if user.suspended_until.is_some()
+                || user.suspended_at.is_some()
+                || user.suspended_by.is_some()
+                || user.suspended_reason.is_some()
+                || user.suspended_reason_public
+            {
+                return Err(CoreError::InvalidInput(
+                    "pending_deletion user must not have suspension metadata".into(),
+                ));
+            }
+            match (user.deletion_requested_at, user.scheduled_deletion_at) {
+                (Some(requested), Some(scheduled)) if scheduled >= requested => {}
+                _ => {
+                    return Err(CoreError::InvalidInput(
+                        "pending_deletion user must have valid deletion_requested_at and scheduled_deletion_at".into(),
+                    ));
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -85,13 +116,15 @@ impl UserRepo for PostgresUnitOfWork {
             INSERT INTO users (
                 id, username, display_name, avatar_url, email, email_verified_at,
                 role, status, suspended_until, suspended_reason, suspended_reason_public,
-                suspended_by, suspended_at, locale, zoneinfo, preferences, created_at, updated_at
+                suspended_by, suspended_at, deletion_requested_at, scheduled_deletion_at,
+                locale, zoneinfo, preferences, created_at, updated_at
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
             RETURNING
                 id, username, display_name, avatar_url, email, email_verified_at,
                 role, status, suspended_until, suspended_reason, suspended_reason_public,
-                suspended_by, suspended_at, locale, zoneinfo, preferences, created_at, updated_at
+                suspended_by, suspended_at, deletion_requested_at, scheduled_deletion_at,
+                locale, zoneinfo, preferences, created_at, updated_at
             "#,
         )
         .bind(user.id.as_uuid())
@@ -107,6 +140,8 @@ impl UserRepo for PostgresUnitOfWork {
         .bind(user.suspended_reason_public)
         .bind(user.suspended_by.map(|id| id.as_uuid()))
         .bind(user.suspended_at)
+        .bind(user.deletion_requested_at)
+        .bind(user.scheduled_deletion_at)
         .bind(&user.locale)
         .bind(&user.zoneinfo)
         .bind(Json(&user.preferences))
@@ -125,7 +160,8 @@ impl UserRepo for PostgresUnitOfWork {
             SELECT
                 id, username, display_name, avatar_url, email, email_verified_at,
                 role, status, suspended_until, suspended_reason, suspended_reason_public,
-                suspended_by, suspended_at, locale, zoneinfo, preferences, created_at, updated_at
+                suspended_by, suspended_at, deletion_requested_at, scheduled_deletion_at,
+                locale, zoneinfo, preferences, created_at, updated_at
             FROM users
             WHERE id = $1
             "#,
@@ -144,7 +180,8 @@ impl UserRepo for PostgresUnitOfWork {
             SELECT
                 id, username, display_name, avatar_url, email, email_verified_at,
                 role, status, suspended_until, suspended_reason, suspended_reason_public,
-                suspended_by, suspended_at, locale, zoneinfo, preferences, created_at, updated_at
+                suspended_by, suspended_at, deletion_requested_at, scheduled_deletion_at,
+                locale, zoneinfo, preferences, created_at, updated_at
             FROM users
             WHERE id = $1
             FOR UPDATE
@@ -168,7 +205,8 @@ impl UserRepo for PostgresUnitOfWork {
             SELECT
                 id, username, display_name, avatar_url, email, email_verified_at,
                 role, status, suspended_until, suspended_reason, suspended_reason_public,
-                suspended_by, suspended_at, locale, zoneinfo, preferences, created_at, updated_at
+                suspended_by, suspended_at, deletion_requested_at, scheduled_deletion_at,
+                locale, zoneinfo, preferences, created_at, updated_at
             FROM users
             WHERE id = ANY($1)
             ORDER BY created_at DESC, id DESC
@@ -188,7 +226,8 @@ impl UserRepo for PostgresUnitOfWork {
             SELECT
                 id, username, display_name, avatar_url, email, email_verified_at,
                 role, status, suspended_until, suspended_reason, suspended_reason_public,
-                suspended_by, suspended_at, locale, zoneinfo, preferences, created_at, updated_at
+                suspended_by, suspended_at, deletion_requested_at, scheduled_deletion_at,
+                locale, zoneinfo, preferences, created_at, updated_at
             FROM users
             WHERE LOWER(username) = LOWER($1)
             "#,
@@ -207,7 +246,8 @@ impl UserRepo for PostgresUnitOfWork {
             SELECT
                 id, username, display_name, avatar_url, email, email_verified_at,
                 role, status, suspended_until, suspended_reason, suspended_reason_public,
-                suspended_by, suspended_at, locale, zoneinfo, preferences, created_at, updated_at
+                suspended_by, suspended_at, deletion_requested_at, scheduled_deletion_at,
+                locale, zoneinfo, preferences, created_at, updated_at
             FROM users
             WHERE LOWER(email) = LOWER($1)
             ORDER BY created_at ASC, id ASC
@@ -254,6 +294,7 @@ impl UserRepo for PostgresUnitOfWork {
                             ($3 = 'active' AND (status = 'active' OR (status = 'suspended' AND suspended_until IS NOT NULL AND suspended_until <= $4)))
                             OR ($3 = 'suspended' AND status = 'suspended' AND (suspended_until IS NULL OR suspended_until > $4))
                             OR ($3 = 'banned' AND status = 'banned')
+                            OR ($3 = 'pending_deletion' AND status = 'pending_deletion')
                         )
                     )
                   )
@@ -272,7 +313,8 @@ impl UserRepo for PostgresUnitOfWork {
             SELECT
                 id, username, display_name, avatar_url, email, email_verified_at,
                 role, status, suspended_until, suspended_reason, suspended_reason_public,
-                suspended_by, suspended_at, locale, zoneinfo, preferences, created_at, updated_at
+                suspended_by, suspended_at, deletion_requested_at, scheduled_deletion_at,
+                locale, zoneinfo, preferences, created_at, updated_at
             FROM users
             WHERE ($1::text IS NULL OR role = $1)
               AND (
@@ -290,6 +332,7 @@ impl UserRepo for PostgresUnitOfWork {
                             ($3 = 'active' AND (status = 'active' OR (status = 'suspended' AND suspended_until IS NOT NULL AND suspended_until <= $4)))
                             OR ($3 = 'suspended' AND status = 'suspended' AND (suspended_until IS NULL OR suspended_until > $4))
                             OR ($3 = 'banned' AND status = 'banned')
+                            OR ($3 = 'pending_deletion' AND status = 'pending_deletion')
                         )
                     )
                   )
@@ -374,15 +417,18 @@ impl UserRepo for PostgresUnitOfWork {
                 suspended_reason_public = $11,
                 suspended_by = $12,
                 suspended_at = $13,
-                locale = $14,
-                zoneinfo = $15,
-                preferences = $16,
-                updated_at = $17
+                deletion_requested_at = $14,
+                scheduled_deletion_at = $15,
+                locale = $16,
+                zoneinfo = $17,
+                preferences = $18,
+                updated_at = $19
             WHERE id = $1
             RETURNING
                 id, username, display_name, avatar_url, email, email_verified_at,
                 role, status, suspended_until, suspended_reason, suspended_reason_public,
-                suspended_by, suspended_at, locale, zoneinfo, preferences, created_at, updated_at
+                suspended_by, suspended_at, deletion_requested_at, scheduled_deletion_at,
+                locale, zoneinfo, preferences, created_at, updated_at
             "#,
         )
         .bind(user.id.as_uuid())
@@ -398,6 +444,8 @@ impl UserRepo for PostgresUnitOfWork {
         .bind(user.suspended_reason_public)
         .bind(user.suspended_by.map(|id| id.as_uuid()))
         .bind(user.suspended_at)
+        .bind(user.deletion_requested_at)
+        .bind(user.scheduled_deletion_at)
         .bind(&user.locale)
         .bind(&user.zoneinfo)
         .bind(Json(&user.preferences))
@@ -430,12 +478,15 @@ impl UserRepo for PostgresUnitOfWork {
                 suspended_reason_public = $4,
                 suspended_by = $5,
                 suspended_at = $6,
+                deletion_requested_at = NULL,
+                scheduled_deletion_at = NULL,
                 updated_at = $6
             WHERE id = $1
             RETURNING
                 id, username, display_name, avatar_url, email, email_verified_at,
                 role, status, suspended_until, suspended_reason, suspended_reason_public,
-                suspended_by, suspended_at, locale, zoneinfo, preferences, created_at, updated_at
+                suspended_by, suspended_at, deletion_requested_at, scheduled_deletion_at,
+                locale, zoneinfo, preferences, created_at, updated_at
             "#,
         )
         .bind(id.as_uuid())
@@ -471,12 +522,15 @@ impl UserRepo for PostgresUnitOfWork {
                 suspended_reason_public = $3,
                 suspended_by = $4,
                 suspended_at = $5,
+                deletion_requested_at = NULL,
+                scheduled_deletion_at = NULL,
                 updated_at = $5
             WHERE id = $1
             RETURNING
                 id, username, display_name, avatar_url, email, email_verified_at,
                 role, status, suspended_until, suspended_reason, suspended_reason_public,
-                suspended_by, suspended_at, locale, zoneinfo, preferences, created_at, updated_at
+                suspended_by, suspended_at, deletion_requested_at, scheduled_deletion_at,
+                locale, zoneinfo, preferences, created_at, updated_at
             "#,
         )
         .bind(id.as_uuid())
@@ -503,12 +557,15 @@ impl UserRepo for PostgresUnitOfWork {
                 suspended_reason_public = FALSE,
                 suspended_by = NULL,
                 suspended_at = NULL,
+                deletion_requested_at = NULL,
+                scheduled_deletion_at = NULL,
                 updated_at = $2
             WHERE id = $1
             RETURNING
                 id, username, display_name, avatar_url, email, email_verified_at,
                 role, status, suspended_until, suspended_reason, suspended_reason_public,
-                suspended_by, suspended_at, locale, zoneinfo, preferences, created_at, updated_at
+                suspended_by, suspended_at, deletion_requested_at, scheduled_deletion_at,
+                locale, zoneinfo, preferences, created_at, updated_at
             "#,
         )
         .bind(id.as_uuid())
@@ -544,6 +601,117 @@ impl UserRepo for PostgresUnitOfWork {
         .map_err(|err| map_sqlx_error(&err, "reset_expired_suspensions"))?;
 
         Ok(res.rows_affected())
+    }
+
+    async fn schedule_user_deletion(
+        &mut self,
+        id: UserId,
+        requested_at: OffsetDateTime,
+        scheduled_deletion_at: OffsetDateTime,
+        now: OffsetDateTime,
+    ) -> Result<User, CoreError> {
+        if scheduled_deletion_at < requested_at {
+            return Err(CoreError::InvalidInput(
+                "scheduled_deletion_at must not be before deletion_requested_at".into(),
+            ));
+        }
+        let row = sqlx::query_as::<_, UserRow>(
+            r#"
+            UPDATE users
+            SET
+                status = 'pending_deletion',
+                suspended_until = NULL,
+                suspended_reason = NULL,
+                suspended_reason_public = FALSE,
+                suspended_by = NULL,
+                suspended_at = NULL,
+                deletion_requested_at = $2,
+                scheduled_deletion_at = $3,
+                updated_at = $4
+            WHERE id = $1
+            RETURNING
+                id, username, display_name, avatar_url, email, email_verified_at,
+                role, status, suspended_until, suspended_reason, suspended_reason_public,
+                suspended_by, suspended_at, deletion_requested_at, scheduled_deletion_at,
+                locale, zoneinfo, preferences, created_at, updated_at
+            "#,
+        )
+        .bind(id.as_uuid())
+        .bind(requested_at)
+        .bind(scheduled_deletion_at)
+        .bind(now)
+        .fetch_optional(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "schedule_user_deletion"))?
+        .ok_or_else(|| CoreError::NotFound(format!("user {id}")))?;
+
+        User::try_from(row)
+    }
+
+    async fn cancel_user_deletion(
+        &mut self,
+        id: UserId,
+        now: OffsetDateTime,
+    ) -> Result<User, CoreError> {
+        let row = sqlx::query_as::<_, UserRow>(
+            r#"
+            UPDATE users
+            SET
+                status = 'active',
+                suspended_until = NULL,
+                suspended_reason = NULL,
+                suspended_reason_public = FALSE,
+                suspended_by = NULL,
+                suspended_at = NULL,
+                deletion_requested_at = NULL,
+                scheduled_deletion_at = NULL,
+                updated_at = $2
+            WHERE id = $1
+            RETURNING
+                id, username, display_name, avatar_url, email, email_verified_at,
+                role, status, suspended_until, suspended_reason, suspended_reason_public,
+                suspended_by, suspended_at, deletion_requested_at, scheduled_deletion_at,
+                locale, zoneinfo, preferences, created_at, updated_at
+            "#,
+        )
+        .bind(id.as_uuid())
+        .bind(now)
+        .fetch_optional(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "cancel_user_deletion"))?
+        .ok_or_else(|| CoreError::NotFound(format!("user {id}")))?;
+
+        User::try_from(row)
+    }
+
+    async fn find_users_due_for_deletion(
+        &mut self,
+        now: OffsetDateTime,
+        limit: u32,
+    ) -> Result<Vec<User>, CoreError> {
+        let limit = i64::from(limit.clamp(1, 500));
+        let rows = sqlx::query_as::<_, UserRow>(
+            r#"
+            SELECT
+                id, username, display_name, avatar_url, email, email_verified_at,
+                role, status, suspended_until, suspended_reason, suspended_reason_public,
+                suspended_by, suspended_at, deletion_requested_at, scheduled_deletion_at,
+                locale, zoneinfo, preferences, created_at, updated_at
+            FROM users
+            WHERE status = 'pending_deletion'
+              AND scheduled_deletion_at IS NOT NULL
+              AND scheduled_deletion_at <= $1
+            ORDER BY scheduled_deletion_at ASC, id ASC
+            LIMIT $2
+            "#,
+        )
+        .bind(now)
+        .bind(limit)
+        .fetch_all(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "find_users_due_for_deletion"))?;
+
+        rows.into_iter().map(User::try_from).collect()
     }
 
     async fn delete_user(&mut self, id: UserId) -> Result<bool, CoreError> {

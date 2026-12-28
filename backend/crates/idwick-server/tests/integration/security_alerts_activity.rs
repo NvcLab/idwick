@@ -786,6 +786,8 @@ async fn profile_activity_enforces_user_isolation_category_filter_and_metadata_a
         suspended_reason_public: false,
         suspended_by: None,
         suspended_at: None,
+        deletion_requested_at: None,
+        scheduled_deletion_at: None,
         created_at: now,
         updated_at: now,
     };
@@ -952,6 +954,8 @@ async fn profile_alerts_guards_and_admin_governance_settings_override_reset() {
         suspended_reason_public: false,
         suspended_by: None,
         suspended_at: None,
+        deletion_requested_at: None,
+        scheduled_deletion_at: None,
         created_at: now,
         updated_at: now,
     };

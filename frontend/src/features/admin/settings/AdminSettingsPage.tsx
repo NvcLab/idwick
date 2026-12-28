@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bell, Loader2, Plus, RotateCcw, Save, Shield, ShieldCheck, X } from 'lucide-react'
+import { Bell, Database, Loader2, Plus, RotateCcw, Save, Shield, ShieldCheck, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { normalizeApiError, type NormalizedApiError } from '@/api/client'
 import {
@@ -735,6 +735,218 @@ function SecurityAlertsForm({
   )
 }
 
+function PrivacySettingsForm({
+  current,
+  onError,
+}: {
+  current: AdminGovernanceSettingsResponse
+  onError: (err: NormalizedApiError | null) => void
+}) {
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+
+  const [dataExportEnabled, setDataExportEnabled] = useState(current.privacy_data_export_enabled)
+  const [deletionMode, setDeletionMode] = useState(current.privacy_account_deletion_mode)
+  const [gracePeriodDays, setGracePeriodDays] = useState(
+    String(current.privacy_deletion_grace_period_days),
+  )
+  const [resetDialogOpen, setResetDialogOpen] = useState(false)
+
+  const parsedDays = /^\d+$/.test(gracePeriodDays.trim()) ? Number(gracePeriodDays.trim()) : NaN
+  const isDaysValid = Number.isInteger(parsedDays) && parsedDays >= 1 && parsedDays <= 90
+
+  const saveMutation = useMutation({
+    mutationFn: async () => {
+      const res = await upsertAdminGovernanceSettings({
+        registration_mode: current.registration_mode,
+        allowed_email_domains: current.allowed_email_domains,
+        allow_existing_users_outside_domains: current.allow_existing_users_outside_domains,
+        sensitive_action_max_age_secs: current.sensitive_action_max_age_secs,
+        security_alerts_enabled: current.security_alerts_enabled,
+        security_alerts_revoke_link_ttl_secs: current.security_alerts_revoke_link_ttl_secs,
+        security_alerts_cooldown_secs: current.security_alerts_cooldown_secs,
+        privacy_data_export_enabled: dataExportEnabled,
+        privacy_account_deletion_mode: deletionMode,
+        privacy_deletion_grace_period_days: parsedDays,
+      })
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
+      }
+      return res.data
+    },
+    onSuccess: (saved) => {
+      onError(null)
+      queryClient.setQueryData(ADMIN_GOVERNANCE_SETTINGS_QUERY_KEY, saved)
+      void queryClient.invalidateQueries({ queryKey: UI_CONFIG_QUERY_KEY })
+      toast.success(t('admin.settings.privacy.saved'))
+    },
+    onError: (err) => onError(normalizeApiError(err)),
+  })
+
+  const resetMutation = useMutation({
+    mutationFn: async () => {
+      const res = await deleteAdminGovernanceSettings()
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
+      }
+      return res.data
+    },
+    onSuccess: (reverted) => {
+      onError(null)
+      setResetDialogOpen(false)
+      queryClient.setQueryData(ADMIN_GOVERNANCE_SETTINGS_QUERY_KEY, reverted)
+      void queryClient.invalidateQueries({ queryKey: UI_CONFIG_QUERY_KEY })
+      toast.success(t('admin.settings.registration.resetSuccess'))
+    },
+    onError: (err) => {
+      setResetDialogOpen(false)
+      onError(normalizeApiError(err))
+    },
+  })
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault()
+    if (!isDaysValid) return
+    saveMutation.mutate()
+  }
+
+  return (
+    <>
+      <form
+        onSubmit={handleSubmit}
+        className="rounded-xl border bg-card p-5 sm:p-6 flex flex-col gap-5"
+      >
+        <div className="flex items-start justify-between gap-4">
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="governance-privacy-export" className="cursor-pointer">
+              {t('admin.settings.privacy.dataExportLabel')}
+            </Label>
+            <p className="text-xs text-muted-foreground">
+              {t('admin.settings.privacy.dataExportHint')}
+            </p>
+          </div>
+          <Switch
+            id="governance-privacy-export"
+            checked={dataExportEnabled}
+            onCheckedChange={setDataExportEnabled}
+          />
+        </div>
+
+        <Separator />
+
+        <div className="flex flex-col gap-1.5">
+          <Label htmlFor="governance-privacy-deletion-mode">
+            {t('admin.settings.privacy.deletionModeLabel')}
+          </Label>
+          <p className="text-xs text-muted-foreground">
+            {t('admin.settings.privacy.deletionModeHint')}
+          </p>
+          <div className="pt-1 max-w-sm">
+            <Select value={deletionMode} onValueChange={(v) => setDeletionMode(v ?? 'disabled')}>
+              <SelectTrigger id="governance-privacy-deletion-mode">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="disabled">
+                  {t('admin.settings.privacy.modes.disabled')}
+                </SelectItem>
+                <SelectItem value="grace_period">
+                  {t('admin.settings.privacy.modes.grace_period')}
+                </SelectItem>
+                <SelectItem value="immediate">
+                  {t('admin.settings.privacy.modes.immediate')}
+                </SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+
+        {deletionMode === 'grace_period' ? (
+          <>
+            <Separator />
+            <div className="flex flex-col gap-1.5">
+              <Label htmlFor="governance-privacy-grace-days">
+                {t('admin.settings.privacy.gracePeriodLabel')}
+              </Label>
+              <p className="text-xs text-muted-foreground">
+                {t('admin.settings.privacy.gracePeriodHint')}
+              </p>
+              <div className="flex items-center gap-2 pt-1 max-w-xs">
+                <Input
+                  id="governance-privacy-grace-days"
+                  type="number"
+                  min={1}
+                  max={90}
+                  step={1}
+                  value={gracePeriodDays}
+                  onChange={(e) => setGracePeriodDays(e.target.value)}
+                  className="font-mono"
+                />
+                <span className="text-xs text-muted-foreground shrink-0">
+                  {t('admin.settings.privacy.daysUnit')}
+                </span>
+              </div>
+              {!isDaysValid ? (
+                <p className="text-xs text-destructive" role="alert">
+                  {t('admin.settings.privacy.gracePeriodInvalid')}
+                </p>
+              ) : null}
+            </div>
+          </>
+        ) : null}
+
+        <Separator />
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={current.source !== 'database' || resetMutation.isPending}
+            onClick={() => setResetDialogOpen(true)}
+          >
+            <RotateCcw className="size-3.5" aria-hidden="true" />
+            {t('admin.settings.resetToConfig')}
+          </Button>
+
+          <Button type="submit" disabled={!isDaysValid || saveMutation.isPending}>
+            {saveMutation.isPending ? (
+              <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <Save className="size-4" aria-hidden="true" />
+            )}
+            {t('common.save')}
+          </Button>
+        </div>
+      </form>
+
+      <AlertDialog open={resetDialogOpen} onOpenChange={setResetDialogOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('admin.settings.resetConfirmTitle')}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t('admin.settings.resetConfirmDesc')}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => resetMutation.mutate()}
+              disabled={resetMutation.isPending}
+            >
+              {resetMutation.isPending ? (
+                <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+              ) : null}
+              {t('admin.settings.resetToConfig')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  )
+}
+
 export function AdminSettingsPage() {
   const { t } = useTranslation()
   const [actionError, setActionError] = useState<NormalizedApiError | null>(null)
@@ -796,6 +1008,10 @@ export function AdminSettingsPage() {
             <Bell className="size-3.5" aria-hidden="true" />
             {t('admin.settings.tabs.alerts')}
           </TabsTrigger>
+          <TabsTrigger value="privacy">
+            <Database className="size-3.5" aria-hidden="true" />
+            {t('admin.settings.tabs.privacy')}
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="registration" className="mt-4">
@@ -822,6 +1038,16 @@ export function AdminSettingsPage() {
           {current ? (
             <SecurityAlertsForm
               key={`alerts-${current.source}-${current.updated_at ?? 'cfg'}-${settingsQuery.dataUpdatedAt}`}
+              current={current}
+              onError={setActionError}
+            />
+          ) : null}
+        </TabsContent>
+
+        <TabsContent value="privacy" className="mt-4">
+          {current ? (
+            <PrivacySettingsForm
+              key={`privacy-${current.source}-${current.updated_at ?? 'cfg'}-${settingsQuery.dataUpdatedAt}`}
               current={current}
               onError={setActionError}
             />

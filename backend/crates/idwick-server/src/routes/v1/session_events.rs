@@ -20,7 +20,7 @@ use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::mpsc;
 
 use crate::http::problem::ApiProblem;
-use crate::http::session::AuthenticatedSession;
+use crate::http::session::AllowPendingDeletionSession;
 use crate::session_events::{SseConnectionGuard, SseLimitExceeded};
 use crate::state::AppState;
 
@@ -61,7 +61,7 @@ async fn check_session_invalidation_in_storage(
 
     if let Some(ref user) = user {
         match user.effective_status(now) {
-            UserAccountStatus::Active => {}
+            UserAccountStatus::Active | UserAccountStatus::PendingDeletion => {}
             UserAccountStatus::Suspended => return Some(SessionInvalidationReason::Suspended),
             UserAccountStatus::Banned => return Some(SessionInvalidationReason::Banned),
         }
@@ -101,7 +101,7 @@ fn build_revoked_event(reason: SessionInvalidationReason) -> Event {
 )]
 pub async fn stream_session_events(
     State(state): State<AppState>,
-    auth: AuthenticatedSession,
+    auth: AllowPendingDeletionSession,
 ) -> Result<Response, ApiProblem> {
     let session_id = auth.session.id;
     let user_id = auth.user.id;
