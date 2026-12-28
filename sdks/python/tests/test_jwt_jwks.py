@@ -357,3 +357,35 @@ def test_verifies_eddsa_es256_rs256_by_default_and_pins_jwk_alg() -> None:
         verify_access_token_sync(confused_token, issuer=ISSUER, audience=AUDIENCE, jwks_cache=cache)
     assert exc_info.value.code == "invalid_algorithm"
     http_client.close()
+
+
+async def test_jwks_caches_context_managers_and_reuses_parsed_pyjwk() -> None:
+    _, jwk1 = _make_ed25519_key("ctx-1")
+    state: dict[str, Any] = {"keys": [jwk1], "etag": '"ctx-etag-1"'}
+    now = 100.0
+    handler, _ = _make_jwks_handler(state)
+
+    with SyncJwksCache(
+        JWKS_URI,
+        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+        clock=lambda: now,
+    ) as sync_cache:
+        parsed1 = sync_cache.get_parsed_key_set()
+        parsed2 = sync_cache.get_parsed_key_set()
+        assert parsed1 is parsed2
+        assert parsed1.by_kid["ctx-1"].pyjwk is parsed2.by_kid["ctx-1"].pyjwk
+
+        # 304 Not Modified preserves the pre-parsed PyJWK snapshot.
+        now += 61.0
+        parsed3 = sync_cache.get_parsed_key_set()
+        assert parsed3 is parsed1
+
+    async with AsyncJwksCache(
+        JWKS_URI,
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+        clock=lambda: now,
+    ) as async_cache:
+        async_parsed1 = await async_cache.get_parsed_key_set()
+        async_parsed2 = await async_cache.get_parsed_key_set()
+        assert async_parsed1 is async_parsed2
+        assert async_cache.has_key_id("ctx-1")

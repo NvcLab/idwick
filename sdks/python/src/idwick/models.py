@@ -228,7 +228,7 @@ class IdwickUser(BaseModel):
     @classmethod
     def from_access_claims(cls, claims: AccessTokenClaims) -> IdwickUser:
         """Build an `IdwickUser` principal from verified `AccessTokenClaims`."""
-        return cls(
+        return cls.model_construct(
             sub=claims.sub,
             iss=claims.iss,
             aud=claims.aud,

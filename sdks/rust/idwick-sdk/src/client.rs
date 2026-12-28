@@ -1,9 +1,10 @@
 //! Async HTTP client for idwick OIDC and internal service-to-service endpoints.
 
 use std::fmt;
+use std::sync::Arc;
 use std::time::Duration;
 
-use jsonwebtoken::Algorithm;
+use jsonwebtoken::{Algorithm, Validation};
 use reqwest::header::AUTHORIZATION;
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
@@ -13,7 +14,8 @@ use uuid::Uuid;
 use crate::error::IdwickError;
 use crate::jwks::{DEFAULT_JWKS_TTL, DEFAULT_KID_REFRESH_COOLDOWN, JwksCache};
 use crate::jwt::{
-    DEFAULT_ALLOWED_ALGORITHMS, validate_allowed_algorithms, verify_access_token, verify_id_token,
+    DEFAULT_ALLOWED_ALGORITHMS, build_validation, validate_access_token_claims,
+    validate_allowed_algorithms, validate_id_token_claims, verify_jwt_with_validations,
 };
 use crate::models::{
     DiscoveryDocument, IdwickClaims, InternalTelegramMiniAppResponse, InternalUsersBatchResponse,
@@ -145,7 +147,7 @@ pub struct IdwickClient {
     client_secret: Option<SecretString>,
     internal_api_key: Option<SecretString>,
     allowed_algorithms: Vec<Algorithm>,
-    leeway_secs: u64,
+    validations: Arc<Vec<(Algorithm, Validation)>>,
     jwks: JwksCache,
 }
 
@@ -205,6 +207,16 @@ impl IdwickClient {
             config.kid_refresh_cooldown,
         );
 
+        let validations: Vec<(Algorithm, Validation)> = allowed_algorithms
+            .iter()
+            .map(|&alg| {
+                (
+                    alg,
+                    build_validation(alg, &issuer, &config.audiences, config.leeway_secs),
+                )
+            })
+            .collect();
+
         Ok(Self {
             http,
             issuer,
@@ -213,7 +225,7 @@ impl IdwickClient {
             client_secret: config.client_secret,
             internal_api_key: config.internal_api_key,
             allowed_algorithms,
-            leeway_secs: config.leeway_secs,
+            validations: Arc::new(validations),
             jwks,
         })
     }
@@ -262,15 +274,8 @@ impl IdwickClient {
 
     /// Verifies an idwick OAuth2 JWT `access_token` (`token_use == "access"`).
     pub async fn verify_access_token(&self, token: &str) -> Result<IdwickClaims, IdwickError> {
-        verify_access_token(
-            &self.jwks,
-            token,
-            &self.issuer,
-            &self.audiences,
-            &self.allowed_algorithms,
-            self.leeway_secs,
-        )
-        .await
+        let claims = verify_jwt_with_validations(&self.jwks, token, &self.validations).await?;
+        validate_access_token_claims(claims)
     }
 
     /// Verifies an idwick OIDC `id_token` (rejects access tokens carrying `token_use`).
@@ -279,16 +284,8 @@ impl IdwickClient {
         token: &str,
         expected_nonce: Option<&str>,
     ) -> Result<IdwickClaims, IdwickError> {
-        verify_id_token(
-            &self.jwks,
-            token,
-            &self.issuer,
-            &self.audiences,
-            &self.allowed_algorithms,
-            self.leeway_secs,
-            expected_nonce,
-        )
-        .await
+        let claims = verify_jwt_with_validations(&self.jwks, token, &self.validations).await?;
+        validate_id_token_claims(claims, expected_nonce)
     }
 
     /// Exchanges an OAuth2 authorization code at `POST /oauth/token`.
@@ -301,17 +298,17 @@ impl IdwickClient {
             .as_deref()
             .ok_or(IdwickError::MissingCredential("client_id"))?;
 
-        let mut form: Vec<(&str, String)> = vec![
-            ("grant_type", "authorization_code".to_owned()),
-            ("code", req.code.clone()),
-            ("redirect_uri", req.redirect_uri.clone()),
-            ("client_id", client_id.to_owned()),
+        let mut form: Vec<(&str, &str)> = vec![
+            ("grant_type", "authorization_code"),
+            ("code", req.code.as_str()),
+            ("redirect_uri", req.redirect_uri.as_str()),
+            ("client_id", client_id),
         ];
         if let Some(verifier) = &req.code_verifier {
-            form.push(("code_verifier", verifier.expose_secret().to_owned()));
+            form.push(("code_verifier", verifier.expose_secret()));
         }
         if let Some(secret) = &self.client_secret {
-            form.push(("client_secret", secret.expose_secret().to_owned()));
+            form.push(("client_secret", secret.expose_secret()));
         }
 
         let resp = self
@@ -335,16 +332,16 @@ impl IdwickClient {
             .as_deref()
             .ok_or(IdwickError::MissingCredential("client_id"))?;
 
-        let mut form: Vec<(&str, String)> = vec![
-            ("grant_type", "refresh_token".to_owned()),
-            ("refresh_token", refresh_token.expose_secret().to_owned()),
-            ("client_id", client_id.to_owned()),
+        let mut form: Vec<(&str, &str)> = vec![
+            ("grant_type", "refresh_token"),
+            ("refresh_token", refresh_token.expose_secret()),
+            ("client_id", client_id),
         ];
         if let Some(s) = scope {
-            form.push(("scope", s.to_owned()));
+            form.push(("scope", s));
         }
         if let Some(secret) = &self.client_secret {
-            form.push(("client_secret", secret.expose_secret().to_owned()));
+            form.push(("client_secret", secret.expose_secret()));
         }
 
         let resp = self
@@ -390,9 +387,9 @@ impl IdwickClient {
             .as_ref()
             .ok_or(IdwickError::MissingCredential("client_secret"))?;
 
-        let mut form: Vec<(&str, String)> = vec![("token", token.expose_secret().to_owned())];
+        let mut form: Vec<(&str, &str)> = vec![("token", token.expose_secret())];
         if let Some(hint) = token_type_hint {
-            form.push(("token_type_hint", hint.to_owned()));
+            form.push(("token_type_hint", hint));
         }
 
         let resp = self

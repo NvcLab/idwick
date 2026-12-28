@@ -9,7 +9,7 @@ import jwt
 from jwt import PyJWK
 
 from idwick.errors import IdwickConfigError, IdwickTokenError
-from idwick.jwks import AsyncJwksCache, SyncJwksCache
+from idwick.jwks import AsyncJwksCache, SyncJwksCache, _ParsedKeySet
 from idwick.models import AccessTokenClaims, ActorClaim, IdTokenClaims
 
 DEFAULT_ALLOWED_ALGORITHMS: tuple[str, ...] = ("EdDSA", "ES256", "RS256")
@@ -55,33 +55,25 @@ def _parse_and_check_header(
 
 
 def _select_jwk(
-    keys: Sequence[dict[str, Any]],
+    key_set: _ParsedKeySet,
     kid: str | None,
     *,
     expected_alg: str,
 ) -> PyJWK | None:
-    sig_keys = [k for k in keys if k.get("use") in (None, "sig")]
-    candidate: dict[str, Any] | None = None
-    if kid is not None:
-        for entry in sig_keys:
-            if entry.get("kid") == kid:
-                candidate = entry
-                break
-    elif len(sig_keys) == 1:
-        candidate = sig_keys[0]
-
-    if candidate is None:
+    parsed = key_set.by_kid.get(kid) if kid is not None else key_set.single_key
+    if parsed is None:
         return None
-    jwk_alg = candidate.get("alg")
+    jwk_alg = parsed.alg
     if jwk_alg is not None and (not isinstance(jwk_alg, str) or jwk_alg != expected_alg):
         raise IdwickTokenError(
             "invalid_algorithm",
             f"JWT algorithm {expected_alg!r} does not match JWK algorithm {jwk_alg!r}",
         )
-    try:
-        return PyJWK.from_dict(candidate)
-    except (jwt.PyJWKError, jwt.InvalidKeyError, ValueError) as exc:
-        raise IdwickTokenError("jwks_fetch_failed", "Malformed JWK entry in JWKS") from exc
+    if parsed.parse_error is not None or parsed.pyjwk is None:
+        raise IdwickTokenError(
+            "jwks_fetch_failed", "Malformed JWK entry in JWKS"
+        ) from parsed.parse_error
+    return parsed.pyjwk
 
 
 def _decode_with_key(
@@ -235,11 +227,11 @@ def _verify_raw_sync(
     allowed = _validate_algorithms(algorithms)
     kid, header_alg = _parse_and_check_header(token, allowed)
 
-    keys = jwks_cache.get_keys()
-    signing_key = _select_jwk(keys, kid, expected_alg=header_alg)
+    key_set = jwks_cache.get_parsed_key_set()
+    signing_key = _select_jwk(key_set, kid, expected_alg=header_alg)
     if signing_key is None:
-        keys = jwks_cache.get_keys(force_refresh=True, reason="unknown_kid")
-        signing_key = _select_jwk(keys, kid, expected_alg=header_alg)
+        key_set = jwks_cache.get_parsed_key_set(force_refresh=True, reason="unknown_kid")
+        signing_key = _select_jwk(key_set, kid, expected_alg=header_alg)
     if signing_key is None:
         raise IdwickTokenError("unknown_kid", "No matching signing key found in JWKS")
 
@@ -269,11 +261,11 @@ async def _verify_raw_async(
     allowed = _validate_algorithms(algorithms)
     kid, header_alg = _parse_and_check_header(token, allowed)
 
-    keys = await jwks_cache.get_keys()
-    signing_key = _select_jwk(keys, kid, expected_alg=header_alg)
+    key_set = await jwks_cache.get_parsed_key_set()
+    signing_key = _select_jwk(key_set, kid, expected_alg=header_alg)
     if signing_key is None:
-        keys = await jwks_cache.get_keys(force_refresh=True, reason="unknown_kid")
-        signing_key = _select_jwk(keys, kid, expected_alg=header_alg)
+        key_set = await jwks_cache.get_parsed_key_set(force_refresh=True, reason="unknown_kid")
+        signing_key = _select_jwk(key_set, kid, expected_alg=header_alg)
     if signing_key is None:
         raise IdwickTokenError("unknown_kid", "No matching signing key found in JWKS")
 

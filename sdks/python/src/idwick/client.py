@@ -219,7 +219,7 @@ class IdwickClient:
         )
         if response.status_code != 200:
             raise _parse_api_error(response)
-        doc = DiscoveryDocument.model_validate(response.json())
+        doc = DiscoveryDocument.model_validate_json(response.content)
         if doc.issuer.rstrip("/") != self.issuer:
             raise IdwickError("OIDC discovery issuer mismatch")
         self._discovery = doc
@@ -279,7 +279,7 @@ class IdwickClient:
         )
         if response.status_code != 200:
             raise _parse_api_error(response)
-        return UiConfigResponse.model_validate(response.json())
+        return UiConfigResponse.model_validate_json(response.content)
 
     def get_auth_providers(self) -> ProvidersListResponse:
         """Fetch enabled auth providers & Passkey support from `GET /api/v1/auth/providers`."""
@@ -289,14 +289,14 @@ class IdwickClient:
         )
         if response.status_code != 200:
             raise _parse_api_error(response)
-        return ProvidersListResponse.model_validate(response.json())
+        return ProvidersListResponse.model_validate_json(response.content)
 
     def get_users_batch(self, user_ids: Sequence[UUID | str]) -> InternalUsersBatchResponse:
         """Resolve public profiles for 1..100 user UUIDs via `POST /internal/users/batch`."""
         uuids = _validate_batch_uuids(user_ids)
         req = InternalUsersBatchRequest(user_ids=uuids)
         response = self._post_internal("/internal/users/batch", req.model_dump(mode="json"))
-        return InternalUsersBatchResponse.model_validate(response.json())
+        return InternalUsersBatchResponse.model_validate_json(response.content)
 
     def exchange_telegram_miniapp(
         self,
@@ -313,7 +313,7 @@ class IdwickClient:
             "/internal/auth/telegram-miniapp",
             req.model_dump(mode="json"),
         )
-        return InternalTelegramMiniAppResponse.model_validate(response.json())
+        return InternalTelegramMiniAppResponse.model_validate_json(response.content)
 
     def client_credentials_token(
         self,
@@ -346,7 +346,7 @@ class IdwickClient:
                 fallback_code="token_exchange_failed",
                 title="OAuth2 client_credentials request failed",
             )
-        return TokenResponse.model_validate(response.json())
+        return TokenResponse.model_validate_json(response.content)
 
     def introspect_token(
         self,
@@ -376,7 +376,7 @@ class IdwickClient:
                 fallback_code="introspect_failed",
                 title="OAuth2 token introspection failed",
             )
-        return IntrospectResponse.model_validate(response.json())
+        return IntrospectResponse.model_validate_json(response.content)
 
     def request_device_authorization(
         self,
@@ -405,7 +405,7 @@ class IdwickClient:
                 fallback_code="device_authorization_failed",
                 title="OAuth2 device authorization failed",
             )
-        return DeviceAuthorizationResponse.model_validate(response.json())
+        return DeviceAuthorizationResponse.model_validate_json(response.content)
 
     def exchange_device_code(
         self,
@@ -438,7 +438,7 @@ class IdwickClient:
                 fallback_code="device_token_exchange_failed",
                 title="OAuth2 device code exchange failed",
             )
-        return TokenResponse.model_validate(response.json())
+        return TokenResponse.model_validate_json(response.content)
 
     def _post_internal(self, path: str, body: dict[str, object]) -> httpx.Response:
         if not self._internal_api_key:
@@ -524,7 +524,7 @@ class AsyncIdwickClient:
         )
         if response.status_code != 200:
             raise _parse_api_error(response)
-        doc = DiscoveryDocument.model_validate(response.json())
+        doc = DiscoveryDocument.model_validate_json(response.content)
         if doc.issuer.rstrip("/") != self.issuer:
             raise IdwickError("OIDC discovery issuer mismatch")
         self._discovery = doc
@@ -584,7 +584,7 @@ class AsyncIdwickClient:
         )
         if response.status_code != 200:
             raise _parse_api_error(response)
-        return UiConfigResponse.model_validate(response.json())
+        return UiConfigResponse.model_validate_json(response.content)
 
     async def get_auth_providers(self) -> ProvidersListResponse:
         """Fetch enabled auth providers & Passkey support from `GET /api/v1/auth/providers`."""
@@ -594,14 +594,14 @@ class AsyncIdwickClient:
         )
         if response.status_code != 200:
             raise _parse_api_error(response)
-        return ProvidersListResponse.model_validate(response.json())
+        return ProvidersListResponse.model_validate_json(response.content)
 
     async def get_users_batch(self, user_ids: Sequence[UUID | str]) -> InternalUsersBatchResponse:
         """Resolve public profiles for 1..100 user UUIDs via `POST /internal/users/batch`."""
         uuids = _validate_batch_uuids(user_ids)
         req = InternalUsersBatchRequest(user_ids=uuids)
         response = await self._post_internal("/internal/users/batch", req.model_dump(mode="json"))
-        return InternalUsersBatchResponse.model_validate(response.json())
+        return InternalUsersBatchResponse.model_validate_json(response.content)
 
     async def exchange_telegram_miniapp(
         self,
@@ -618,7 +618,7 @@ class AsyncIdwickClient:
             "/internal/auth/telegram-miniapp",
             req.model_dump(mode="json"),
         )
-        return InternalTelegramMiniAppResponse.model_validate(response.json())
+        return InternalTelegramMiniAppResponse.model_validate_json(response.content)
 
     async def client_credentials_token(
         self,
@@ -651,7 +651,7 @@ class AsyncIdwickClient:
                 fallback_code="token_exchange_failed",
                 title="OAuth2 client_credentials request failed",
             )
-        return TokenResponse.model_validate(response.json())
+        return TokenResponse.model_validate_json(response.content)
 
     async def introspect_token(
         self,
@@ -681,7 +681,7 @@ class AsyncIdwickClient:
                 fallback_code="introspect_failed",
                 title="OAuth2 token introspection failed",
             )
-        return IntrospectResponse.model_validate(response.json())
+        return IntrospectResponse.model_validate_json(response.content)
 
     async def request_device_authorization(
         self,
@@ -710,7 +710,7 @@ class AsyncIdwickClient:
                 fallback_code="device_authorization_failed",
                 title="OAuth2 device authorization failed",
             )
-        return DeviceAuthorizationResponse.model_validate(response.json())
+        return DeviceAuthorizationResponse.model_validate_json(response.content)
 
     async def exchange_device_code(
         self,
@@ -743,7 +743,7 @@ class AsyncIdwickClient:
                 fallback_code="device_token_exchange_failed",
                 title="OAuth2 device code exchange failed",
             )
-        return TokenResponse.model_validate(response.json())
+        return TokenResponse.model_validate_json(response.content)
 
     async def _post_internal(self, path: str, body: dict[str, object]) -> httpx.Response:
         if not self._internal_api_key:

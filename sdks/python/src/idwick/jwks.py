@@ -7,9 +7,13 @@ import re
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
+from types import TracebackType
 from typing import Any
 
 import httpx
+import jwt
+from jwt import PyJWK
 
 from idwick.errors import IdwickConfigError, IdwickTokenError
 
@@ -41,6 +45,57 @@ def _extract_keys(payload: Any) -> list[dict[str, Any]]:
     return list(keys)
 
 
+@dataclass(frozen=True, slots=True)
+class _ParsedKey:
+    """Pre-parsed signing JWK entry with original `alg` metadata."""
+
+    alg: object
+    pyjwk: PyJWK | None
+    parse_error: Exception | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _ParsedKeySet:
+    """Immutable pre-parsed JWKS snapshot for O(1) per-request JWT verification."""
+
+    raw_keys: tuple[dict[str, Any], ...]
+    by_kid: dict[str, _ParsedKey]
+    single_key: _ParsedKey | None
+    key_ids: frozenset[str]
+
+
+def _build_parsed_key_set(keys: list[dict[str, Any]]) -> _ParsedKeySet:
+    key_ids: set[str] = set()
+    by_kid: dict[str, _ParsedKey] = {}
+    single_key: _ParsedKey | None = None
+    sig_count = 0
+
+    for entry in keys:
+        kid = entry.get("kid")
+        if isinstance(kid, str) and kid:
+            key_ids.add(kid)
+        if entry.get("use") not in (None, "sig"):
+            continue
+
+        try:
+            parsed = _ParsedKey(alg=entry.get("alg"), pyjwk=PyJWK.from_dict(entry))
+        except (jwt.PyJWKError, jwt.InvalidKeyError, ValueError) as exc:
+            parsed = _ParsedKey(alg=entry.get("alg"), pyjwk=None, parse_error=exc)
+
+        sig_count += 1
+        single_key = parsed if sig_count == 1 else None
+
+        if isinstance(kid, str) and kid and kid not in by_kid:
+            by_kid[kid] = parsed
+
+    return _ParsedKeySet(
+        raw_keys=tuple(keys),
+        by_kid=by_kid,
+        single_key=single_key,
+        key_ids=frozenset(key_ids),
+    )
+
+
 class _JwksState:
     """Shared cache metadata and TTL/throttling helpers for sync and async JWKS caches."""
 
@@ -62,26 +117,28 @@ class _JwksState:
         self.clock = clock
 
         self.keys: list[dict[str, Any]] | None = None
+        self.parsed_key_set: _ParsedKeySet | None = None
         self.etag: str | None = None
         self.expires_at: float = 0.0
         self.last_unknown_kid_refresh: float = float("-inf")
 
     def has_key_id(self, kid: str) -> bool:
-        if not self.keys:
+        if self.parsed_key_set is None:
             return False
-        return any(k.get("kid") == kid for k in self.keys)
+        return kid in self.parsed_key_set.key_ids
 
     def clear(self) -> None:
         self.keys = None
+        self.parsed_key_set = None
         self.etag = None
         self.expires_at = 0.0
         self.last_unknown_kid_refresh = float("-inf")
 
     def is_fresh(self) -> bool:
-        return self.keys is not None and self.clock() < self.expires_at
+        return self.parsed_key_set is not None and self.clock() < self.expires_at
 
     def is_unknown_kid_throttled(self) -> bool:
-        if self.keys is None:
+        if self.parsed_key_set is None:
             return False
         return (self.clock() - self.last_unknown_kid_refresh) < self.unknown_kid_cooldown_seconds
 
@@ -92,19 +149,19 @@ class _JwksState:
 
     def build_headers(self) -> dict[str, str]:
         headers = {"Accept": "application/json"}
-        if self.etag and self.keys is not None:
+        if self.etag and self.parsed_key_set is not None:
             headers["If-None-Match"] = self.etag
         return headers
 
-    def apply_response(self, response: httpx.Response) -> list[dict[str, Any]]:
+    def apply_response(self, response: httpx.Response) -> _ParsedKeySet:
         ttl = self.compute_ttl(response.headers.get("cache-control"))
         response_etag = response.headers.get("etag")
 
-        if response.status_code == 304 and self.keys is not None:
+        if response.status_code == 304 and self.parsed_key_set is not None:
             if response_etag:
                 self.etag = response_etag
             self.expires_at = self.clock() + ttl
-            return list(self.keys)
+            return self.parsed_key_set
 
         if response.status_code != 200:
             raise IdwickTokenError(
@@ -121,10 +178,12 @@ class _JwksState:
             ) from exc
 
         keys = _extract_keys(payload)
+        parsed_key_set = _build_parsed_key_set(keys)
         self.keys = keys
+        self.parsed_key_set = parsed_key_set
         self.etag = response_etag
         self.expires_at = self.clock() + ttl
-        return list(keys)
+        return parsed_key_set
 
 
 class SyncJwksCache:
@@ -171,36 +230,55 @@ class SyncJwksCache:
         if self._owns_client:
             self._client.close()
 
-    def get_keys(
+    def __enter__(self) -> SyncJwksCache:
+        return self
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        self.close()
+
+    def get_parsed_key_set(
         self,
         *,
         force_refresh: bool = False,
         reason: str = "expired",
-    ) -> list[dict[str, Any]]:
+    ) -> _ParsedKeySet:
         with self._state_lock:
-            if not force_refresh and self._state.is_fresh() and self._state.keys is not None:
-                return list(self._state.keys)
+            if (
+                not force_refresh
+                and self._state.is_fresh()
+                and self._state.parsed_key_set is not None
+            ):
+                return self._state.parsed_key_set
 
             if (
                 force_refresh
                 and reason == "unknown_kid"
                 and self._state.is_unknown_kid_throttled()
-                and self._state.keys is not None
+                and self._state.parsed_key_set is not None
             ):
-                return list(self._state.keys)
+                return self._state.parsed_key_set
 
         with self._refresh_lock:
             with self._state_lock:
-                if not force_refresh and self._state.is_fresh() and self._state.keys is not None:
-                    return list(self._state.keys)
+                if (
+                    not force_refresh
+                    and self._state.is_fresh()
+                    and self._state.parsed_key_set is not None
+                ):
+                    return self._state.parsed_key_set
 
                 if (
                     force_refresh
                     and reason == "unknown_kid"
                     and self._state.is_unknown_kid_throttled()
-                    and self._state.keys is not None
+                    and self._state.parsed_key_set is not None
                 ):
-                    return list(self._state.keys)
+                    return self._state.parsed_key_set
 
                 if force_refresh and reason == "unknown_kid":
                     self._state.last_unknown_kid_refresh = self._state.clock()
@@ -217,6 +295,14 @@ class SyncJwksCache:
 
             with self._state_lock:
                 return self._state.apply_response(response)
+
+    def get_keys(
+        self,
+        *,
+        force_refresh: bool = False,
+        reason: str = "expired",
+    ) -> list[dict[str, Any]]:
+        return list(self.get_parsed_key_set(force_refresh=force_refresh, reason=reason).raw_keys)
 
 
 class AsyncJwksCache:
@@ -260,26 +346,49 @@ class AsyncJwksCache:
         if self._owns_client:
             await self._client.aclose()
 
-    async def get_keys(
+    async def __aenter__(self) -> AsyncJwksCache:
+        return self
+
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
+        await self.aclose()
+
+    async def get_parsed_key_set(
         self,
         *,
         force_refresh: bool = False,
         reason: str = "expired",
-    ) -> list[dict[str, Any]]:
-        if not force_refresh and self._state.is_fresh() and self._state.keys is not None:
-            return list(self._state.keys)
+    ) -> _ParsedKeySet:
+        if not force_refresh and self._state.is_fresh() and self._state.parsed_key_set is not None:
+            return self._state.parsed_key_set
+
+        if (
+            force_refresh
+            and reason == "unknown_kid"
+            and self._state.is_unknown_kid_throttled()
+            and self._state.parsed_key_set is not None
+        ):
+            return self._state.parsed_key_set
 
         async with self._lock:
-            if not force_refresh and self._state.is_fresh() and self._state.keys is not None:
-                return list(self._state.keys)
+            if (
+                not force_refresh
+                and self._state.is_fresh()
+                and self._state.parsed_key_set is not None
+            ):
+                return self._state.parsed_key_set
 
             if (
                 force_refresh
                 and reason == "unknown_kid"
                 and self._state.is_unknown_kid_throttled()
-                and self._state.keys is not None
+                and self._state.parsed_key_set is not None
             ):
-                return list(self._state.keys)
+                return self._state.parsed_key_set
 
             if force_refresh and reason == "unknown_kid":
                 self._state.last_unknown_kid_refresh = self._state.clock()
@@ -294,3 +403,12 @@ class AsyncJwksCache:
                 ) from exc
 
             return self._state.apply_response(response)
+
+    async def get_keys(
+        self,
+        *,
+        force_refresh: bool = False,
+        reason: str = "expired",
+    ) -> list[dict[str, Any]]:
+        key_set = await self.get_parsed_key_set(force_refresh=force_refresh, reason=reason)
+        return list(key_set.raw_keys)

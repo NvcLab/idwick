@@ -1,4 +1,4 @@
-import type { JSONWebKeySet } from 'jose'
+import { createLocalJWKSet, type JWK, type JSONWebKeySet } from 'jose'
 import { IdwickConfigError, IdwickTokenError } from './errors.js'
 
 export type FetchLike = typeof globalThis.fetch
@@ -27,6 +27,18 @@ export interface GetKeySetOptions {
   reason?: 'expired' | 'unknown_kid'
 }
 
+/**
+ * Pre-indexed JWKS snapshot with a cached `jose` local JWK set so WebCrypto
+ * `CryptoKey` imports are reused across JWT verifications.
+ */
+export interface CachedKeySet {
+  readonly jwks: JSONWebKeySet
+  readonly localJwkSet: ReturnType<typeof createLocalJWKSet>
+  readonly sigKeysByKid: ReadonlyMap<string, JWK>
+  readonly singleSigKey: JWK | undefined
+  readonly keyIds: ReadonlySet<string>
+}
+
 const DEFAULT_TIMEOUT_MS = 10_000
 const DEFAULT_TTL_MS = 300_000
 const DEFAULT_MIN_TTL_MS = 10_000
@@ -48,6 +60,38 @@ function isValidJwks(value: unknown): value is JSONWebKeySet {
   return Array.isArray(keys)
 }
 
+function buildCachedKeySet(jwks: JSONWebKeySet): CachedKeySet {
+  const keyIds = new Set<string>()
+  const sigKeysByKid = new Map<string, JWK>()
+  let singleSigKey: JWK | undefined
+  let sigKeyCount = 0
+
+  for (const key of jwks.keys) {
+    if (typeof key.kid === 'string' && key.kid.length > 0) {
+      keyIds.add(key.kid)
+    }
+    if (key.use === undefined || key.use === 'sig') {
+      sigKeyCount += 1
+      if (sigKeyCount === 1) {
+        singleSigKey = key
+      } else {
+        singleSigKey = undefined
+      }
+      if (typeof key.kid === 'string' && !sigKeysByKid.has(key.kid)) {
+        sigKeysByKid.set(key.kid, key)
+      }
+    }
+  }
+
+  return {
+    jwks,
+    localJwkSet: createLocalJWKSet(jwks),
+    sigKeysByKid,
+    singleSigKey,
+    keyIds,
+  }
+}
+
 /**
  * In-memory JWKS cache honoring `Cache-Control` (`max-age`), HTTP `ETag` (`If-None-Match` / `304`),
  * single-flight request deduplication, and bounded unknown-`kid` refresh throttling.
@@ -62,11 +106,11 @@ export class JwksCache {
   private readonly unknownKidCooldownMs: number
   private readonly now: () => number
 
-  private cached: JSONWebKeySet | null = null
+  private cached: CachedKeySet | null = null
   private etag: string | null = null
   private expiresAtMs = 0
   private lastUnknownKidRefreshMs = Number.NEGATIVE_INFINITY
-  private inFlight: Promise<JSONWebKeySet> | null = null
+  private inFlight: Promise<CachedKeySet> | null = null
   private generation = 0
 
   constructor(options: JwksCacheOptions) {
@@ -86,7 +130,7 @@ export class JwksCache {
   /** Returns `true` if a key with the given `kid` is currently cached. */
   hasKeyId(kid: string): boolean {
     if (!this.cached) return false
-    return this.cached.keys.some((key) => typeof key.kid === 'string' && key.kid === kid)
+    return this.cached.keyIds.has(kid)
   }
 
   /** Clears the in-memory JWKS and ETag state. */
@@ -101,6 +145,14 @@ export class JwksCache {
 
   /** Returns the cached JWKS or fetches/revalidates it from `jwksUri`. */
   async getKeySet(options: GetKeySetOptions = {}): Promise<JSONWebKeySet> {
+    return (await this.getCachedKeySet(options)).jwks
+  }
+
+  /**
+   * Returns the cached JWKS along with its pre-built `jose` local JWK set and
+   * `kid` index so callers avoid re-importing `CryptoKey`s on every verification.
+   */
+  async getCachedKeySet(options: GetKeySetOptions = {}): Promise<CachedKeySet> {
     const nowMs = this.now()
     const forceRefresh = options.forceRefresh ?? false
 
@@ -143,7 +195,7 @@ export class JwksCache {
     return Math.min(this.maxTtlMs, Math.max(this.minTtlMs, raw))
   }
 
-  private async fetchJwks(requestGeneration: number): Promise<JSONWebKeySet> {
+  private async fetchJwks(requestGeneration: number): Promise<CachedKeySet> {
     const headers: Record<string, string> = {
       Accept: 'application/json',
     }
@@ -195,11 +247,12 @@ export class JwksCache {
       throw new IdwickTokenError('jwks_fetch_failed', 'JWKS payload is missing a valid keys array')
     }
 
+    const entry = buildCachedKeySet(payload)
     if (requestGeneration === this.generation) {
-      this.cached = payload
+      this.cached = entry
       this.etag = responseEtag
       this.expiresAtMs = this.now() + ttlMs
     }
-    return payload
+    return entry
   }
 }

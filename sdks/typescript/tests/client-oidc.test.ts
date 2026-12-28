@@ -420,4 +420,61 @@ describe('OIDC PKCE helpers and IdwickClient internal APIs', () => {
     expect(deviceTokens.access_token).toBe('device-at-1')
     expect(deviceTokens.refresh_token).toBe('device-rt-1')
   })
+
+  it('deduplicates concurrent fetchDiscovery calls and expires cache after discoveryTtlMs', async () => {
+    let calls = 0
+    let nowMs = 1_000_000
+    let resolveGate!: () => void
+    const gatePromise = new Promise<void>((resolve) => {
+      resolveGate = resolve
+    })
+
+    const mockFetch: typeof globalThis.fetch = async (input) => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url !== `${BASE_URL}/.well-known/openid-configuration`) {
+        return new Response(null, { status: 404 })
+      }
+      calls += 1
+      if (calls === 1) {
+        await gatePromise
+      }
+      return new Response(
+        JSON.stringify({
+          issuer: BASE_URL,
+          authorization_endpoint: `${BASE_URL}/oauth/authorize`,
+          token_endpoint: `${BASE_URL}/oauth/token`,
+          userinfo_endpoint: `${BASE_URL}/oauth/userinfo`,
+          jwks_uri: `${BASE_URL}/.well-known/jwks.json`,
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    }
+
+    const client = new IdwickClient({
+      baseUrl: BASE_URL,
+      fetch: mockFetch,
+      discoveryTtlMs: 60_000,
+      now: () => nowMs,
+    })
+
+    // Two concurrent calls coalesce into a single HTTP request (single-flight).
+    const p1 = client.fetchDiscovery()
+    const p2 = client.fetchDiscovery()
+    resolveGate()
+    const [d1, d2] = await Promise.all([p1, p2])
+    expect(d1).toBe(d2)
+    expect(calls).toBe(1)
+
+    // Within TTL -> cached.
+    nowMs += 30_000
+    const d3 = await client.fetchDiscovery()
+    expect(d3).toBe(d1)
+    expect(calls).toBe(1)
+
+    // Past TTL -> refetches.
+    nowMs += 31_000
+    const d4 = await client.fetchDiscovery()
+    expect(d4.issuer).toBe(BASE_URL)
+    expect(calls).toBe(2)
+  })
 })

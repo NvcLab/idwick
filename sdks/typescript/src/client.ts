@@ -60,6 +60,7 @@ export type {
 }
 
 const DEFAULT_TIMEOUT_MS = 10_000
+const DEFAULT_DISCOVERY_TTL_MS = 300_000
 export const MAX_INTERNAL_BATCH_SIZE = 100
 
 export interface IdwickClientOptions {
@@ -81,6 +82,8 @@ export interface IdwickClientOptions {
   jwksCache?: JwksCache
   /** Explicit JWT signing algorithm allowlist (default: `["EdDSA"]`). */
   algorithms?: readonly string[]
+  /** Cache TTL in milliseconds for OIDC discovery document (default: 300_000). */
+  discoveryTtlMs?: number
   /** Injectable wall-clock returning epoch milliseconds. */
   now?: () => number
 }
@@ -112,8 +115,11 @@ export class IdwickClient {
   private readonly timeoutMs: number
   private readonly fetchImpl: FetchLike
   private readonly algorithms?: readonly string[]
+  private readonly discoveryTtlMs: number
   private readonly now?: () => number
   private discoveryCache: DiscoveryDocument | null = null
+  private discoveryExpiresAtMs = 0
+  private discoveryInFlight: Promise<DiscoveryDocument> | null = null
 
   constructor(options: IdwickClientOptions) {
     const normalizedBase = options.baseUrl?.replace(/\/+$/, '')
@@ -127,6 +133,7 @@ export class IdwickClient {
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
     this.fetchImpl = options.fetch ?? globalThis.fetch
     this.algorithms = options.algorithms
+    this.discoveryTtlMs = options.discoveryTtlMs ?? DEFAULT_DISCOVERY_TTL_MS
     this.now = options.now
     this.jwksCache =
       options.jwksCache ??
@@ -138,17 +145,32 @@ export class IdwickClient {
       })
   }
 
-  /** Fetches and caches `/.well-known/openid-configuration`. */
+  /** Fetches and caches `/.well-known/openid-configuration` with TTL and single-flight deduplication. */
   async fetchDiscovery(options: { forceRefresh?: boolean } = {}): Promise<DiscoveryDocument> {
-    if (!options.forceRefresh && this.discoveryCache) {
+    const forceRefresh = options.forceRefresh ?? false
+    const nowMs = this.now ? this.now() : Date.now()
+    if (!forceRefresh && this.discoveryCache && nowMs < this.discoveryExpiresAtMs) {
       return this.discoveryCache
     }
-    const doc = await fetchDiscovery(this.issuer, {
+    if (!forceRefresh && this.discoveryInFlight) {
+      return this.discoveryInFlight
+    }
+    const request = fetchDiscovery(this.issuer, {
       fetch: this.fetchImpl,
       timeoutMs: this.timeoutMs,
+    }).then((doc) => {
+      this.discoveryCache = doc
+      this.discoveryExpiresAtMs = (this.now ? this.now() : Date.now()) + this.discoveryTtlMs
+      return doc
     })
-    this.discoveryCache = doc
-    return doc
+    this.discoveryInFlight = request
+    try {
+      return await request
+    } finally {
+      if (this.discoveryInFlight === request) {
+        this.discoveryInFlight = null
+      }
+    }
   }
 
   /** Verifies an idwick JWT `access_token` using the client's cached JWKS. */

@@ -368,4 +368,38 @@ describe('JWT verification and JWKS caching', () => {
       }),
     ).rejects.toMatchObject({ code: 'invalid_algorithm' })
   })
+
+  it('reuses cached LocalJWKSet across hits and 304 revalidations and rebuilds on rotation', async () => {
+    const key1 = await makeEd25519Key('reuse-1')
+    const key2 = await makeEd25519Key('reuse-2')
+    const state = { keys: [key1.publicJwk], etag: '"reuse-etag-1"', maxAge: 60 }
+    let nowMs = Date.now()
+    const { mockFetch, getCallCount } = makeJwksFetch(state)
+    const cache = new JwksCache({
+      jwksUri: JWKS_URI,
+      fetch: mockFetch,
+      now: () => nowMs,
+    })
+
+    const entry1 = await cache.getCachedKeySet()
+    const entry2 = await cache.getCachedKeySet()
+    expect(getCallCount()).toBe(1)
+    expect(entry2.localJwkSet).toBe(entry1.localJwkSet)
+    expect(entry1.sigKeysByKid.get('reuse-1')).toStrictEqual(key1.publicJwk)
+
+    // 304 revalidation preserves the exact same LocalJWKSet instance.
+    nowMs += 61_000
+    const entry3 = await cache.getCachedKeySet()
+    expect(getCallCount()).toBe(2)
+    expect(entry3.localJwkSet).toBe(entry1.localJwkSet)
+
+    // Rotation with new ETag rebuilds the cached LocalJWKSet.
+    state.keys = [key1.publicJwk, key2.publicJwk]
+    state.etag = '"reuse-etag-2"'
+    nowMs += 61_000
+    const entry4 = await cache.getCachedKeySet()
+    expect(getCallCount()).toBe(3)
+    expect(entry4.localJwkSet).not.toBe(entry1.localJwkSet)
+    expect(entry4.sigKeysByKid.get('reuse-2')).toStrictEqual(key2.publicJwk)
+  })
 })

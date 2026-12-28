@@ -7,6 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
 use axum::extract::State;
+#[cfg(feature = "axum")]
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -542,4 +543,87 @@ async fn axum_extractor_verifies_bearer_tokens_and_rejects_invalid_requests() {
     let body = resp.into_body().collect().await.unwrap().to_bytes();
     let parsed: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(parsed["sub"], "axum-user-42");
+}
+
+#[tokio::test]
+async fn jwks_cache_does_not_block_reads_during_slow_kid_miss_refresh() {
+    let key1 = TestKey::generate_ed25519("fast-key-1");
+    let unknown_key = TestKey::generate_ed25519("slow-unknown-key");
+
+    let jwks_calls = Arc::new(AtomicUsize::new(0));
+    let jwks_calls_for_route = Arc::clone(&jwks_calls);
+    let jwk1_json = key1.jwk_json.clone();
+
+    let app = Router::new().route(
+        "/.well-known/jwks.json",
+        get(move || {
+            let calls = Arc::clone(&jwks_calls_for_route);
+            let jwk = jwk1_json.clone();
+            async move {
+                let n = calls.fetch_add(1, Ordering::SeqCst);
+                if n >= 1 {
+                    // Simulate a slow upstream JWKS refresh on kid-miss.
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+                Json(json!({ "keys": [jwk] }))
+            }
+        }),
+    );
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let issuer = format!("http://{addr}");
+    let client = IdwickClient::new(
+        IdwickClientConfig::new(&issuer, "my-app")
+            .with_jwks_uri(format!("{issuer}/.well-known/jwks.json"))
+            .with_kid_refresh_cooldown(Duration::from_secs(30)),
+    )
+    .unwrap();
+
+    let now = now_unix();
+    let valid_token = key1.sign(&json!({
+        "iss": issuer,
+        "sub": "user-fast",
+        "aud": "my-app",
+        "exp": now + 300,
+        "iat": now,
+        "token_use": "access"
+    }));
+    let unknown_token = unknown_key.sign(&json!({
+        "iss": issuer,
+        "sub": "user-unknown",
+        "aud": "my-app",
+        "exp": now + 300,
+        "iat": now,
+        "token_use": "access"
+    }));
+
+    // Warm the cache.
+    let warmed = client.verify_access_token(&valid_token).await.unwrap();
+    assert_eq!(warmed.sub, "user-fast");
+
+    // Start slow unknown-kid refresh in the background.
+    let client_bg = client.clone();
+    let unknown_bg =
+        tokio::spawn(async move { client_bg.verify_access_token(&unknown_token).await });
+
+    // Give the background task time to enter the slow HTTP fetch.
+    tokio::time::sleep(Duration::from_millis(30)).await;
+
+    // Concurrent verification with cached key1 must complete immediately without waiting 250ms.
+    let start = std::time::Instant::now();
+    let claims = client.verify_access_token(&valid_token).await.unwrap();
+    assert_eq!(claims.sub, "user-fast");
+    assert!(
+        start.elapsed() < Duration::from_millis(100),
+        "cached JWT verification was blocked by in-flight refresh: {:?}",
+        start.elapsed()
+    );
+
+    let bg_res = unknown_bg.await.unwrap();
+    assert!(matches!(bg_res, Err(IdwickError::UnknownKey(_))));
 }

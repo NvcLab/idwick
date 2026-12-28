@@ -2,11 +2,11 @@
 
 use std::fmt;
 
+use aws_lc_rs::digest::{SHA256, digest};
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use secrecy::{ExposeSecret, SecretString};
-use sha2::{Digest, Sha256};
 
 use crate::error::IdwickError;
 
@@ -53,8 +53,8 @@ pub fn generate_pkce() -> Result<PkceChallenge, IdwickError> {
 /// Computes `BASE64URL-ENCODE(SHA256(ASCII(code_verifier)))` per RFC 7636 §4.2.
 #[must_use]
 pub fn compute_pkce_s256_challenge(code_verifier: &str) -> String {
-    let digest = Sha256::digest(code_verifier.as_bytes());
-    URL_SAFE_NO_PAD.encode(digest)
+    let hash = digest(&SHA256, code_verifier.as_bytes());
+    URL_SAFE_NO_PAD.encode(hash.as_ref())
 }
 
 /// Verifies that `code_verifier` produces `expected_challenge` under `S256`.
