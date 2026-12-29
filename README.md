@@ -35,6 +35,12 @@ Use it as a headless API behind your own frontend (`SERVE_UI=false`), serve the 
 
 ## Architecture
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/architecture-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="assets/architecture-light.svg" />
+  <img src="assets/architecture-light.svg" alt="idwick architecture: browser, mobile, backend SDKs, and homelab proxies connect to idwick-server (Axum) over OIDC, REST, ForwardAuth, and real-time SSE; core crates handle OIDC 1.0, pluggable auth providers, and Ed25519/AES-256-GCM crypto, backed by PostgreSQL 16+ or single-file SQLite WAL, Valkey 9 or MemoryCache, async Outbox delivery, and optional offline MaxMind GeoIP." width="100%" />
+</picture>
+
 idwick is a 6-crate hexagonal Rust Cargo workspace (see [`docs/architecture.md`](docs/architecture.md)):
 
 - `idwick-core`: domain types, UUIDv7 IDs, repository/cache/cipher ports, `UnitOfWork`, `ClaimsEnricher`, `AuthPolicy` (no I/O).

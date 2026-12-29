@@ -2,6 +2,12 @@
 
 **idwick** uses a hexagonal (ports and adapters) architecture in a Rust Cargo workspace, with an optional React + Vite SPA frontend.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../assets/architecture-dark.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="../assets/architecture-light.svg" />
+  <img src="../assets/architecture-light.svg" alt="idwick architecture: browser, mobile, backend SDKs, and homelab proxies connect to idwick-server (Axum) over OIDC, REST, ForwardAuth, and real-time SSE; core crates handle OIDC 1.0, pluggable auth providers, and Ed25519/AES-256-GCM crypto, backed by PostgreSQL 16+ or single-file SQLite WAL, Valkey 9 or MemoryCache, async Outbox delivery, and optional offline MaxMind GeoIP." width="100%" />
+</picture>
+
 ---
 
 ## 1. Repository and workspace layout
