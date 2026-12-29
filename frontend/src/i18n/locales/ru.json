@@ -53,13 +53,21 @@
   },
   "nav": {
     "workspaceAccount": "Аккаунт",
-    "workspaceAdmin": "Админ",
+    "workspaceAdmin": "Админ-консоль",
     "workspaceConsole": "Консоль",
+    "openAdminConsole": "Админ-консоль",
+    "accountMenu": "Меню аккаунта",
     "switchWorkspace": "Переключить раздел"
   },
   "workspace": {
     "nav": {
       "overview": "Обзор"
+    },
+    "endpoints": {
+      "title": "OIDC-эндпоинты",
+      "issuer": "Issuer URL",
+      "discovery": "Discovery URL",
+      "jwks": "JWKS URI"
     },
     "overview": {
       "greeting": "С возвращением, {{name}}",

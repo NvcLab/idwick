@@ -1,11 +1,11 @@
 import { Fragment, useCallback, useMemo, useRef, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { AppWindow, Copy, Monitor, Moon, Sun } from 'lucide-react'
+import { AppWindow, Copy, Monitor, Moon, ShieldCheck, Sun, User as UserIcon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useNavigate } from 'react-router'
 import { normalizeApiError, type ProfileResponse } from '@/api/client'
 import { listClients } from '@/api/generated'
-import { UNIFIED_NAV_ITEMS } from '@/components/layout/workspace-nav'
+import { ACCOUNT_NAV_ITEMS, ADMIN_CONSOLE_NAV_ITEMS } from '@/components/layout/workspace-nav'
 import {
   Command,
   CommandCollection,
@@ -23,6 +23,7 @@ import { useBranding } from '@/lib/branding-context'
 
 interface GlobalCommandPaletteProps {
   profile: ProfileResponse
+  scope: 'account' | 'admin'
   open: boolean
   onOpenChange: (open: boolean) => void
 }
@@ -44,6 +45,7 @@ type PaletteGroup = {
 
 export function GlobalCommandPalette({
   profile,
+  scope,
   open,
   onOpenChange,
 }: GlobalCommandPaletteProps) {
@@ -53,10 +55,11 @@ export function GlobalCommandPalette({
   const clipboard = useClipboard()
   const inputRef = useRef<HTMLInputElement>(null)
   const isAdmin = profile.role === 'admin' && !profile.impersonation
+  const inAdminScope = scope === 'admin' && isAdmin
 
   const clientsQuery = useQuery({
     queryKey: ['admin-clients'],
-    enabled: open && isAdmin,
+    enabled: open && inAdminScope,
     queryFn: async ({ signal }) => {
       const res = await listClients({ signal })
       if (res.status !== 200) {
@@ -77,26 +80,47 @@ export function GlobalCommandPalette({
   const issuerBase = config.issuer.replace(/\/$/, '')
 
   const groups = useMemo<PaletteGroup[]>(() => {
-    const visibleNav = UNIFIED_NAV_ITEMS.filter((item) => !item.adminOnly || isAdmin)
+    const primaryNav = inAdminScope ? ADMIN_CONSOLE_NAV_ITEMS : ACCOUNT_NAV_ITEMS
+    const navItems: PaletteItem[] = primaryNav.map((item) => {
+      const Icon = item.icon
+      const label = t(item.labelKey)
+      return {
+        id: `nav-${item.id}`,
+        label,
+        searchValue: `${label} ${item.to}`,
+        icon: <Icon className="size-4 text-muted-foreground" aria-hidden="true" />,
+        onSelect: () => runAction(() => void navigate(item.to)),
+      }
+    })
+
+    // Clean portal switch action (strictly separated portals)
+    if (inAdminScope) {
+      navItems.push({
+        id: 'switch-account-portal',
+        label: t('admin.backToProfile'),
+        searchValue: `${t('admin.backToProfile')} /profile`,
+        icon: <UserIcon className="size-4 text-muted-foreground" aria-hidden="true" />,
+        onSelect: () => runAction(() => void navigate('/profile')),
+      })
+    } else if (isAdmin) {
+      navItems.push({
+        id: 'switch-admin-console',
+        label: t('nav.openAdminConsole'),
+        searchValue: `${t('nav.openAdminConsole')} /admin`,
+        icon: <ShieldCheck className="size-4 text-primary" aria-hidden="true" />,
+        onSelect: () => runAction(() => void navigate('/admin')),
+      })
+    }
+
     const result: PaletteGroup[] = [
       {
         id: 'navigate',
         label: t('admin.command.groupNavigate'),
-        items: visibleNav.map((item) => {
-          const Icon = item.icon
-          const label = t(item.labelKey)
-          return {
-            id: `nav-${item.id}`,
-            label,
-            searchValue: `${label} ${item.to}`,
-            icon: <Icon className="size-4 text-muted-foreground" aria-hidden="true" />,
-            onSelect: () => runAction(() => void navigate(item.to)),
-          }
-        }),
+        items: navItems,
       },
     ]
 
-    if (isAdmin && clientsQuery.data && clientsQuery.data.length > 0) {
+    if (inAdminScope && clientsQuery.data && clientsQuery.data.length > 0) {
       result.push({
         id: 'clients',
         label: t('admin.tabs.clients'),
@@ -114,7 +138,7 @@ export function GlobalCommandPalette({
       })
     }
 
-    if (isAdmin) {
+    if (inAdminScope) {
       result.push({
         id: 'endpoints',
         label: t('admin.command.groupEndpoints'),
@@ -188,7 +212,18 @@ export function GlobalCommandPalette({
     })
 
     return result
-  }, [isAdmin, clientsQuery.data, clipboard, config, issuerBase, navigate, runAction, setTheme, t])
+  }, [
+    inAdminScope,
+    isAdmin,
+    clientsQuery.data,
+    clipboard,
+    config,
+    issuerBase,
+    navigate,
+    runAction,
+    setTheme,
+    t,
+  ])
 
   return (
     <CommandDialog

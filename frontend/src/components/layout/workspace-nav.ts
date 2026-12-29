@@ -17,110 +17,48 @@ import {
   type LucideIcon,
 } from 'lucide-react'
 import type { TFunction } from 'i18next'
-import type { ProfileResponse } from '@/api/client'
 import type { WorkspaceNavGroup } from '@/components/layout/WorkspaceShell'
 
-export interface UnifiedNavItem {
-  id: string
+export type AccountSectionId =
+  | 'overview'
+  | 'details'
+  | 'connections'
+  | 'security'
+  | 'sessions'
+  | 'activity'
+  | 'privacy'
+
+export type AdminSectionId =
+  | 'overview'
+  | 'users'
+  | 'invites'
+  | 'clients'
+  | 'tester'
+  | 'webhooks'
+  | 'email'
+  | 'telegram-bots'
+  | 'audit'
+  | 'settings'
+
+export interface PortalNavItem<TId extends string = string> {
+  id: TId
   to: string
   labelKey: string
   icon: LucideIcon
-  adminOnly?: boolean
-  group:
-    | 'home'
-    | 'account'
-    | 'accountSecurity'
-    | 'directory'
-    | 'applications'
-    | 'integrations'
-    | 'platformSecurity'
+  group: string
 }
 
-export const UNIFIED_NAV_ITEMS: readonly UnifiedNavItem[] = [
+export const ACCOUNT_NAV_ITEMS: readonly PortalNavItem<AccountSectionId>[] = [
   {
     id: 'overview',
-    to: '/overview',
+    to: '/profile',
     labelKey: 'workspace.nav.overview',
     icon: LayoutDashboard,
-    group: 'home',
-  },
-  // Platform (Admin) groups
-  {
-    id: 'users',
-    to: '/admin/users',
-    labelKey: 'admin.tabs.users',
-    icon: Users,
-    adminOnly: true,
-    group: 'directory',
+    group: 'account',
   },
   {
-    id: 'invites',
-    to: '/admin/invites',
-    labelKey: 'admin.tabs.invites',
-    icon: Ticket,
-    adminOnly: true,
-    group: 'directory',
-  },
-  {
-    id: 'clients',
-    to: '/admin/clients',
-    labelKey: 'admin.tabs.clients',
-    icon: AppWindow,
-    adminOnly: true,
-    group: 'applications',
-  },
-  {
-    id: 'telegram-bots',
-    to: '/admin/telegram-bots',
-    labelKey: 'admin.tabs.telegramBots',
-    icon: Bot,
-    adminOnly: true,
-    group: 'integrations',
-  },
-  {
-    id: 'email',
-    to: '/admin/email',
-    labelKey: 'admin.tabs.emailSmtp',
-    icon: Mail,
-    adminOnly: true,
-    group: 'integrations',
-  },
-  {
-    id: 'webhooks',
-    to: '/admin/webhooks',
-    labelKey: 'admin.tabs.webhooks',
-    icon: Webhook,
-    adminOnly: true,
-    group: 'integrations',
-  },
-  {
-    id: 'settings',
-    to: '/admin/settings',
-    labelKey: 'admin.tabs.settings',
-    icon: Settings,
-    adminOnly: true,
-    group: 'platformSecurity',
-  },
-  {
-    id: 'audit',
-    to: '/admin/audit',
-    labelKey: 'admin.tabs.audit',
-    icon: Activity,
-    adminOnly: true,
-    group: 'platformSecurity',
-  },
-  {
-    id: 'tester',
-    to: '/admin/tester',
-    labelKey: 'admin.tabs.tester',
-    icon: FlaskConical,
-    adminOnly: true,
-    group: 'platformSecurity',
-  },
-  // Personal Account groups (available to both regular users & admins)
-  {
-    id: 'general',
-    to: '/profile',
+    id: 'details',
+    to: '/profile/details',
     labelKey: 'profile.sections.general',
     icon: UserIcon,
     group: 'account',
@@ -137,90 +75,164 @@ export const UNIFIED_NAV_ITEMS: readonly UnifiedNavItem[] = [
     to: '/profile/security',
     labelKey: 'profile.sections.security',
     icon: Shield,
-    group: 'accountSecurity',
+    group: 'security',
   },
   {
     id: 'sessions',
     to: '/profile/sessions',
     labelKey: 'profile.sections.sessions',
     icon: MonitorSmartphone,
-    group: 'accountSecurity',
+    group: 'security',
   },
   {
     id: 'activity',
     to: '/profile/activity',
     labelKey: 'profile.sections.activity',
     icon: Activity,
-    group: 'accountSecurity',
+    group: 'security',
   },
   {
     id: 'privacy',
     to: '/profile/privacy',
     labelKey: 'profile.sections.privacy',
     icon: Database,
-    group: 'accountSecurity',
+    group: 'security',
   },
 ]
 
-export function getActiveWorkspaceNavId(pathname: string): string {
-  if (pathname === '/' || pathname === '/overview' || pathname === '/admin' || pathname === '/admin/') {
-    return 'overview'
-  }
-  if (pathname.startsWith('/admin/clients')) return 'clients'
-  if (pathname.startsWith('/admin/users')) return 'users'
-  if (pathname.startsWith('/admin/invites')) return 'invites'
-  if (pathname.startsWith('/admin/settings')) return 'settings'
-  if (pathname.startsWith('/admin/audit')) return 'audit'
-  if (pathname.startsWith('/admin/telegram-bots')) return 'telegram-bots'
-  if (pathname.startsWith('/admin/email')) return 'email'
-  if (pathname.startsWith('/admin/webhooks')) return 'webhooks'
-  if (pathname.startsWith('/admin/tester')) return 'tester'
+export const ADMIN_CONSOLE_NAV_ITEMS: readonly PortalNavItem<AdminSectionId>[] = [
+  {
+    id: 'overview',
+    to: '/admin',
+    labelKey: 'admin.nav.overview',
+    icon: LayoutDashboard,
+    group: 'overview',
+  },
+  {
+    id: 'users',
+    to: '/admin/users',
+    labelKey: 'admin.tabs.users',
+    icon: Users,
+    group: 'directory',
+  },
+  {
+    id: 'invites',
+    to: '/admin/invites',
+    labelKey: 'admin.tabs.invites',
+    icon: Ticket,
+    group: 'directory',
+  },
+  {
+    id: 'clients',
+    to: '/admin/clients',
+    labelKey: 'admin.tabs.clients',
+    icon: AppWindow,
+    group: 'applications',
+  },
+  {
+    id: 'tester',
+    to: '/admin/tester',
+    labelKey: 'admin.tabs.tester',
+    icon: FlaskConical,
+    group: 'applications',
+  },
+  {
+    id: 'webhooks',
+    to: '/admin/webhooks',
+    labelKey: 'admin.tabs.webhooks',
+    icon: Webhook,
+    group: 'integrations',
+  },
+  {
+    id: 'email',
+    to: '/admin/email',
+    labelKey: 'admin.tabs.emailSmtp',
+    icon: Mail,
+    group: 'integrations',
+  },
+  {
+    id: 'telegram-bots',
+    to: '/admin/telegram-bots',
+    labelKey: 'admin.tabs.telegramBots',
+    icon: Bot,
+    group: 'integrations',
+  },
+  {
+    id: 'audit',
+    to: '/admin/audit',
+    labelKey: 'admin.tabs.audit',
+    icon: Activity,
+    group: 'security',
+  },
+  {
+    id: 'settings',
+    to: '/admin/settings',
+    labelKey: 'admin.tabs.settings',
+    icon: Settings,
+    group: 'security',
+  },
+]
+
+export function getActiveAccountSection(pathname: string): AccountSectionId {
+  if (pathname.startsWith('/profile/details')) return 'details'
   if (pathname.startsWith('/profile/connections')) return 'connections'
   if (pathname.startsWith('/profile/security')) return 'security'
   if (pathname.startsWith('/profile/sessions')) return 'sessions'
   if (pathname.startsWith('/profile/activity')) return 'activity'
   if (pathname.startsWith('/profile/privacy')) return 'privacy'
-  if (pathname.startsWith('/profile')) return 'general'
   return 'overview'
 }
 
-export function buildUnifiedNavGroups(
-  profile: ProfileResponse,
+export function getActiveAdminSection(pathname: string): AdminSectionId {
+  if (pathname.startsWith('/admin/users')) return 'users'
+  if (pathname.startsWith('/admin/invites')) return 'invites'
+  if (pathname.startsWith('/admin/clients')) return 'clients'
+  if (pathname.startsWith('/admin/tester')) return 'tester'
+  if (pathname.startsWith('/admin/webhooks')) return 'webhooks'
+  if (pathname.startsWith('/admin/email')) return 'email'
+  if (pathname.startsWith('/admin/telegram-bots')) return 'telegram-bots'
+  if (pathname.startsWith('/admin/audit')) return 'audit'
+  if (pathname.startsWith('/admin/settings')) return 'settings'
+  return 'overview'
+}
+
+export function buildAccountNavGroups(
   t: TFunction,
-  counts?: Partial<Record<string, number>>,
+  counts?: Partial<Record<AccountSectionId, number>>,
 ): WorkspaceNavGroup[] {
-  const isAdmin = profile.role === 'admin' && !profile.impersonation
+  const groups: readonly { id: 'account' | 'security'; labelKey: string }[] = [
+    { id: 'account', labelKey: 'profile.nav.groupAccount' },
+    { id: 'security', labelKey: 'profile.nav.groupSecurity' },
+  ]
+  return groups.map((group) => ({
+    id: group.id,
+    label: t(group.labelKey),
+    items: ACCOUNT_NAV_ITEMS.filter((item) => item.group === group.id).map((item) => ({
+      id: item.id,
+      to: item.to,
+      label: t(item.labelKey),
+      icon: item.icon,
+      count: counts?.[item.id],
+    })),
+  }))
+}
 
-  const groupDefs: { id: UnifiedNavItem['group']; labelKey: string | null; adminOnly?: boolean }[] = isAdmin
-    ? [
-        { id: 'home', labelKey: null },
-        { id: 'directory', labelKey: 'admin.nav.groupDirectory', adminOnly: true },
-        { id: 'applications', labelKey: 'admin.nav.groupApplications', adminOnly: true },
-        { id: 'integrations', labelKey: 'admin.nav.groupIntegrations', adminOnly: true },
-        { id: 'platformSecurity', labelKey: 'admin.nav.groupSecurity', adminOnly: true },
-        { id: 'account', labelKey: 'profile.nav.groupAccount' },
-        { id: 'accountSecurity', labelKey: 'profile.nav.groupSecurity' },
-      ]
-    : [
-        { id: 'home', labelKey: null },
-        { id: 'account', labelKey: 'profile.nav.groupAccount' },
-        { id: 'accountSecurity', labelKey: 'profile.nav.groupSecurity' },
-      ]
-
-  return groupDefs
-    .filter((group) => !group.adminOnly || isAdmin)
-    .map((group) => ({
-      id: group.id,
-      label: group.labelKey ? t(group.labelKey) : null,
-      items: UNIFIED_NAV_ITEMS.filter(
-        (item) => item.group === group.id && (!item.adminOnly || isAdmin),
-      ).map((item) => ({
-        id: item.id,
-        to: item.to,
-        label: t(item.labelKey),
-        icon: item.icon,
-        count: counts?.[item.id],
-      })),
-    }))
-    .filter((group) => group.items.length > 0)
+export function buildAdminNavGroups(t: TFunction): WorkspaceNavGroup[] {
+  const groups: readonly { id: string; labelKey: string | null }[] = [
+    { id: 'overview', labelKey: null },
+    { id: 'directory', labelKey: 'admin.nav.groupDirectory' },
+    { id: 'applications', labelKey: 'admin.nav.groupApplications' },
+    { id: 'integrations', labelKey: 'admin.nav.groupIntegrations' },
+    { id: 'security', labelKey: 'admin.nav.groupSecurity' },
+  ]
+  return groups.map((group) => ({
+    id: group.id,
+    label: group.labelKey ? t(group.labelKey) : null,
+    items: ADMIN_CONSOLE_NAV_ITEMS.filter((item) => item.group === group.id).map((item) => ({
+      id: item.id,
+      to: item.to,
+      label: t(item.labelKey),
+      icon: item.icon,
+    })),
+  }))
 }

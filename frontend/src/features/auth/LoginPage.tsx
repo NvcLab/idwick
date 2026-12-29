@@ -68,7 +68,7 @@ export function LoginPage() {
       if (safe) {
         window.location.assign(safe)
       } else {
-        void navigate('/overview')
+        void navigate('/')
       }
     },
     [navigate, returnTo],
