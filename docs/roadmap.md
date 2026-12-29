@@ -1,6 +1,6 @@
 # idwick roadmap
 
-> **Status:** `v0.7.0` released (`v0.x` WIP). Milestones toward `v1.0.0`.
+> **Status:** `v0.8.0` released (`v0.x` WIP). Milestones toward `v1.0.0`.
 > Scope may adjust during dogfooding while keeping the core small (~18 MB RSS) and auditable.
 
 ---
@@ -56,13 +56,14 @@
 - [x] **Security alerts and activity feed:** new-device / new-IP (`/24`, `/64`) login alerts via Email and Telegram (Outbox + KEK-encrypted revoke tokens) with prefetch-safe `POST` one-click session revoke, plus a sanitized personal security activity feed in `/profile/activity`.
 - [x] **GDPR self-service:** allowlisted JSON personal data export ("Download my data") and self-service account deletion (`disabled` by default, configurable `grace_period` with restricted `/profile` cancellation screen or `immediate` cascade).
 
-## `v0.8` — Self-host presets and SQLite mode (next)
+## `v0.8` — Self-host presets and SQLite mode (released as `v0.8.0`)
 
-- **Admin app presets:** one-click OIDC client templates and setup guides for Grafana, Forgejo/Gitea, Nextcloud/OpenCloud, Immich, Outline, Portainer, and Caddy ForwardAuth.
-- **Single-file mode:** optional `idwick-storage::sqlite` (WAL) + in-memory cache and rate limiter for single-container deployments without an external database (~15 MB RAM).
-- **Ops CLI and offline GeoIP:** zero-downtime `idwick keys rotate-kek` (re-encrypts signing keys, Telegram bots, and TOTP seeds across `kek_version`), `idwick config export` / `import`, and optional offline MaxMind `.mmdb` GeoIP lookup (no outbound network calls).
+- [x] **Single-file SQLite WAL mode:** embedded SQLite WAL (`idwick-storage::sqlite`, bundled `libsqlite3-sys` enabled by default in the official image) + automatic in-memory cache and rate limiter for zero-dependency single-container deployments (`docker-compose.sqlite.yml`, ~15 MB RAM), covered by the full `idwick-storage` contract suite and E2E tests.
+- [x] **Admin app presets and RFC 8252 native redirect URIs:** headless catalog & template renderer (`GET /api/v1/admin/clients/presets`, `POST /api/v1/admin/clients/presets/{id}/render`) and `/admin/clients` wizard for Grafana, Forgejo, Nextcloud, OpenCloud, Immich, Outline, Portainer, and Caddy/Nginx/Traefik ForwardAuth, plus safe reverse-DNS native redirect URI validation (e.g. `app.immich:///oauth-callback`).
+- [x] **Ops CLI (`rotate-kek` and `config export`/`import`):** zero-downtime `idwick keys rotate-kek` across all 6 KEK-encrypted stores (signing keys, Telegram bots, SMTP password, webhook secrets, TOTP seeds, and active/dead-letter Outbox payloads) with `idwick doctor` posture checks, plus declarative non-secret `idwick config export` / `import` (fail-closed secrets, `client_secret_env`, `--generate-missing-secrets`, `--dry-run`, `--prune`).
+- [x] **Optional offline MaxMind `.mmdb` GeoIP:** safe pure-Rust `maxminddb::Reader::open_readfile` (zero `unsafe`, zero `mmap`, zero outbound network calls) with `GEOIP_MMDB_PATH` fail-fast validation, localized EN/RU read-time enrichment on `/sessions`, `/profile/activity`, `/profile/export`, `/admin/users/{id}`, and Email/Telegram login alerts, and `idwick doctor` metadata checks.
 
-## `v0.9` — OAuth 2.1, PATs, and MCP auth
+## `v0.9` — OAuth 2.1, PATs, and MCP auth (next)
 
 - **Pushed Authorization Requests (PAR, RFC 9126):** server-side `POST /oauth/par` so authorization parameters cannot be tampered with in the browser URL.
 - **Personal Access Tokens (PATs):** scoped, expiring user API keys in `/profile`, validated via `/oauth/introspect`.
