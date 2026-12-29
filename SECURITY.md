@@ -13,11 +13,13 @@
 
 Do not report security vulnerabilities through public GitHub issues, pull requests, or discussions.
 
-Use **GitHub Private Vulnerability Reporting** instead:
+Use **[GitHub Private Vulnerability Reporting](https://github.com/NvcLab/idwick/security/advisories/new)** instead:
 
-1. Open the **Security** tab in this repository.
-2. Select **Advisories** -> **Report a vulnerability**.
-3. Describe the issue, affected endpoints or components, reproduction steps or a proof of concept, and the impact.
+1. Open [Report a vulnerability](https://github.com/NvcLab/idwick/security/advisories/new) (or navigate to **Security -> Advisories -> Report a vulnerability**).
+2. Describe the issue, affected endpoints or components, reproduction steps or a proof of concept, and the impact.
+3. If you cannot use GitHub Private Vulnerability Reporting, email `nuncvc1v0@nvclab.com` with `[SECURITY] idwick` in the subject line.
+
+Published advisories are listed at https://github.com/NvcLab/idwick/security/advisories.
 
 ### Response timeline
 

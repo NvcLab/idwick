@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM --platform=$BUILDPLATFORM node:26-alpine AS frontend-builder
+FROM --platform=$BUILDPLATFORM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS frontend-builder
 
 WORKDIR /app/frontend
 
@@ -10,7 +10,7 @@ RUN npm ci
 COPY frontend/ ./
 RUN npm run build
 
-FROM rust:1-trixie AS chef
+FROM rust:1-trixie@sha256:6b610a3d7898d4531aee71ec90b7ac072f128c323e5719af8ff8a97fd1fbe663 AS chef
 
 RUN cargo install cargo-chef --locked --version 0.1.79
 WORKDIR /app/backend
@@ -28,7 +28,7 @@ RUN cargo chef cook --release --locked --recipe-path recipe.json
 COPY backend/ ./
 RUN cargo build --release --locked --bin idwick && install -d -m 0750 /tmp/idwick-data
 
-FROM gcr.io/distroless/cc-debian13:nonroot AS runtime
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:147226966a55b5d45e282d5c504872f2b0abcc2ef2a3a7eba44f8e175f872bdd AS runtime
 
 LABEL org.opencontainers.image.title="idwick" \
       org.opencontainers.image.description="Self-hosted modular OIDC Identity Provider" \
