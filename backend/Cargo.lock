@@ -1827,7 +1827,7 @@ dependencies = [
 
 [[package]]
 name = "idwick-core"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "async-trait",
  "secrecy",
@@ -1841,7 +1841,7 @@ dependencies = [
 
 [[package]]
 name = "idwick-crypto"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "aes-gcm",
  "arc-swap",
@@ -1869,7 +1869,7 @@ dependencies = [
 
 [[package]]
 name = "idwick-oidc"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "async-trait",
  "aws-lc-rs",
@@ -1888,7 +1888,7 @@ dependencies = [
 
 [[package]]
 name = "idwick-providers"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "async-trait",
  "base16ct",
@@ -1909,7 +1909,7 @@ dependencies = [
 
 [[package]]
 name = "idwick-server"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "anyhow",
  "arc-swap",
@@ -1960,7 +1960,7 @@ dependencies = [
 
 [[package]]
 name = "idwick-storage"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "async-trait",
  "futures-util",
