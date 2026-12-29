@@ -28,6 +28,8 @@ mod registration_governance_security;
 #[cfg(all(feature = "provider-password", feature = "provider-telegram"))]
 mod security_alerts_activity;
 mod session_kickout_security;
+#[cfg(all(feature = "sqlite", feature = "provider-password"))]
+mod sqlite_e2e;
 #[cfg(feature = "provider-password")]
 mod step_up_security;
 #[cfg(feature = "provider-telegram")]

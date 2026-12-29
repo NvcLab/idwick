@@ -7,10 +7,15 @@ license.workspace = true
 repository.workspace = true
 authors.workspace = true
 publish = false
-description = "PostgreSQL (sqlx), Valkey/Redis (redis), and in-memory storage/cache adapters for idwick"
+description = "PostgreSQL (sqlx), SQLite WAL (sqlx), Valkey/Redis (redis), and in-memory storage/cache adapters for idwick"
 
 [lints]
 workspace = true
+
+[features]
+default = ["postgres", "sqlite"]
+postgres = ["sqlx/postgres"]
+sqlite = ["sqlx/sqlite"]
 
 [dependencies]
 async-trait.workspace = true
@@ -18,6 +23,7 @@ futures-util.workspace = true
 redis.workspace = true
 rustls.workspace = true
 idwick-core.workspace = true
+serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 time.workspace = true

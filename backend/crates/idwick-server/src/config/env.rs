@@ -16,9 +16,9 @@ use super::server::{
     default_otel_traces_sampler_arg,
 };
 use super::{
-    AppConfig, BrandingConfig, DEFAULT_SESSION_TTL_SECS, DeclarativeTelegramBotConfig,
-    LanguageOption, MetricsConfig, OidcServerConfig, ProxyConfig, RateLimitConfig, RetentionConfig,
-    ServerConfig,
+    AppConfig, BrandingConfig, CacheBackend, CacheConfig, DEFAULT_SESSION_TTL_SECS,
+    DeclarativeTelegramBotConfig, LanguageOption, MetricsConfig, OidcServerConfig, ProxyConfig,
+    RateLimitConfig, RetentionConfig, ServerConfig,
 };
 
 #[derive(Serialize)]
@@ -26,6 +26,7 @@ struct DefaultConfig {
     server: ServerConfig,
     database: DefaultDatabaseConfig,
     valkey: DefaultValkeyConfig,
+    cache: CacheConfig,
     crypto: DefaultCryptoConfig,
     oidc: OidcServerConfig,
     proxy: ProxyConfig,
@@ -93,6 +94,7 @@ impl Default for DefaultConfig {
                 url: String::new(),
                 command_timeout_secs: 3,
             },
+            cache: CacheConfig::default(),
             crypto: DefaultCryptoConfig {
                 master_encryption_key: String::new(),
                 kek_version: 1,
@@ -224,6 +226,12 @@ impl AppConfig {
         }
         if let Some(valkey_url) = non_empty_env("VALKEY_URL") {
             figment = figment.merge(("valkey.url", valkey_url));
+        }
+        if let Some(cache_backend) = non_empty_env("CACHE_BACKEND") {
+            let parsed = cache_backend
+                .parse::<CacheBackend>()
+                .with_context(|| format!("invalid CACHE_BACKEND value: '{cache_backend}'"))?;
+            figment = figment.merge(("cache.backend", parsed));
         }
         if let Some(master_key) = non_empty_env("MASTER_ENCRYPTION_KEY") {
             figment = figment.merge(("crypto.master_encryption_key", master_key));

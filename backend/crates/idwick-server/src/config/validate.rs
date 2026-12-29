@@ -12,10 +12,10 @@ use time::OffsetDateTime;
 
 use super::security::validate_impersonation_config;
 use super::{
-    AppConfig, RuntimeConfig, TelegramRuntimeConfig, default_ui_dir, validate_anti_abuse_config,
-    validate_branding, validate_email_config, validate_password_config, validate_privacy_config,
-    validate_registration_config, validate_security_alerts_config, validate_security_config,
-    validate_webauthn_config,
+    AppConfig, DatabaseBackend, RuntimeConfig, TelegramRuntimeConfig, default_ui_dir,
+    validate_anti_abuse_config, validate_branding, validate_email_config, validate_password_config,
+    validate_privacy_config, validate_registration_config, validate_security_alerts_config,
+    validate_security_config, validate_webauthn_config,
 };
 
 impl AppConfig {
@@ -33,14 +33,24 @@ impl AppConfig {
         if require_database && self.database.url.expose_secret().trim().is_empty() {
             anyhow::bail!("database.url (or DATABASE_URL) must be configured");
         }
+        if let Some(db_backend) = self.database_backend()?
+            && db_backend == DatabaseBackend::Sqlite
+        {
+            #[cfg(not(feature = "sqlite"))]
+            {
+                anyhow::bail!(
+                    "database.url uses sqlite://, but idwick was compiled without the 'sqlite' feature"
+                );
+            }
+        }
         if self.database.max_connections == 0 {
             anyhow::bail!("database.max_connections must be greater than zero");
         }
         if self.database.connect_timeout_secs == 0 {
             anyhow::bail!("database.connect_timeout_secs must be greater than zero");
         }
-        if require_valkey && self.valkey.url.expose_secret().trim().is_empty() {
-            anyhow::bail!("valkey.url (or VALKEY_URL) must be configured");
+        if require_valkey {
+            let _ = self.resolved_cache_backend()?;
         }
         if self.valkey.command_timeout_secs == 0 {
             anyhow::bail!("valkey.command_timeout_secs must be greater than zero");

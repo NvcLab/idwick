@@ -29,7 +29,7 @@ Use it as a headless API behind your own frontend (`SERVE_UI=false`), serve the 
 1. **API first, optional UI.** Every authentication, OIDC, and profile flow has an OpenAPI 3.1 endpoint (`v0.2+`). Run backend-only (`SERVE_UI=false`) behind your own frontend, or serve the built-in React + Vite SPA from the same container (`SERVE_UI=true`).
 2. **No custom cryptography.** OIDC/PKCE (`S256`), JWT/JWKS (`EdDSA` default), versioned KEK encryption at rest (`AES-256-GCM`), `Argon2id`, WebAuthn/Passkeys, and constant-time HMAC use vetted Rust crates (`aws-lc-rs`, `jsonwebtoken`, `aes-gcm`).
 3. **Automated security tests.** The test suite covers exact `redirect_uri` matching, required PKCE `S256`, single-use `GETDEL` authorization codes, rotating refresh tokens with family-wide reuse detection, `TRUSTED_PROXIES` rate limiting, and log scrubbing.
-4. **Homelab-ready deployment.** The default `docker-compose.yml` starts isolated `postgres:18-alpine` and `valkey/valkey:9-alpine` containers on an `internal: true` network with no exposed database ports. If you already run PostgreSQL 16+ and Valkey or Redis, point `DATABASE_URL` and `VALKEY_URL` at them with `docker-compose.external.yml`.
+4. **Homelab-ready deployment.** Run the single-container zero-dependency `docker-compose.sqlite.yml` (~15 MB RAM, embedded SQLite WAL + in-memory cache, single-instance), start the default `docker-compose.yml` isolated `postgres:18-alpine` + `valkey/valkey:9-alpine` stack on an `internal: true` network with no exposed database ports, or point `DATABASE_URL` and `VALKEY_URL` at existing infrastructure with `docker-compose.external.yml`.
 
 ---
 
@@ -39,7 +39,7 @@ idwick is a 6-crate hexagonal Rust Cargo workspace (see [`docs/architecture.md`]
 
 - `idwick-core`: domain types, UUIDv7 IDs, repository/cache/cipher ports, `UnitOfWork`, `ClaimsEnricher`, `AuthPolicy` (no I/O).
 - `idwick-crypto`: `EdDSA` (`Ed25519`) JWT/JWKS, versioned `AES-256-GCM` KEK cipher, key rotation (`active` -> `verify_only` -> `retired`).
-- `idwick-storage`: PostgreSQL 16+ (`sqlx`), Valkey 9 (`redis-rs`), and in-memory test adapters; `pg_advisory_lock` client sync and retention cleanup.
+- `idwick-storage`: PostgreSQL 16+ (`sqlx`), embedded SQLite WAL (`sqlx` with bundled `libsqlite3-sys`), Valkey 9 (`redis-rs`), and in-memory adapters; transactional client sync and retention cleanup.
 - `idwick-oidc`: OIDC Discovery, `/oauth/authorize`, `/oauth/token`, `/oauth/userinfo`, `/oauth/revoke`, and `/oauth/logout` (RP-Initiated Logout).
 - `idwick-providers`: `IdentityProvider` registry for Google, GitHub, Discord, Apple, custom OIDC, multi-bot Telegram Auth, Passkeys/WebAuthn, SMTP Email (Magic Links, OTP), optional `Argon2id` passwords with HIBP checks, and 2FA.
 - `idwick-server`: `axum` HTTP server, `ArcSwap<RuntimeConfig>`, hybrid Valkey + local `governor` rate limiter, and `clap` CLI (`serve`, `doctor`, `keys generate-kek`, `keys rotate`).
@@ -61,6 +61,10 @@ docker compose pull && docker compose up -d
 
 # Option B: Build locally from source
 docker compose up -d --build
+
+# Option C: Zero-dependency single-container SQLite WAL stack (single-instance, no Postgres/Valkey)
+# Only MASTER_ENCRYPTION_KEY and OIDC_ISSUER are required in .env
+docker compose -f docker-compose.sqlite.yml pull && docker compose -f docker-compose.sqlite.yml up -d
 
 # Run pre-flight diagnostics or rotate OIDC signing keys without downtime
 docker compose exec idwick idwick doctor

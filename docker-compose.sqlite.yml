@@ -1,0 +1,64 @@
+# Single-container, zero-external-dependency stack for idwick using embedded
+# SQLite WAL storage (`/data/idwick.db`) and in-memory cache/rate limiting.
+#
+# Ideal for homelabs, personal servers, and small single-node deployments (~15 MB RAM).
+# IMPORTANT: Single-instance only — do not run multiple replicas against SQLite
+# or in-memory cache. Use `docker-compose.yml` (PostgreSQL + Valkey) for multi-replica HA.
+#
+# Usage:
+#   cp .env.example .env
+#   # Set MASTER_ENCRYPTION_KEY and OIDC_ISSUER in .env
+#   docker compose -f docker-compose.sqlite.yml up -d
+
+services:
+  idwick:
+    image: ${IDWICK_IMAGE:-ghcr.io/nvclab/idwick:latest}
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    stop_grace_period: 15s
+    user: "10001:10001"
+    read_only: true
+    pids_limit: 128
+    mem_limit: 256m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    ports:
+      - "${IDWICK_BIND_ADDR:-127.0.0.1}:${IDWICK_BIND_PORT:-8080}:8080"
+    volumes:
+      - idwick-data:/data
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      DATABASE_URL: "sqlite:///data/idwick.db"
+      SERVE_UI: "${SERVE_UI:-true}"
+      ENABLE_DOCS: "${ENABLE_DOCS:-false}"
+      MASTER_ENCRYPTION_KEY: "${MASTER_ENCRYPTION_KEY:-}"
+      OIDC_ISSUER: "${OIDC_ISSUER:-}"
+      TRUSTED_PROXIES: "${TRUSTED_PROXIES:-}"
+      CLIENT_IP_HEADER: "${CLIENT_IP_HEADER:-}"
+      FORWARD_AUTH_ALLOWED_ORIGINS: "${FORWARD_AUTH_ALLOWED_ORIGINS:-}"
+      INTERNAL_API_KEY: "${INTERNAL_API_KEY:-}"
+      AUDIT_RETENTION_DAYS: "${AUDIT_RETENTION_DAYS:-}"
+      BRAND_NAME: "${BRAND_NAME:-}"
+      BRAND_LOGO_URL: "${BRAND_LOGO_URL:-}"
+      BRAND_PRIMARY_COLOR: "${BRAND_PRIMARY_COLOR:-}"
+      BRAND_DEFAULT_THEME: "${BRAND_DEFAULT_THEME:-}"
+      LOG_LEVEL: "${LOG_LEVEL:-info}"
+      IDWICK_OBSERVABILITY__LOG_FORMAT: "${IDWICK_OBSERVABILITY__LOG_FORMAT:-json}"
+      METRICS_ENABLED: "${METRICS_ENABLED:-false}"
+      METRICS_HOST: "${METRICS_HOST:-127.0.0.1}"
+      METRICS_PORT: "${METRICS_PORT:-9090}"
+      SENTRY_DSN: "${SENTRY_DSN:-}"
+      SENTRY_ENVIRONMENT: "${SENTRY_ENVIRONMENT:-}"
+      SENTRY_TRACES_SAMPLE_RATE: "${SENTRY_TRACES_SAMPLE_RATE:-0.0}"
+      IDWICK_CONFIG: "${IDWICK_CONFIG:-}"
+
+volumes:
+  idwick-data:

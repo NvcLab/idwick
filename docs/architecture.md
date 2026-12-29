@@ -25,10 +25,12 @@ idwick/
 │       │
 │       ├── idwick-storage/           # Interchangeable storage & cache adapters
 │       │   ├── migrations/           # SQLx migrations (PostgreSQL 16+ compatible)
+│       │   ├── migrations_sqlite/    # Consolidated SQLx migrations (embedded SQLite WAL)
 │       │   └── src/
 │       │       ├── postgres/         # SQLx PostgreSQL repositories + UnitOfWork transactions
+│       │       ├── sqlite/           # SQLx SQLite WAL adapter (single-writer BEGIN IMMEDIATE + concurrent reader pool)
 │       │       ├── valkey/           # redis-rs Valkey/Redis CacheStore + sliding-window rate limiter
-│       │       └── memory/           # In-memory adapters for fast, Docker-free unit tests
+│       │       └── memory/           # In-memory adapters for fast tests & single-instance SQLite mode
 │       │
 │       ├── idwick-oidc/              # Pure OIDC Provider domain service (depends only on idwick-core + idwick-crypto)
 │       │   └── src/                  # Discovery, JWKS, Authorize, Token, Refresh Reuse Detection, UserInfo, Revoke
@@ -62,6 +64,7 @@ idwick/
 │
 ├── docker-compose.yml                # Default isolated stack (idwick + dedicated postgres:18-alpine + valkey:9-alpine)
 ├── docker-compose.external.yml       # Optional override for external PostgreSQL 16+ / Valkey/Redis
+├── docker-compose.sqlite.yml         # Single-container zero-dependency stack (embedded SQLite WAL + in-memory cache)
 └── Dockerfile                        # Multi-stage distroless image (non-root, read-only, no Node.js runtime)
 ```
 
@@ -84,6 +87,7 @@ idwick/
 ## 3. Storage, cache, and deployment defaults
 
 - **Default Compose stack:** `docker-compose.yml` runs dedicated `postgres:18-alpine` and `valkey/valkey:9-alpine` (`--save "" --appendonly no`) inside an `internal: true` Docker network with no host ports exposed.
+- **Single-container SQLite WAL mode:** `docker-compose.sqlite.yml` runs a single `idwick` container with `DATABASE_URL=sqlite:///data/idwick.db` using `idwick-storage::sqlite` (bundled `libsqlite3-sys`, `journal_mode = WAL`, `foreign_keys = ON`, `busy_timeout = 5000`, `synchronous = NORMAL`, `temp_store = MEMORY`, dedicated single-writer `BEGIN IMMEDIATE` pool + concurrent read-only pool). When `VALKEY_URL` is unset with `sqlite://`, idwick automatically selects `MemoryCache`, local `governor` rate limiting, and in-process `SessionEventHub` broadcast (single-instance only; `postgres://` without `VALKEY_URL` still fails fast unless `CACHE_BACKEND=memory` is explicitly set).
 - **External infrastructure:** Set `DATABASE_URL` and `VALKEY_URL` to connect to existing PostgreSQL 16+ (UUIDv7 generated in Rust via `uuid::Uuid::now_v7()`) and any RESP-compatible cache (Valkey 8/9, Redis 7/8, Dragonfly, Garnet).
 - **No telemetry:** `idwick` sends no outbound telemetry. Observability comes from internal Prometheus `/metrics` (no PII labels), `audit_logs`, JSON logs, and optional Sentry/GlitchTip reporting with secret scrubbing.
 

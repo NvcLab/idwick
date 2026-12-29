@@ -244,6 +244,7 @@ fn config_fails_fast_when_master_encryption_key_missing_or_invalid() {
             url: SecretString::from("redis://localhost:6379"),
             command_timeout_secs: 3,
         },
+        cache: idwick_server::config::CacheConfig::default(),
         crypto: CryptoConfig {
             master_encryption_key: SecretString::from(""),
             kek_version: 1,

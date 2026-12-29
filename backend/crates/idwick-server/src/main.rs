@@ -17,7 +17,7 @@ use idwick_providers::DevMockProvider;
 use idwick_server::cli::{
     DEV_SANDBOX_CLIENT_ID, change_user_role_cli, seed_dev_sandbox, validate_dev_mode_safety,
 };
-use idwick_server::config::AppConfig;
+use idwick_server::config::{AppConfig, DatabaseBackend, ResolvedCacheBackend};
 use idwick_server::http::rate_limit::HybridRateLimiter;
 use idwick_server::observability::{
     Metrics, MetricsEventBus, build_metrics_router, init_otlp, init_sentry, init_tracing,
@@ -26,6 +26,8 @@ use idwick_server::outbox::{OutboxDispatcher, spawn_outbox_dispatcher_task};
 use idwick_server::session_events::{MAX_SSE_GLOBAL, MAX_SSE_PER_SESSION, SessionEventHub};
 use idwick_server::state::AppState;
 use idwick_server::{build_router, shutdown_signal};
+#[cfg(feature = "sqlite")]
+use idwick_storage::SqliteStorage;
 use idwick_storage::{
     MemoryCache, MemoryStorage, PostgresStorage, RetentionCleanupConfig, ValkeyCache,
     spawn_retention_cleanup_task,
@@ -56,7 +58,7 @@ enum Command {
         #[arg(long)]
         allow_unsafe_dev_bind: bool,
     },
-    /// Run pre-flight diagnostics (config, KEK, PostgreSQL, Valkey).
+    /// Run pre-flight diagnostics (config, KEK, database, cache).
     Doctor,
     /// Manage asymmetric OIDC signing keys and Key Encryption Keys (KEK).
     Keys {
@@ -177,13 +179,171 @@ fn run_keys_generate_kek(format: KekOutputFormat) -> anyhow::Result<()> {
     Ok(())
 }
 
+enum StorageHandle {
+    Postgres(Arc<PostgresStorage>),
+    #[cfg(feature = "sqlite")]
+    Sqlite(Arc<SqliteStorage>),
+    Memory(Arc<MemoryStorage>),
+}
+
+impl StorageHandle {
+    async fn connect(
+        config: &AppConfig,
+        max_connections: u32,
+        lazy_postgres: bool,
+        allow_dev_memory: bool,
+    ) -> anyhow::Result<Self> {
+        let Some(backend) = config.database_backend()? else {
+            if allow_dev_memory {
+                return Ok(Self::Memory(Arc::new(MemoryStorage::new())));
+            }
+            anyhow::bail!("database.url (or DATABASE_URL) must be configured");
+        };
+
+        match backend {
+            DatabaseBackend::Postgres => {
+                let pg = if lazy_postgres {
+                    PostgresStorage::connect_lazy(
+                        config.database.url.expose_secret(),
+                        max_connections,
+                        config.db_connect_timeout(),
+                    )
+                    .context("failed to initialize postgres pool")?
+                } else {
+                    PostgresStorage::connect(
+                        config.database.url.expose_secret(),
+                        max_connections,
+                        config.db_connect_timeout(),
+                    )
+                    .await
+                    .context("failed to connect to postgres")?
+                };
+                Ok(Self::Postgres(Arc::new(pg)))
+            }
+            DatabaseBackend::Sqlite => {
+                #[cfg(feature = "sqlite")]
+                {
+                    let sqlite = SqliteStorage::connect(
+                        config.database.url.expose_secret(),
+                        max_connections,
+                        config.db_connect_timeout(),
+                    )
+                    .await
+                    .context("failed to initialize sqlite WAL storage")?;
+                    Ok(Self::Sqlite(Arc::new(sqlite)))
+                }
+                #[cfg(not(feature = "sqlite"))]
+                {
+                    anyhow::bail!(
+                        "database.url uses sqlite://, but idwick was compiled without the 'sqlite' feature"
+                    );
+                }
+            }
+        }
+    }
+
+    fn as_storage(&self) -> Arc<dyn Storage> {
+        match self {
+            Self::Postgres(pg) => Arc::clone(pg) as Arc<dyn Storage>,
+            #[cfg(feature = "sqlite")]
+            Self::Sqlite(sqlite) => Arc::clone(sqlite) as Arc<dyn Storage>,
+            Self::Memory(mem) => Arc::clone(mem) as Arc<dyn Storage>,
+        }
+    }
+
+    const fn backend_name(&self) -> &'static str {
+        match self {
+            Self::Postgres(_) => "postgres",
+            #[cfg(feature = "sqlite")]
+            Self::Sqlite(_) => "sqlite",
+            Self::Memory(_) => "memory",
+        }
+    }
+
+    async fn migrate(&self) -> anyhow::Result<()> {
+        match self {
+            Self::Postgres(pg) => pg
+                .migrate()
+                .await
+                .context("failed to apply PostgreSQL migrations"),
+            #[cfg(feature = "sqlite")]
+            Self::Sqlite(sqlite) => sqlite
+                .migrate()
+                .await
+                .context("failed to apply SQLite migrations"),
+            Self::Memory(_) => Ok(()),
+        }
+    }
+
+    async fn close(&self) {
+        match self {
+            Self::Postgres(pg) => pg.close().await,
+            #[cfg(feature = "sqlite")]
+            Self::Sqlite(sqlite) => sqlite.close().await,
+            Self::Memory(_) => {}
+        }
+    }
+}
+
+enum CacheHandle {
+    Valkey(Arc<ValkeyCache>),
+    Memory(Arc<MemoryCache>),
+}
+
+impl CacheHandle {
+    async fn connect(config: &AppConfig) -> anyhow::Result<Self> {
+        match config.resolved_cache_backend()? {
+            ResolvedCacheBackend::Valkey => {
+                let vk = ValkeyCache::connect(
+                    config.valkey.url.expose_secret(),
+                    config.valkey_command_timeout(),
+                )
+                .await
+                .context("failed to initialize valkey client")?;
+                Ok(Self::Valkey(Arc::new(vk)))
+            }
+            ResolvedCacheBackend::Memory => Ok(Self::Memory(Arc::new(MemoryCache::new()))),
+        }
+    }
+
+    fn as_cache(&self) -> Arc<dyn CacheStore> {
+        match self {
+            Self::Valkey(vk) => Arc::clone(vk) as Arc<dyn CacheStore>,
+            Self::Memory(mem) => Arc::clone(mem) as Arc<dyn CacheStore>,
+        }
+    }
+
+    fn valkey(&self) -> Option<&Arc<ValkeyCache>> {
+        match self {
+            Self::Valkey(vk) => Some(vk),
+            Self::Memory(_) => None,
+        }
+    }
+
+    async fn close(&self) {
+        if let Self::Valkey(vk) = self {
+            vk.quit().await;
+        }
+    }
+}
+
 async fn run_doctor(config_path: Option<&std::path::Path>) -> anyhow::Result<()> {
     let config = match AppConfig::load(config_path) {
         Ok(cfg) => {
+            let storage_backend = cfg
+                .database_backend()
+                .ok()
+                .flatten()
+                .map_or("unknown", DatabaseBackend::as_str);
+            let cache_backend = cfg
+                .resolved_cache_backend()
+                .map_or("unknown", ResolvedCacheBackend::as_str);
             println!(
-                "[OK] Configuration & KEK valid (issuer={}, kek_version={}, serve_ui={}, trusted_proxies={})",
+                "[OK] Configuration & KEK valid (issuer={}, kek_version={}, storage_backend={}, cache_backend={}, serve_ui={}, trusted_proxies={})",
                 cfg.oidc.issuer,
                 cfg.crypto.kek_version,
+                storage_backend,
+                cache_backend,
                 cfg.server.serve_ui,
                 cfg.proxy.trusted_proxies.len(),
             );
@@ -195,49 +355,58 @@ async fn run_doctor(config_path: Option<&std::path::Path>) -> anyhow::Result<()>
         }
     };
 
+    let db_backend = config.database_backend()?;
+    let cache_backend = config.resolved_cache_backend()?;
+
+    if db_backend == Some(DatabaseBackend::Sqlite) || cache_backend == ResolvedCacheBackend::Memory
+    {
+        println!(
+            "[WARN] Single-instance mode active (storage_backend={}, cache_backend={}): do not run multiple replicas against SQLite or in-memory cache",
+            db_backend.map_or("none", DatabaseBackend::as_str),
+            cache_backend.as_str(),
+        );
+    }
+
     let mut failures: u8 = 0;
 
-    match PostgresStorage::connect(
-        config.database.url.expose_secret(),
-        1,
-        config.db_connect_timeout(),
-    )
-    .await
-    {
-        Ok(pg) => {
-            match pg.health_check().await {
-                Ok(()) => println!("[OK] PostgreSQL reachable and healthy"),
+    match StorageHandle::connect(&config, 1, false, false).await {
+        Ok(handle) => {
+            let label = match handle.backend_name() {
+                "sqlite" => "SQLite WAL",
+                _ => "PostgreSQL",
+            };
+            match handle.as_storage().health_check().await {
+                Ok(()) => println!("[OK] {label} storage reachable and healthy"),
                 Err(err) => {
-                    eprintln!("[FAIL] PostgreSQL health check failed: {err}");
+                    eprintln!("[FAIL] {label} storage health check failed: {err}");
                     failures = failures.saturating_add(1);
                 }
             }
-            pg.close().await;
+            handle.close().await;
         }
         Err(err) => {
-            eprintln!("[FAIL] PostgreSQL connection failed: {err}");
+            eprintln!("[FAIL] Storage connection failed: {err:#}");
             failures = failures.saturating_add(1);
         }
     }
 
-    match ValkeyCache::connect(
-        config.valkey.url.expose_secret(),
-        config.valkey_command_timeout(),
-    )
-    .await
-    {
-        Ok(valkey) => {
-            match valkey.health_check().await {
-                Ok(()) => println!("[OK] Valkey/RESP cache reachable and healthy"),
+    match CacheHandle::connect(&config).await {
+        Ok(handle) => {
+            let label = match handle {
+                CacheHandle::Valkey(_) => "Valkey/RESP",
+                CacheHandle::Memory(_) => "In-memory",
+            };
+            match handle.as_cache().health_check().await {
+                Ok(()) => println!("[OK] {label} cache reachable and healthy"),
                 Err(err) => {
-                    eprintln!("[FAIL] Valkey/RESP cache health check failed: {err}");
+                    eprintln!("[FAIL] {label} cache health check failed: {err}");
                     failures = failures.saturating_add(1);
                 }
             }
-            let _ = tokio::time::timeout(Duration::from_secs(3), valkey.quit()).await;
+            let _ = tokio::time::timeout(Duration::from_secs(3), handle.close()).await;
         }
         Err(err) => {
-            eprintln!("[FAIL] Valkey/RESP client initialization failed: {err}");
+            eprintln!("[FAIL] Cache client initialization failed: {err:#}");
             failures = failures.saturating_add(1);
         }
     }
@@ -266,27 +435,23 @@ async fn run_keys_rotate(
         tracing::info!("Sentry / GlitchTip error reporting enabled (strict PII scrubber active)");
     }
 
-    let pg_storage = Arc::new(
-        PostgresStorage::connect(
-            config.database.url.expose_secret(),
-            config.database.max_connections.min(2),
-            config.db_connect_timeout(),
-        )
-        .await
-        .context("failed to connect to postgres for key rotation")?,
-    );
+    let storage_handle = StorageHandle::connect(
+        &config,
+        config.database.max_connections.min(2),
+        false,
+        false,
+    )
+    .await
+    .context("failed to connect to storage for key rotation")?;
 
     if config.database.run_migrations {
-        pg_storage
-            .migrate()
-            .await
-            .context("failed to apply database migrations")?;
+        storage_handle.migrate().await?;
     }
 
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let cipher: Arc<dyn KeyCipher> = Arc::new(config.build_key_cipher()?);
     let policy = config.key_rotation_policy()?;
-    let key_manager = KeyManager::new(pg_storage.clone(), cipher, clock, policy);
+    let key_manager = KeyManager::new(storage_handle.as_storage(), cipher, clock, policy);
 
     let result = key_manager
         .rotate_for(algorithm)
@@ -304,7 +469,7 @@ async fn run_keys_rotate(
         result.retired_kids.len(),
     );
 
-    pg_storage.close().await;
+    storage_handle.close().await;
     Ok(())
 }
 
@@ -314,24 +479,23 @@ async fn run_admin_role_change(
     target_role: UserRole,
 ) -> anyhow::Result<()> {
     let config = AppConfig::load_for_admin_cli(config_path)?;
-    let pg_storage = PostgresStorage::connect(
-        config.database.url.expose_secret(),
+    let storage_handle = StorageHandle::connect(
+        &config,
         config.database.max_connections.min(2),
-        config.db_connect_timeout(),
+        false,
+        false,
     )
     .await
-    .context("failed to connect to postgres for admin command")?;
+    .context("failed to connect to storage for admin command")?;
 
     if config.database.run_migrations {
-        pg_storage
-            .migrate()
-            .await
-            .context("failed to apply database migrations")?;
+        storage_handle.migrate().await?;
     }
 
     let clock = SystemClock;
-    let result = change_user_role_cli(&pg_storage, &clock, identifier, target_role).await;
-    pg_storage.close().await;
+    let storage = storage_handle.as_storage();
+    let result = change_user_role_cli(storage.as_ref(), &clock, identifier, target_role).await;
+    storage_handle.close().await;
     let result = result?;
 
     println!(
@@ -393,28 +557,12 @@ async fn run_server(
     };
     let rotation_policy = config.key_rotation_policy()?;
 
-    let mut pg_shutdown_handle: Option<Arc<PostgresStorage>> = None;
-    let storage: Arc<dyn Storage> =
-        if dev_mode && config.database.url.expose_secret().trim().is_empty() {
-            Arc::new(MemoryStorage::new())
-        } else {
-            let pg_storage = Arc::new(
-                PostgresStorage::connect_lazy(
-                    config.database.url.expose_secret(),
-                    config.database.max_connections,
-                    config.db_connect_timeout(),
-                )
-                .context("failed to initialize postgres pool")?,
-            );
-            if config.database.run_migrations {
-                pg_storage
-                    .migrate()
-                    .await
-                    .context("failed to apply database migrations")?;
-            }
-            pg_shutdown_handle = Some(Arc::clone(&pg_storage));
-            pg_storage
-        };
+    let storage_handle =
+        StorageHandle::connect(&config, config.database.max_connections, true, dev_mode).await?;
+    if config.database.run_migrations {
+        storage_handle.migrate().await?;
+    }
+    let storage = storage_handle.as_storage();
 
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
 
@@ -445,22 +593,46 @@ async fn run_server(
             .context("failed to synchronize declarative telegram_bots")?;
     }
 
-    let mut valkey_shutdown_handle: Option<Arc<ValkeyCache>> = None;
-    let cache: Arc<dyn CacheStore> =
-        if dev_mode && config.valkey.url.expose_secret().trim().is_empty() {
-            Arc::new(MemoryCache::new())
-        } else {
-            let valkey_cache = Arc::new(
-                ValkeyCache::connect(
-                    config.valkey.url.expose_secret(),
-                    config.valkey_command_timeout(),
-                )
-                .await
-                .context("failed to initialize valkey client")?,
-            );
-            valkey_shutdown_handle = Some(Arc::clone(&valkey_cache));
-            valkey_cache
-        };
+    let cache_handle = CacheHandle::connect(&config).await?;
+    let cache = cache_handle.as_cache();
+
+    let storage_backend_name = storage_handle.backend_name();
+    let cache_backend_name = match cache_handle {
+        CacheHandle::Valkey(_) => "valkey",
+        CacheHandle::Memory(_) => "memory",
+    };
+    if !dev_mode {
+        match (storage_backend_name, cache_backend_name) {
+            ("sqlite", "memory") => {
+                tracing::warn!(
+                    storage_backend = storage_backend_name,
+                    cache_backend = cache_backend_name,
+                    "running in single-instance SQLite + in-memory cache mode; do not run multiple replicas"
+                );
+            }
+            ("sqlite", "valkey") => {
+                tracing::warn!(
+                    storage_backend = storage_backend_name,
+                    cache_backend = cache_backend_name,
+                    "running with single-file SQLite WAL storage; single-instance only — do not run multiple replicas"
+                );
+            }
+            ("postgres", "memory") => {
+                tracing::warn!(
+                    storage_backend = storage_backend_name,
+                    cache_backend = cache_backend_name,
+                    "running with single-instance memory cache (CACHE_BACKEND=memory); do not run multiple replicas"
+                );
+            }
+            _ => {
+                tracing::info!(
+                    storage_backend = storage_backend_name,
+                    cache_backend = cache_backend_name,
+                    "storage and cache backends initialized"
+                );
+            }
+        }
+    }
 
     let runtime_cfg = config.runtime_config()?;
     let metrics = Arc::new(Metrics::new());
@@ -539,8 +711,8 @@ async fn run_server(
         worker_shutdown_rx.clone(),
     );
 
-    let remote_session_publisher: Option<Arc<dyn SessionEventPublisher>> = valkey_shutdown_handle
-        .as_ref()
+    let remote_session_publisher: Option<Arc<dyn SessionEventPublisher>> = cache_handle
+        .valkey()
         .map(|vk| Arc::clone(vk) as Arc<dyn SessionEventPublisher>);
     let (session_events_hub, session_events_tx) = SessionEventHub::with_config(
         MAX_SSE_PER_SESSION,
@@ -549,7 +721,7 @@ async fn run_server(
         worker_shutdown_rx.clone(),
     );
     let session_events = Arc::new(session_events_hub);
-    let mut valkey_pubsub_handle = valkey_shutdown_handle.as_ref().map(|vk| {
+    let mut valkey_pubsub_handle = cache_handle.valkey().map(|vk| {
         vk.spawn_session_events_subscriber(session_events_tx, worker_shutdown_rx.clone())
     });
 
@@ -669,19 +841,17 @@ async fn run_server(
         tracing::warn!("timed out waiting for valkey pubsub subscriber shutdown; aborting task");
         handle.abort();
     }
-    if let Some(valkey_cache) = valkey_shutdown_handle
-        && tokio::time::timeout(shutdown_timeout, valkey_cache.quit())
-            .await
-            .is_err()
+    if tokio::time::timeout(shutdown_timeout, cache_handle.close())
+        .await
+        .is_err()
     {
-        tracing::warn!("timed out waiting for valkey client shutdown");
+        tracing::warn!("timed out waiting for cache client shutdown");
     }
-    if let Some(pg_storage) = pg_shutdown_handle
-        && tokio::time::timeout(shutdown_timeout, pg_storage.close())
-            .await
-            .is_err()
+    if tokio::time::timeout(shutdown_timeout, storage_handle.close())
+        .await
+        .is_err()
     {
-        tracing::warn!("timed out waiting for postgres pool shutdown");
+        tracing::warn!("timed out waiting for storage pool shutdown");
     }
     if let Some(ref mut guard) = otlp_guard {
         guard.shutdown();
