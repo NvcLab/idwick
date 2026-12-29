@@ -11,17 +11,24 @@ import {
   RefreshCw,
   Search,
   Server,
+  Sparkles,
   Trash2,
   X,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router'
 import { toast } from '@/components/ui/toast'
-import { normalizeApiError, type AdminClientDto, type NormalizedApiError } from '@/api/client'
+import {
+  normalizeApiError,
+  type AdminClientDto,
+  type AdminClientPresetDto,
+  type NormalizedApiError,
+} from '@/api/client'
 import {
   createClient,
   deleteClient,
   listClients,
+  renderClientPreset,
   rotateClientSecret,
   updateClient,
 } from '@/api/generated'
@@ -43,8 +50,14 @@ import {
   ClientFormDialog,
   type ClientFormValues,
 } from '@/features/admin/clients/ClientFormDialog'
+import { ClientPresetDialog } from '@/features/admin/clients/ClientPresetDialog'
 import { ClientQuickstartSheet } from '@/features/admin/clients/ClientQuickstartSheet'
 import { ClientSecretDialog } from '@/features/admin/clients/ClientSecretDialog'
+import { buildClientFormValuesFromRenderedPreset } from '@/features/admin/clients/preset-utils'
+import {
+  PresetGuideDialog,
+  type PresetGuideState,
+} from '@/features/admin/clients/PresetGuideDialog'
 import { cn } from '@/lib/utils'
 
 type ClientTypeFilter = 'all' | 'public' | 'confidential'
@@ -58,6 +71,15 @@ export function ClientsPage() {
   const [typeFilter, setTypeFilter] = useState<ClientTypeFilter>('all')
   const [formOpen, setFormOpen] = useState(() => searchParams.get('new') === '1')
   const [editingClient, setEditingClient] = useState<AdminClientDto | null>(null)
+  const [presetPickerOpen, setPresetPickerOpen] = useState(false)
+  const [presetInitialValues, setPresetInitialValues] =
+    useState<Partial<ClientFormValues> | null>(null)
+  const [pendingPresetContext, setPendingPresetContext] = useState<{
+    preset: AdminClientPresetDto
+    appUrl: string
+    enabledOptionalRedirects: string[]
+  } | null>(null)
+  const [presetGuide, setPresetGuide] = useState<PresetGuideState | null>(null)
   const [formError, setFormError] = useState<NormalizedApiError | null>(null)
   const [pageError, setPageError] = useState<NormalizedApiError | null>(null)
   const [revealedSecret, setRevealedSecret] = useState<{ clientId: string; value: string } | null>(
@@ -113,11 +135,36 @@ export function ClientsPage() {
       }
       return res.data
     },
-    onSuccess: (data) => {
+    onSuccess: async (data) => {
       setFormOpen(false)
       setFormError(null)
+      setPresetInitialValues(null)
       toast.success(t('admin.clients.createdToast'))
       void queryClient.invalidateQueries({ queryKey: ['admin-clients'] })
+
+      const presetCtx = pendingPresetContext
+      setPendingPresetContext(null)
+      if (presetCtx) {
+        try {
+          const renderedRes = await renderClientPreset(presetCtx.preset.id, {
+            app_url: presetCtx.appUrl,
+            client_id: data.client.client_id,
+            client_secret: data.client_secret ?? undefined,
+            enabled_optional_redirects: presetCtx.enabledOptionalRedirects,
+          })
+          if (renderedRes.status === 200) {
+            setPresetGuide({
+              preset: presetCtx.preset,
+              rendered: renderedRes.data,
+              clientSecret: data.client_secret ?? null,
+            })
+            return
+          }
+        } catch {
+          // Fall back to showing the one-time secret dialog so the secret is never lost.
+        }
+      }
+
       if (data.client_secret) {
         setRevealedSecret({ clientId: data.client.client_id, value: data.client_secret })
       }
@@ -384,6 +431,8 @@ export function ClientsPage() {
 
   const openCreate = () => {
     setEditingClient(null)
+    setPresetInitialValues(null)
+    setPendingPresetContext(null)
     setFormError(null)
     setFormOpen(true)
   }
@@ -421,6 +470,15 @@ export function ClientsPage() {
               aria-hidden="true"
             />
             {t('common.refresh')}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => setPresetPickerOpen(true)}
+          >
+            <Sparkles className="size-3.5 text-primary" aria-hidden="true" />
+            {t('admin.clients.presets.addFromPreset')}
           </Button>
           <Button
             type="button"
@@ -658,12 +716,15 @@ export function ClientsPage() {
       <ClientFormDialog
         open={formOpen}
         editingClient={editingClient}
+        initialValues={presetInitialValues}
         error={formError}
         isPending={createMutation.isPending || updateMutation.isPending}
         onOpenChange={(open) => {
           setFormOpen(open)
           if (!open) {
             setEditingClient(null)
+            setPresetInitialValues(null)
+            setPendingPresetContext(null)
             setFormError(null)
           }
         }}
@@ -675,6 +736,23 @@ export function ClientsPage() {
           }
         }}
       />
+
+      <ClientPresetDialog
+        open={presetPickerOpen}
+        onOpenChange={setPresetPickerOpen}
+        onApplyOidcPreset={({ preset, rendered, appUrl, enabledOptionalRedirects }) => {
+          setEditingClient(null)
+          setFormError(null)
+          setPresetInitialValues(buildClientFormValuesFromRenderedPreset(preset, rendered))
+          setPendingPresetContext({ preset, appUrl, enabledOptionalRedirects })
+          setFormOpen(true)
+        }}
+        onShowForwardAuthGuide={({ preset, rendered }) => {
+          setPresetGuide({ preset, rendered, clientSecret: null })
+        }}
+      />
+
+      <PresetGuideDialog guide={presetGuide} onClose={() => setPresetGuide(null)} />
 
       <ClientSecretDialog secret={revealedSecret} onClose={() => setRevealedSecret(null)} />
 

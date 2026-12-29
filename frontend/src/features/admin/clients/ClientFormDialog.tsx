@@ -37,6 +37,7 @@ import {
   parseLines,
   SIGNING_ALGORITHMS,
 } from '@/features/admin/clients/client-utils'
+import { isValidOAuthRedirectUri } from '@/features/admin/clients/preset-utils'
 import { cn } from '@/lib/utils'
 
 const clientFormSchema = z
@@ -58,14 +59,23 @@ const clientFormSchema = z
     default_acr_value: z.enum(['none', 'urn:idwick:aal:1', 'urn:idwick:aal:2']),
   })
   .superRefine((data, ctx) => {
+    const parsedRedirects = parseLines(data.redirect_uris)
     if (
       data.allowed_grants.includes(GRANT_AUTHORIZATION_CODE) &&
-      parseLines(data.redirect_uris).length === 0
+      parsedRedirects.length === 0
     ) {
       ctx.addIssue({
         code: 'custom',
         path: ['redirect_uris'],
         message: 'redirectUrisRequired',
+      })
+      return
+    }
+    if (parsedRedirects.some((uri) => !isValidOAuthRedirectUri(uri))) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['redirect_uris'],
+        message: 'invalidRedirectUri',
       })
     }
   })
@@ -75,6 +85,7 @@ export type ClientFormValues = z.infer<typeof clientFormSchema>
 interface ClientFormDialogProps {
   open: boolean
   editingClient: AdminClientDto | null
+  initialValues?: Partial<ClientFormValues> | null
   error: NormalizedApiError | null
   isPending: boolean
   onOpenChange: (open: boolean) => void
@@ -84,6 +95,7 @@ interface ClientFormDialogProps {
 export function ClientFormDialog({
   open,
   editingClient,
+  initialValues,
   error,
   isPending,
   onOpenChange,
@@ -146,21 +158,22 @@ export function ClientFormDialog({
       })
     } else {
       form.reset({
-        client_id: '',
-        name: '',
-        is_public: true,
-        allowed_grants: [...DEFAULT_ALLOWED_GRANTS],
-        signing_algorithm: 'EdDSA',
-        redirect_uris: '',
-        post_logout_redirect_uris: '',
-        allowed_scopes: 'openid profile email',
-        backchannel_logout_uri: '',
-        backchannel_logout_session_required: false,
-        default_max_age_secs: '',
-        default_acr_value: 'none',
+        client_id: initialValues?.client_id ?? '',
+        name: initialValues?.name ?? '',
+        is_public: initialValues?.is_public ?? true,
+        allowed_grants: initialValues?.allowed_grants ?? [...DEFAULT_ALLOWED_GRANTS],
+        signing_algorithm: initialValues?.signing_algorithm ?? 'EdDSA',
+        redirect_uris: initialValues?.redirect_uris ?? '',
+        post_logout_redirect_uris: initialValues?.post_logout_redirect_uris ?? '',
+        allowed_scopes: initialValues?.allowed_scopes ?? 'openid profile email',
+        backchannel_logout_uri: initialValues?.backchannel_logout_uri ?? '',
+        backchannel_logout_session_required:
+          initialValues?.backchannel_logout_session_required ?? false,
+        default_max_age_secs: initialValues?.default_max_age_secs ?? '',
+        default_acr_value: initialValues?.default_acr_value ?? 'none',
       })
     }
-  }, [open, editingClient, form])
+  }, [open, editingClient, initialValues, form])
 
   const fieldError = (key: keyof ClientFormValues) => {
     const err = form.formState.errors[key]
@@ -389,15 +402,15 @@ export function ClientFormDialog({
               id="redirect_uris"
               rows={3}
               className="font-mono text-xs"
-              placeholder="https://app.example.com/callback"
+              placeholder={'https://app.example.com/callback\napp.immich:///oauth-callback'}
               aria-invalid={Boolean(form.formState.errors.redirect_uris)}
               {...form.register('redirect_uris')}
             />
-            {!requiresRedirectUris ? (
-              <p className="text-xs text-muted-foreground">
-                {t('admin.clients.redirectUrisOptionalHint')}
-              </p>
-            ) : null}
+            <p className="text-xs text-muted-foreground">
+              {requiresRedirectUris
+                ? t('admin.clients.redirectUrisNativeHint')
+                : t('admin.clients.redirectUrisOptionalHint')}
+            </p>
             {fieldError('redirect_uris')}
           </div>
 

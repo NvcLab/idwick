@@ -928,6 +928,43 @@
       "signingAlgorithm": "Алгоритм подписи JWT",
       "confidentialOnly": "Доступно только для confidential-клиентов.",
       "redirectUrisOptionalHint": "Необязательно, если grant Authorization Code отключён.",
+      "redirectUrisNativeHint": "Поддерживаются точные https:// URL, http://localhost и нативные RFC 8252 reverse-DNS URI (например, app.immich:///oauth-callback).",
+      "presets": {
+        "addFromPreset": "Добавить из пресета",
+        "pickerTitle": "Добавить приложение из пресета",
+        "pickerSubtitle": "Выберите self-hosted приложение для предзаполнения OIDC-клиента или генерации конфигов ForwardAuth.",
+        "configureTitle": "Настройка {{name}}",
+        "searchPlaceholder": "Поиск пресетов (Grafana, Immich, ForwardAuth…)",
+        "noMatches": "Подходящие пресеты не найдены.",
+        "forwardAuthBadge": "ForwardAuth",
+        "upstreamDocs": "Документация",
+        "appUrlLabel": "Базовый URL приложения",
+        "appUrlHint": "Укажите публичный HTTPS URL приложения (например, {{example}}) или http://localhost для локального теста.",
+        "optionalRedirectsTitle": "Дополнительные Redirect URI",
+        "backToCatalog": "Все пресеты",
+        "continueToForm": "Перейти к форме клиента",
+        "generateForwardAuth": "Сгенерировать конфиги прокси",
+        "setupGuideTitle": "Инструкция по настройке {{name}}",
+        "setupGuideSubtitle": "Скопируйте конфигурацию ниже в {{appUrl}}.",
+        "forwardAuthGuideTitle": "Конфигурация Reverse-Proxy ForwardAuth",
+        "forwardAuthGuideSubtitle": "Защитите {{origin}} через Caddy, Nginx или Traefik без создания OAuth-клиента.",
+        "clientSecretLabel": "Секрет клиента (одноразовый)",
+        "notesTitle": "Заметки по настройке",
+        "categories": {
+          "observability": "Мониторинг",
+          "git": "Git-хостинг",
+          "files": "Файлы и облако",
+          "media": "Медиа",
+          "docs": "Документация",
+          "containers": "Контейнеры",
+          "proxy": "Reverse Proxy"
+        },
+        "validation": {
+          "appUrlRequired": "Укажите базовый URL приложения.",
+          "appUrlInvalid": "Введите корректный базовый URL без query-параметров, фрагментов и учётных данных.",
+          "appUrlHttpsRequired": "Используйте https:// (http:// разрешён только для localhost / loopback)."
+        }
+      },
       "grants": {
         "authorization_code": "Authorization Code (PKCE)",
         "refresh_token": "Refresh Token",
@@ -967,6 +1004,7 @@
         "nameRequired": "Укажите название клиента.",
         "grantsRequired": "Выберите хотя бы один разрешённый тип grant.",
         "redirectUrisRequired": "Укажите хотя бы один точный Redirect URI.",
+        "invalidRedirectUri": "Каждая строка должна быть корректным http(s) URL или RFC 8252 reverse-DNS URI (например, app.immich:///oauth-callback) без подстановок, фрагментов и учётных данных.",
         "scopesRequired": "Укажите хотя бы один scope.",
         "invalidMaxAge": "Введите неотрицательное целое число секунд."
       }

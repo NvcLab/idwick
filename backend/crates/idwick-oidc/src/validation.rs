@@ -2,24 +2,21 @@ use url::Url;
 
 use crate::error::OidcError;
 
-/// Validates that a URI is safe to register or use as an OAuth2/OIDC redirect URI.
-///
-/// Rejects:
-/// - empty / whitespace-padded URIs
-/// - scheme-less protocol-relative URLs (`//evil.com`) and relative paths (`/cb`)
-/// - non-`http`/`https` schemes (`javascript:`, `data:`, `file:`, etc.)
-/// - URI fragments (`#...`, forbidden by RFC 6749 §3.1.2)
-/// - path traversal segments (`..`, `.`, `%2e`, backslash `\`)
-pub fn validate_redirect_uri_syntax(raw: &str) -> Result<Url, OidcError> {
-    if raw.is_empty() || raw.trim() != raw || raw.bytes().any(|b| b.is_ascii_control()) {
+const MAX_REVERSE_DNS_SCHEME_LEN: usize = 64;
+
+fn check_common_redirect_uri_hygiene(raw: &str, err_scheme_msg: &str) -> Result<(), OidcError> {
+    if raw.is_empty()
+        || raw.trim() != raw
+        || raw
+            .bytes()
+            .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+    {
         return Err(OidcError::InvalidRequest(
             "redirect_uri must not be empty or contain whitespace/control characters".into(),
         ));
     }
     if raw.starts_with("//") || raw.starts_with('/') || raw.contains('\\') {
-        return Err(OidcError::InvalidRequest(
-            "redirect_uri must be an absolute http(s) URL".into(),
-        ));
+        return Err(OidcError::InvalidRequest(err_scheme_msg.into()));
     }
     if raw.contains('#') {
         return Err(OidcError::InvalidRequest(
@@ -32,6 +29,9 @@ pub fn validate_redirect_uri_syntax(raw: &str) -> Result<Url, OidcError> {
         || lower.ends_with("/..")
         || lower.contains("/./")
         || lower.ends_with("/.")
+        || lower.contains(":..")
+        || lower.contains(":./")
+        || lower.ends_with(":.")
         || lower.contains("%2e%2e")
         || lower.contains("%2f..")
         || lower.contains("..%2f")
@@ -40,6 +40,69 @@ pub fn validate_redirect_uri_syntax(raw: &str) -> Result<Url, OidcError> {
             "redirect_uri must not contain path traversal segments".into(),
         ));
     }
+
+    Ok(())
+}
+
+/// Validates RFC 8252 §7.1 reverse-DNS private-use URI scheme syntax.
+///
+/// Requirements:
+/// - Total length between 3 and 64 ASCII bytes.
+/// - Contains at least one dot `.` (strictly rejects all single-word schemes such as
+///   `javascript`, `data`, `file`, `blob`, `about`, `vbscript`, `mailto`, `tel`, `ftp`, `intent`).
+/// - Starts with a lowercase ASCII letter (`a..=z`, RFC 3986 §3.1).
+/// - Every dot-separated label is non-empty, starts and ends with lowercase ASCII alphanumeric
+///   (`a..=z`, `0..=9`), and contains only lowercase ASCII alphanumeric characters or `-`.
+fn is_valid_reverse_dns_scheme(scheme: &str) -> bool {
+    if scheme.len() < 3 || scheme.len() > MAX_REVERSE_DNS_SCHEME_LEN || !scheme.contains('.') {
+        return false;
+    }
+    let Some(first_byte) = scheme.as_bytes().first() else {
+        return false;
+    };
+    if !first_byte.is_ascii_lowercase() {
+        return false;
+    }
+
+    for label in scheme.split('.') {
+        if label.is_empty() {
+            return false;
+        }
+        let bytes = label.as_bytes();
+        let (Some(first), Some(last)) = (bytes.first(), bytes.last()) else {
+            return false;
+        };
+        if !(first.is_ascii_lowercase() || first.is_ascii_digit()) {
+            return false;
+        }
+        if !(last.is_ascii_lowercase() || last.is_ascii_digit()) {
+            return false;
+        }
+        if !bytes
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'-')
+        {
+            return false;
+        }
+    }
+
+    true
+}
+
+/// Validates that a URI is safe to register or use as an `http`/`https` redirect or callback URI.
+///
+/// Strictly requires `http` or `https` (used for `ForwardAuth`, `post_logout_redirect_uris`,
+/// and `backchannel_logout_uri`).
+///
+/// Rejects:
+/// - empty / whitespace-padded URIs
+/// - scheme-less protocol-relative URLs (`//evil.com`) and relative paths (`/cb`)
+/// - non-`http`/`https` schemes (`javascript:`, `data:`, `file:`, custom schemes, etc.)
+/// - URI fragments (`#...`, forbidden by RFC 6749 §3.1.2)
+/// - userinfo credentials (`user:pass@host`)
+/// - path traversal segments (`..`, `.`, `%2e`, backslash `\`)
+pub fn validate_redirect_uri_syntax(raw: &str) -> Result<Url, OidcError> {
+    check_common_redirect_uri_hygiene(raw, "redirect_uri must be an absolute http(s) URL")?;
 
     let parsed = Url::parse(raw)
         .map_err(|_| OidcError::InvalidRequest("redirect_uri is not a valid URL".into()))?;
@@ -68,14 +131,117 @@ pub fn validate_redirect_uri_syntax(raw: &str) -> Result<Url, OidcError> {
     Ok(parsed)
 }
 
-/// Validates `requested` against a client's registered redirect URI list using **strict exact match**
-/// (zero wildcards, zero prefix matching, zero extra query params, zero path traversal).
+/// Validates that a URI is safe to register or use as an OAuth2/OIDC client `redirect_uri`.
+///
+/// Allows:
+/// - Standard `https://` and `http://` URLs (same strict checks as [`validate_redirect_uri_syntax`]).
+/// - RFC 8252 §7.1 reverse-DNS private-use URI schemes for native/mobile applications
+///   (e.g. `app.immich:///oauth-callback`, `com.example.app:/oauth2redirect`,
+///   `org.nextcloud.client://callback`).
+///
+/// Strictly rejects all single-word non-HTTP(S) schemes (`javascript:`, `data:`, `file:`,
+/// `blob:`, `about:`, `vbscript:`, `mailto:`, `tel:`, `ftp:`, `intent:`, `immich:`, etc.),
+/// fragments, userinfo, control characters, whitespace, backslashes, and path traversal.
+pub fn validate_oauth_redirect_uri_syntax(raw: &str) -> Result<Url, OidcError> {
+    check_common_redirect_uri_hygiene(
+        raw,
+        "redirect_uri must be an absolute http(s) or RFC 8252 reverse-DNS URI",
+    )?;
+
+    let Some((raw_scheme, after_scheme)) = raw.split_once(':') else {
+        return Err(OidcError::InvalidRequest(
+            "redirect_uri must specify a valid URI scheme".into(),
+        ));
+    };
+
+    if matches!(raw_scheme.to_ascii_lowercase().as_str(), "https" | "http") {
+        return validate_redirect_uri_syntax(raw);
+    }
+
+    if !is_valid_reverse_dns_scheme(raw_scheme) {
+        return Err(OidcError::InvalidRequest(
+            "redirect_uri scheme must be http, https, or a lowercase RFC 8252 reverse-DNS scheme (e.g. app.example)"
+                .into(),
+        ));
+    }
+
+    // Reject raw userinfo in authority (including empty `@host` forms) before URL parsing.
+    if let Some(after_slashes) = after_scheme.strip_prefix("//") {
+        let authority = after_slashes.split(['/', '?']).next().unwrap_or_default();
+        if authority.contains('@') {
+            return Err(OidcError::InvalidRequest(
+                "redirect_uri must not contain userinfo credentials".into(),
+            ));
+        }
+    }
+
+    let parsed = Url::parse(raw)
+        .map_err(|_| OidcError::InvalidRequest("redirect_uri is not a valid URL".into()))?;
+
+    if parsed.scheme() != raw_scheme {
+        return Err(OidcError::InvalidRequest(
+            "redirect_uri scheme must be lowercase ASCII".into(),
+        ));
+    }
+    if parsed.fragment().is_some() {
+        return Err(OidcError::InvalidRequest(
+            "redirect_uri must not contain a fragment".into(),
+        ));
+    }
+    if !parsed.username().is_empty() || parsed.password().is_some() {
+        return Err(OidcError::InvalidRequest(
+            "redirect_uri must not contain userinfo credentials".into(),
+        ));
+    }
+    if parsed
+        .path()
+        .split('/')
+        .any(|segment| segment == ".." || segment == ".")
+    {
+        return Err(OidcError::InvalidRequest(
+            "redirect_uri must not contain path traversal segments".into(),
+        ));
+    }
+
+    let has_host = parsed.host_str().is_some_and(|h| !h.is_empty());
+    let has_non_trivial_path = !parsed.path().is_empty() && parsed.path() != "/";
+    if !has_host && !has_non_trivial_path {
+        return Err(OidcError::InvalidRequest(
+            "reverse-DNS redirect_uri must specify a host or non-empty path".into(),
+        ));
+    }
+
+    Ok(parsed)
+}
+
+/// Validates `requested` against a client's registered `http(s)` redirect URI list using
+/// **strict exact match** (used for `post_logout_redirect_uri` and other HTTP-only redirects).
 pub fn match_exact_redirect_uri(
     requested: &str,
     registered: &[String],
     param_name: &str,
 ) -> Result<Url, OidcError> {
     let parsed = validate_redirect_uri_syntax(requested).map_err(|_| {
+        OidcError::InvalidRequest(format!("{param_name} is malformed or disallowed"))
+    })?;
+
+    if !registered.iter().any(|allowed| allowed == requested) {
+        return Err(OidcError::InvalidRequest(format!(
+            "{param_name} does not match any registered URI for this client"
+        )));
+    }
+
+    Ok(parsed)
+}
+
+/// Validates `requested` against a client's registered OAuth `redirect_uris` list using
+/// **strict exact match**, permitting `http(s)` and RFC 8252 §7.1 reverse-DNS private-use schemes.
+pub fn match_exact_oauth_redirect_uri(
+    requested: &str,
+    registered: &[String],
+    param_name: &str,
+) -> Result<Url, OidcError> {
+    let parsed = validate_oauth_redirect_uri_syntax(requested).map_err(|_| {
         OidcError::InvalidRequest(format!("{param_name} is malformed or disallowed"))
     })?;
 
@@ -172,5 +338,138 @@ mod tests {
                 "attack vector must be rejected: {attack}"
             );
         }
+    }
+
+    #[test]
+    fn http_only_validator_rejects_reverse_dns_schemes() {
+        assert!(validate_redirect_uri_syntax("app.immich:///oauth-callback").is_err());
+        assert!(validate_redirect_uri_syntax("com.example.app:/oauth2redirect").is_err());
+        assert!(validate_redirect_uri_syntax("org.nextcloud.client://callback").is_err());
+    }
+
+    #[test]
+    fn oauth_redirect_uri_allows_rfc8252_reverse_dns_and_rejects_dangerous_schemes() {
+        let valid = [
+            "https://app.example.com/callback",
+            "http://localhost:3000/callback",
+            "app.immich:///oauth-callback",
+            "com.example.app:/oauth2redirect",
+            "com.example.mobile:/oauth2/callback",
+            "org.nextcloud.client://callback",
+            "com.my-app.v2://auth/done",
+        ];
+        for uri in valid {
+            assert!(
+                validate_oauth_redirect_uri_syntax(uri).is_ok(),
+                "valid RFC 8252 or http(s) URI should be accepted: {uri}"
+            );
+        }
+
+        let long_scheme = format!("{}.app:///cb", "a".repeat(62));
+        let invalid = [
+            "",
+            "   ",
+            "javascript:alert(1)",
+            "JAVASCRIPT:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "file:///etc/passwd",
+            "blob:https://example.com/123",
+            "about:blank",
+            "vbscript:msgbox(1)",
+            "mailto:user@example.com",
+            "tel:+1234567890",
+            "ftp://example.com/file",
+            "intent://scan/#Intent;end",
+            "immich://callback",
+            "myapp:///callback",
+            "a..b:///cb",
+            ".app.immich:///cb",
+            "app.immich.:///cb",
+            "app.-immich:///cb",
+            "app.immich-:///cb",
+            "1app.immich:///cb",
+            "APP.IMMICH:///oauth-callback",
+            "app.immich:///cb#frag",
+            "app.immich:///../etc",
+            "app.immich:///cb/../evil",
+            "app.immich:///cb/%2e%2e/evil",
+            "app.immich:../etc",
+            "app.immich://user:pass@host/cb",
+            "app.immich://user@host/cb",
+            "app.immich://@host/cb",
+            "app.immich:///",
+            "app.immich:",
+            "app.immich:///oauth\\callback",
+            "app.immich:///oauth callback",
+            "app.immich:///oauth\ncallback",
+            long_scheme.as_str(),
+        ];
+        for uri in invalid {
+            assert!(
+                validate_oauth_redirect_uri_syntax(uri).is_err(),
+                "dangerous or malformed URI must be rejected: {uri}"
+            );
+        }
+    }
+
+    #[test]
+    fn match_exact_oauth_redirect_uri_enforces_exact_match_and_appends_query_params() {
+        let registered = vec![
+            "app.immich:///oauth-callback".to_owned(),
+            "com.example.app:/oauth2redirect".to_owned(),
+            "org.nextcloud.client://callback".to_owned(),
+        ];
+
+        let immich = match_exact_oauth_redirect_uri(
+            "app.immich:///oauth-callback",
+            &registered,
+            "redirect_uri",
+        )
+        .unwrap();
+        let with_params = append_query_params(&immich, &[("code", "abc123"), ("state", "xyz")]);
+        assert_eq!(
+            with_params,
+            "app.immich:///oauth-callback?code=abc123&state=xyz"
+        );
+
+        let mobile = match_exact_oauth_redirect_uri(
+            "com.example.app:/oauth2redirect",
+            &registered,
+            "redirect_uri",
+        )
+        .unwrap();
+        assert_eq!(
+            append_query_params(&mobile, &[("code", "c1"), ("state", "s1")]),
+            "com.example.app:/oauth2redirect?code=c1&state=s1"
+        );
+
+        let host_style = match_exact_oauth_redirect_uri(
+            "org.nextcloud.client://callback",
+            &registered,
+            "redirect_uri",
+        )
+        .unwrap();
+        assert_eq!(
+            append_query_params(&host_style, &[("code", "c2")]),
+            "org.nextcloud.client://callback?code=c2"
+        );
+
+        // Prefix/extra-query/unregistered variants must still fail exact matching.
+        assert!(
+            match_exact_oauth_redirect_uri(
+                "app.immich:///oauth-callback/extra",
+                &registered,
+                "redirect_uri",
+            )
+            .is_err()
+        );
+        assert!(
+            match_exact_oauth_redirect_uri(
+                "app.immich:///oauth-callback?extra=1",
+                &registered,
+                "redirect_uri",
+            )
+            .is_err()
+        );
     }
 }

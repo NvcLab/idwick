@@ -127,6 +127,48 @@ export interface AdminClientDto {
 }
 
 /**
+ * Optional additional redirect URI that can be toggled when creating a client from a preset.
+ */
+export interface PresetOptionalRedirectUriDto {
+  default_enabled: boolean;
+  id: string;
+  label: string;
+  uri: string;
+}
+
+/**
+ * Canonical preset definition returned by `GET /api/v1/admin/clients/presets`.
+ */
+export interface AdminClientPresetDto {
+  allowed_grants: string[];
+  allowed_scopes: string[];
+  /** Category tag (`"observability" | "git" | "files" | "media" | "docs" | "containers" | "proxy"`). */
+  category: string;
+  description: string;
+  docs_url: string;
+  example_app_url: string;
+  id: string;
+  is_public: boolean;
+  /** Preset kind (`"oidc_client"` or `"forward_auth"`). */
+  kind: string;
+  name: string;
+  notes: string[];
+  optional_redirect_uris: PresetOptionalRedirectUriDto[];
+  post_logout_redirect_uri_templates: string[];
+  redirect_uri_templates: string[];
+  signing_algorithm: string;
+  suggested_client_id: string;
+}
+
+/**
+ * Response body for `GET /api/v1/admin/clients/presets`.
+ */
+export interface AdminClientPresetsResponse {
+  issuer: string;
+  presets: AdminClientPresetDto[];
+}
+
+/**
  * Enriched client role assignment row returned by `GET /api/v1/admin/clients/{client_id}/roles`.
  */
 export interface ClientRoleAssignmentOverviewDto {
@@ -1942,6 +1984,63 @@ export interface ProvidersListResponse {
 export interface RedeemSupportCodeRequest {
   code: string;
   reason: string;
+}
+
+/**
+ * Request body for `POST /api/v1/admin/clients/presets/{preset_id}/render`.
+ */
+export interface RenderAdminClientPresetRequest {
+  /** Base URL of the protected application (e.g. `https://grafana.example.com` or `http://localhost:3000`). */
+  app_url: string;
+  /**
+     * Optional client ID override (defaults to the preset's `suggested_client_id`).
+     * @nullable
+     */
+  client_id?: string | null;
+  /**
+     * Optional plaintext client secret to interpolate into generated setup snippets.
+     * Never logged or persisted by the server.
+     * @nullable
+     */
+  client_secret?: string | null;
+  /**
+     * Optional list of `PresetOptionalRedirectUriDto.id` values to include.
+     * When omitted, optional redirects with `default_enabled: true` are included.
+     * @nullable
+     */
+  enabled_optional_redirects?: string[] | null;
+}
+
+/**
+ * A single rendered copy-paste configuration snippet for an application preset.
+ */
+export interface RenderedPresetSnippetDto {
+  content: string;
+  /** @nullable */
+  filename?: string | null;
+  id: string;
+  label: string;
+  language: string;
+}
+
+/**
+ * Response body for `POST /api/v1/admin/clients/presets/{preset_id}/render`.
+ */
+export interface RenderAdminClientPresetResponse {
+  allowed_grants: string[];
+  allowed_scopes: string[];
+  app_origin: string;
+  app_url: string;
+  client_id: string;
+  is_public: boolean;
+  issuer: string;
+  kind: string;
+  notes: string[];
+  post_logout_redirect_uris: string[];
+  preset_id: string;
+  redirect_uris: string[];
+  signing_algorithm: string;
+  snippets: RenderedPresetSnippetDto[];
 }
 
 /**

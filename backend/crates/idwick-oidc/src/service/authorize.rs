@@ -10,7 +10,9 @@ use time::OffsetDateTime;
 
 use crate::config::OidcConfig;
 use crate::error::OidcError;
-use crate::validation::{append_query_params, match_exact_redirect_uri, parse_and_validate_scopes};
+use crate::validation::{
+    append_query_params, match_exact_oauth_redirect_uri, parse_and_validate_scopes,
+};
 
 use super::{
     AUTH_CODE_KEY_PREFIX, AuthCodeRecord, AuthorizeOutcome, AuthorizeRequest,
@@ -72,8 +74,11 @@ impl OidcService {
         };
 
         // Exact redirect_uri match BEFORE any redirectable error response.
-        let redirect_url =
-            match_exact_redirect_uri(&req.redirect_uri, &client.redirect_uris, "redirect_uri")?;
+        let redirect_url = match_exact_oauth_redirect_uri(
+            &req.redirect_uri,
+            &client.redirect_uris,
+            "redirect_uri",
+        )?;
 
         let error_redirect = |err: &OidcError| -> AuthorizeOutcome {
             let mut params: Vec<(&str, &str)> = vec![

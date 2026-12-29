@@ -928,6 +928,43 @@
       "signingAlgorithm": "JWT Signing Algorithm",
       "confidentialOnly": "Available for confidential clients only.",
       "redirectUrisOptionalHint": "Optional when Authorization Code grant is disabled.",
+      "redirectUrisNativeHint": "Accepts exact https:// URLs, http://localhost, and RFC 8252 reverse-DNS native app URIs (e.g. app.immich:///oauth-callback).",
+      "presets": {
+        "addFromPreset": "Add from preset",
+        "pickerTitle": "Add application from preset",
+        "pickerSubtitle": "Choose a self-hosted app to pre-fill exact OIDC settings or generate reverse-proxy ForwardAuth configs.",
+        "configureTitle": "Configure {{name}}",
+        "searchPlaceholder": "Search presets (Grafana, Immich, ForwardAuth…)",
+        "noMatches": "No presets match your search.",
+        "forwardAuthBadge": "ForwardAuth",
+        "upstreamDocs": "App docs",
+        "appUrlLabel": "Application Base URL",
+        "appUrlHint": "Enter your app's public HTTPS URL (e.g. {{example}}) or http://localhost for local testing.",
+        "optionalRedirectsTitle": "Optional Redirect URIs",
+        "backToCatalog": "All presets",
+        "continueToForm": "Continue to client form",
+        "generateForwardAuth": "Generate proxy configs",
+        "setupGuideTitle": "{{name}} Setup Guide",
+        "setupGuideSubtitle": "Copy the configuration below into {{appUrl}}.",
+        "forwardAuthGuideTitle": "Reverse-Proxy ForwardAuth Config",
+        "forwardAuthGuideSubtitle": "Protect {{origin}} behind Caddy, Nginx, or Traefik without creating an OAuth client.",
+        "clientSecretLabel": "Client Secret (Shown Once)",
+        "notesTitle": "Setup Notes",
+        "categories": {
+          "observability": "Observability",
+          "git": "Git Forge",
+          "files": "Files & Sync",
+          "media": "Media",
+          "docs": "Docs & Wiki",
+          "containers": "Containers",
+          "proxy": "Reverse Proxy"
+        },
+        "validation": {
+          "appUrlRequired": "Application base URL is required.",
+          "appUrlInvalid": "Enter a valid base URL without query parameters, fragments, or credentials.",
+          "appUrlHttpsRequired": "Use https:// (plain http:// is only allowed for localhost / loopback)."
+        }
+      },
       "grants": {
         "authorization_code": "Authorization Code (PKCE)",
         "refresh_token": "Refresh Token",
@@ -967,6 +1004,7 @@
         "nameRequired": "Display name is required.",
         "grantsRequired": "Select at least one allowed grant type.",
         "redirectUrisRequired": "At least one exact redirect URI is required.",
+        "invalidRedirectUri": "Each line must be a valid http(s) URL or RFC 8252 reverse-DNS URI (e.g. app.immich:///oauth-callback) without wildcards, fragments, or credentials.",
         "scopesRequired": "Specify at least one allowed scope.",
         "invalidMaxAge": "Enter a non-negative integer in seconds."
       }
