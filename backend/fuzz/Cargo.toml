@@ -1,0 +1,38 @@
+[package]
+name = "idwick-fuzz"
+version = "0.0.0"
+edition = "2024"
+publish = false
+license = "MPL-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+idwick-core = { path = "../crates/idwick-core" }
+idwick-crypto = { path = "../crates/idwick-crypto" }
+idwick-oidc = { path = "../crates/idwick-oidc" }
+
+[[bin]]
+name = "redirect_uri"
+path = "fuzz_targets/redirect_uri.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pkce_and_secrets"
+path = "fuzz_targets/pkce_and_secrets.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "user_agent"
+path = "fuzz_targets/user_agent.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]

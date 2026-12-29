@@ -14,9 +14,7 @@ on:
         required: false
         default: "24"
 
-permissions:
-  contents: read
-  packages: write
+permissions: read-all
 
 concurrency:
   group: ghcr-cleanup
@@ -31,6 +29,9 @@ jobs:
   cleanup:
     name: Prune legacy sha/attestation tags & orphaned manifests
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     steps:
       - name: Set up Docker Buildx
         if: ${{ inputs.latest_source_tag != '' }}
