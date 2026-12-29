@@ -385,12 +385,15 @@ impl OidcService {
     ///
     /// Uses compare-and-swap retries so concurrent device polling (`last_polled_at` updates)
     /// does not break user approval or denial.
+    #[allow(clippy::too_many_arguments)]
     pub async fn resolve_device_authorization(
         &self,
         user_code: &SecretString,
         user_id: UserId,
         auth_time: OffsetDateTime,
         amr: Vec<String>,
+        session_acr: Option<&str>,
+        step_up_at: Option<OffsetDateTime>,
         decision: ConsentDecision,
         ctx: &RequestContext,
     ) -> Result<(), OidcError> {
@@ -436,6 +439,48 @@ impl OidcService {
                 let client_id = ClientId::new(&record.client_id).map_err(|_| {
                     OidcError::ServerError("corrupted client_id in device authorization".into())
                 })?;
+                let client = {
+                    let mut tx = self.storage.begin().await?;
+                    let client = tx.find_oauth_client(&client_id).await?;
+                    tx.commit().await?;
+                    client.ok_or_else(|| {
+                        OidcError::InvalidGrant(
+                            "device authorization client no longer exists".into(),
+                        )
+                    })?
+                };
+                // Enforce client default_acr_values (e.g. AAL2 / MFA)
+                if let Some(required_acr) =
+                    idwick_core::domain::parse_requested_acr(None, &client.default_acr_values)
+                {
+                    let current_acr = session_acr
+                        .and_then(|s| s.parse::<idwick_core::domain::AuthAssuranceLevel>().ok())
+                        .unwrap_or_else(|| idwick_core::domain::acr_for_amr(&amr));
+                    if !current_acr.satisfies(required_acr) {
+                        return Err(OidcError::UnmetAuthenticationRequirements(format!(
+                            "client requires assurance level {}",
+                            required_acr.as_str()
+                        )));
+                    }
+                }
+                // Enforce client default_max_age_secs
+                if let Some(max_age) = client.default_max_age_secs {
+                    let effective_auth = step_up_at.map_or(auth_time, |s| s.max(auth_time));
+                    let age_exceeded = if max_age == 0 {
+                        !step_up_at.is_some_and(|t| {
+                            let elapsed = (now - t).whole_seconds();
+                            (0..=60).contains(&elapsed)
+                        })
+                    } else {
+                        let elapsed = (now - effective_auth).whole_seconds();
+                        elapsed < 0 || u64::try_from(elapsed).unwrap_or(u64::MAX) > max_age
+                    };
+                    if age_exceeded {
+                        return Err(OidcError::LoginRequired(
+                            "recent re-authentication is required for this client".into(),
+                        ));
+                    }
+                }
                 let policy_decision = self
                     .auth_policy
                     .evaluate(&AuthPolicyContext {
@@ -638,6 +683,16 @@ impl OidcService {
                             "device_code is no longer valid".into(),
                         ));
                     };
+
+                    if !consumed
+                        .scopes
+                        .iter()
+                        .all(|scope| client.allowed_scopes.iter().any(|allowed| allowed == scope))
+                    {
+                        return Err(OidcError::InvalidScope(
+                            "device authorization scope is no longer permitted for client".into(),
+                        ));
+                    }
 
                     let policy_decision = self
                         .auth_policy
@@ -1034,6 +1089,8 @@ mod tests {
                 user.id,
                 auth_time,
                 vec!["pwd".to_owned()],
+                None,
+                None,
                 ConsentDecision::Approve,
                 &ctx,
             )
@@ -1122,6 +1179,8 @@ mod tests {
                 user.id,
                 now,
                 vec!["pwd".to_owned()],
+                None,
+                None,
                 ConsentDecision::Deny,
                 &ctx,
             )
@@ -1245,6 +1304,8 @@ mod tests {
                 user.id,
                 h.clock.now(),
                 vec!["pwd".to_owned()],
+                None,
+                None,
                 ConsentDecision::Approve,
                 &ctx,
             )
@@ -1399,6 +1460,8 @@ mod tests {
                 user.id,
                 h.clock.now(),
                 vec!["pwd".to_owned()],
+                None,
+                None,
                 ConsentDecision::Approve,
                 &ctx,
             )
@@ -1500,5 +1563,79 @@ mod tests {
             .await
             .unwrap_err();
         assert!(matches!(err, OidcError::UnauthorizedClient(_)));
+    }
+
+    #[tokio::test]
+    async fn device_authorization_enforces_client_default_acr_values() {
+        let h = DeviceTestHarness::new().await;
+        let user = h.create_user().await;
+        h.create_device_client(
+            "aal2-device-cli",
+            None,
+            true,
+            vec![idwick_core::domain::GRANT_DEVICE_CODE],
+        )
+        .await;
+        // Require AAL2 on this client.
+        {
+            let mut tx = h.storage.begin().await.unwrap();
+            let cid = ClientId::new("aal2-device-cli").unwrap();
+            let mut client = tx.find_oauth_client(&cid).await.unwrap().unwrap();
+            client.default_acr_values = vec![idwick_core::domain::ACR_AAL2.to_owned()];
+            tx.update_oauth_client(&client).await.unwrap();
+            tx.commit().await.unwrap();
+        }
+        let client_auth = ClientAuth {
+            client_id: "aal2-device-cli".to_owned(),
+            client_secret: None,
+        };
+        let ctx = RequestContext::default();
+        let resp = h
+            .service
+            .request_device_authorization(
+                &h.config,
+                &client_auth,
+                DeviceAuthorizationRequest {
+                    scope: Some("openid".to_owned()),
+                },
+                &ctx,
+            )
+            .await
+            .unwrap();
+
+        // AAL1 session must be rejected with UnmetAuthenticationRequirements.
+        let err = h
+            .service
+            .resolve_device_authorization(
+                &SecretString::from(resp.user_code.clone()),
+                user.id,
+                h.clock.now(),
+                vec!["pwd".to_owned()],
+                Some(idwick_core::domain::ACR_AAL1),
+                None,
+                ConsentDecision::Approve,
+                &ctx,
+            )
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, OidcError::UnmetAuthenticationRequirements(_)),
+            "expected UnmetAuthenticationRequirements, got {err:?}"
+        );
+
+        // AAL2 session succeeds.
+        h.service
+            .resolve_device_authorization(
+                &SecretString::from(resp.user_code),
+                user.id,
+                h.clock.now(),
+                vec!["pwd".to_owned(), "otp".to_owned(), "mfa".to_owned()],
+                Some(idwick_core::domain::ACR_AAL2),
+                Some(h.clock.now()),
+                ConsentDecision::Approve,
+                &ctx,
+            )
+            .await
+            .unwrap();
     }
 }

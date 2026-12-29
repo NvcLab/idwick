@@ -178,6 +178,21 @@ pub(crate) async fn record_last_totp_step_in_cache(state: &AppState, user_id: Us
         .await;
 }
 
+/// Atomically claims `(user_id, step)` via `SET NX EX` (120s) to prevent concurrent TOCTOU
+/// replay of the same TOTP 6-digit code across parallel requests.
+pub(crate) async fn claim_totp_step(
+    state: &AppState,
+    user_id: UserId,
+    step: i64,
+) -> Result<bool, ApiProblem> {
+    let claim_key = format!("{MFA_TOTP_STEP_CACHE_PREFIX}{user_id}:claim:{step}");
+    state
+        .cache
+        .set_nx_ex(&claim_key, "1", Duration::from_secs(120))
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))
+}
+
 /// Checks whether `user` has any active 2FA factor; if so, creates a single-use `mfa_challenge`
 /// in `CacheStore`, records an audit log, and returns `Ok(Some(PendingMfaChallenge))`.
 ///

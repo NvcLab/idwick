@@ -50,10 +50,37 @@ pub fn is_loopback_http_url(url: &Url) -> bool {
         )
 }
 
+fn is_non_global_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            v4.octets()[0] == 0 // "this network" 0.0.0.0/8 (includes 0.0.0.0)
+                || v4.is_loopback()
+                || v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_documentation()
+                || v4.is_multicast()
+                || (v4.octets()[0] == 100 && (v4.octets()[1] & 0b1100_0000) == 64) // CGNAT 100.64.0.0/10
+        }
+        std::net::IpAddr::V6(v6) => {
+            if let Some(mapped) = v6.to_ipv4_mapped() {
+                return is_non_global_ip(std::net::IpAddr::V4(mapped));
+            }
+            let seg0 = v6.segments()[0];
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (seg0 & 0xfe00) == 0xfc00 // ULA fc00::/7
+                || (seg0 & 0xffc0) == 0xfe80 // Link-local fe80::/10
+        }
+    }
+}
+
 /// Ensures upstream URLs use `https://`, permitting `http://` for loopback hosts
 /// (`localhost`, `127.0.0.1`, `::1`) ONLY when `allow_loopback_http` is `true`
 /// (e.g., when the operator-configured `discovery_url` itself uses loopback `http://`),
-/// and rejects embedded credentials.
+/// rejects embedded credentials, and blocks non-global IP literals when `!allow_loopback_http`.
 pub fn validate_upstream_endpoint_url(
     raw: &str,
     label: &str,
@@ -71,6 +98,29 @@ pub fn validate_upstream_endpoint_url(
         return Err(CoreError::InvalidInput(format!(
             "upstream {label} must not contain embedded credentials"
         )));
+    }
+    if !allow_loopback_http && let Some(host) = parsed.host() {
+        match host {
+            url::Host::Ipv4(v4) if is_non_global_ip(std::net::IpAddr::V4(v4)) => {
+                return Err(CoreError::InvalidInput(format!(
+                    "upstream {label} must not target a non-global IP address"
+                )));
+            }
+            url::Host::Ipv6(v6) if is_non_global_ip(std::net::IpAddr::V6(v6)) => {
+                return Err(CoreError::InvalidInput(format!(
+                    "upstream {label} must not target a non-global IP address"
+                )));
+            }
+            url::Host::Domain(domain)
+                if domain.eq_ignore_ascii_case("localhost")
+                    || domain.to_ascii_lowercase().ends_with(".localhost") =>
+            {
+                return Err(CoreError::InvalidInput(format!(
+                    "upstream {label} must not target localhost"
+                )));
+            }
+            _ => {}
+        }
     }
     Ok(parsed)
 }
@@ -362,6 +412,16 @@ impl OidcDiscoveryJwksClient {
 
         let document: UpstreamDiscoveryDocument =
             read_bounded_json(resp, &self.provider_id, "discovery").await?;
+        validate_upstream_endpoint_url(&document.issuer, "issuer", self.allow_loopback_http)?;
+        if let Some(expected_issuer) = self
+            .discovery_url
+            .strip_suffix("/.well-known/openid-configuration")
+            && document.issuer.trim_end_matches('/') != expected_issuer.trim_end_matches('/')
+        {
+            return Err(CoreError::InvalidInput(
+                "upstream discovery issuer does not match discovery_url".into(),
+            ));
+        }
         validate_upstream_endpoint_url(
             &document.authorization_endpoint,
             "authorization_endpoint",
@@ -674,5 +734,20 @@ mod tests {
             )
             .is_err()
         );
+
+        // Non-global IP literals and localhost over HTTPS are rejected when allow_loopback_http=false.
+        for ssrf_target in [
+            "https://127.0.0.1/jwks",
+            "https://[::1]/token",
+            "https://169.254.169.254/latest/meta-data/",
+            "https://10.0.0.1/userinfo",
+            "https://192.168.1.1/token",
+            "https://localhost/jwks",
+        ] {
+            assert!(
+                validate_upstream_endpoint_url(ssrf_target, "jwks_uri", false).is_err(),
+                "expected SSRF target '{ssrf_target}' to be rejected"
+            );
+        }
     }
 }

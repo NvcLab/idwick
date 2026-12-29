@@ -394,6 +394,17 @@ pub async fn start_link_identity(
 ) -> Result<Response, ApiProblem> {
     verify_csrf(&state, &headers)?;
     crate::http::session::reject_if_impersonated(&auth.session)?;
+    {
+        let mut tx = state
+            .storage
+            .begin()
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+        crate::http::session::require_fresh_step_up(&state, tx.as_mut(), &auth.session).await?;
+        tx.commit()
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+    }
 
     let req: LinkIdentityStartRequest = if body.is_empty() {
         LinkIdentityStartRequest::default()
@@ -492,6 +503,13 @@ pub async fn unlink_identity(
         ));
     };
 
+    if let Err(problem) =
+        crate::http::session::require_fresh_step_up(&state, tx.as_mut(), &auth.session).await
+    {
+        let _ = tx.rollback().await;
+        return Err(problem);
+    }
+
     let identities = tx
         .list_identities_for_user(auth.user.id)
         .await
@@ -509,8 +527,12 @@ pub async fn unlink_identity(
         .list_credentials_for_user(auth.user.id)
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
+    let has_primary_credential = credentials.iter().any(|c| {
+        c.kind == idwick_core::domain::CREDENTIAL_KIND_PASSWORD
+            || c.kind == idwick_core::domain::CREDENTIAL_KIND_PASSKEY
+    });
 
-    if identities.len() <= 1 && credentials.is_empty() {
+    if identities.len() <= 1 && !has_primary_credential {
         let _ = tx.rollback().await;
         return Err(ApiProblem::conflict(
             "last_login_method",

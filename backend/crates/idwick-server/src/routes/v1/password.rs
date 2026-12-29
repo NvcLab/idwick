@@ -1576,8 +1576,15 @@ pub async fn delete_password(
         .list_identities_for_user(auth.user.id)
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
+    let primary_cred_count = credentials
+        .iter()
+        .filter(|c| {
+            c.kind == CREDENTIAL_KIND_PASSWORD
+                || c.kind == idwick_core::domain::CREDENTIAL_KIND_PASSKEY
+        })
+        .count();
 
-    if identities.is_empty() && credentials.len() <= 1 {
+    if identities.is_empty() && primary_cred_count <= 1 {
         let _ = tx.rollback().await;
         return Err(ApiProblem::conflict(
             "last_login_method",

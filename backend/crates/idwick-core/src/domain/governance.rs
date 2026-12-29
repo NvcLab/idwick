@@ -203,6 +203,7 @@ impl FromStr for InviteStatus {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RegistrationInvite {
     pub id: InviteId,
+    #[serde(skip_serializing, default)]
     pub code_hash: String,
     pub code_prefix: String,
     pub bound_email: Option<String>,

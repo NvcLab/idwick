@@ -342,11 +342,12 @@ pub async fn create_impersonation_request(
     let now = state.clock.now();
     let (client_ip, user_agent) = extract_ip_and_ua(&state, peer_ip, &headers);
 
-    // Per-IP and per-target rate limiting to prevent consent-request spam.
+    // Per-IP (IPv6 /64 normalized) and per-target rate limiting to prevent consent-request spam.
+    let norm_ip = crate::http::rate_limit::normalize_rate_limit_ip(client_ip);
     let ip_rl = state
         .cache
         .check_rate_limit(
-            &format!("{IMP_RL_REQ_IP_PREFIX}{client_ip}"),
+            &format!("{IMP_RL_REQ_IP_PREFIX}{norm_ip}"),
             10,
             StdDuration::from_secs(300),
             now,
@@ -662,11 +663,12 @@ pub async fn redeem_support_code(
     let now = state.clock.now();
     let (client_ip, user_agent) = extract_ip_and_ua(&state, peer_ip, &headers);
 
-    // Strict per-IP attempt limit (max_code_attempts per 10-minute window).
+    // Strict per-IP (IPv6 /64 normalized) attempt limit (max_code_attempts per 10-minute window).
+    let norm_ip = crate::http::rate_limit::normalize_rate_limit_ip(client_ip);
     let rl = state
         .cache
         .check_rate_limit(
-            &format!("{IMP_RL_REDEEM_IP_PREFIX}{client_ip}"),
+            &format!("{IMP_RL_REDEEM_IP_PREFIX}{norm_ip}"),
             u64::from(runtime.impersonation.max_code_attempts),
             StdDuration::from_secs(600),
             now,
@@ -1106,8 +1108,25 @@ pub async fn approve_impersonation_request(
 
     let submitted_hash = sha256_hex(submitted_code);
     if !constant_time_eq(submitted_hash.as_bytes(), record.code_hash.as_bytes()) {
+        // Atomic attempt counter prevents concurrent brute-force races even if CAS collides.
+        let attempt_rl = state
+            .cache
+            .check_rate_limit(
+                &format!("rl:imp:approve:{}", record.request_id),
+                u64::from(
+                    runtime
+                        .impersonation
+                        .max_code_attempts
+                        .saturating_sub(1)
+                        .max(1),
+                ),
+                StdDuration::from_secs(600),
+                now,
+            )
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
         record.attempts = record.attempts.saturating_add(1);
-        if record.attempts >= runtime.impersonation.max_code_attempts {
+        if !attempt_rl.allowed || record.attempts >= runtime.impersonation.max_code_attempts {
             let _ = state.cache.delete(&req_key).await;
             let _ = state
                 .cache

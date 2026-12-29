@@ -232,7 +232,8 @@ export async function generatePkcePair(byteLength = 48): Promise<PkcePair> {
 
 /** Builds an OIDC Authorization Code + PKCE (`S256`) authorization URL. */
 export function buildAuthorizationUrl(params: BuildAuthorizationUrlParams): string {
-  const url = new URL(params.authorizationEndpoint)
+  const safeEndpoint = validateHttpUrl(params.authorizationEndpoint, 'authorizationEndpoint', false)
+  const url = new URL(safeEndpoint)
   url.searchParams.set('response_type', 'code')
   url.searchParams.set('client_id', params.clientId)
   url.searchParams.set('redirect_uri', params.redirectUri)
@@ -325,6 +326,15 @@ export async function fetchDiscovery(
 
   if (stripTrailingSlashes(raw.issuer) !== normalizedIssuer) {
     throw new IdwickError('OIDC discovery issuer mismatch')
+  }
+  if (typeof raw.authorization_endpoint === 'string') {
+    validateHttpUrl(raw.authorization_endpoint, 'authorization_endpoint', allowInsecureHttp)
+  }
+  if (typeof raw.token_endpoint === 'string') {
+    validateHttpUrl(raw.token_endpoint, 'token_endpoint', allowInsecureHttp)
+  }
+  if (typeof raw.jwks_uri === 'string') {
+    validateHttpUrl(raw.jwks_uri, 'jwks_uri', allowInsecureHttp)
   }
   return raw as unknown as DiscoveryDocument
 }

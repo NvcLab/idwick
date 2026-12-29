@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next'
 import { useNavigate, useSearchParams } from 'react-router'
 import { AuthSplitShell } from '@/components/layout/AuthSplitShell'
 import { MotionProvider } from '@/components/motion/MotionProvider'
-import { ACR_AAL2, StepUpFlow } from '@/components/security/StepUpFlow'
+import { StepUpFlow } from '@/components/security/StepUpFlow'
 import {
   Card,
   CardContent,
@@ -14,28 +14,6 @@ import {
 import { useSessionGuard } from '@/hooks/useSessionGuard'
 import { useBranding } from '@/lib/branding-context'
 import { safeReturnTo } from '@/lib/security'
-
-function buildOidcCancelRedirect(returnTo: string | null, requiresAal2: boolean): string | null {
-  if (!returnTo || !returnTo.startsWith('/oauth/authorize')) return null
-  try {
-    const parsed = new URL(returnTo, window.location.origin)
-    const redirectUri = parsed.searchParams.get('redirect_uri')
-    if (!redirectUri) return null
-    const target = new URL(redirectUri)
-    if (target.protocol !== 'https:' && target.protocol !== 'http:') return null
-    target.searchParams.set(
-      'error',
-      requiresAal2 ? 'unmet_authentication_requirements' : 'access_denied',
-    )
-    const state = parsed.searchParams.get('state')
-    if (state) {
-      target.searchParams.set('state', state)
-    }
-    return target.toString()
-  } catch {
-    return null
-  }
-}
 
 function StepUpContent() {
   const { t } = useTranslation()
@@ -73,11 +51,6 @@ function StepUpContent() {
   }
 
   const handleCancel = () => {
-    const oidcCancelUrl = buildOidcCancelRedirect(returnTo, requiredAcr === ACR_AAL2)
-    if (oidcCancelUrl) {
-      window.location.assign(oidcCancelUrl)
-      return
-    }
     void navigate('/profile', { replace: true })
   }
 

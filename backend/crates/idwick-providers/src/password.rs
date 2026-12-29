@@ -58,9 +58,16 @@ pub struct HibpClient {
     http: Client,
 }
 
+const MAX_HIBP_RESPONSE_BYTES: usize = 1024 * 1024;
+
 impl HibpClient {
     /// Builds a new `HibpClient` with strict connection and request timeouts.
     pub fn new(config: HibpConfig) -> Result<Self, CoreError> {
+        crate::common::validate_upstream_endpoint_url(
+            &config.api_base_url,
+            "hibp.api_base_url",
+            true,
+        )?;
         let timeout = Duration::from_secs(config.timeout_secs.clamp(1, 30));
         let http = Client::builder()
             .timeout(timeout)
@@ -132,8 +139,10 @@ impl HibpClient {
             )));
         }
 
-        let body = match response.text().await {
-            Ok(text) => text,
+        let mut response = response;
+        let mut buf = Vec::new();
+        while let Some(chunk) = match response.chunk().await {
+            Ok(c) => c,
             Err(err) => {
                 if self.config.fail_open {
                     tracing::warn!(
@@ -145,6 +154,34 @@ impl HibpClient {
                 return Err(CoreError::Internal(format!(
                     "HIBP password check body read failed: {err}"
                 )));
+            }
+        } {
+            if buf.len().saturating_add(chunk.len()) > MAX_HIBP_RESPONSE_BYTES {
+                if self.config.fail_open {
+                    tracing::warn!(
+                        "HIBP k-Anonymity check failed open due to oversized response body"
+                    );
+                    return Ok(HibpCheckOutcome::Clear);
+                }
+                return Err(CoreError::Internal(
+                    "HIBP password check response exceeded maximum allowed size".into(),
+                ));
+            }
+            buf.extend_from_slice(&chunk);
+        }
+        let body = match String::from_utf8(buf) {
+            Ok(text) => text,
+            Err(err) => {
+                if self.config.fail_open {
+                    tracing::warn!(
+                        error = %err,
+                        "HIBP k-Anonymity check failed open due to non-UTF-8 response body"
+                    );
+                    return Ok(HibpCheckOutcome::Clear);
+                }
+                return Err(CoreError::Internal(
+                    "HIBP password check response was not valid UTF-8".into(),
+                ));
             }
         };
 

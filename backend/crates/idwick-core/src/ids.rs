@@ -123,21 +123,26 @@ define_uuid_v7_id!(
     KnownDeviceId
 );
 
+/// Maximum allowed byte length of a `ClientId`.
+pub const MAX_CLIENT_ID_LEN: usize = 256;
+
 /// Strongly typed OAuth2/OIDC client identifier.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ClientId(String);
 
 impl ClientId {
-    /// Creates a validated non-empty `ClientId` without surrounding whitespace or control characters.
+    /// Creates a validated non-empty `ClientId` (`<= 256` bytes) without surrounding whitespace
+    /// or control characters.
     pub fn new(value: impl Into<String>) -> Result<Self, CoreError> {
         let value = value.into();
         if value.trim().is_empty()
+            || value.len() > MAX_CLIENT_ID_LEN
             || value != value.trim()
-            || value.bytes().any(|b| b.is_ascii_control())
+            || value.chars().any(char::is_control)
         {
             return Err(CoreError::InvalidInput(
-                "client_id must not be empty or contain surrounding whitespace/control characters"
+                "client_id must be 1..=256 bytes without surrounding whitespace or control characters"
                     .into(),
             ));
         }

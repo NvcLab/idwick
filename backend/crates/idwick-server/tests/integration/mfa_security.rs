@@ -925,3 +925,83 @@ async fn email_otp_2fa_and_webauthn_2fa_and_dual_link_recovery() {
     );
     assert!(extract_cookie_value(&pk_headers, "idwick_session").is_none());
 }
+
+#[tokio::test]
+async fn totp_cannot_be_silently_overwritten_and_2fa_disable_requires_verification_code() {
+    let h = setup_app().await;
+    let (_user_id, sess, csrf) =
+        seed_user_with_password_and_session(&h, "hardened@example.com", true).await;
+
+    // 1. First-time TOTP enrollment succeeds.
+    let (st, _, start_body) = json_request(
+        &h.app,
+        Method::POST,
+        "/api/v1/profile/mfa/totp/enroll/start",
+        None,
+        Some(&sess),
+        Some(&csrf),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let enroll_token = start_body["enrollment_token"].as_str().unwrap().to_owned();
+    let secret = SecretString::from(start_body["secret"].as_str().unwrap().to_owned());
+    let code = generate_totp_code_at(
+        &secret,
+        u64::try_from(h.clock.now().unix_timestamp()).unwrap(),
+    )
+    .unwrap();
+
+    let (st, confirm_headers, _) = json_request(
+        &h.app,
+        Method::POST,
+        "/api/v1/profile/mfa/totp/enroll/confirm",
+        Some(json!({ "enrollment_token": enroll_token, "code": code })),
+        Some(&sess),
+        Some(&csrf),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+    let rotated_sess = extract_cookie_value(&confirm_headers, "idwick_session").unwrap_or(sess);
+
+    // 2. C1 regression: attempting to start a new TOTP enrollment while TOTP is already active
+    // MUST be rejected with 409 Conflict (totp_already_enabled), never silently overwritten.
+    let (st, _, conflict_body) = json_request(
+        &h.app,
+        Method::POST,
+        "/api/v1/profile/mfa/totp/enroll/start",
+        None,
+        Some(&rotated_sess),
+        Some(&csrf),
+    )
+    .await;
+    assert_eq!(st, StatusCode::CONFLICT);
+    assert_eq!(conflict_body["code"], "totp_already_enabled");
+
+    // 3. H1 regression: enabling email_otp on a fresh user, then attempting to disable it with
+    // an empty/omitted verification_code MUST fail closed (401 mfa_verification_required).
+    let h2 = setup_app().await;
+    let (_u2, sess2, csrf2) =
+        seed_user_with_password_and_session(&h2, "email2fa@example.com", true).await;
+    let (st, _, _) = json_request(
+        &h2.app,
+        Method::PATCH,
+        "/api/v1/profile/mfa/preferences",
+        Some(json!({ "email_otp_enabled": true })),
+        Some(&sess2),
+        Some(&csrf2),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK);
+
+    let (st, _, err_body) = json_request(
+        &h2.app,
+        Method::PATCH,
+        "/api/v1/profile/mfa/preferences",
+        Some(json!({ "email_otp_enabled": false })),
+        Some(&sess2),
+        Some(&csrf2),
+    )
+    .await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+    assert_eq!(err_body["code"], "mfa_verification_required");
+}

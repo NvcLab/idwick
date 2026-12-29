@@ -141,6 +141,19 @@ impl OidcService {
                 .iter()
                 .any(|g| g == GRANT_REFRESH_TOKEN);
         let family_id = TokenFamilyId::new_at(now);
+        // If this authorization code was bound to an SSO session, verify that parent session
+        // is still active (not revoked and not expired) before minting any tokens.
+        if let Some(sso_session_id) = record.session_id {
+            let mut tx = self.storage.begin().await?;
+            let parent = tx.find_session_by_id(sso_session_id).await?;
+            tx.commit().await?;
+            let is_active = parent.is_some_and(|s| s.revoked_at.is_none() && s.expires_at > now);
+            if !is_active {
+                return Err(OidcError::InvalidGrant(
+                    "parent session is no longer active".into(),
+                ));
+            }
+        }
         let client_session = record.session_id.map(|sso_session_id| OidcClientSession {
             sid: ClientSessionId::new_at(now),
             session_id: sso_session_id,
@@ -173,10 +186,17 @@ impl OidcService {
 
         let mut tx = self.storage.begin().await?;
         if let Some(ref cs) = client_session {
-            // Only persist client session if the parent SSO session still exists.
-            if tx.find_session_by_id(cs.session_id).await?.is_some() {
-                tx.create_client_session(cs).await?;
+            // Re-check active parent session inside the persistence transaction.
+            let parent_active = tx
+                .find_session_by_id(cs.session_id)
+                .await?
+                .is_some_and(|s| s.revoked_at.is_none() && s.expires_at > now);
+            if !parent_active {
+                return Err(OidcError::InvalidGrant(
+                    "parent session is no longer active".into(),
+                ));
             }
+            tx.create_client_session(cs).await?;
         }
         if let Some(ref refresh_record) = refresh_record {
             tx.create_refresh_token(refresh_record).await?;
@@ -407,9 +427,24 @@ impl OidcService {
         }
 
         let scopes = if let Some(ref requested_scope) = req.scope {
-            parse_and_validate_scopes(requested_scope, &client.allowed_scopes, false)?
+            let parsed = parse_and_validate_scopes(requested_scope, &client.allowed_scopes, false)?;
+            if parsed
+                .iter()
+                .any(|s| s == "openid" || s == "offline_access")
+            {
+                return Err(OidcError::InvalidScope(
+                    "user-delegated scopes ('openid', 'offline_access') are not permitted for client_credentials"
+                        .into(),
+                ));
+            }
+            parsed
         } else {
-            client.allowed_scopes.clone()
+            client
+                .allowed_scopes
+                .iter()
+                .filter(|s| s.as_str() != "openid" && s.as_str() != "offline_access")
+                .cloned()
+                .collect()
         };
 
         let now = self.clock.now();

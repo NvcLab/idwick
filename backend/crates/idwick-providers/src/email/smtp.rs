@@ -124,6 +124,20 @@ impl SmtpEmailSender {
             .map(|p| p.expose_secret())
             .filter(|s| !s.is_empty());
 
+        let is_loopback_host = matches!(
+            host.to_ascii_lowercase().as_str(),
+            "localhost" | "127.0.0.1" | "::1" | "[::1]"
+        );
+        if matches!(config.tls_mode, SmtpTlsMode::None)
+            && !is_loopback_host
+            && (username.is_some() || password.is_some())
+        {
+            return Err(CoreError::InvalidInput(
+                "plaintext SMTP authentication (tls_mode = none) is only permitted for loopback hosts"
+                    .into(),
+            ));
+        }
+
         if let (Some(user), Some(pass)) = (username, password) {
             builder = builder.credentials(Credentials::new(user.to_owned(), pass.to_owned()));
         } else if let Some(user) = username {

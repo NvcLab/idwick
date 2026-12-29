@@ -99,6 +99,7 @@ pub async fn regenerate_backup_codes(
             effective_last_totp_step(&state, auth.user.id, settings.totp_last_step).await;
         if let Some(step) = verify_totp_code_at(&secret, code, unix_secs, last_step)
             .map_err(|err| ApiProblem::from_core_error(&err))?
+            && super::helpers::claim_totp_step(&state, auth.user.id, step).await?
         {
             verified = true;
             new_step = Some(step);

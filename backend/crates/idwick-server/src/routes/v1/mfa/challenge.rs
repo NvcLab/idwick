@@ -539,6 +539,7 @@ pub async fn mfa_verify(
                 let last_step = effective_last_totp_step(&state, user.id, db_step).await;
                 if let Some(step) = verify_totp_code_at(&secret, code, unix_secs, last_step)
                     .map_err(|err| ApiProblem::from_core_error(&err))?
+                    && super::helpers::claim_totp_step(&state, user.id, step).await?
                 {
                     verified = true;
                     new_totp_step = Some(step);

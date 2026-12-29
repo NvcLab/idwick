@@ -96,29 +96,39 @@ pub fn acr_for_amr(amr: &[String]) -> AuthAssuranceLevel {
     AuthAssuranceLevel::Aal1
 }
 
-/// Parses an OIDC `acr_values` parameter (or client `default_acr_values` fallback) and returns
-/// the highest supported `AuthAssuranceLevel` requested, if any.
+/// Parses an OIDC `acr_values` parameter together with the client's `default_acr_values` floor
+/// and returns the highest supported `AuthAssuranceLevel` required, if any.
 ///
-/// Unrecognized ACR values are ignored unless none match (in which case `None` is returned).
+/// `client_defaults` acts as an enforceable minimum floor: a request's `acr_values` can elevate
+/// the required assurance level above the client default, but can never downgrade or clear it.
 #[must_use]
 pub fn parse_requested_acr(
     raw: Option<&str>,
     client_defaults: &[String],
 ) -> Option<AuthAssuranceLevel> {
-    if let Some(raw_str) = raw {
+    let requested = raw.and_then(|raw_str| {
         let trimmed = raw_str.trim();
-        if !trimmed.is_empty() {
-            return trimmed
+        if trimmed.is_empty() {
+            None
+        } else {
+            trimmed
                 .split_whitespace()
                 .filter_map(|token| AuthAssuranceLevel::from_str(token).ok())
-                .max();
+                .max()
         }
-    }
+    });
 
-    client_defaults
+    let default_floor = client_defaults
         .iter()
         .filter_map(|token| AuthAssuranceLevel::from_str(token).ok())
-        .max()
+        .max();
+
+    match (requested, default_floor) {
+        (Some(req), Some(floor)) => Some(req.max(floor)),
+        (Some(req), None) => Some(req),
+        (None, Some(floor)) => Some(floor),
+        (None, None) => None,
+    }
 }
 
 /// Validates and deduplicates a client's `default_acr_values` list against supported ACR URNs.
@@ -225,6 +235,25 @@ mod tests {
             Some(AuthAssuranceLevel::Aal2)
         );
         assert_eq!(parse_requested_acr(Some("urn:unknown:only"), &[]), None);
+    }
+
+    #[test]
+    fn parse_requested_acr_cannot_downgrade_or_clear_client_defaults() {
+        // Requesting AAL1 cannot downgrade a client requiring AAL2
+        assert_eq!(
+            parse_requested_acr(Some(ACR_AAL1), &[ACR_AAL2.into()]),
+            Some(AuthAssuranceLevel::Aal2)
+        );
+        // Requesting an unknown ACR cannot clear a client requiring AAL2
+        assert_eq!(
+            parse_requested_acr(Some("urn:unknown:invalid"), &[ACR_AAL2.into()]),
+            Some(AuthAssuranceLevel::Aal2)
+        );
+        // Requesting AAL2 elevates a client defaulting to AAL1
+        assert_eq!(
+            parse_requested_acr(Some(ACR_AAL2), &[ACR_AAL1.into()]),
+            Some(AuthAssuranceLevel::Aal2)
+        );
     }
 
     #[test]

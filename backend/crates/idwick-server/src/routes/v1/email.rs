@@ -1510,6 +1510,17 @@ pub async fn profile_email_identity_link_start(
 ) -> Result<(StatusCode, Json<StartEmailIdentityLinkResponse>), ApiProblem> {
     verify_csrf(&state, &headers)?;
     crate::http::session::reject_if_impersonated(&auth.session)?;
+    {
+        let mut tx = state
+            .storage
+            .begin()
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+        crate::http::session::require_fresh_step_up(&state, tx.as_mut(), &auth.session).await?;
+        tx.commit()
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+    }
 
     let effective = resolve_effective_email(&state).await?;
     if !effective.capabilities.verification_enabled {
@@ -1674,6 +1685,17 @@ pub async fn profile_email_identity_link_confirm(
 ) -> Result<Json<ProfileResponse>, ApiProblem> {
     verify_csrf(&state, &headers)?;
     crate::http::session::reject_if_impersonated(&auth.session)?;
+    {
+        let mut tx = state
+            .storage
+            .begin()
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+        crate::http::session::require_fresh_step_up(&state, tx.as_mut(), &auth.session).await?;
+        tx.commit()
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+    }
 
     let Json(req) = payload
         .map_err(|_| ApiProblem::bad_request("invalid_json", "request body must be valid JSON"))?;

@@ -1421,10 +1421,15 @@ pub async fn logout(
     let runtime = state.runtime_config.load();
     let clear_sess = clear_session_cookie(&runtime.session_cookie_name, &runtime.oidc.issuer)?;
     let clear_csrf = clear_csrf_cookie(&runtime.csrf_cookie_name, &runtime.oidc.issuer)?;
+    let clear_imp = clear_session_cookie(
+        crate::http::session::IMPERSONATOR_SESSION_COOKIE_NAME,
+        &runtime.oidc.issuer,
+    )?;
 
     let mut response = (StatusCode::OK, Json(LogoutResponse { logged_out: true })).into_response();
     response.headers_mut().append(SET_COOKIE, clear_sess);
     response.headers_mut().append(SET_COOKIE, clear_csrf);
+    response.headers_mut().append(SET_COOKIE, clear_imp);
     response
         .headers_mut()
         .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));

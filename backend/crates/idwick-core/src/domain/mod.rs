@@ -817,13 +817,24 @@ pub const RESERVED_JWT_CLAIMS: &[&str] = &[
     "acr",
     "amr",
     "at_hash",
+    "c_hash",
+    "s_hash",
+    "cnf",
     "scope",
     "token_use",
+    "gty",
     "azp",
     "client_id",
     "act",
     "sid",
     "events",
+    "email",
+    "email_verified",
+    "preferred_username",
+    "name",
+    "picture",
+    "locale",
+    "zoneinfo",
 ];
 
 /// Validates a per-client RBAC role name against `^[a-z0-9][a-z0-9_.:-]{0,63}$`.
@@ -960,9 +971,9 @@ pub fn validate_custom_claims_config(config: &CustomClaimsConfig) -> Result<(), 
     let mut seen_pairs = std::collections::BTreeSet::new();
     for mapping in &config.mappings {
         let claim = mapping.claim.trim();
-        if claim.is_empty() || claim.len() > 64 {
+        if claim != mapping.claim || claim.is_empty() || claim.len() > 64 {
             return Err(CoreError::InvalidInput(
-                "custom claim name must be between 1 and 64 characters".to_owned(),
+                "custom claim name must be between 1 and 64 characters without surrounding whitespace".to_owned(),
             ));
         }
         let bytes = claim.as_bytes();
@@ -994,7 +1005,8 @@ pub fn validate_custom_claims_config(config: &CustomClaimsConfig) -> Result<(), 
         }
         if let CustomClaimSource::Preference { key } = &mapping.source {
             let trimmed_key = key.trim();
-            if trimmed_key.is_empty()
+            if trimmed_key != key
+                || trimmed_key.is_empty()
                 || trimmed_key.len() > 128
                 || trimmed_key.split('.').any(|seg| {
                     seg.is_empty()
@@ -1010,7 +1022,8 @@ pub fn validate_custom_claims_config(config: &CustomClaimsConfig) -> Result<(), 
         }
         if let Some(scope) = &mapping.required_scope {
             let trimmed_scope = scope.trim();
-            if trimmed_scope.is_empty()
+            if trimmed_scope != scope
+                || trimmed_scope.is_empty()
                 || trimmed_scope.len() > 64
                 || trimmed_scope
                     .bytes()

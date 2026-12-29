@@ -11,8 +11,11 @@ pub mod state;
 use std::time::Duration;
 
 use axum::Router;
-use axum::extract::DefaultBodyLimit;
-use axum::http::{HeaderName, Request, StatusCode};
+use axum::body::Body;
+use axum::extract::{DefaultBodyLimit, State};
+use axum::http::{HeaderName, HeaderValue, Request, StatusCode, header};
+use axum::middleware::Next;
+use axum::response::Response;
 use tower_http::request_id::{
     MakeRequestId, PropagateRequestIdLayer, RequestId, SetRequestIdLayer,
 };
@@ -38,12 +41,45 @@ impl MakeRequestId for MakeRequestUuidV7 {
     }
 }
 
+/// Attaches baseline security headers to every HTTP response (including `/oauth/*`, `/api/v1/*`,
+/// and `/docs`) without clobbering stricter route-specific headers (such as the SPA CSP).
+async fn global_security_headers_middleware(
+    State(state): State<AppState>,
+    request: Request<Body>,
+    next: Next,
+) -> Response {
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    headers
+        .entry(header::X_CONTENT_TYPE_OPTIONS)
+        .or_insert_with(|| HeaderValue::from_static("nosniff"));
+    headers
+        .entry(header::X_FRAME_OPTIONS)
+        .or_insert_with(|| HeaderValue::from_static("DENY"));
+    headers
+        .entry(header::REFERRER_POLICY)
+        .or_insert_with(|| HeaderValue::from_static("strict-origin-when-cross-origin"));
+
+    let runtime = state.runtime_config.load();
+    if runtime.oidc.issuer.starts_with("https://") {
+        headers
+            .entry(header::STRICT_TRANSPORT_SECURITY)
+            .or_insert_with(|| HeaderValue::from_static("max-age=31536000; includeSubDomains"));
+    }
+    response
+}
+
 /// Builds the complete HTTP application with security defaults, request IDs, timeouts, and tracing.
 pub fn build_router(state: AppState) -> Router {
     let x_request_id = HeaderName::from_static("x-request-id");
     let metrics_state = state.clone();
+    let sec_headers_state = state.clone();
 
     routes::router(state)
+        .layer(axum::middleware::from_fn_with_state(
+            sec_headers_state,
+            global_security_headers_middleware,
+        ))
         .layer(DefaultBodyLimit::max(MAX_REQUEST_BODY_BYTES))
         .layer(TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,

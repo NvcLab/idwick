@@ -318,10 +318,13 @@ struct IdTokenHintPayload {
     claims: IdTokenClaims,
     #[serde(default)]
     token_use: Option<String>,
+    #[serde(default)]
+    events: Option<serde_json::Value>,
 }
 
 /// Verifies an `id_token_hint` JWT signature and issuer (allowing expired tokens per OIDC RP-Initiated Logout §2)
-/// while rejecting access tokens (`token_use` present) to prevent JWT type confusion.
+/// while rejecting access tokens (`token_use` present) and back-channel logout tokens (`typ: logout+jwt` or `events`)
+/// to prevent JWT type confusion.
 pub async fn verify_id_token_hint(
     key_manager: &KeyManager,
     token: &str,
@@ -339,6 +342,12 @@ pub async fn verify_id_token_hint(
         .verify_jwt::<IdTokenHintPayload>(token, &validation)
         .await
         .map_err(|_| OidcError::InvalidRequest("id_token_hint is invalid".into()))?;
+
+    if decoded.header.typ.as_deref() == Some("logout+jwt") || decoded.claims.events.is_some() {
+        return Err(OidcError::InvalidRequest(
+            "id_token_hint must be an ID token, not a logout token".into(),
+        ));
+    }
 
     if decoded.claims.token_use.is_some() {
         return Err(OidcError::InvalidRequest(
