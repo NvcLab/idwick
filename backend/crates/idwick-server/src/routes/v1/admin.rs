@@ -13,7 +13,10 @@ use idwick_core::ids::{AuditLogId, ClientId, UserId};
 use idwick_core::ports::{AuditLogFilter, UserListFilter};
 use idwick_core::secrets::ExposeSecret;
 use idwick_crypto::{generate_opaque_token, hash_client_secret};
-use idwick_oidc::{enqueue_backchannel_logout_outbox_events, validate_redirect_uri_syntax};
+use idwick_oidc::{
+    enqueue_backchannel_logout_outbox_events, validate_oauth_redirect_uri_syntax,
+    validate_redirect_uri_syntax,
+};
 use serde::Deserialize;
 use serde_json::json;
 use time::OffsetDateTime;
@@ -65,6 +68,7 @@ fn validate_uri_list(
     uris: &[String],
     field_name: &str,
     require_non_empty: bool,
+    allow_native_reverse_dns: bool,
 ) -> Result<Vec<String>, ApiProblem> {
     if require_non_empty && uris.is_empty() {
         return Err(ApiProblem::bad_request(
@@ -86,7 +90,12 @@ fn validate_uri_list(
                 format!("{field_name} entry '{uri}' must not contain wildcards"),
             ));
         }
-        validate_redirect_uri_syntax(uri).map_err(|err| {
+        let syntax_res = if allow_native_reverse_dns {
+            validate_oauth_redirect_uri_syntax(uri)
+        } else {
+            validate_redirect_uri_syntax(uri)
+        };
+        syntax_res.map_err(|err| {
             ApiProblem::bad_request("invalid_redirect_uri", format!("{field_name}: {err}"))
         })?;
         if !validated.iter().any(|existing: &String| existing == uri) {
@@ -332,10 +341,12 @@ pub async fn create_client(
         None => SigningAlgorithm::default(),
     };
     let has_auth_code = allowed_grants.iter().any(|g| g == GRANT_AUTHORIZATION_CODE);
-    let redirect_uris = validate_uri_list(&req.redirect_uris, "redirect_uris", has_auth_code)?;
+    let redirect_uris =
+        validate_uri_list(&req.redirect_uris, "redirect_uris", has_auth_code, true)?;
     let post_logout_redirect_uris = validate_uri_list(
         &req.post_logout_redirect_uris,
         "post_logout_redirect_uris",
+        false,
         false,
     )?;
     let runtime = state.runtime_config.load();
@@ -511,7 +522,8 @@ pub async fn update_client(
         .iter()
         .any(|g| g == GRANT_AUTHORIZATION_CODE);
     if let Some(redirect_uris) = req.redirect_uris {
-        client.redirect_uris = validate_uri_list(&redirect_uris, "redirect_uris", has_auth_code)?;
+        client.redirect_uris =
+            validate_uri_list(&redirect_uris, "redirect_uris", has_auth_code, true)?;
     } else if has_auth_code && client.redirect_uris.is_empty() {
         return Err(ApiProblem::bad_request(
             "invalid_redirect_uri",
@@ -520,7 +532,7 @@ pub async fn update_client(
     }
     if let Some(post_logout) = req.post_logout_redirect_uris {
         client.post_logout_redirect_uris =
-            validate_uri_list(&post_logout, "post_logout_redirect_uris", false)?;
+            validate_uri_list(&post_logout, "post_logout_redirect_uris", false, false)?;
     }
     if let Some(scopes) = req.allowed_scopes {
         client.allowed_scopes = validate_scopes(&scopes, has_auth_code)?;

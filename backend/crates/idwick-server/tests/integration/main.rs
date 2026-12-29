@@ -5,6 +5,7 @@ mod common;
 
 mod account_governance_security;
 mod admin_api;
+mod admin_presets_security;
 #[cfg(feature = "provider-google")]
 mod auth_profile_sessions;
 mod cli_commands;

@@ -2,6 +2,8 @@ export { isStepUpRequiredError, normalizeApiError, type NormalizedApiError } fro
 export { readCookie, setCsrfCookieName } from './mutator'
 export type {
   AdminClientDto,
+  AdminClientPresetDto,
+  AdminClientPresetsResponse,
   AdminGovernanceSettingsResponse,
   AdminInviteDto,
   AdminOutboxCountsDto,
@@ -21,8 +23,11 @@ export type {
   LanguageOptionDto,
   PasskeyAuthResponse,
   PasskeyDto,
+  PresetOptionalRedirectUriDto,
   ProfileResponse,
   ProviderInfoDto,
+  RenderAdminClientPresetResponse,
+  RenderedPresetSnippetDto,
   SessionDto,
   TelegramUiConfigDto,
   UiConfigResponse,

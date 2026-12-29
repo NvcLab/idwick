@@ -1006,6 +1006,13 @@ class PowChallengeResponse(BaseModel):
     expires_in_secs: conint(ge=0)
 
 
+class PresetOptionalRedirectUriDto(BaseModel):
+    default_enabled: bool
+    id: str
+    label: str
+    uri: str
+
+
 class ProfileActivityEntryDto(BaseModel):
     category: str = Field(
         ..., description='Event category: `"auth" | "security" | "sessions" | "account"`.'
@@ -1099,6 +1106,33 @@ class ProvidersListResponse(BaseModel):
 class RedeemSupportCodeRequest(BaseModel):
     code: str
     reason: str
+
+
+class RenderAdminClientPresetRequest(BaseModel):
+    app_url: str = Field(
+        ...,
+        description="Base URL of the protected application (e.g. `https://grafana.example.com` or `http://localhost:3000`).",
+    )
+    client_id: str | None = Field(
+        None,
+        description="Optional client ID override (defaults to the preset's `suggested_client_id`).",
+    )
+    client_secret: str | None = Field(
+        None,
+        description="Optional plaintext client secret to interpolate into generated setup snippets.\nNever logged or persisted by the server.",
+    )
+    enabled_optional_redirects: list[str] | None = Field(
+        None,
+        description="Optional list of `PresetOptionalRedirectUriDto.id` values to include.\nWhen omitted, optional redirects with `default_enabled: true` are included.",
+    )
+
+
+class RenderedPresetSnippetDto(BaseModel):
+    content: str
+    filename: str | None = None
+    id: str
+    label: str
+    language: str
 
 
 class RevokeAdminInviteResponse(BaseModel):
@@ -1506,6 +1540,33 @@ class ValidateInviteResponse(BaseModel):
     valid: bool
 
 
+class AdminClientPresetDto(BaseModel):
+    allowed_grants: list[str]
+    allowed_scopes: list[str]
+    category: str = Field(
+        ...,
+        description='Category tag (`"observability" | "git" | "files" | "media" | "docs" | "containers" | "proxy"`).',
+    )
+    description: str
+    docs_url: str
+    example_app_url: str
+    id: str
+    is_public: bool
+    kind: str = Field(..., description='Preset kind (`"oidc_client"` or `"forward_auth"`).')
+    name: str
+    notes: list[str]
+    optional_redirect_uris: list[PresetOptionalRedirectUriDto]
+    post_logout_redirect_uri_templates: list[str]
+    redirect_uri_templates: list[str]
+    signing_algorithm: str
+    suggested_client_id: str
+
+
+class AdminClientPresetsResponse(BaseModel):
+    issuer: str
+    presets: list[AdminClientPresetDto]
+
+
 class AdminClientRolesResponse(BaseModel):
     assignments: list[ClientRoleAssignmentOverviewDto]
     client_id: str
@@ -1645,6 +1706,23 @@ class PersonalDataExportResponse(BaseModel):
     profile: ExportedProfileDto
     schema_version: str
     sessions: list[ExportedSessionDto]
+
+
+class RenderAdminClientPresetResponse(BaseModel):
+    allowed_grants: list[str]
+    allowed_scopes: list[str]
+    app_origin: str
+    app_url: str
+    client_id: str
+    is_public: bool
+    issuer: str
+    kind: str
+    notes: list[str]
+    post_logout_redirect_uris: list[str]
+    preset_id: str
+    redirect_uris: list[str]
+    signing_algorithm: str
+    snippets: list[RenderedPresetSnippetDto]
 
 
 class StepUpVerifyRequest(BaseModel):

@@ -3,6 +3,7 @@ pub mod admin_email;
 pub mod admin_governance;
 pub mod admin_invites;
 pub mod admin_moderation;
+pub mod admin_presets;
 pub mod admin_roles;
 pub mod admin_telegram;
 pub mod admin_webhooks;
@@ -407,6 +408,14 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(
             "/api/v1/admin/clients",
             get(admin::list_clients).post(admin::create_client),
+        )
+        .route(
+            "/api/v1/admin/clients/presets",
+            get(admin_presets::list_client_presets),
+        )
+        .route(
+            "/api/v1/admin/clients/presets/{preset_id}/render",
+            post(admin_presets::render_client_preset),
         )
         .route(
             "/api/v1/admin/clients/{client_id}",

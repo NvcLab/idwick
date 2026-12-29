@@ -7,10 +7,10 @@ use utoipa::{Modify, OpenApi};
 use crate::http::problem::ApiProblem;
 use crate::routes::internal;
 use crate::routes::v1::{
-    admin, admin_email, admin_governance, admin_invites, admin_moderation, admin_roles,
-    admin_telegram, admin_webhooks, alerts, auth, consent, device, dto, email, forward,
-    impersonation, mfa, password, privacy, profile, session_events, sessions, step_up, telegram,
-    ui_config, webauthn,
+    admin, admin_email, admin_governance, admin_invites, admin_moderation, admin_presets,
+    admin_roles, admin_telegram, admin_webhooks, alerts, auth, consent, device, dto, email,
+    forward, impersonation, mfa, password, privacy, profile, session_events, sessions, step_up,
+    telegram, ui_config, webauthn,
 };
 
 struct SecurityAddon;
@@ -120,6 +120,8 @@ impl Modify for SecurityAddon {
         privacy::delete_account,
         privacy::cancel_account_deletion,
         admin::list_clients,
+        admin_presets::list_client_presets,
+        admin_presets::render_client_preset,
         admin::get_client,
         admin::create_client,
         admin::update_client,
@@ -368,6 +370,12 @@ impl Modify for SecurityAddon {
             privacy::DeleteAccountRequest,
             privacy::DeleteAccountResponse,
             privacy::AdminExecuteDeletionResponse,
+            admin_presets::PresetOptionalRedirectUriDto,
+            admin_presets::AdminClientPresetDto,
+            admin_presets::AdminClientPresetsResponse,
+            admin_presets::RenderAdminClientPresetRequest,
+            admin_presets::RenderedPresetSnippetDto,
+            admin_presets::RenderAdminClientPresetResponse,
         )
     ),
     tags(
