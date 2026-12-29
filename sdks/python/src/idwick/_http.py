@@ -24,7 +24,7 @@ class ResponseTooLargeError(IdwickError):
 
 
 def is_loopback_host(hostname: str | None) -> bool:
-    """Return `True` for `localhost`, IPv4 loopback (`127.0.0.0/8`), or IPv6 loopback (`::1`)."""
+    """Return `True` for `localhost`, IPv4 loopback, or IPv6 loopback hosts."""
     if not hostname:
         return False
     lowered = hostname.lower()

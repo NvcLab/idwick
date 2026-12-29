@@ -1113,7 +1113,7 @@ class RedeemSupportCodeRequest(BaseModel):
 class RenderAdminClientPresetRequest(BaseModel):
     app_url: str = Field(
         ...,
-        description="Base URL of the protected application (e.g. `https://grafana.example.com` or `http://localhost:3000`).",
+        description="Base URL of the protected application (HTTPS origin, or loopback HTTP for local development).",
     )
     client_id: str | None = Field(
         None,

@@ -5,12 +5,17 @@ edition = "2024"
 rust-version = "1.89"
 license = "MPL-2.0"
 readme = "README.md"
+homepage = "https://idwick.nvclab.com"
 repository = "https://github.com/NvcLab/idwick"
 documentation = "https://docs.rs/idwick-sdk"
-authors = ["NvcLab"]
+authors = ["NvcLab <nuncvc1v0@nvclab.com>"]
 description = "Thin async Rust SDK for idwick OIDC Identity Provider (JWKS/JWT verification, PKCE, typed HTTP client, optional Axum extractor)"
 keywords = ["oidc", "oauth2", "jwt", "jwks", "axum"]
-categories = ["authentication", "web-programming"]
+categories = ["authentication", "web-programming", "api-bindings"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
 
 [lints.rust]
 unsafe_code = "forbid"

@@ -1,10 +1,17 @@
 # `idwick` Python SDK
 
-OpenAPI 3.1-backed Python SDK for **[idwick](https://github.com/NvcLab/idwick)** with optional FastAPI integration (`idwick[fastapi]`).
+[![PyPI](https://img.shields.io/pypi/v/idwick.svg)](https://pypi.org/project/idwick/)
+[![Python](https://img.shields.io/pypi/pyversions/idwick.svg)](https://pypi.org/project/idwick/)
+[![Socket Badge](https://socket.dev/api/badge/pypi/package/idwick)](https://socket.dev/pypi/package/idwick)
+[![License: MPL 2.0](https://img.shields.io/badge/License-MPL_2.0-brightgreen.svg)](https://github.com/NvcLab/idwick/blob/main/LICENSE)
+[![Website](https://img.shields.io/badge/website-idwick.nvclab.com-EB550C.svg)](https://idwick.nvclab.com)
 
-- Built on `httpx` (sync and async with explicit timeouts, redirects disabled, and 1 MiB response caps), `Pydantic v2`, and `PyJWT[crypto]` (`EdDSA`, `ES256`, `RS256` default allowlist; rejects `logout+jwt` / `events` as `id_token` and enforces OIDC Core `azp`).
+OpenAPI 3.1-backed Python SDK for **[idwick](https://idwick.nvclab.com)** with optional FastAPI integration (`idwick[fastapi]`).
+
+- Built on `httpx` (sync and async with explicit timeouts, redirects disabled, and 1 MiB response caps), `Pydantic v2`, and `PyJWT[crypto]` (`EdDSA`, `ES256`, `RS256` default allowlist; rejects `logout+jwt` / `events` as `id_token` and enforces OIDC Core `azp`, `acr_values`, and `max_age`).
 - Caches JWKS using `ETag` (`If-None-Match` -> `304`) and `Cache-Control: max-age`, with thread/async locking and throttled unknown-`kid` refreshes.
 - Includes PKCE `S256` helpers (`generate_pkce_pair`, `compute_pkce_s256_challenge`, `build_authorization_url`), OAuth2/OIDC client methods (`exchange_code`, `refresh_token`, `revoke_token`, `get_userinfo`, `client_credentials_token`, `introspect_token`, Device Flow), and `IdwickAuth` FastAPI dependencies (`require_user()`, `require_admin()`, `require_roles(...)`, `require_scopes(...)`) returning a typed `IdwickUser`.
+- Ships PEP 561 type stubs (`py.typed`), zero telemetry, and OIDC Trusted Publishing provenance on PyPI.
 
 ## Installation
 
@@ -91,6 +98,14 @@ uv run ty check
 uv run pytest
 ```
 
+## Security & links
+
+- **Website:** [idwick.nvclab.com](https://idwick.nvclab.com)
+- **Repository:** [github.com/NvcLab/idwick](https://github.com/NvcLab/idwick)
+- **Releases & Changelog:** [GitHub Releases](https://github.com/NvcLab/idwick/releases)
+- **Security Policy:** Report vulnerabilities privately via [GitHub Private Vulnerability Reporting](https://github.com/NvcLab/idwick/blob/main/SECURITY.md) (never open public issues for security bugs).
+- **Maintainers:** Maintained by [NvcLab](https://github.com/NvcLab) ([@Nuncvc1v0](https://github.com/Nuncvc1v0)).
+
 ## License
 
-MPL-2.0
+Licensed under the **Mozilla Public License 2.0** ([MPL-2.0](https://github.com/NvcLab/idwick/blob/main/LICENSE)).
