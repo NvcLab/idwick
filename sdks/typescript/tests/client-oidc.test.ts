@@ -612,4 +612,17 @@ describe('OIDC PKCE helpers and IdwickClient internal APIs', () => {
       }),
     ).toThrow(IdwickConfigError)
   })
+
+  it('strips arbitrary numbers of trailing slashes in linear time without regex backtracking', () => {
+    const start = performance.now()
+    const client = new IdwickClient({
+      baseUrl: `${BASE_URL}${'/'.repeat(50_000)}`,
+      issuer: `${BASE_URL}${'/'.repeat(50_000)}`,
+    })
+    const elapsedMs = performance.now() - start
+
+    expect(client.baseUrl).toBe(BASE_URL)
+    expect(client.issuer).toBe(BASE_URL)
+    expect(elapsedMs).toBeLessThan(500)
+  })
 })

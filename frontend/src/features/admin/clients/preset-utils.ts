@@ -162,7 +162,12 @@ export function validatePresetAppUrl(raw: string): AppUrlValidationResult {
     return { ok: false, errorKey: 'appUrlHttpsRequired' }
   }
 
-  const cleanPath = parsed.pathname.replace(/\/+$/, '')
+  let pathEnd = parsed.pathname.length
+  while (pathEnd > 0 && parsed.pathname.charCodeAt(pathEnd - 1) === 47) {
+    pathEnd -= 1
+  }
+  const cleanPath =
+    pathEnd === parsed.pathname.length ? parsed.pathname : parsed.pathname.slice(0, pathEnd)
   return { ok: true, normalized: `${parsed.origin}${cleanPath}` }
 }
 

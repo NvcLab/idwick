@@ -17,6 +17,14 @@ export class ResponseTooLargeError extends IdwickError {
 const LOOPBACK_IPV4_RE =
   /^127\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)$/
 
+export function stripTrailingSlashes(value: string): string {
+  let end = value.length
+  while (end > 0 && value.charCodeAt(end - 1) === 47) {
+    end -= 1
+  }
+  return end === value.length ? value : value.slice(0, end)
+}
+
 export function isLoopbackHost(hostname: string): boolean {
   const normalized = hostname.toLowerCase()
   return (

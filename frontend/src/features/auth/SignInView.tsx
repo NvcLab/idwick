@@ -202,8 +202,8 @@ export function SignInView({
     },
   })
 
-  const oauthProviders = providersQuery.data ?? []
-  const socialCount = oauthProviders.length + (hasTelegram ? 1 : 0)
+  const externalProviders = providersQuery.data ?? []
+  const socialCount = externalProviders.length + (hasTelegram ? 1 : 0)
   const showOrDivider = hasPassword && (hasPasskeys || showUnavailablePasskey || socialCount > 0)
 
   const handleSubmit = (e: FormEvent) => {
@@ -418,7 +418,7 @@ export function SignInView({
                     : 'grid-cols-2 sm:grid-cols-4',
             )}
           >
-            {oauthProviders.map((provider) => {
+            {externalProviders.map((provider) => {
               const params = new URLSearchParams()
               if (returnTo) params.set('return_to', returnTo)
               if (inviteCode.trim()) params.set('invite_code', inviteCode.trim())

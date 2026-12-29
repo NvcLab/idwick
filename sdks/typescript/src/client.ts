@@ -27,6 +27,7 @@ import {
   MAX_RESPONSE_BYTES,
   isJsonObject,
   readBoundedJson,
+  stripTrailingSlashes,
   validateHttpUrl,
 } from './http.js'
 import { JwksCache, type FetchLike } from './jwks.js'
@@ -165,15 +166,13 @@ export class IdwickClient {
 
   constructor(options: IdwickClientOptions) {
     this.allowInsecureHttp = options.allowInsecureHttp ?? false
-    const normalizedBase = validateHttpUrl(
-      options.baseUrl,
-      'baseUrl',
-      this.allowInsecureHttp,
-    ).replace(/\/+$/, '')
+    const normalizedBase = stripTrailingSlashes(
+      validateHttpUrl(options.baseUrl, 'baseUrl', this.allowInsecureHttp),
+    )
     this.baseUrl = normalizedBase
     this.issuer =
       options.issuer !== undefined
-        ? validateHttpUrl(options.issuer, 'issuer', this.allowInsecureHttp).replace(/\/+$/, '')
+        ? stripTrailingSlashes(validateHttpUrl(options.issuer, 'issuer', this.allowInsecureHttp))
         : normalizedBase
     this.audience = options.audience
     this.#internalApiKey = options.internalApiKey
