@@ -1,0 +1,130 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="516" viewBox="0 0 1040 516" role="img" aria-labelledby="title desc">
+<title id="title">idwick architecture</title>
+<desc id="desc">Browser, mobile, backend SDKs, and homelab proxies connect to the idwick Rust HTTP edge (Axum) over OIDC, REST, ForwardAuth, and real-time SSE. Core crates handle OIDC 1.0, pluggable auth providers, and Ed25519/AES-256-GCM cryptography, backed by PostgreSQL 16-18 or single-file SQLite WAL, Valkey 9 or in-memory cache, async Outbox delivery, and optional offline MaxMind GeoIP.</desc>
+<defs>
+<pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.1" fill="#0D0E12" fill-opacity="0.06"/></pattern>
+<marker id="arr-http" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8.5" markerHeight="8.5" markerUnits="userSpaceOnUse" orient="auto"><path d="M1 1.5 L9 5 L1 8.5 Z" fill="#EA580C"/></marker>
+<marker id="arr-rt" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8.5" markerHeight="8.5" markerUnits="userSpaceOnUse" orient="auto"><path d="M1 1.5 L9 5 L1 8.5 Z" fill="#059669"/></marker>
+<mask id="idwick-logo-mask"><rect width="512" height="512" fill="#FFFFFF"/><circle cx="256.0" cy="335.0" r="56.0" fill="#000000"/><rect x="239.0" y="335.0" width="34.0" height="180" fill="#000000"/></mask>
+</defs>
+<style>
+text { font-family: 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Helvetica, Arial, sans-serif; }
+.mono { font-family: ui-monospace, 'Cascadia Mono', Consolas, 'SF Mono', Menlo, monospace; }
+.rt { stroke-dasharray: 7 6; animation: flow 1.15s linear infinite; }
+@keyframes flow { to { stroke-dashoffset: -13; } }
+</style>
+<rect x="0.75" y="0.75" width="1038.50" height="514.50" rx="23.25" fill="#F6F7F9" stroke="#DCDFE6" stroke-width="1.5"/>
+<rect x="1.5" y="1.5" width="1037.0" height="513.0" rx="22.5" fill="url(#dots)"/>
+<g transform="translate(28 19) scale(0.048)" mask="url(#idwick-logo-mask)"><path fill="#EB550C" d="M272.9 234.0 C296.9 216.0 336.0 188.0 350.0 162.0 C404.6 206.6 423.0 256.4 423.0 316.0 A167.0 167.0 0 0 1 273.0 482.1 L273.0 335.0 L256.0 335.0 L208.0 292.0 L225.0 250.0 L272.9 234.0 Z"/><path fill="#F9B31C" d="M251.0 29.0 C286.5 55.3 317.0 90.6 317.0 131.0 C317.0 204.0 261.2 242.1 218.0 296.0 L256.0 335.0 L256.0 482.1 L239.0 482.1 A167.0 167.0 0 0 1 89.0 316.0 C89.0 253.7 126.5 207.4 174.0 165.0 C216.2 126.5 252.7 85.7 251.0 29.0 Z"/></g>
+<text x="60.0" y="36.5" font-size="15.5" font-weight="700" fill="#111318">idwick</text>
+<rect x="118.0" y="20.5" width="132.0" height="23" rx="11.5" fill="#FFF4EB" stroke="#F8D2B8"/>
+<text x="184.0" y="35.8" font-size="10.8" font-weight="600" text-anchor="middle" fill="#C2410C" class="mono">Rust · ~18 MB RAM</text>
+<path d="M620.0 32.0 h28" stroke="#EA580C" stroke-width="1.9" stroke-linecap="round"/>
+<text x="658.0" y="36.2" font-size="12" fill="#5B616E">OIDC / REST · HTTP</text>
+<path d="M804.0 32.0 h28" stroke="#059669" stroke-width="1.9" stroke-linecap="round" class="rt"/>
+<text x="842.0" y="36.2" font-size="12" fill="#5B616E">Realtime · SSE / Outbox</text>
+<text x="30.0" y="79.0" font-size="11" font-weight="600" fill="#858B99" letter-spacing="1.4">CLIENTS &amp; APPS</text>
+<text x="278.0" y="79.0" font-size="11" font-weight="600" fill="#858B99" letter-spacing="1.4">HTTP EDGE</text>
+<text x="518.0" y="79.0" font-size="11" font-weight="600" fill="#858B99" letter-spacing="1.4">CORE CRATES</text>
+<text x="778.0" y="79.0" font-size="11" font-weight="600" fill="#858B99" letter-spacing="1.4">INTEGRATIONS</text>
+<rect x="28.0" y="96.0" width="208.0" height="72.0" rx="13" fill="#FFFFFF" stroke="#DCDFE6"/>
+<rect x="41.0" y="115.0" width="34" height="34" rx="9" fill="#EB550C" fill-opacity="0.09"/>
+<g transform="translate(58.0 132.0)" fill="none" stroke="#EA580C" stroke-width="1.7" stroke-linecap="round" color="#EA580C"><rect x="-10" y="-8" width="20" height="15" rx="2.5"/><path d="M-10 -3 h20"/><circle cx="-6.5" cy="-5.5" r="0.9" fill="currentColor" stroke="none"/><circle cx="-3.5" cy="-5.5" r="0.9" fill="currentColor" stroke="none"/></g>
+<text x="84.0" y="121.0" font-size="14.5" font-weight="600" fill="#111318">Browser &amp; Mobile</text>
+<text x="84.0" y="139.0" font-size="11.5" fill="#5B616E">PKCE S256 · RFC 8252</text>
+<text x="84.0" y="155.0" font-size="10.5" fill="#C2410C" class="mono">SPA · Passkeys · 2FA</text>
+<rect x="28.0" y="184.0" width="208.0" height="72.0" rx="13" fill="#FFFFFF" stroke="#DCDFE6"/>
+<rect x="41.0" y="203.0" width="34" height="34" rx="9" fill="#EB550C" fill-opacity="0.09"/>
+<g transform="translate(58.0 220.0)" fill="none" stroke="#EA580C" stroke-width="1.7" stroke-linecap="round" color="#EA580C"><path d="M-4 -6 L-9.5 0 L-4 6" stroke-linejoin="round"/><path d="M4 -6 L9.5 0 L4 6" stroke-linejoin="round"/><path d="M1.5 -7 L-1.5 7"/></g>
+<text x="84.0" y="209.0" font-size="14.5" font-weight="600" fill="#111318">Backend &amp; SDKs</text>
+<text x="84.0" y="227.0" font-size="11.5" fill="#5B616E">TS · Python · Rust</text>
+<text x="84.0" y="243.0" font-size="10.5" fill="#C2410C" class="mono">JWKS · Introspect · M2M</text>
+<rect x="28.0" y="272.0" width="208.0" height="72.0" rx="13" fill="#FFFFFF" stroke="#DCDFE6"/>
+<rect x="41.0" y="291.0" width="34" height="34" rx="9" fill="#EB550C" fill-opacity="0.09"/>
+<g transform="translate(58.0 308.0)" fill="none" stroke="#EA580C" stroke-width="1.7" stroke-linecap="round" color="#EA580C"><path d="M-10 0 h5.5"/><path d="M-4.5 0 L8 -7 M-4.5 0 H8 M-4.5 0 L8 7"/><circle cx="-4.5" cy="0" r="1.6" fill="currentColor"/></g>
+<text x="84.0" y="297.0" font-size="14.5" font-weight="600" fill="#111318">Homelab &amp; Proxy</text>
+<text x="84.0" y="315.0" font-size="11.5" fill="#5B616E">Grafana · Immich · Forgejo</text>
+<text x="84.0" y="331.0" font-size="10.5" fill="#C2410C" class="mono">ForwardAuth · 8 presets</text>
+<rect x="276.0" y="106.0" width="198.0" height="228.0" rx="13" fill="#FFFFFF" stroke="#DCDFE6"/>
+<rect x="289.0" y="119.0" width="34" height="34" rx="9" fill="#EB550C" fill-opacity="0.09"/>
+<g transform="translate(306.0 136.0)" fill="none" stroke="#EA580C" stroke-width="1.7" stroke-linecap="round" color="#EA580C"><rect x="-9.5" y="-8.5" width="19" height="7" rx="2"/><rect x="-9.5" y="1.5" width="19" height="7" rx="2"/><circle cx="-5.5" cy="-5" r="1.1" fill="currentColor" stroke="none"/><circle cx="-5.5" cy="5" r="1.1" fill="currentColor" stroke="none"/></g>
+<text x="332.0" y="133.0" font-size="14.5" font-weight="600" fill="#111318">idwick-server</text>
+<text x="332.0" y="150.0" font-size="10.8" fill="#C2410C" class="mono">Axum · OpenAPI 3.1</text>
+<rect x="289.0" y="168.0" width="172.0" height="28" rx="8" fill="#FFF1E7"/>
+<text x="298.0" y="186.0" font-size="10.6" fill="#C2410C" class="mono">/oauth/* · /.well-known</text>
+<rect x="289.0" y="206.0" width="172.0" height="28" rx="8" fill="#FFF1E7"/>
+<text x="298.0" y="224.0" font-size="10.6" fill="#C2410C" class="mono">/api/v1/* · /docs</text>
+<rect x="289.0" y="244.0" width="172.0" height="28" rx="8" fill="#FFF1E7"/>
+<text x="298.0" y="262.0" font-size="10.6" fill="#C2410C" class="mono">/api/v1/auth/forward</text>
+<rect x="289.0" y="282.0" width="172.0" height="28" rx="8" fill="#ECFDF5"/>
+<text x="298.0" y="300.0" font-size="10.6" fill="#047857" class="mono">SSE · /session/events</text>
+<rect x="516.0" y="96.0" width="220.0" height="72.0" rx="13" fill="#FFFFFF" stroke="#DCDFE6"/>
+<rect x="529.0" y="115.0" width="34" height="34" rx="9" fill="#EB550C" fill-opacity="0.09"/>
+<g transform="translate(546.0 132.0)" fill="none" stroke="#EA580C" stroke-width="1.7" stroke-linecap="round" color="#EA580C"><path d="M0 -10 L8.5 -6.5 V1 C8.5 5.8 4.8 8.8 0 10.5 C-4.8 8.8 -8.5 5.8 -8.5 1 V-6.5 Z" stroke-linejoin="round"/><path d="M-3.5 0.5 L-1 3 L4 -2.5" stroke-linejoin="round"/></g>
+<text x="572.0" y="121.0" font-size="14.5" font-weight="600" fill="#111318">OIDC &amp; Tokens</text>
+<text x="572.0" y="139.0" font-size="11.5" fill="#5B616E">PKCE S256 · Step-Up · BCL</text>
+<text x="572.0" y="155.0" font-size="10.5" fill="#C2410C" class="mono">idwick-oidc</text>
+<rect x="516.0" y="184.0" width="220.0" height="72.0" rx="13" fill="#FFFFFF" stroke="#DCDFE6"/>
+<rect x="529.0" y="203.0" width="34" height="34" rx="9" fill="#EB550C" fill-opacity="0.09"/>
+<g transform="translate(546.0 220.0)" fill="none" stroke="#EA580C" stroke-width="1.7" stroke-linecap="round" color="#EA580C"><path d="M-7.5 4.5 V-1 a7.5 7.5 0 0 1 15 0 v2.5"/><path d="M-4 6.5 V-1 a4 4 0 0 1 8 0 v4.5"/><path d="M0 8 V-1"/></g>
+<text x="572.0" y="209.0" font-size="14.5" font-weight="600" fill="#111318">Providers &amp; Auth</text>
+<text x="572.0" y="227.0" font-size="11.5" fill="#5B616E">Passkeys · OAuth · TG · 2FA</text>
+<text x="572.0" y="243.0" font-size="10.5" fill="#C2410C" class="mono">idwick-providers</text>
+<rect x="516.0" y="272.0" width="220.0" height="72.0" rx="13" fill="#FFFFFF" stroke="#DCDFE6"/>
+<rect x="529.0" y="291.0" width="34" height="34" rx="9" fill="#EB550C" fill-opacity="0.09"/>
+<g transform="translate(546.0 308.0)" fill="none" stroke="#EA580C" stroke-width="1.7" stroke-linecap="round" color="#EA580C"><circle cx="-4" cy="0" r="4.5"/><path d="M0.5 0 H9.5 M6.5 0 V3.5 M9.5 0 V2.5"/></g>
+<text x="572.0" y="297.0" font-size="14.5" font-weight="600" fill="#111318">Crypto &amp; JWKS</text>
+<text x="572.0" y="315.0" font-size="11.5" fill="#5B616E">Ed25519 · AES-256-GCM</text>
+<text x="572.0" y="331.0" font-size="10.5" fill="#C2410C" class="mono">idwick-crypto</text>
+<rect x="776.0" y="96.0" width="236.0" height="72.0" rx="13" fill="#FFFFFF" stroke="#DCDFE6"/>
+<rect x="789.0" y="115.0" width="34" height="34" rx="9" fill="#EB550C" fill-opacity="0.09"/>
+<g transform="translate(806.0 132.0)" fill="none" stroke="#EA580C" stroke-width="1.7" stroke-linecap="round" color="#EA580C"><circle r="9"/><ellipse rx="4" ry="9"/><path d="M-9 0 h18"/></g>
+<text x="832.0" y="121.0" font-size="14.5" font-weight="600" fill="#111318">External IdPs</text>
+<text x="832.0" y="139.0" font-size="11.5" fill="#5B616E">Google · GitHub · Apple</text>
+<text x="832.0" y="155.0" font-size="10.5" fill="#C2410C" class="mono">Discord · Telegram · OIDC</text>
+<rect x="776.0" y="184.0" width="236.0" height="72.0" rx="13" fill="#FFFFFF" stroke="#DCDFE6"/>
+<rect x="789.0" y="203.0" width="34" height="34" rx="9" fill="#059669" fill-opacity="0.09"/>
+<g transform="translate(806.0 220.0)" fill="none" stroke="#059669" stroke-width="1.7" stroke-linecap="round" color="#059669"><path d="M1.5 -9.5 L-6 1.5 H0 L-1.5 9.5 L6 -1.5 H0 Z" stroke-linejoin="round"/></g>
+<text x="832.0" y="209.0" font-size="14.5" font-weight="600" fill="#111318">Outbox &amp; Alerts</text>
+<text x="832.0" y="227.0" font-size="11.5" fill="#5B616E">Webhooks · BCL · SMTP · TG</text>
+<text x="832.0" y="243.0" font-size="10.5" fill="#047857" class="mono">async outbox · retries</text>
+<rect x="776.0" y="272.0" width="236.0" height="72.0" rx="13" fill="#FFFFFF" stroke="#DCDFE6"/>
+<rect x="789.0" y="291.0" width="34" height="34" rx="9" fill="#EB550C" fill-opacity="0.09"/>
+<g transform="translate(806.0 308.0)" fill="none" stroke="#EA580C" stroke-width="1.7" stroke-linecap="round" color="#EA580C"><path d="M0 9.5 C-5.5 4 -7.5 0.5 -7.5 -2.5 a7.5 7.5 0 0 1 15 0 c0 3 -2 6.5 -7.5 12 Z" stroke-linejoin="round"/><circle cx="0" cy="-2.5" r="2.4"/></g>
+<text x="832.0" y="297.0" font-size="14.5" font-weight="600" fill="#111318">Offline GeoIP &amp; UI</text>
+<text x="832.0" y="315.0" font-size="11.5" fill="#5B616E">MaxMind .mmdb · React SPA</text>
+<text x="832.0" y="331.0" font-size="10.5" fill="#C2410C" class="mono">zero-telemetry · SERVE_UI</text>
+<path d="M236.0 123.0 C254.5 123.0 254.5 134.0 273.0 134.0" fill="none" stroke="#EA580C" stroke-width="1.8" stroke-linecap="round" marker-end="url(#arr-http)"/>
+<path d="M276.0 150.0 C257.5 150.0 257.5 139.0 239.0 139.0" fill="none" stroke="#059669" stroke-width="1.8" stroke-linecap="round" class="rt" marker-end="url(#arr-rt)"/>
+<path d="M236.0 220.0 L273.0 220.0" fill="none" stroke="#EA580C" stroke-width="1.8" stroke-linecap="round" marker-end="url(#arr-http)"/>
+<path d="M236.0 308.0 C254.5 308.0 254.5 294.0 273.0 294.0" fill="none" stroke="#EA580C" stroke-width="1.8" stroke-linecap="round" marker-end="url(#arr-http)"/>
+<path d="M474.0 182.0 C493.5 182.0 493.5 132.0 513.0 132.0" fill="none" stroke="#EA580C" stroke-width="1.8" stroke-linecap="round" marker-end="url(#arr-http)"/>
+<path d="M474.0 220.0 L513.0 220.0" fill="none" stroke="#EA580C" stroke-width="1.8" stroke-linecap="round" marker-end="url(#arr-http)"/>
+<path d="M474.0 258.0 C493.5 258.0 493.5 308.0 513.0 308.0" fill="none" stroke="#EA580C" stroke-width="1.8" stroke-linecap="round" marker-end="url(#arr-http)"/>
+<path d="M736.0 206.0 C754.5 206.0 754.5 132.0 773.0 132.0" fill="none" stroke="#EA580C" stroke-width="1.8" stroke-linecap="round" marker-end="url(#arr-http)"/>
+<path d="M736.0 220.0 L773.0 220.0" fill="none" stroke="#059669" stroke-width="1.8" stroke-linecap="round" class="rt" marker-end="url(#arr-rt)"/>
+<path d="M736.0 234.0 C754.5 234.0 754.5 308.0 773.0 308.0" fill="none" stroke="#EA580C" stroke-width="1.8" stroke-linecap="round" marker-end="url(#arr-http)"/>
+<path d="M375.0 334.0 V414.0" stroke="#B0B6C2" stroke-width="1.6" stroke-dasharray="2 4" stroke-linecap="round"/>
+<circle cx="375.0" cy="414.0" r="3" fill="#B0B6C2"/>
+<path d="M626.0 344.0 V414.0" stroke="#B0B6C2" stroke-width="1.6" stroke-dasharray="2 4" stroke-linecap="round"/>
+<circle cx="626.0" cy="414.0" r="3" fill="#B0B6C2"/>
+<path d="M894.0 344.0 V414.0" stroke="#B0B6C2" stroke-width="1.6" stroke-dasharray="2 4" stroke-linecap="round"/>
+<circle cx="894.0" cy="414.0" r="3" fill="#B0B6C2"/>
+<rect x="28.0" y="414.0" width="984.0" height="74.0" rx="13" fill="#FFFFFF" stroke="#DCDFE6"/>
+<rect x="41.0" y="434.0" width="34" height="34" rx="9" fill="#EB550C" fill-opacity="0.09"/>
+<g transform="translate(58.0 451.0)" fill="none" stroke="#EA580C" stroke-width="1.7" stroke-linecap="round" color="#EA580C"><ellipse cy="-6" rx="8.5" ry="3.1"/><path d="M-8.5 -6 v12 a8.5 3.1 0 0 0 17 0 v-12"/><path d="M-8.5 0 a8.5 3.1 0 0 0 17 0"/></g>
+<text x="84.0" y="446.0" font-size="14.5" font-weight="600" fill="#111318">Storage, cache &amp; telemetry</text>
+<text x="84.0" y="464.0" font-size="10.8" fill="#C2410C" class="mono">idwick-storage · Compose or single-file SQLite</text>
+<rect x="432.0" y="437.0" width="114.0" height="28" rx="14" fill="#F1F3F7" stroke="#D4D8E1"/>
+<text x="489.0" y="455.2" font-size="11.8" font-weight="600" text-anchor="middle" fill="#272B35">PostgreSQL 16+</text>
+<rect x="554.0" y="437.0" width="90.0" height="28" rx="14" fill="#F1F3F7" stroke="#D4D8E1"/>
+<text x="599.0" y="455.2" font-size="11.8" font-weight="600" text-anchor="middle" fill="#272B35">SQLite WAL</text>
+<rect x="652.0" y="437.0" width="72.0" height="28" rx="14" fill="#F1F3F7" stroke="#D4D8E1"/>
+<text x="688.0" y="455.2" font-size="11.8" font-weight="600" text-anchor="middle" fill="#272B35">Valkey 9</text>
+<rect x="732.0" y="437.0" width="102.0" height="28" rx="14" fill="#F1F3F7" stroke="#D4D8E1"/>
+<text x="783.0" y="455.2" font-size="11.8" font-weight="600" text-anchor="middle" fill="#272B35">MemoryCache</text>
+<rect x="842.0" y="437.0" width="92.0" height="28" rx="14" fill="#F1F3F7" stroke="#D4D8E1"/>
+<text x="888.0" y="455.2" font-size="11.8" font-weight="600" text-anchor="middle" fill="#272B35">Prometheus</text>
+<rect x="942.0" y="437.0" width="54.0" height="28" rx="14" fill="#F1F3F7" stroke="#D4D8E1"/>
+<text x="969.0" y="455.2" font-size="11.8" font-weight="600" text-anchor="middle" fill="#272B35">OTLP</text>
+</svg>
