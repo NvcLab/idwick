@@ -5,6 +5,7 @@ import {
   type JWTPayload,
 } from 'jose'
 import { IdwickConfigError, IdwickTokenError } from './errors.js'
+import { stripTrailingSlashes } from './http.js'
 import { JwksCache, type CachedKeySet, type FetchLike } from './jwks.js'
 
 export const DEFAULT_ALLOWED_ALGORITHMS = ['EdDSA', 'ES256', 'RS256'] as const
@@ -123,7 +124,7 @@ function resolveJwksCache(options: VerifyTokenOptions): JwksCache {
   if (options.jwksCache) {
     return options.jwksCache
   }
-  const normalizedIssuer = options.issuer.replace(/\/+$/, '')
+  const normalizedIssuer = stripTrailingSlashes(options.issuer)
   const jwksUri = options.jwksUri ?? `${normalizedIssuer}/.well-known/jwks.json`
   return new JwksCache({
     jwksUri,

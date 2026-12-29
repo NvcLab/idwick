@@ -3,6 +3,7 @@ import {
   MAX_RESPONSE_BYTES,
   isJsonObject,
   readBoundedJson,
+  stripTrailingSlashes,
   validateHttpUrl,
 } from './http.js'
 import type { FetchLike } from './jwks.js'
@@ -271,11 +272,12 @@ export async function fetchDiscovery(
   options: FetchDiscoveryOptions = {},
 ): Promise<DiscoveryDocument> {
   const allowInsecureHttp = options.allowInsecureHttp ?? false
-  const normalizedIssuer = validateHttpUrl(issuer, 'issuer', allowInsecureHttp).replace(/\/+$/, '')
+  const normalizedIssuer = stripTrailingSlashes(
+    validateHttpUrl(issuer, 'issuer', allowInsecureHttp),
+  )
   const fetchBase = options.discoveryBaseUrl
-    ? validateHttpUrl(options.discoveryBaseUrl, 'discoveryBaseUrl', allowInsecureHttp).replace(
-        /\/+$/,
-        '',
+    ? stripTrailingSlashes(
+        validateHttpUrl(options.discoveryBaseUrl, 'discoveryBaseUrl', allowInsecureHttp),
       )
     : normalizedIssuer
   const fetchImpl = options.fetch ?? globalThis.fetch
@@ -321,7 +323,7 @@ export async function fetchDiscovery(
     })
   }
 
-  if (raw.issuer.replace(/\/+$/, '') !== normalizedIssuer) {
+  if (stripTrailingSlashes(raw.issuer) !== normalizedIssuer) {
     throw new IdwickError('OIDC discovery issuer mismatch')
   }
   return raw as unknown as DiscoveryDocument
