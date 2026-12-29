@@ -59,6 +59,9 @@ async fn global_security_headers_middleware(
     headers
         .entry(header::REFERRER_POLICY)
         .or_insert_with(|| HeaderValue::from_static("strict-origin-when-cross-origin"));
+    headers
+        .entry(HeaderName::from_static("cross-origin-resource-policy"))
+        .or_insert_with(|| HeaderValue::from_static("same-origin"));
 
     let runtime = state.runtime_config.load();
     if runtime.oidc.issuer.starts_with("https://") {
