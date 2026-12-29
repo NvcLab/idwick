@@ -7,6 +7,7 @@ import { normalizeApiError, type NormalizedApiError, type ProfileResponse } from
 import { listSessions } from '@/api/generated'
 import { isPasskeysEnabled, listPasskeys, PASSKEYS_QUERY_KEY } from '@/api/passkeys'
 import { PageSkeleton } from '@/components/feedback/PageSkeleton'
+import { PageHeader } from '@/components/layout/PagePrimitives'
 import {
   getActiveProfileSection,
   ProfileShell,
@@ -207,12 +208,7 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
   return (
     <ProfileShell profile={profile} sectionCounts={sectionCounts}>
       <FadeIn key={activeSection} className="flex flex-col gap-6 min-w-0">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight text-balance">
-            {currentHeader.title}
-          </h1>
-          <p className="mt-1 text-sm text-muted-foreground text-pretty">{currentHeader.subtitle}</p>
-        </div>
+        <PageHeader title={currentHeader.title} subtitle={currentHeader.subtitle} />
 
         {activeSection !== 'security' &&
         config.impersonation_mode &&

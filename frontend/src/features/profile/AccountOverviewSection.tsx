@@ -17,6 +17,7 @@ import {
 } from '@/api/client'
 import { getWorkspaceSummary } from '@/api/generated'
 import { AuditEventBadge } from '@/components/feedback/AuditEventBadge'
+import { SectionCard } from '@/components/layout/PagePrimitives'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { Badge } from '@/components/ui/badge'
 import { buttonVariants } from '@/components/ui/button'
@@ -35,26 +36,26 @@ const RECOMMENDATION_ROUTE: Record<string, string> = {
 function getScoreBadge(score: number): {
   labelKey: string
   barClass: string
-  badgeClass: string
+  badgeVariant: 'success' | 'warning' | 'destructive'
 } {
   if (score >= 85) {
     return {
       labelKey: 'workspace.overview.scoreStrong',
       barClass: 'bg-success',
-      badgeClass: 'border-success/35 bg-success/10 text-success',
+      badgeVariant: 'success',
     }
   }
   if (score >= 60) {
     return {
       labelKey: 'workspace.overview.scoreGood',
       barClass: 'bg-warning',
-      badgeClass: 'border-warning/35 bg-warning/10 text-warning',
+      badgeVariant: 'warning',
     }
   }
   return {
     labelKey: 'workspace.overview.scoreNeedsAttention',
     barClass: 'bg-destructive',
-    badgeClass: 'border-destructive/35 bg-destructive/10 text-destructive',
+    badgeVariant: 'destructive',
   }
 }
 
@@ -93,7 +94,7 @@ export function AccountOverviewSection({ profile }: { profile: ProfileResponse }
             </p>
           </div>
           {account ? (
-            <Badge variant="outline" className={cn('text-xs tabular-nums', scoreInfo.badgeClass)}>
+            <Badge variant={scoreInfo.badgeVariant} className="tabular-nums">
               {account.security_score}/100 · {t(scoreInfo.labelKey)}
             </Badge>
           ) : (
@@ -186,12 +187,11 @@ export function AccountOverviewSection({ profile }: { profile: ProfileResponse }
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 min-w-0">
         {/* Actionable Security Checklist */}
-        <section className="lg:col-span-7 rounded-xl border border-border bg-card overflow-hidden min-w-0">
-          <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
-            <h2 className="text-sm font-semibold truncate">
-              {t('workspace.overview.checklistTitle')}
-            </h2>
-          </div>
+        <SectionCard
+          className="lg:col-span-7"
+          title={t('workspace.overview.checklistTitle')}
+          icon={ShieldCheck}
+        >
 
           {summaryQuery.isLoading ? (
             <div className="p-4 space-y-3">
@@ -241,14 +241,13 @@ export function AccountOverviewSection({ profile }: { profile: ProfileResponse }
               })}
             </div>
           )}
-        </section>
+        </SectionCard>
 
         {/* Recent Account Activity */}
-        <section className="lg:col-span-5 rounded-xl border border-border bg-card overflow-hidden min-w-0">
-          <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
-            <h2 className="text-sm font-semibold truncate">
-              {t('workspace.overview.recentActivityTitle')}
-            </h2>
+        <SectionCard
+          className="lg:col-span-5"
+          title={t('workspace.overview.recentActivityTitle')}
+          headerActions={
             <Link
               to="/profile/activity"
               className="inline-flex items-center gap-1 text-xs font-medium text-primary hover:underline shrink-0"
@@ -256,7 +255,8 @@ export function AccountOverviewSection({ profile }: { profile: ProfileResponse }
               <span>{t('workspace.overview.viewAllActivity')}</span>
               <ChevronRight className="size-3.5 rtl:rotate-180" aria-hidden="true" />
             </Link>
-          </div>
+          }
+        >
           {summaryQuery.isLoading ? (
             <div className="p-4 space-y-2.5">
               <Skeleton className="h-10 w-full" />
@@ -293,7 +293,7 @@ export function AccountOverviewSection({ profile }: { profile: ProfileResponse }
               ))}
             </div>
           )}
-        </section>
+        </SectionCard>
       </div>
     </div>
   )
