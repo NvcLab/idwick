@@ -2269,4 +2269,155 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
         assert!(tx_cleanup.delete_user(del_user.id).await.unwrap());
         tx_cleanup.commit().await.unwrap();
     }
+
+    // 14. KEK rotation storage primitives: signing key encryption update, paginated credentials by kind,
+    //     in-place credential secret update (without mutating last_used_at), and outbox payload update.
+    {
+        let kek_now = now + Duration::hours(3);
+        let kek_user = sample_user(kek_now, &format!("kek-rot-{suffix}"));
+        let kek_kid = KeyId::new(format!("kek-rot-kid-{suffix}")).unwrap();
+        let kek_key = SigningKey {
+            kid: kek_kid.clone(),
+            algorithm: "EdDSA".to_owned(),
+            kek_version: 1,
+            public_jwk: json!({"kty": "OKP", "crv": "Ed25519", "kid": kek_kid.as_str()}),
+            private_key_encrypted: vec![1, 2, 3, 4],
+            status: SigningKeyStatus::VerifyOnly,
+            created_at: kek_now,
+            rotated_at: Some(kek_now),
+        };
+        let totp_kind = format!("totp_{suffix}");
+        let totp_cred_1 = UserCredential {
+            id: CredentialId::new_at(kek_now),
+            user_id: kek_user.id,
+            kind: totp_kind.clone(),
+            external_id: Some(format!("totp-ext-1-{suffix}")),
+            label: Some("TOTP 1".to_owned()),
+            transports: vec![],
+            backup_eligible: None,
+            backup_state: None,
+            secret_data: SecretBox::new(b"v1-blob-1".to_vec().into_boxed_slice()),
+            created_at: kek_now,
+            last_used_at: Some(kek_now),
+        };
+        let totp_cred_2 = UserCredential {
+            id: CredentialId::new_at(kek_now + Duration::seconds(1)),
+            user_id: kek_user.id,
+            kind: totp_kind.clone(),
+            external_id: Some(format!("totp-ext-2-{suffix}")),
+            label: Some("TOTP 2".to_owned()),
+            transports: vec![],
+            backup_eligible: None,
+            backup_state: None,
+            secret_data: SecretBox::new(b"v1-blob-2".to_vec().into_boxed_slice()),
+            created_at: kek_now + Duration::seconds(1),
+            last_used_at: None,
+        };
+        let outbox_id = idwick_core::ids::OutboxEventId::new_at(kek_now);
+        let outbox_ev = idwick_core::domain::OutboxEvent {
+            id: outbox_id,
+            topic: idwick_core::domain::OUTBOX_TOPIC_EMAIL_INVITE.to_owned(),
+            payload: json!({"kek_version": 1, "code_encrypted": "djE="}),
+            status: idwick_core::domain::OutboxStatus::Pending,
+            attempts: 2,
+            max_attempts: 5,
+            next_attempt_at: kek_now + Duration::minutes(5),
+            last_error: Some("transient".to_owned()),
+            created_at: kek_now,
+            delivered_at: None,
+        };
+
+        let mut tx = storage.begin().await.unwrap();
+        tx.create_user(&kek_user).await.unwrap();
+        tx.create_signing_key(&kek_key).await.unwrap();
+        tx.create_credential(&totp_cred_1).await.unwrap();
+        tx.create_credential(&totp_cred_2).await.unwrap();
+        tx.enqueue_outbox_event(&outbox_ev).await.unwrap();
+        tx.commit().await.unwrap();
+
+        // Invalid kek_version <= 0 must fail cleanly in its own rolled-back tx.
+        let mut tx_bad = storage.begin().await.unwrap();
+        assert!(matches!(
+            tx_bad
+                .update_signing_key_encryption(&kek_kid, 0, &[9, 9])
+                .await,
+            Err(CoreError::InvalidInput(_))
+        ));
+        tx_bad.rollback().await.unwrap();
+
+        let mut tx = storage.begin().await.unwrap();
+        // Update signing key encryption preserves status & rotated_at.
+        let rotated_key = tx
+            .update_signing_key_encryption(&kek_kid, 2, &[5, 6, 7, 8])
+            .await
+            .unwrap()
+            .expect("signing key should exist");
+        assert_eq!(rotated_key.kek_version, 2);
+        assert_eq!(rotated_key.private_key_encrypted, vec![5, 6, 7, 8]);
+        assert_eq!(rotated_key.status, SigningKeyStatus::VerifyOnly);
+        assert_eq!(rotated_key.rotated_at, Some(kek_now));
+        let missing_kid = KeyId::new(format!("missing-kid-{suffix}")).unwrap();
+        assert!(
+            tx.update_signing_key_encryption(&missing_kid, 2, &[1])
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        // Paginated list_credentials_by_kind returns deterministic order.
+        let page1 = tx.list_credentials_by_kind(&totp_kind, 1, 0).await.unwrap();
+        assert_eq!(page1.total, 2);
+        assert_eq!(page1.items.len(), 1);
+        assert_eq!(page1.items[0].id, totp_cred_1.id);
+        let page2 = tx.list_credentials_by_kind(&totp_kind, 1, 1).await.unwrap();
+        assert_eq!(page2.total, 2);
+        assert_eq!(page2.items.len(), 1);
+        assert_eq!(page2.items[0].id, totp_cred_2.id);
+
+        // update_credential_secret_data updates secret_data without changing last_used_at.
+        assert!(
+            tx.update_credential_secret_data(totp_cred_1.id, b"v2-blob-1")
+                .await
+                .unwrap()
+        );
+        assert!(
+            !tx.update_credential_secret_data(CredentialId::new_at(kek_now), b"nope")
+                .await
+                .unwrap()
+        );
+        let refreshed_c1 = tx
+            .find_credential_by_id_for_update(totp_cred_1.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(refreshed_c1.secret_data.expose_secret(), b"v2-blob-1");
+        assert_eq!(refreshed_c1.last_used_at, Some(kek_now));
+
+        // update_outbox_payload updates only payload, keeping status/attempts/last_error untouched.
+        assert!(
+            tx.update_outbox_payload(
+                outbox_id,
+                &json!({"kek_version": 2, "code_encrypted": "djI="})
+            )
+            .await
+            .unwrap()
+        );
+        assert!(
+            !tx.update_outbox_payload(idwick_core::ids::OutboxEventId::new_at(kek_now), &json!({}))
+                .await
+                .unwrap()
+        );
+        let refreshed_ev = tx.find_outbox_event(outbox_id).await.unwrap().unwrap();
+        assert_eq!(refreshed_ev.payload["kek_version"], 2);
+        assert_eq!(refreshed_ev.payload["code_encrypted"], "djI=");
+        assert_eq!(
+            refreshed_ev.status,
+            idwick_core::domain::OutboxStatus::Pending
+        );
+        assert_eq!(refreshed_ev.attempts, 2);
+        assert_eq!(refreshed_ev.last_error.as_deref(), Some("transient"));
+
+        assert!(tx.delete_user(kek_user.id).await.unwrap());
+        tx.commit().await.unwrap();
+    }
 }

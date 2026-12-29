@@ -906,6 +906,52 @@ impl CredentialRepo for PostgresUnitOfWork {
         Ok(rows.into_iter().map(UserCredential::from).collect())
     }
 
+    async fn list_credentials_by_kind(
+        &mut self,
+        kind: &str,
+        limit: u32,
+        offset: u64,
+    ) -> Result<Paginated<UserCredential>, CoreError> {
+        let limit_i64 = i64::from(limit.clamp(1, 1000));
+        let offset_i64 = i64::try_from(offset)
+            .map_err(|_| CoreError::InvalidInput("offset out of range".into()))?;
+
+        let total: i64 = sqlx::query_scalar(
+            r#"
+            SELECT COUNT(*)
+            FROM user_credentials
+            WHERE kind = $1
+            "#,
+        )
+        .bind(kind)
+        .fetch_one(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "count_credentials_by_kind"))?;
+
+        let rows = sqlx::query_as::<_, UserCredentialRow>(
+            r#"
+            SELECT
+                id, user_id, kind, external_id, label, transports,
+                backup_eligible, backup_state, secret_data, created_at, last_used_at
+            FROM user_credentials
+            WHERE kind = $1
+            ORDER BY created_at ASC, id ASC
+            LIMIT $2 OFFSET $3
+            "#,
+        )
+        .bind(kind)
+        .bind(limit_i64)
+        .bind(offset_i64)
+        .fetch_all(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "list_credentials_by_kind"))?;
+
+        Ok(Paginated {
+            items: rows.into_iter().map(UserCredential::from).collect(),
+            total: u64::try_from(total).unwrap_or(0),
+        })
+    }
+
     async fn touch_credential_last_used(
         &mut self,
         id: CredentialId,
@@ -917,6 +963,21 @@ impl CredentialRepo for PostgresUnitOfWork {
             .execute(self.conn())
             .await
             .map_err(|err| map_sqlx_error(&err, "touch_credential_last_used"))?;
+
+        Ok(res.rows_affected() > 0)
+    }
+
+    async fn update_credential_secret_data(
+        &mut self,
+        id: CredentialId,
+        secret_data: &[u8],
+    ) -> Result<bool, CoreError> {
+        let res = sqlx::query("UPDATE user_credentials SET secret_data = $2 WHERE id = $1")
+            .bind(id.as_uuid())
+            .bind(secret_data)
+            .execute(self.conn())
+            .await
+            .map_err(|err| map_sqlx_error(&err, "update_credential_secret_data"))?;
 
         Ok(res.rows_affected() > 0)
     }

@@ -1,3 +1,6 @@
+pub mod config_io;
+pub mod keys;
+
 use idwick_core::clock::Clock;
 use idwick_core::domain::{AuditLogEntry, OAuthClient, User, UserIdentity, UserRole};
 use idwick_core::ids::{AuditLogId, ClientId, IdentityId, UserId};
@@ -6,6 +9,20 @@ use idwick_providers::{DEV_MOCK_ADMIN_EMAIL, DEV_MOCK_ADMIN_SUBJECT, DEV_MOCK_PR
 use serde_json::json;
 use url::Url;
 use uuid::Uuid;
+
+pub use config_io::{
+    CONFIG_SCHEMA_VERSION, ConfigExportFormat, ConfigImportOptions, ConfigImportReport,
+    DeclarativeInstanceConfig, ExportedEmailSmtpConfig, ExportedGovernanceSettings,
+    ExportedOAuthClient, ExportedWebhookEndpoint, GeneratedSecretsOutput, ResourceDiffAction,
+    ResourceDiffItem, export_config_cli, format_import_report, import_config_cli,
+    import_config_cli_with_env, parse_declarative_config, serialize_config,
+    write_secrets_file_atomic,
+};
+pub use keys::{
+    DEFAULT_KEK_ROTATE_BATCH_SIZE, KekInspectionReport, KekRotateOptions, KekRotateReport,
+    KekStoreCounts, format_kek_doctor_status, format_kek_rotate_report, inspect_kek_state,
+    rotate_kek_cli,
+};
 
 /// Pre-seeded public PKCE OIDC client ID available in `idwick serve --dev`.
 pub const DEV_SANDBOX_CLIENT_ID: &str = "idwick-dev-client";

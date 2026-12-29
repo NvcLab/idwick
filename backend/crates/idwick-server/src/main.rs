@@ -15,7 +15,11 @@ use idwick_crypto::{AesGcmCipher, KekFormat, KeyManager, SigningAlgorithm, gener
 use idwick_oidc::OidcService;
 use idwick_providers::DevMockProvider;
 use idwick_server::cli::{
-    DEV_SANDBOX_CLIENT_ID, change_user_role_cli, seed_dev_sandbox, validate_dev_mode_safety,
+    ConfigExportFormat, ConfigImportOptions, DEFAULT_KEK_ROTATE_BATCH_SIZE, DEV_SANDBOX_CLIENT_ID,
+    KekRotateOptions, change_user_role_cli, export_config_cli, format_import_report,
+    format_kek_doctor_status, format_kek_rotate_report, import_config_cli, inspect_kek_state,
+    rotate_kek_cli, seed_dev_sandbox, serialize_config, validate_dev_mode_safety,
+    write_secrets_file_atomic,
 };
 use idwick_server::config::{AppConfig, DatabaseBackend, ResolvedCacheBackend};
 use idwick_server::http::rate_limit::HybridRateLimiter;
@@ -70,8 +74,60 @@ enum Command {
         #[command(subcommand)]
         action: AdminCommand,
     },
+    /// Export or import declarative non-secret instance configuration (GitOps).
+    Config {
+        #[command(subcommand)]
+        action: ConfigCommand,
+    },
     /// Print the OpenAPI 3.1 schema document as JSON to stdout (no database/Valkey required).
     Openapi,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum CliConfigFormat {
+    /// YAML format (default).
+    Yaml,
+    /// Pretty-printed JSON format.
+    Json,
+}
+
+impl From<CliConfigFormat> for ConfigExportFormat {
+    fn from(value: CliConfigFormat) -> Self {
+        match value {
+            CliConfigFormat::Yaml => Self::Yaml,
+            CliConfigFormat::Json => Self::Json,
+        }
+    }
+}
+
+#[derive(Debug, Subcommand)]
+enum ConfigCommand {
+    /// Export strictly non-secret instance configuration (OAuth clients, governance, SMTP metadata, webhooks).
+    Export {
+        /// Output serialization format (`yaml` or `json`; inferred from `--output` extension when omitted, default `yaml`).
+        #[arg(long, value_enum)]
+        format: Option<CliConfigFormat>,
+        /// Optional destination file path (writes to stdout when omitted).
+        #[arg(long, short = 'o')]
+        output: Option<PathBuf>,
+    },
+    /// Validate and atomically import declarative instance configuration from YAML or JSON.
+    Import {
+        /// Path to the declarative YAML or JSON configuration file.
+        path: PathBuf,
+        /// Validate and print planned diff without mutating storage or generating secrets.
+        #[arg(long)]
+        dry_run: bool,
+        /// Delete unlisted `oauth_clients` and `webhook_endpoints` (never touches users, sessions, signing keys, or audit logs).
+        #[arg(long)]
+        prune: bool,
+        /// Generate CSPRNG secrets for new confidential clients / webhooks lacking `*_env` pointers.
+        #[arg(long)]
+        generate_missing_secrets: bool,
+        /// Write generated one-time secrets atomically to this file with `0600` permissions (instead of stdout).
+        #[arg(long)]
+        secrets_out: Option<PathBuf>,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -130,6 +186,21 @@ enum KeysCommand {
         #[arg(long, value_enum, default_value_t = CliSigningAlgorithm::Eddsa)]
         alg: CliSigningAlgorithm,
     },
+    /// Re-encrypt all KEK-encrypted stores to the active `KEK_VERSION` without downtime.
+    RotateKek {
+        /// Report planned rotation counts without mutating any rows.
+        #[arg(long)]
+        dry_run: bool,
+        /// Number of rows updated per `UnitOfWork` transaction batch (must be >= 1).
+        #[arg(long, default_value_t = DEFAULT_KEK_ROTATE_BATCH_SIZE)]
+        batch_size: usize,
+        /// Also re-encrypt `dead_letter` outbox events (`email.invite` / `security_alert.new_login`).
+        #[arg(long)]
+        reencrypt_dead_letter: bool,
+        /// Print structured machine-readable JSON report to stdout.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[tokio::main]
@@ -152,12 +223,62 @@ async fn main() -> anyhow::Result<()> {
         Command::Keys {
             action: KeysCommand::Rotate { alg },
         } => run_keys_rotate(cli.config.as_deref(), alg.into()).await,
+        Command::Keys {
+            action:
+                KeysCommand::RotateKek {
+                    dry_run,
+                    batch_size,
+                    reencrypt_dead_letter,
+                    json,
+                },
+        } => {
+            run_keys_rotate_kek(
+                cli.config.as_deref(),
+                KekRotateOptions {
+                    dry_run,
+                    batch_size,
+                    reencrypt_dead_letter,
+                },
+                json,
+            )
+            .await
+        }
         Command::Admin {
             action: AdminCommand::Promote { identifier },
         } => run_admin_role_change(cli.config.as_deref(), &identifier, UserRole::Admin).await,
         Command::Admin {
             action: AdminCommand::Demote { identifier },
         } => run_admin_role_change(cli.config.as_deref(), &identifier, UserRole::User).await,
+        Command::Config {
+            action: ConfigCommand::Export { format, output },
+        } => {
+            run_config_export(
+                cli.config.as_deref(),
+                format.map(ConfigExportFormat::from),
+                output.as_deref(),
+            )
+            .await
+        }
+        Command::Config {
+            action:
+                ConfigCommand::Import {
+                    path,
+                    dry_run,
+                    prune,
+                    generate_missing_secrets,
+                    secrets_out,
+                },
+        } => {
+            run_config_import(
+                cli.config.as_deref(),
+                &path,
+                dry_run,
+                prune,
+                generate_missing_secrets,
+                secrets_out.as_deref(),
+            )
+            .await
+        }
         Command::Openapi => {
             use utoipa::OpenApi;
             let json = idwick_server::routes::openapi::ApiDoc::openapi()
@@ -376,7 +497,19 @@ async fn run_doctor(config_path: Option<&std::path::Path>) -> anyhow::Result<()>
                 _ => "PostgreSQL",
             };
             match handle.as_storage().health_check().await {
-                Ok(()) => println!("[OK] {label} storage reachable and healthy"),
+                Ok(()) => {
+                    println!("[OK] {label} storage reachable and healthy");
+                    match inspect_kek_state(handle.as_storage().as_ref(), config.crypto.kek_version)
+                        .await
+                    {
+                        Ok(report) => println!("{}", format_kek_doctor_status(&report)),
+                        Err(err) => {
+                            println!(
+                                "[WARN] Could not inspect KEK encryption posture (have migrations been applied?): {err}"
+                            );
+                        }
+                    }
+                }
                 Err(err) => {
                     eprintln!("[FAIL] {label} storage health check failed: {err}");
                     failures = failures.saturating_add(1);
@@ -470,6 +603,166 @@ async fn run_keys_rotate(
     );
 
     storage_handle.close().await;
+    Ok(())
+}
+
+async fn run_keys_rotate_kek(
+    config_path: Option<&std::path::Path>,
+    opts: KekRotateOptions,
+    json_output: bool,
+) -> anyhow::Result<()> {
+    if opts.batch_size == 0 {
+        anyhow::bail!("--batch-size must be at least 1");
+    }
+
+    let config = AppConfig::load_for_keys_cli(config_path)?;
+    let storage_handle = StorageHandle::connect(
+        &config,
+        config.database.max_connections.min(2),
+        false,
+        false,
+    )
+    .await
+    .context("failed to connect to storage for KEK rotation")?;
+
+    if config.database.run_migrations {
+        storage_handle.migrate().await?;
+    }
+
+    let clock = SystemClock;
+    let cipher = config.build_key_cipher()?;
+    let storage = storage_handle.as_storage();
+    let result = rotate_kek_cli(storage.as_ref(), &cipher, &clock, &opts).await;
+    storage_handle.close().await;
+    let report = result?;
+
+    if json_output {
+        let rendered = serde_json::to_string_pretty(&report)
+            .context("failed to serialize KEK rotation JSON report")?;
+        println!("{rendered}");
+    } else {
+        println!("{}", format_kek_rotate_report(&report));
+    }
+
+    Ok(())
+}
+
+async fn run_config_export(
+    config_path: Option<&std::path::Path>,
+    format_override: Option<ConfigExportFormat>,
+    output_path: Option<&std::path::Path>,
+) -> anyhow::Result<()> {
+    let config = AppConfig::load_for_admin_cli(config_path)?;
+    let storage_handle = StorageHandle::connect(
+        &config,
+        config.database.max_connections.min(2),
+        false,
+        false,
+    )
+    .await
+    .context("failed to connect to storage for config export")?;
+
+    if config.database.run_migrations {
+        storage_handle.migrate().await?;
+    }
+
+    let storage = storage_handle.as_storage();
+    let exported = export_config_cli(storage.as_ref()).await;
+    storage_handle.close().await;
+    let exported = exported?;
+
+    let format = format_override.unwrap_or_else(|| {
+        output_path.map_or(ConfigExportFormat::Yaml, ConfigExportFormat::from_path_hint)
+    });
+    let rendered = serialize_config(&exported, format)?;
+
+    if let Some(dest) = output_path {
+        std::fs::write(dest, format!("{rendered}\n"))
+            .with_context(|| format!("failed to write exported config to '{}'", dest.display()))?;
+    } else {
+        println!("{rendered}");
+    }
+    Ok(())
+}
+
+async fn run_config_import(
+    config_path: Option<&std::path::Path>,
+    input_path: &std::path::Path,
+    dry_run: bool,
+    prune: bool,
+    generate_missing_secrets: bool,
+    secrets_out: Option<&std::path::Path>,
+) -> anyhow::Result<()> {
+    if let Some(dest) = secrets_out {
+        let parent = dest
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| std::path::Path::new("."));
+        if !parent.is_dir() {
+            anyhow::bail!(
+                "--secrets-out parent directory '{}' does not exist",
+                parent.display()
+            );
+        }
+    }
+
+    let raw = std::fs::read_to_string(input_path)
+        .with_context(|| format!("failed to read config file '{}'", input_path.display()))?;
+    let format_hint = match input_path
+        .extension()
+        .and_then(std::ffi::OsStr::to_str)
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
+        Some("json") => Some(ConfigExportFormat::Json),
+        Some("yaml" | "yml") => Some(ConfigExportFormat::Yaml),
+        _ => None,
+    };
+
+    let config = AppConfig::load_for_keys_cli(config_path)?;
+    let storage_handle = StorageHandle::connect(
+        &config,
+        config.database.max_connections.min(2),
+        false,
+        false,
+    )
+    .await
+    .context("failed to connect to storage for config import")?;
+
+    if config.database.run_migrations {
+        storage_handle.migrate().await?;
+    }
+
+    let clock = SystemClock;
+    let cipher = config.build_key_cipher()?;
+    let storage = storage_handle.as_storage();
+    let opts = ConfigImportOptions {
+        dry_run,
+        prune,
+        generate_missing_secrets,
+        allow_private_ips: config.outbound.allow_private_ips,
+    };
+    let result =
+        import_config_cli(storage.as_ref(), &cipher, &clock, &raw, format_hint, &opts).await;
+    storage_handle.close().await;
+    let report = result?;
+
+    println!("{}", format_import_report(&report));
+
+    if !report.dry_run && !report.generated_secrets.is_empty() {
+        if let Some(dest) = secrets_out {
+            write_secrets_file_atomic(dest, &report.generated_secrets)?;
+            println!(
+                "Generated {} one-time secret(s) written securely to '{}' (0600).",
+                report.generated_secrets.count(),
+                dest.display()
+            );
+        } else {
+            println!("Generated one-time secrets (save immediately — never shown again):");
+            println!("{}", report.generated_secrets.to_pretty_json()?);
+        }
+    }
+
     Ok(())
 }
 

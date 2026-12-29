@@ -183,6 +183,12 @@ impl AesGcmCipher {
         self.active_version
     }
 
+    /// Returns `true` if `kek_version` is loaded in the keyring for decryption.
+    #[must_use]
+    pub fn has_key_version(&self, kek_version: i16) -> bool {
+        self.keys.contains_key(&kek_version)
+    }
+
     fn cipher_for_version(&self, kek_version: i16) -> Result<Aes256Gcm, CoreError> {
         let key = self
             .keys
@@ -205,6 +211,14 @@ impl fmt::Debug for AesGcmCipher {
 }
 
 impl KeyCipher for AesGcmCipher {
+    fn active_kek_version(&self) -> i16 {
+        self.active_version
+    }
+
+    fn has_kek_version(&self, kek_version: i16) -> bool {
+        self.keys.contains_key(&kek_version)
+    }
+
     fn encrypt(&self, plaintext: &[u8]) -> Result<(i16, Vec<u8>), CoreError> {
         let cipher = self.cipher_for_version(self.active_version)?;
 

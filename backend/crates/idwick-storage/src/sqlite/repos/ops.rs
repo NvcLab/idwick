@@ -131,6 +131,37 @@ impl SigningKeyRepo for SqliteUnitOfWork {
 
         row.map(SigningKey::try_from).transpose()
     }
+
+    async fn update_signing_key_encryption(
+        &mut self,
+        kid: &KeyId,
+        kek_version: i16,
+        private_key_encrypted: &[u8],
+    ) -> Result<Option<SigningKey>, CoreError> {
+        if kek_version <= 0 {
+            return Err(CoreError::InvalidInput(
+                "signing_keys_kek_version_check violated".into(),
+            ));
+        }
+        let row = sqlx::query_as::<_, SigningKeyRow>(
+            r#"
+            UPDATE signing_keys
+            SET kek_version = ?2, private_key_encrypted = ?3
+            WHERE kid = ?1
+            RETURNING
+                kid, algorithm, kek_version, public_jwk, private_key_encrypted,
+                status, created_at, rotated_at
+            "#,
+        )
+        .bind(kid.as_str())
+        .bind(i64::from(kek_version))
+        .bind(private_key_encrypted)
+        .fetch_optional(self.conn())
+        .await
+        .map_err(|err| map_sqlite_error(&err, "update_signing_key_encryption"))?;
+
+        row.map(SigningKey::try_from).transpose()
+    }
 }
 
 #[async_trait]

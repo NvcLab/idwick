@@ -165,6 +165,75 @@ pub(super) fn parse_bool_env(name: &str, raw: &str) -> anyhow::Result<bool> {
     }
 }
 
+/// Parses `PREVIOUS_MASTER_ENCRYPTION_KEYS` from either comma-separated `<version>:<key>`
+/// entries (e.g. `1:<hex_or_b64>,2:<hex_or_b64>`) or a JSON object `{"1":"<key>"}`.
+/// Error messages NEVER echo secret key material.
+fn parse_previous_keks_env(raw: &str) -> anyhow::Result<BTreeMap<i16, String>> {
+    let trimmed = raw.trim();
+    let mut out = BTreeMap::new();
+    if trimmed.starts_with('{') {
+        let parsed: BTreeMap<String, String> = serde_json::from_str(trimmed).map_err(|_| {
+            anyhow::anyhow!(
+                "invalid PREVIOUS_MASTER_ENCRYPTION_KEYS JSON object; expected {{\"1\": \"<key>\"}}"
+            )
+        })?;
+        for (k, v) in parsed {
+            let version = k.trim().parse::<i16>().map_err(|_| {
+                anyhow::anyhow!(
+                    "invalid version '{k}' in PREVIOUS_MASTER_ENCRYPTION_KEYS: expected positive integer"
+                )
+            })?;
+            if version <= 0 {
+                anyhow::bail!(
+                    "invalid version '{version}' in PREVIOUS_MASTER_ENCRYPTION_KEYS: must be > 0"
+                );
+            }
+            let val = v.trim();
+            if val.is_empty() {
+                anyhow::bail!(
+                    "empty key for version '{version}' in PREVIOUS_MASTER_ENCRYPTION_KEYS"
+                );
+            }
+            if out.insert(version, val.to_owned()).is_some() {
+                anyhow::bail!("duplicate version '{version}' in PREVIOUS_MASTER_ENCRYPTION_KEYS");
+            }
+        }
+        return Ok(out);
+    }
+
+    for entry in trimmed.split(',') {
+        let item = entry.trim();
+        if item.is_empty() {
+            continue;
+        }
+        let Some((ver_str, key_val)) = item.split_once(':') else {
+            anyhow::bail!(
+                "invalid entry in PREVIOUS_MASTER_ENCRYPTION_KEYS; expected '<version>:<key>' pairs"
+            );
+        };
+        let version = ver_str.trim().parse::<i16>().map_err(|_| {
+            anyhow::anyhow!(
+                "invalid version '{}' in PREVIOUS_MASTER_ENCRYPTION_KEYS: expected positive integer",
+                ver_str.trim()
+            )
+        })?;
+        if version <= 0 {
+            anyhow::bail!(
+                "invalid version '{version}' in PREVIOUS_MASTER_ENCRYPTION_KEYS: must be > 0"
+            );
+        }
+        let val = key_val.trim();
+        if val.is_empty() {
+            anyhow::bail!("empty key for version '{version}' in PREVIOUS_MASTER_ENCRYPTION_KEYS");
+        }
+        if out.insert(version, val.to_owned()).is_some() {
+            anyhow::bail!("duplicate version '{version}' in PREVIOUS_MASTER_ENCRYPTION_KEYS");
+        }
+    }
+
+    Ok(out)
+}
+
 pub(super) fn load_yaml_value(path: &Path) -> anyhow::Result<serde_json::Value> {
     let raw = std::fs::read_to_string(path)
         .with_context(|| format!("failed to read config file at {}", path.display()))?;
@@ -235,6 +304,18 @@ impl AppConfig {
         }
         if let Some(master_key) = non_empty_env("MASTER_ENCRYPTION_KEY") {
             figment = figment.merge(("crypto.master_encryption_key", master_key));
+        }
+        if let Some(kek_version) = non_empty_env("KEK_VERSION") {
+            let parsed = kek_version
+                .parse::<i16>()
+                .with_context(|| format!("invalid KEK_VERSION value: '{kek_version}'"))?;
+            figment = figment.merge(("crypto.kek_version", parsed));
+        }
+        if let Some(prev_keks) = non_empty_env("PREVIOUS_MASTER_ENCRYPTION_KEYS") {
+            let parsed_map = parse_previous_keks_env(&prev_keks)?;
+            for (ver, key) in parsed_map {
+                figment = figment.merge((format!("crypto.previous_encryption_keys.{ver}"), key));
+            }
         }
         if let Some(serve_ui) = non_empty_env("SERVE_UI") {
             let parsed = parse_bool_env("SERVE_UI", &serve_ui)?;
