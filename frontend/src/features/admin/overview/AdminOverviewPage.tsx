@@ -156,7 +156,7 @@ export function AdminOverviewPage() {
                   <span className="truncate">{label}</span>
                 </span>
                 <ArrowRight
-                  className="hidden sm:block size-3.5 shrink-0 opacity-0 -translate-x-1 transition-[opacity,transform] duration-150 group-hover:opacity-100 group-hover:translate-x-0 text-foreground"
+                  className="hidden sm:block size-3.5 shrink-0 opacity-0 -translate-x-1 rtl:translate-x-1 rtl:rotate-180 transition-[opacity,transform] duration-150 group-hover:opacity-100 group-hover:translate-x-0 text-foreground"
                   aria-hidden="true"
                 />
               </div>
@@ -224,7 +224,7 @@ export function AdminOverviewPage() {
               className={cn(buttonVariants({ variant: 'ghost', size: 'sm' }), 'shrink-0')}
             >
               <span>{t('admin.overview.viewAll')}</span>
-              <ArrowRight className="size-3.5 shrink-0" aria-hidden="true" />
+              <ArrowRight className="size-3.5 shrink-0 rtl:rotate-180" aria-hidden="true" />
             </Link>
           </div>
         </div>
@@ -260,7 +260,7 @@ export function AdminOverviewPage() {
                     key={event.id}
                     type="button"
                     onClick={() => setSelectedEvent(event)}
-                    className="w-full text-left flex flex-col gap-1.5 px-4 py-3.5 text-xs transition-colors hover:bg-muted/30 active:bg-muted/45 min-w-0 cursor-pointer"
+                    className="w-full text-start flex flex-col gap-1.5 px-4 py-3.5 text-xs transition-colors hover:bg-muted/30 active:bg-muted/45 min-w-0 cursor-pointer"
                   >
                     <div className="flex items-center justify-between gap-2 min-w-0">
                       <AuditEventBadge eventType={event.event_type} />
@@ -273,8 +273,8 @@ export function AdminOverviewPage() {
                         {parsedUa.summary || event.user_id || '—'}
                       </span>
                       <span className="flex items-center gap-1.5 shrink-0 font-mono" translate="no">
-                        <span>{event.ip_address || '—'}</span>
-                        <ChevronRight className="size-3.5 text-muted-foreground/70" aria-hidden="true" />
+                        <span dir="ltr">{event.ip_address || '—'}</span>
+                        <ChevronRight className="size-3.5 text-muted-foreground/70 rtl:rotate-180" aria-hidden="true" />
                       </span>
                     </div>
                   </button>
@@ -287,22 +287,22 @@ export function AdminOverviewPage() {
               <table className="w-full table-fixed border-collapse text-xs">
                 <thead>
                   <tr className="border-b bg-muted/30 font-mono text-[10px] font-medium uppercase tracking-wider text-muted-foreground">
-                    <th className="w-[28%] px-5 py-2.5 text-left font-medium">
+                    <th className="w-[28%] px-5 py-2.5 text-start font-medium">
                       {t('admin.audit.eventColumn')}
                     </th>
-                    <th className="w-[21%] px-3 py-2.5 text-left font-medium">
+                    <th className="w-[21%] px-3 py-2.5 text-start font-medium">
                       {t('admin.audit.userColumn')}
                     </th>
-                    <th className="w-[20%] px-3 py-2.5 text-left font-medium">
+                    <th className="w-[20%] px-3 py-2.5 text-start font-medium">
                       {t('admin.overview.contextColumn')}
                     </th>
-                    <th className="w-[14%] px-3 py-2.5 text-left font-medium">
+                    <th className="w-[14%] px-3 py-2.5 text-start font-medium">
                       {t('admin.audit.ipColumn')}
                     </th>
-                    <th className="w-[12%] px-3 py-2.5 text-right font-medium">
+                    <th className="w-[12%] px-3 py-2.5 text-end font-medium">
                       {t('admin.audit.timeColumn')}
                     </th>
-                    <th className="w-[5%] pr-4 pl-2 py-2.5 text-right font-medium">
+                    <th className="w-[5%] pe-4 ps-2 py-2.5 text-end font-medium">
                       <span className="sr-only">{t('admin.overview.inspectEvent')}</span>
                     </th>
                   </tr>
@@ -340,6 +340,7 @@ export function AdminOverviewPage() {
                         <td className="px-3 py-3 min-w-0">
                           <span
                             title={event.user_id || undefined}
+                            dir="ltr"
                             className="block font-mono text-muted-foreground truncate"
                             translate="no"
                           >
@@ -357,13 +358,14 @@ export function AdminOverviewPage() {
                         <td className="px-3 py-3 min-w-0">
                           <span
                             title={event.ip_address || undefined}
+                            dir="ltr"
                             className="block font-mono text-muted-foreground truncate"
                             translate="no"
                           >
                             {event.ip_address || '—'}
                           </span>
                         </td>
-                        <td className="px-3 py-3 text-right min-w-0">
+                        <td className="px-3 py-3 text-end min-w-0">
                           <Tooltip>
                             <TooltipTrigger
                               render={
@@ -377,7 +379,7 @@ export function AdminOverviewPage() {
                             </TooltipContent>
                           </Tooltip>
                         </td>
-                        <td className="pr-4 pl-2 py-3 text-right">
+                        <td className="pe-4 ps-2 py-3 text-end">
                           <span
                             aria-label={t('admin.overview.inspectEvent')}
                             className="inline-flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors group-hover:bg-accent group-hover:text-foreground"

@@ -389,6 +389,9 @@ pub struct UiConfigResponse {
     pub primary_color: String,
     pub default_theme: String,
     pub languages: Vec<LanguageOptionDto>,
+    /// Server-authoritative deployment environment: `"production" | "staging" | "development"`.
+    #[serde(default = "default_ui_environment")]
+    pub environment: String,
     pub issuer: String,
     pub oidc_discovery_url: String,
     pub csrf_cookie_name: String,
@@ -413,4 +416,8 @@ pub struct UiConfigResponse {
     pub anti_abuse: AntiAbuseUiConfigDto,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub telegram: Option<TelegramUiConfigDto>,
+}
+
+fn default_ui_environment() -> String {
+    "production".to_owned()
 }

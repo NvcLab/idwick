@@ -140,7 +140,7 @@ export function UserInspectorDialog({ userId, onClose }: UserInspectorDialogProp
         <SheetContent side="right" className="w-full sm:max-w-lg p-0 flex flex-col">
           <SheetHeader className="p-4 sm:p-6 pb-4 border-b">
             {detail ? (
-              <div className="flex items-start gap-3 pr-8 min-w-0">
+              <div className="flex items-start gap-3 pe-8 min-w-0">
                 <Avatar className="size-11 shrink-0 border border-border bg-secondary">
                   {avatarSrc ? <AvatarImage src={avatarSrc} alt={displayName} /> : null}
                   <AvatarFallback className="text-sm font-medium">
@@ -190,6 +190,7 @@ export function UserInspectorDialog({ userId, onClose }: UserInspectorDialogProp
                   ) : null}
                   <SheetDescription className="mt-1.5 flex items-center gap-1.5 min-w-0">
                     <code
+                      dir="ltr"
                       className="rounded border bg-muted/40 px-1.5 py-0.5 font-mono text-[11px] truncate max-w-full"
                       translate="no"
                     >
@@ -209,9 +210,9 @@ export function UserInspectorDialog({ userId, onClose }: UserInspectorDialogProp
               </div>
             ) : (
               <>
-                <SheetTitle className="pr-8">{t('admin.users.inspectTitle')}</SheetTitle>
-                <SheetDescription className="flex items-center gap-1.5 pr-8 min-w-0">
-                  <code className="font-mono text-xs truncate" translate="no">
+                <SheetTitle className="pe-8">{t('admin.users.inspectTitle')}</SheetTitle>
+                <SheetDescription className="flex items-center gap-1.5 pe-8 min-w-0">
+                  <code dir="ltr" className="font-mono text-xs truncate" translate="no">
                     {userId}
                   </code>
                   {userId ? (

@@ -70,7 +70,7 @@ function ActivityRow({
             </span>
           ) : null}
           {entry.ip_address ? (
-            <span className="inline-flex items-center gap-1 font-mono">
+            <span dir="ltr" translate="no" className="inline-flex items-center gap-1 font-mono">
               <Globe className="size-3.5 shrink-0" aria-hidden="true" />
               <span>{entry.ip_address}</span>
             </span>
@@ -224,7 +224,7 @@ export function SecurityActivitySection() {
 
       {total > 0 ? (
         <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
-          <span>
+          <span className="tabular-nums">
             {t('profile.activity.showingRange', {
               start: rangeStart,
               end: rangeEnd,
@@ -239,7 +239,7 @@ export function SecurityActivitySection() {
               disabled={!hasPrev || activityQuery.isFetching}
               onClick={() => setPage((p) => Math.max(0, p - 1))}
             >
-              <ChevronLeft className="size-3.5" aria-hidden="true" />
+              <ChevronLeft className="size-3.5 rtl:rotate-180" aria-hidden="true" />
               {t('common.previousPage')}
             </Button>
             <Button
@@ -250,7 +250,7 @@ export function SecurityActivitySection() {
               onClick={() => setPage((p) => p + 1)}
             >
               {t('common.nextPage')}
-              <ChevronRight className="size-3.5" aria-hidden="true" />
+              <ChevronRight className="size-3.5 rtl:rotate-180" aria-hidden="true" />
             </Button>
           </div>
         </div>

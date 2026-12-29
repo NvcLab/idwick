@@ -72,7 +72,7 @@ export function InAppBrowserBanner({ detection, onDismiss }: InAppBrowserBannerP
     : t('login.inAppBrowser.title')
 
   return (
-    <Alert className="min-w-0 border-amber-500/40 bg-amber-500/10 pr-9 text-foreground dark:border-amber-400/35 dark:bg-amber-500/10">
+    <Alert className="min-w-0 border-amber-500/40 bg-amber-500/10 pe-9 text-foreground dark:border-amber-400/35 dark:bg-amber-500/10">
       <AlertTriangle
         className="size-4 shrink-0 text-amber-600 dark:text-amber-400"
         aria-hidden="true"
@@ -118,7 +118,7 @@ export function InAppBrowserBanner({ detection, onDismiss }: InAppBrowserBannerP
         size="icon-xs"
         onClick={onDismiss}
         aria-label={t('login.inAppBrowser.dismiss')}
-        className="absolute top-1.5 right-1.5 text-muted-foreground hover:text-foreground"
+        className="absolute top-1.5 end-1.5 text-muted-foreground hover:text-foreground"
       >
         <X className="size-3.5" aria-hidden="true" />
       </Button>

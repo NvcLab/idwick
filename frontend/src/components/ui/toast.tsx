@@ -132,7 +132,10 @@ export function Toaster() {
   return (
     <Toast.Provider toastManager={toastManager} timeout={4000} limit={3}>
       <Toast.Portal>
-        <Toast.Viewport className="pointer-events-none fixed right-4 bottom-4 z-100 flex w-[min(360px,calc(100vw-2rem))] flex-col gap-2 outline-none">
+        <Toast.Viewport
+          aria-live="polite"
+          className="pointer-events-none fixed end-4 bottom-4 z-100 flex w-[min(360px,calc(100vw-2rem))] flex-col gap-2 outline-none"
+        >
           <ToastList />
         </Toast.Viewport>
       </Toast.Portal>

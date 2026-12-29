@@ -311,7 +311,7 @@ export function UsersPage() {
       <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3">
         <div className="relative w-full sm:flex-1 sm:min-w-[220px] sm:max-w-sm">
           <Search
-            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground"
+            className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground"
             aria-hidden="true"
           />
           <Input
@@ -321,7 +321,7 @@ export function UsersPage() {
               setOffset(0)
             }}
             placeholder={t('admin.users.searchPlaceholder')}
-            className="pl-9 pr-8 h-10 sm:h-9"
+            className="ps-9 pe-8 h-10 sm:h-9"
           />
           {search ? (
             <button
@@ -331,7 +331,7 @@ export function UsersPage() {
                 setOffset(0)
               }}
               aria-label={t('common.clear')}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-sm p-0.5 text-muted-foreground hover:text-foreground transition-colors"
+              className="absolute end-2.5 top-1/2 -translate-y-1/2 rounded-sm p-0.5 text-muted-foreground hover:text-foreground transition-colors"
             >
               <X className="size-3.5" aria-hidden="true" />
             </button>

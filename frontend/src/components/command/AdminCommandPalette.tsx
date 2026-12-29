@@ -218,7 +218,8 @@ export function AdminCommandPalette({ open, onOpenChange }: AdminCommandPaletteP
                       <span className="truncate">{item.label}</span>
                       {item.meta ? (
                         <code
-                          className="ml-auto max-w-[110px] sm:max-w-[180px] truncate font-mono text-[11px] text-muted-foreground"
+                          dir="ltr"
+                          className="ms-auto max-w-[110px] sm:max-w-[180px] truncate font-mono text-[11px] text-muted-foreground"
                           translate="no"
                         >
                           {item.meta}

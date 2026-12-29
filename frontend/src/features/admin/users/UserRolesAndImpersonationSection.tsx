@@ -230,7 +230,7 @@ export function UserRolesAndImpersonationSection({
               <Badge
                 key={`${r.client_id}:${r.role}`}
                 variant="secondary"
-                className="gap-1.5 pr-1 font-mono text-xs"
+                className="gap-1.5 pe-1 font-mono text-xs"
               >
                 <span>
                   {r.client_id}:{r.role}

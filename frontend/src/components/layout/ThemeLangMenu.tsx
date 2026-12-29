@@ -1,19 +1,7 @@
 import { ChevronDown, Globe, Monitor, Moon, Sun } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
+import { resolveLocaleCode } from '@/i18n/registry'
 import { DEFAULT_UI_CONFIG, useBranding, type ThemeMode } from '@/lib/branding-context'
-
-function resolveSelectedLanguageCode(
-  currentLang: string | undefined,
-  availableCodes: readonly string[],
-): string {
-  const normalized = (currentLang ?? 'en').trim().toLowerCase()
-  const exact = availableCodes.find((code) => code.toLowerCase() === normalized)
-  if (exact) return exact
-  const base = normalized.split(/[-_]/)[0] ?? ''
-  const byBase = availableCodes.find((code) => code.toLowerCase().split(/[-_]/)[0] === base)
-  if (byBase) return byBase
-  return availableCodes[0] ?? 'en'
-}
 
 const THEME_CYCLE: readonly ThemeMode[] = ['system', 'light', 'dark']
 
@@ -25,7 +13,7 @@ export function ThemeLangMenu() {
     config.languages && config.languages.length > 0
       ? config.languages
       : DEFAULT_UI_CONFIG.languages
-  const selectedCode = resolveSelectedLanguageCode(
+  const selectedCode = resolveLocaleCode(
     i18n.resolvedLanguage ?? i18n.language,
     languages.map((lang) => lang.code),
   )
@@ -44,14 +32,14 @@ export function ThemeLangMenu() {
     <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
       <div className="relative inline-flex h-9 sm:h-8 items-center rounded-md px-1.5 sm:px-2 text-xs font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-within:ring-2 focus-within:ring-ring/50">
         <Globe className="size-3.5 text-muted-foreground shrink-0 pointer-events-none" aria-hidden="true" />
-        <span className="ml-1 sm:ml-1.5 pointer-events-none select-none">
+        <span className="ms-1 sm:ms-1.5 pointer-events-none select-none">
           <span className="sm:hidden uppercase font-mono text-[11px]">{selectedCode}</span>
           <span className="hidden sm:inline">
             {selectedLang?.label ?? selectedCode.toUpperCase()}
           </span>
         </span>
         <ChevronDown
-          className="ml-0.5 sm:ml-1 size-3 text-muted-foreground shrink-0 pointer-events-none"
+          className="ms-0.5 sm:ms-1 size-3 text-muted-foreground shrink-0 pointer-events-none"
           aria-hidden="true"
         />
         <select

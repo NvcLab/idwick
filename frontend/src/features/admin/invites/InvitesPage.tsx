@@ -2,10 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Ban,
-  Check,
-  Copy,
   KeyRound,
-  Link as LinkIcon,
   Loader2,
   Mail,
   Plus,
@@ -61,8 +58,8 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { SecretRevealField } from '@/components/security/SecretRevealField'
 import { toast } from '@/components/ui/toast'
-import { useClipboard } from '@/hooks/useClipboard'
 import { useBranding } from '@/lib/branding-context'
 
 const ADMIN_INVITES_QUERY_KEY = ['admin-invites'] as const
@@ -93,7 +90,6 @@ export function InvitesPage() {
   const { t, i18n } = useTranslation()
   const { config } = useBranding()
   const queryClient = useQueryClient()
-  const clipboard = useClipboard()
 
   const [statusFilter, setStatusFilter] = useState<string>('all')
   const [actionError, setActionError] = useState<NormalizedApiError | null>(null)
@@ -256,13 +252,15 @@ export function InvitesPage() {
                   <TableHead>{t('admin.invites.columns.expires')}</TableHead>
                   <TableHead>{t('admin.invites.columns.note')}</TableHead>
                   <TableHead>{t('admin.invites.columns.created')}</TableHead>
-                  <TableHead className="text-right">{t('admin.invites.columns.actions')}</TableHead>
+                  <TableHead className="text-end">{t('admin.invites.columns.actions')}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {items.map((invite) => (
                   <TableRow key={invite.id}>
-                    <TableCell className="font-mono text-xs">{invite.code_prefix}…</TableCell>
+                    <TableCell className="font-mono text-xs" dir="ltr" translate="no">
+                      {invite.code_prefix}…
+                    </TableCell>
                     <TableCell>
                       <Badge variant={inviteStatusVariant(invite.status)} className="text-xs">
                         {t(`admin.invites.statuses.${invite.status}`, {
@@ -275,19 +273,19 @@ export function InvitesPage() {
                         <span className="text-muted-foreground">{t('admin.invites.anyEmail')}</span>
                       )}
                     </TableCell>
-                    <TableCell className="font-mono text-xs">
+                    <TableCell className="font-mono text-xs tabular-nums">
                       {invite.uses_count} / {invite.max_uses}
                     </TableCell>
-                    <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
+                    <TableCell className="text-xs text-muted-foreground whitespace-nowrap tabular-nums">
                       {invite.expires_at ? formatDate(invite.expires_at) : t('admin.invites.never')}
                     </TableCell>
                     <TableCell className="text-xs max-w-[180px] truncate" title={invite.note ?? ''}>
                       {invite.note ?? '—'}
                     </TableCell>
-                    <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
+                    <TableCell className="text-xs text-muted-foreground whitespace-nowrap tabular-nums">
                       {formatDate(invite.created_at)}
                     </TableCell>
-                    <TableCell className="text-right">
+                    <TableCell className="text-end">
                       {invite.status === 'active' ? (
                         <Button
                           type="button"
@@ -442,58 +440,17 @@ export function InvitesPage() {
                 </Alert>
               ) : null}
 
-              <div className="flex flex-col gap-1.5">
-                <Label className="text-xs">{t('admin.invites.codeLabel')}</Label>
-                <div className="flex gap-2">
-                  <Input
-                    readOnly
-                    value={createdReveal.code}
-                    className="font-mono text-xs"
-                  />
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    onClick={() =>
-                      void clipboard.copy('invite-code', createdReveal.code, t('common.copied'))
-                    }
-                  >
-                    {clipboard.isCopied('invite-code') ? (
-                      <Check className="size-4" aria-hidden="true" />
-                    ) : (
-                      <Copy className="size-4" aria-hidden="true" />
-                    )}
-                    {t('common.copy')}
-                  </Button>
-                </div>
-              </div>
+              <SecretRevealField
+                label={t('admin.invites.codeLabel')}
+                value={createdReveal.code}
+                copyKey="invite-code"
+              />
 
-              <div className="flex flex-col gap-1.5">
-                <Label className="text-xs flex items-center gap-1.5">
-                  <LinkIcon className="size-3.5" aria-hidden="true" />
-                  {t('admin.invites.linkLabel')}
-                </Label>
-                <div className="flex gap-2">
-                  <Input
-                    readOnly
-                    value={createdReveal.invite_url}
-                    className="font-mono text-xs"
-                  />
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    onClick={() =>
-                      void clipboard.copy('invite-url', createdReveal.invite_url, t('common.copied'))
-                    }
-                  >
-                    {clipboard.isCopied('invite-url') ? (
-                      <Check className="size-4" aria-hidden="true" />
-                    ) : (
-                      <Copy className="size-4" aria-hidden="true" />
-                    )}
-                    {t('common.copy')}
-                  </Button>
-                </div>
-              </div>
+              <SecretRevealField
+                label={t('admin.invites.linkLabel')}
+                value={createdReveal.invite_url}
+                copyKey="invite-url"
+              />
             </div>
           ) : null}
 

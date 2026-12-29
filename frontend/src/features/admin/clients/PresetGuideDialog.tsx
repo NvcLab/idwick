@@ -55,7 +55,7 @@ export function PresetGuideDialog({ guide, onClose }: PresetGuideDialogProps) {
         {guide ? (
           <>
             <DialogHeader>
-              <div className="flex flex-wrap items-center justify-between gap-2 pr-6">
+              <div className="flex flex-wrap items-center justify-between gap-2 pe-6">
                 <DialogTitle className="flex items-center gap-2">
                   <Terminal className="size-4 text-primary" aria-hidden="true" />
                   <span>
@@ -197,7 +197,7 @@ export function PresetGuideDialog({ guide, onClose }: PresetGuideDialogProps) {
                   <Info className="size-3.5 text-primary shrink-0" aria-hidden="true" />
                   <span>{t('admin.clients.presets.notesTitle')}</span>
                 </div>
-                <ul className="space-y-1.5 text-xs text-muted-foreground leading-relaxed list-disc pl-4">
+                <ul className="space-y-1.5 text-xs text-muted-foreground leading-relaxed list-disc ps-4">
                   {guide.rendered.notes.map((note, idx) => (
                     <li key={idx}>{note}</li>
                   ))}

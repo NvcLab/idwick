@@ -1,6 +1,6 @@
 import { ShieldAlert } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { CopyButton } from '@/components/motion/MotionPrimitives'
+import { SecretRevealField } from '@/components/security/SecretRevealField'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import {
@@ -11,7 +11,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
-import { useClipboard } from '@/hooks/useClipboard'
 
 interface ClientSecretDialogProps {
   secret: { clientId: string; value: string } | null
@@ -20,7 +19,6 @@ interface ClientSecretDialogProps {
 
 export function ClientSecretDialog({ secret, onClose }: ClientSecretDialogProps) {
   const { t } = useTranslation()
-  const clipboard = useClipboard()
 
   return (
     <Dialog open={Boolean(secret)} onOpenChange={(open) => !open && onClose()}>
@@ -28,7 +26,7 @@ export function ClientSecretDialog({ secret, onClose }: ClientSecretDialogProps)
         <DialogHeader>
           <DialogTitle>{t('admin.clients.secretTitle')}</DialogTitle>
           <DialogDescription className="break-all">
-            <code className="font-mono" translate="no">
+            <code dir="ltr" className="font-mono" translate="no">
               {secret?.clientId}
             </code>
           </DialogDescription>
@@ -41,20 +39,13 @@ export function ClientSecretDialog({ secret, onClose }: ClientSecretDialogProps)
           </AlertDescription>
         </Alert>
 
-        <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 rounded-xl border bg-muted/40 p-3 min-w-0">
-          <code className="flex-1 break-all font-mono text-xs select-all min-w-0" translate="no">
-            {secret?.value}
-          </code>
-          {secret ? (
-            <CopyButton
-              copied={clipboard.isCopied('secret')}
-              onCopy={() => void clipboard.copy('secret', secret.value, t('common.copied'))}
-              label={t('common.copy')}
-              copiedLabel={t('common.copied')}
-              className="w-full sm:w-auto shrink-0"
-            />
-          ) : null}
-        </div>
+        {secret ? (
+          <SecretRevealField
+            value={secret.value}
+            copyKey={`client-secret-${secret.clientId}`}
+            label={t('admin.clients.secretTitle')}
+          />
+        ) : null}
 
         <DialogFooter>
           <Button type="button" onClick={onClose}>

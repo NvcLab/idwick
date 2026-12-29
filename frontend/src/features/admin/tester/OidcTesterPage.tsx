@@ -382,6 +382,8 @@ export function OidcTesterPage() {
               <Label htmlFor="tester-scopes">{t('admin.tester.scopes')}</Label>
               <Input
                 id="tester-scopes"
+                dir="ltr"
+                translate="no"
                 value={scopes}
                 onChange={(e) => setScopes(e.target.value)}
                 className="font-mono text-xs"
@@ -435,6 +437,7 @@ export function OidcTesterPage() {
                     />
                   </div>
                   <pre
+                    dir="ltr"
                     className="w-full max-w-full min-w-0 rounded-xl border bg-muted/40 p-3 font-mono text-xs overflow-x-auto"
                     translate="no"
                   >
@@ -471,6 +474,7 @@ export function OidcTesterPage() {
                     ) : null}
                   </div>
                   <pre
+                    dir="ltr"
                     className="w-full max-w-full min-w-0 rounded-xl border bg-muted/40 p-3 font-mono text-xs overflow-x-auto max-h-64"
                     translate="no"
                   >

@@ -14,6 +14,58 @@ use crate::routes::v1::email::resolve_email_capabilities;
 use crate::routes::v1::telegram::resolve_enabled_telegram_bot;
 use crate::state::AppState;
 
+/// Resolves the deployment environment (`"production" | "staging" | "development"`).
+/// Honors explicit `IDWICK_ENVIRONMENT` if set to a valid value; otherwise derives
+/// deterministically from the configured OIDC issuer hostname.
+#[must_use]
+pub fn resolve_deployment_environment(issuer: &str) -> &'static str {
+    if let Ok(raw) = std::env::var("IDWICK_ENVIRONMENT") {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "production" | "prod" => return "production",
+            "staging" | "stage" | "stg" => return "staging",
+            "development" | "dev" | "local" => return "development",
+            _ => {}
+        }
+    }
+
+    let host = url::Url::parse(issuer)
+        .ok()
+        .and_then(|u| u.host_str().map(str::to_ascii_lowercase))
+        .unwrap_or_default();
+
+    if host.is_empty()
+        || host == "localhost"
+        || host == "0.0.0.0"
+        || host == "::1"
+        || host.starts_with("127.")
+        || host.ends_with(".local")
+        || host.ends_with(".localhost")
+        || host.ends_with(".test")
+        || host.starts_with("dev.")
+        || host.starts_with("dev-")
+        || host.contains(".dev.")
+    {
+        return "development";
+    }
+
+    if host.starts_with("staging.")
+        || host.starts_with("staging-")
+        || host.starts_with("stage.")
+        || host.starts_with("stg.")
+        || host.starts_with("stg-")
+        || host.starts_with("preprod.")
+        || host.starts_with("preview.")
+        || host.starts_with("sandbox.")
+        || host.starts_with("qa.")
+        || host.contains(".staging.")
+        || host.contains(".stg.")
+    {
+        return "staging";
+    }
+
+    "production"
+}
+
 /// Returns public UI branding, OIDC discovery metadata, and public Telegram capabilities
 /// (no authentication required, zero secrets).
 #[utoipa::path(
@@ -81,6 +133,7 @@ pub async fn get_ui_config(State(state): State<AppState>, request_headers: Heade
         primary_color: runtime.branding.primary_color.clone(),
         default_theme: runtime.branding.default_theme.clone(),
         languages,
+        environment: resolve_deployment_environment(&runtime.oidc.issuer).to_owned(),
         issuer: runtime.oidc.issuer.clone(),
         oidc_discovery_url: runtime.oidc.endpoint("/.well-known/openid-configuration"),
         csrf_cookie_name: runtime.csrf_cookie_name.clone(),

@@ -298,7 +298,7 @@ export function PasskeysSection({
                         )}
                       </div>
 
-                      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+                      <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground tabular-nums">
                         <span title={formatDateTime(pk.created_at, locale, true)}>
                           {t('profile.passkeys.addedAt', {
                             date: formatRelativeTime(pk.created_at, locale),

@@ -124,7 +124,7 @@ function DeviceVerifyContent({ profile }: { profile: ProfileResponse }) {
       showcaseSubtitle={t('device.showcaseSubtitle', { brand: config.brand_name })}
       framed={false}
     >
-      <Card className="rounded-xl border border-border/90 bg-card/95 backdrop-blur-sm shadow-sm dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_24px_60px_-24px_rgba(0,0,0,0.85)]">
+      <Card className="rounded-xl border border-border bg-card shadow-xs">
         <CardHeader className="flex flex-col gap-1.5">
           <div className="flex items-center gap-2.5">
             <div className="flex size-8 items-center justify-center rounded-lg bg-primary/12 text-primary ring-1 ring-primary/20">
@@ -205,6 +205,7 @@ function DeviceVerifyContent({ profile }: { profile: ProfileResponse }) {
                       </span>
                       <Badge
                         variant="outline"
+                        dir="ltr"
                         className="font-mono text-xs tracking-wider w-fit"
                         translate="no"
                       >
@@ -218,6 +219,7 @@ function DeviceVerifyContent({ profile }: { profile: ProfileResponse }) {
                       </span>
                       <Badge
                         variant="secondary"
+                        dir="ltr"
                         className="font-mono text-xs max-w-full truncate w-fit"
                         translate="no"
                       >
@@ -242,6 +244,7 @@ function DeviceVerifyContent({ profile }: { profile: ProfileResponse }) {
                             />
                             <div className="min-w-0">
                               <span
+                                dir="ltr"
                                 className="font-mono text-xs font-semibold block text-foreground break-all"
                                 translate="no"
                               >
@@ -268,6 +271,8 @@ function DeviceVerifyContent({ profile }: { profile: ProfileResponse }) {
                       placeholder={t('device.codePlaceholder')}
                       autoComplete="off"
                       spellCheck={false}
+                      dir="ltr"
+                      translate="no"
                       className="h-11 font-mono text-center text-base tracking-[0.18em] uppercase"
                     />
                     <p className="text-xs text-muted-foreground">{t('device.codeHint')}</p>
@@ -326,7 +331,7 @@ function DeviceVerifyContent({ profile }: { profile: ProfileResponse }) {
               onClick={handleReset}
               className="w-full text-xs text-muted-foreground"
             >
-              <ArrowLeft className="size-3.5" aria-hidden="true" />
+              <ArrowLeft className="size-3.5 rtl:rotate-180" aria-hidden="true" />
               {t('device.useDifferentCode')}
             </Button>
           </CardFooter>

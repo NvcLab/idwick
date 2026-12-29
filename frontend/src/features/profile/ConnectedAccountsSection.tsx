@@ -266,7 +266,11 @@ export function ConnectedAccountsSection({
                         </span>
                       </div>
                       <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-muted-foreground min-w-0">
-                        <code className="font-mono truncate max-w-full sm:max-w-[200px]" translate="no">
+                        <code
+                          dir="ltr"
+                          className="font-mono truncate max-w-full sm:max-w-[200px]"
+                          translate="no"
+                        >
                           {identity.provider_user_id}
                         </code>
                         <span aria-hidden="true" className="text-border">
@@ -464,7 +468,9 @@ export function ConnectedAccountsSection({
                   value={emailOtpCode}
                   onChange={(e) => setEmailOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                   disabled={confirmEmailLinkMutation.isPending}
-                  className="font-mono text-center text-base tracking-[0.25em]"
+                  dir="ltr"
+                  translate="no"
+                  className="font-mono tabular-nums text-center text-base tracking-[0.25em]"
                 />
               </div>
               <div className="flex items-center justify-between gap-2 text-xs">

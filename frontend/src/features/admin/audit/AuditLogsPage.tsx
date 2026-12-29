@@ -152,7 +152,7 @@ export function AuditLogsPage() {
         accessorKey: 'ip_address',
         header: () => t('admin.audit.ipColumn'),
         cell: ({ row }) => (
-          <code className="font-mono text-xs text-muted-foreground" translate="no">
+          <code dir="ltr" className="font-mono text-xs text-muted-foreground" translate="no">
             {row.original.ip_address || '—'}
           </code>
         ),
@@ -163,7 +163,7 @@ export function AuditLogsPage() {
         cell: () => (
           <div className="flex items-center justify-end gap-1 text-xs text-muted-foreground">
             <span className="hidden lg:inline">{t('admin.users.inspect')}</span>
-            <ChevronRight className="size-4 text-muted-foreground/60" aria-hidden="true" />
+            <ChevronRight className="size-4 text-muted-foreground/60 rtl:rotate-180" aria-hidden="true" />
           </div>
         ),
       },
@@ -219,21 +219,21 @@ export function AuditLogsPage() {
         >
           <div className="relative lg:col-span-5 min-w-0">
             <Filter
-              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground"
+              className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground"
               aria-hidden="true"
             />
             <Input
               value={eventTypeInput}
               onChange={(e) => setDraftEventType(e.target.value)}
               placeholder={t('admin.audit.eventFilterPlaceholder')}
-              className="pl-8 pr-7 h-10 sm:h-9 font-mono text-xs"
+              className="ps-8 pe-7 h-10 sm:h-9 font-mono text-xs"
             />
             {eventTypeInput ? (
               <button
                 type="button"
                 aria-label={t('common.clear')}
                 onClick={() => applyFilters('', urlUserId)}
-                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-sm p-0.5 text-muted-foreground hover:text-foreground"
+                className="absolute end-2 top-1/2 -translate-y-1/2 rounded-sm p-0.5 text-muted-foreground hover:text-foreground"
               >
                 <X className="size-3.5" aria-hidden="true" />
               </button>
@@ -242,21 +242,21 @@ export function AuditLogsPage() {
 
           <div className="relative lg:col-span-4 min-w-0">
             <UserSearch
-              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground"
+              className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground"
               aria-hidden="true"
             />
             <Input
               value={userIdInput}
               onChange={(e) => setDraftUserId(e.target.value)}
               placeholder={t('admin.audit.userFilterPlaceholder')}
-              className="pl-8 pr-7 h-10 sm:h-9 font-mono text-xs"
+              className="ps-8 pe-7 h-10 sm:h-9 font-mono text-xs"
             />
             {userIdInput ? (
               <button
                 type="button"
                 aria-label={t('common.clear')}
                 onClick={() => applyFilters(urlEventType, '')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-sm p-0.5 text-muted-foreground hover:text-foreground"
+                className="absolute end-2 top-1/2 -translate-y-1/2 rounded-sm p-0.5 text-muted-foreground hover:text-foreground"
               >
                 <X className="size-3.5" aria-hidden="true" />
               </button>
@@ -352,7 +352,7 @@ export function AuditLogsPage() {
                 <span className="font-mono text-[11px] tabular-nums whitespace-nowrap">
                   {formatRelativeTime(entry.created_at, locale)}
                 </span>
-                <ChevronRight className="size-3.5 text-muted-foreground/60" aria-hidden="true" />
+                <ChevronRight className="size-3.5 text-muted-foreground/60 rtl:rotate-180" aria-hidden="true" />
               </div>
             </div>
 

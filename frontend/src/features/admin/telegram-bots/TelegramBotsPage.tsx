@@ -117,7 +117,7 @@ export function TelegramBotsPage() {
         accessorKey: 'bot_id',
         header: () => t('admin.telegramBots.botId'),
         cell: ({ row }) => (
-          <code className="font-mono text-xs font-medium" translate="no">
+          <code dir="ltr" className="font-mono text-xs font-medium" translate="no">
             {row.original.bot_id}
           </code>
         ),
@@ -126,7 +126,7 @@ export function TelegramBotsPage() {
         accessorKey: 'bot_username',
         header: () => t('admin.telegramBots.username'),
         cell: ({ row }) => (
-          <code className="font-mono text-xs text-muted-foreground" translate="no">
+          <code dir="ltr" className="font-mono text-xs text-muted-foreground" translate="no">
             @{row.original.bot_username}
           </code>
         ),

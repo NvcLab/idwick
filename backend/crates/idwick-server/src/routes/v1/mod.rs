@@ -25,6 +25,7 @@ pub mod step_up;
 pub mod telegram;
 pub mod ui_config;
 pub mod webauthn;
+pub mod workspace;
 
 use std::net::SocketAddr;
 
@@ -301,6 +302,10 @@ pub fn router(state: AppState) -> Router<AppState> {
             post(impersonation::stop_impersonation),
         )
         .route("/api/v1/auth/forward", get(forward::forward_auth))
+        .route(
+            "/api/v1/workspace/summary",
+            get(workspace::get_workspace_summary),
+        )
         .route(
             "/api/v1/profile",
             get(profile::get_profile).patch(profile::patch_profile),

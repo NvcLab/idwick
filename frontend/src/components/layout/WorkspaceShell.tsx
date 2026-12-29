@@ -2,19 +2,18 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { AnimatePresence } from 'motion/react'
 import * as m from 'motion/react-m'
 import {
-  ArrowLeft,
   ChevronRight,
   LogOut,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
-  ShieldCheck,
   type LucideIcon,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 import type { ProfileResponse } from '@/api/client'
 import { BrandMark } from '@/components/branding/BrandMark'
+import { EnvironmentBadge } from '@/components/layout/EnvironmentBadge'
 import { ImpersonationBanner } from '@/components/layout/ImpersonationBanner'
 import { ThemeLangMenu } from '@/components/layout/ThemeLangMenu'
 import { MotionProvider } from '@/components/motion/MotionProvider'
@@ -32,6 +31,7 @@ import {
 } from '@/components/ui/sheet'
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip'
 import { useLogout } from '@/hooks/useProfile'
+import { getLanguageDirection } from '@/i18n/registry'
 import { safeHttpsUrl } from '@/lib/security'
 import { cn } from '@/lib/utils'
 
@@ -94,10 +94,13 @@ export function WorkspaceShell({
   contentMaxWidthClass = 'max-w-6xl',
   children,
 }: WorkspaceShellProps) {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const logoutMutation = useLogout()
   const [collapsed, setCollapsed] = useState<boolean>(readStoredSidebarCollapsed)
   const [mobileOpen, setMobileOpen] = useState(false)
+  const isRtl = getLanguageDirection(i18n.resolvedLanguage ?? i18n.language) === 'rtl'
+  const tooltipSide = isRtl ? 'left' : 'right'
+  const drawerSide = isRtl ? 'right' : 'left'
 
   const toggleSidebar = useCallback(() => {
     setCollapsed((prev) => {
@@ -146,7 +149,7 @@ export function WorkspaceShell({
       <div
         className={cn(
           'flex h-14 items-center border-b border-sidebar-border px-3 shrink-0',
-          onItemClick && 'pr-11',
+          onItemClick && 'pe-11',
           isCompact ? 'justify-center' : 'justify-between',
         )}
       >
@@ -209,7 +212,7 @@ export function WorkspaceShell({
         {navGroups.map((group) => (
           <div key={group.id} className="space-y-1">
             {group.label && !isCompact ? (
-              <p className="px-2.5 pb-1 font-mono text-[10px] font-medium uppercase tracking-wider text-muted-foreground/75 truncate">
+              <p className="px-2.5 pb-1 text-[11px] font-medium text-muted-foreground truncate">
                 {group.label}
               </p>
             ) : null}
@@ -247,7 +250,7 @@ export function WorkspaceShell({
                         aria-hidden="true"
                         className={cn(
                           'h-4 w-0.5 rounded-full bg-primary shrink-0',
-                          !isCompact && '-ml-1',
+                          !isCompact && '-ms-1',
                         )}
                       />
                     ) : null}
@@ -281,7 +284,7 @@ export function WorkspaceShell({
                 return (
                   <Tooltip key={item.id}>
                     <TooltipTrigger render={linkNode} />
-                    <TooltipContent side="right">{item.label}</TooltipContent>
+                    <TooltipContent side={tooltipSide}>{item.label}</TooltipContent>
                   </Tooltip>
                 )
               }
@@ -292,64 +295,8 @@ export function WorkspaceShell({
         ))}
       </nav>
 
-      {/* Unified Sidebar Footer: Workspace Switch + Full-Width Sign Out */}
+      {/* Unified Sidebar Footer: Sign Out */}
       <div className="border-t border-sidebar-border p-2.5 space-y-1.5 shrink-0">
-        {mode === 'account' && isAdmin ? (
-          isCompact ? (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Link
-                    to="/admin"
-                    onClick={onItemClick}
-                    aria-label={t('common.admin')}
-                    className="flex items-center justify-center rounded-lg py-2 text-xs font-medium text-muted-foreground hover:bg-sidebar-accent hover:text-foreground transition-colors"
-                  >
-                    <ShieldCheck className="size-4 shrink-0 text-primary" aria-hidden="true" />
-                  </Link>
-                }
-              />
-              <TooltipContent side="right">{t('common.admin')}</TooltipContent>
-            </Tooltip>
-          ) : (
-            <Link
-              to="/admin"
-              onClick={onItemClick}
-              className="flex items-center gap-2.5 rounded-lg px-2.5 min-h-[40px] lg:min-h-0 py-2 text-xs font-medium text-muted-foreground hover:bg-sidebar-accent hover:text-foreground transition-colors"
-            >
-              <ShieldCheck className="size-4 shrink-0 text-primary" aria-hidden="true" />
-              <span className="truncate">{t('common.admin')}</span>
-            </Link>
-          )
-        ) : mode === 'admin' ? (
-          isCompact ? (
-            <Tooltip>
-              <TooltipTrigger
-                render={
-                  <Link
-                    to="/profile"
-                    onClick={onItemClick}
-                    aria-label={t('admin.backToProfile')}
-                    className="flex items-center justify-center rounded-lg py-2 text-xs font-medium text-muted-foreground hover:bg-sidebar-accent hover:text-foreground transition-colors"
-                  >
-                    <ArrowLeft className="size-4 shrink-0" aria-hidden="true" />
-                  </Link>
-                }
-              />
-              <TooltipContent side="right">{t('admin.backToProfile')}</TooltipContent>
-            </Tooltip>
-          ) : (
-            <Link
-              to="/profile"
-              onClick={onItemClick}
-              className="flex items-center gap-2.5 rounded-lg px-2.5 min-h-[40px] lg:min-h-0 py-2 text-xs font-medium text-muted-foreground hover:bg-sidebar-accent hover:text-foreground transition-colors"
-            >
-              <ArrowLeft className="size-4 shrink-0" aria-hidden="true" />
-              <span className="truncate">{t('admin.backToProfile')}</span>
-            </Link>
-          )
-        ) : null}
-
         {isCompact ? (
           <Tooltip>
             <TooltipTrigger
@@ -363,11 +310,11 @@ export function WorkspaceShell({
                   aria-label={t('common.signOut')}
                   className="w-full justify-center px-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                 >
-                  <LogOut className="size-4" aria-hidden="true" />
+                  <LogOut className="size-4 rtl:rotate-180" aria-hidden="true" />
                 </Button>
               }
             />
-            <TooltipContent side="right">{t('common.signOut')}</TooltipContent>
+            <TooltipContent side={tooltipSide}>{t('common.signOut')}</TooltipContent>
           </Tooltip>
         ) : (
           <Button
@@ -378,7 +325,7 @@ export function WorkspaceShell({
             onClick={() => logoutMutation.mutate()}
             className="w-full justify-start gap-2.5 px-2.5 min-h-[40px] lg:min-h-0 text-xs font-medium text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
           >
-            <LogOut className="size-4 shrink-0" aria-hidden="true" />
+            <LogOut className="size-4 shrink-0 rtl:rotate-180" aria-hidden="true" />
             <span className="truncate">{t('common.signOut')}</span>
           </Button>
         )}
@@ -392,7 +339,7 @@ export function WorkspaceShell({
         <div className="min-h-[100dvh] flex bg-background">
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-background focus:px-3 focus:py-2 focus:text-sm focus:ring-2 focus:ring-ring"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:start-2 focus:z-50 focus:rounded-md focus:bg-background focus:px-3 focus:py-2 focus:text-sm focus:ring-2 focus:ring-ring"
       >
         {t('common.skipToContent')}
       </a>
@@ -402,7 +349,7 @@ export function WorkspaceShell({
         initial={false}
         animate={{ width: collapsed ? 68 : 248 }}
         transition={SPRING_SNAPPY}
-        className="hidden lg:flex shrink-0 flex-col border-r border-sidebar-border bg-sidebar sticky top-0 h-[100dvh] overflow-hidden"
+        className="hidden lg:flex shrink-0 flex-col border-e border-sidebar-border bg-sidebar sticky top-0 h-[100dvh] overflow-hidden"
       >
         {renderNavContent(collapsed)}
       </m.aside>
@@ -410,7 +357,7 @@ export function WorkspaceShell({
       {/* Main Content Area */}
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="sticky top-0 z-20">
-          <header className="flex h-14 items-center justify-between gap-2 sm:gap-3 border-b border-border/80 bg-background/85 backdrop-blur-md px-3 isolate [transform:translateZ(0)] [backface-visibility:hidden] sm:px-6">
+          <header className="flex h-14 items-center justify-between gap-2 sm:gap-3 border-b border-border bg-background px-3 isolate [transform:translateZ(0)] [backface-visibility:hidden] sm:px-6">
           <div className="flex items-center gap-2 sm:gap-2.5 min-w-0 flex-1">
             {/* Mobile Drawer Trigger */}
             <Sheet open={mobileOpen} onOpenChange={setMobileOpen}>
@@ -420,14 +367,14 @@ export function WorkspaceShell({
                     type="button"
                     variant="ghost"
                     size="icon-sm"
-                    className="lg:hidden size-11 sm:size-9 -ml-1.5 sm:ml-0 shrink-0"
+                    className="lg:hidden size-11 sm:size-9 -ms-1.5 sm:ms-0 shrink-0"
                     aria-label={mobileMenuAriaLabel}
                   />
                 }
               >
                 <Menu className="size-5 sm:size-4" aria-hidden="true" />
               </SheetTrigger>
-              <SheetContent side="left" className="w-[272px] max-w-[85vw] p-0 bg-sidebar">
+              <SheetContent side={drawerSide} className="w-[272px] max-w-[85vw] p-0 bg-sidebar">
                 <SheetHeader className="sr-only">
                   <SheetTitle>{mobileSheetTitle}</SheetTitle>
                   <SheetDescription>{mobileSheetDescription}</SheetDescription>
@@ -496,11 +443,12 @@ export function WorkspaceShell({
                 {workspaceLabel}
               </Link>
               <ChevronRight
-                className="hidden sm:block size-3.5 text-muted-foreground/60 shrink-0"
+                className="hidden sm:block size-3.5 text-muted-foreground/60 shrink-0 rtl:rotate-180"
                 aria-hidden="true"
               />
               <span className="font-medium text-foreground truncate">{activeSectionLabel}</span>
             </nav>
+            <EnvironmentBadge className="hidden md:inline-flex" />
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">

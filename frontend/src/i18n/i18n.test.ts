@@ -2,6 +2,11 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { describe, it } from 'node:test'
+import {
+  getLanguageDirection,
+  LOCALE_REGISTRY,
+  resolveLocaleCode,
+} from './registry.ts'
 
 const SRC_ROOT = path.resolve(import.meta.dirname, '..')
 const EN_PATH = path.resolve(import.meta.dirname, './locales/en.json')
@@ -87,5 +92,52 @@ describe('i18n locale parity', () => {
     }
 
     assert.deepEqual(missing, [], `Missing translation keys referenced in source:\n${missing.join('\n')}`)
+  })
+})
+
+describe('i18n extensible registry and RTL direction', () => {
+  it('registers production locales en and ru cleanly', () => {
+    const codes = LOCALE_REGISTRY.map((entry) => entry.code)
+    assert.deepEqual(codes, ['en', 'ru'])
+  })
+
+  it('resolves locale variants and falls back deterministically', () => {
+    assert.equal(resolveLocaleCode('ru-RU'), 'ru')
+    assert.equal(resolveLocaleCode('en-US'), 'en')
+    assert.equal(resolveLocaleCode('de-DE', ['en', 'ru', 'de']), 'de')
+    assert.equal(resolveLocaleCode('ar-SA', ['en', 'ru', 'ar']), 'ar')
+    assert.equal(resolveLocaleCode('fr-FR'), 'en')
+  })
+
+  it('detects RTL direction for Arabic, Hebrew, Persian, and Urdu locales automatically', () => {
+    assert.equal(getLanguageDirection('en'), 'ltr')
+    assert.equal(getLanguageDirection('ru'), 'ltr')
+    assert.equal(getLanguageDirection('de-DE'), 'ltr')
+    assert.equal(getLanguageDirection('ar'), 'rtl')
+    assert.equal(getLanguageDirection('ar-SA'), 'rtl')
+    assert.equal(getLanguageDirection('he-IL'), 'rtl')
+    assert.equal(getLanguageDirection('fa'), 'rtl')
+    assert.equal(getLanguageDirection('ur-PK'), 'rtl')
+  })
+
+  it('enforces logical directional CSS utilities across src/ for RTL safety', () => {
+    const violations: string[] = []
+    const physicalDirectionalRegex =
+      /(?<![A-Za-z0-9_-])(?:(?:sm|md|lg|xl|2xl|hover|focus|focus-visible|dark|group-hover):)*(?:ml|mr|pl|pr|border-l|border-r)-[0-9[]|(?<![A-Za-z0-9_-])text-(?:left|right)(?![A-Za-z0-9_-])/g
+
+    for (const filePath of collectSourceFiles(SRC_ROOT)) {
+      const content = fs.readFileSync(filePath, 'utf8')
+      const rel = path.relative(SRC_ROOT, filePath)
+      const matches = content.match(physicalDirectionalRegex)
+      if (matches && matches.length > 0) {
+        violations.push(`${rel}: ${Array.from(new Set(matches)).join(', ')}`)
+      }
+    }
+
+    assert.deepEqual(
+      violations,
+      [],
+      `Physical directional CSS utilities found (use ms-/me-/ps-/pe-/border-s-/border-e-/text-start/text-end):\n${violations.join('\n')}`,
+    )
   })
 })

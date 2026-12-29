@@ -269,7 +269,9 @@ export function MfaVerifyStep({
               value={code}
               onChange={(e) => setCode(e.target.value)}
               placeholder={activeMethod === 'backup_code' ? 'XXXX-XXXX' : '000000'}
-              className="h-11 font-mono text-center text-base tracking-[0.25em]"
+              dir="ltr"
+              translate="no"
+              className="h-11 font-mono tabular-nums text-center text-base tracking-[0.25em]"
               maxLength={activeMethod === 'backup_code' ? 16 : 8}
               required
             />
@@ -294,7 +296,7 @@ export function MfaVerifyStep({
         onClick={onCancel}
         className="inline-flex items-center gap-1.5 self-start text-xs text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
       >
-        <ArrowLeft className="size-3.5" aria-hidden="true" />
+        <ArrowLeft className="size-3.5 rtl:rotate-180" aria-hidden="true" />
         {t('login.mfa.backToSignIn')}
       </button>
     </div>

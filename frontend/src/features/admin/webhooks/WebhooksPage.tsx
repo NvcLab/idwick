@@ -1,8 +1,6 @@
 import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  Check,
-  Copy,
   KeyRound,
   Pencil,
   Plus,
@@ -34,6 +32,7 @@ import { ConfirmDialog } from '@/components/feedback/ConfirmDialog'
 import { EmptyState } from '@/components/feedback/EmptyState'
 import { FadeIn } from '@/components/motion/MotionPrimitives'
 import { ProblemAlert } from '@/components/ProblemAlert'
+import { SecretRevealField } from '@/components/security/SecretRevealField'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -106,7 +105,6 @@ export function WebhooksPage() {
   const [formError, setFormError] = useState<NormalizedApiError | null>(null)
 
   const [revealedSecret, setRevealedSecret] = useState<string | null>(null)
-  const [copiedSecret, setCopiedSecret] = useState(false)
   const [deleteTarget, setDeleteTarget] = useState<AdminWebhookEndpointDto | null>(null)
   const [rotateTarget, setRotateTarget] = useState<AdminWebhookEndpointDto | null>(null)
   const [outboxStatusFilter, setOutboxStatusFilter] = useState<string>('all')
@@ -158,7 +156,6 @@ export function WebhooksPage() {
       setFormOpen(false)
       setFormError(null)
       setRevealedSecret(data.signing_secret)
-      setCopiedSecret(false)
       toast.success(t('admin.webhooks.createdToast'))
       void queryClient.invalidateQueries({ queryKey: ['admin-webhooks'] })
     },
@@ -198,7 +195,6 @@ export function WebhooksPage() {
     onSuccess: (data) => {
       setRotateTarget(null)
       setRevealedSecret(data.signing_secret)
-      setCopiedSecret(false)
       toast.success(t('admin.webhooks.rotatedToast'))
       void queryClient.invalidateQueries({ queryKey: ['admin-webhooks'] })
     },
@@ -282,17 +278,6 @@ export function WebhooksPage() {
     )
   }
 
-  const handleCopySecret = async () => {
-    if (!revealedSecret) return
-    try {
-      await navigator.clipboard.writeText(revealedSecret)
-      setCopiedSecret(true)
-      toast.success(t('common.copied'))
-    } catch {
-      toast.error(t('common.copyFailed'))
-    }
-  }
-
   const webhooks = webhooksQuery.data?.webhooks ?? []
   const outboxEvents: AdminOutboxEventDto[] = outboxQuery.data?.events ?? []
   const outboxCounts = outboxQuery.data?.counts
@@ -313,11 +298,11 @@ export function WebhooksPage() {
               void outboxQuery.refetch()
             }}
           >
-            <RefreshCw className="mr-2 h-4 w-4" />
+            <RefreshCw className="me-2 h-4 w-4" />
             {t('common.refresh')}
           </Button>
           <Button size="sm" onClick={openCreate}>
-            <Plus className="mr-2 h-4 w-4" />
+            <Plus className="me-2 h-4 w-4" />
             {t('admin.webhooks.createButton')}
           </Button>
         </div>
@@ -331,7 +316,7 @@ export function WebhooksPage() {
           <TabsTrigger value="outbox">
             {t('admin.webhooks.tabOutbox')}
             {outboxCounts && outboxCounts.dead_letter > 0 && (
-              <Badge variant="destructive" className="ml-2">
+              <Badge variant="destructive" className="ms-2 tabular-nums">
                 {outboxCounts.dead_letter}
               </Badge>
             )}
@@ -352,7 +337,7 @@ export function WebhooksPage() {
                   description={t('admin.webhooks.emptyDescription')}
                   action={
                     <Button size="sm" onClick={openCreate}>
-                      <Plus className="mr-2 h-4 w-4" />
+                      <Plus className="me-2 h-4 w-4" />
                       {t('admin.webhooks.createButton')}
                     </Button>
                   }
@@ -366,19 +351,29 @@ export function WebhooksPage() {
                         <TableHead>{t('admin.webhooks.colEvents')}</TableHead>
                         <TableHead>{t('admin.webhooks.colStatus')}</TableHead>
                         <TableHead>{t('admin.webhooks.colUpdated')}</TableHead>
-                        <TableHead className="text-right">{t('common.actions')}</TableHead>
+                        <TableHead className="text-end">{t('common.actions')}</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
                       {webhooks.map((ep) => (
                         <TableRow key={ep.id}>
-                          <TableCell className="font-mono text-xs break-all max-w-xs">
+                          <TableCell
+                            dir="ltr"
+                            translate="no"
+                            className="font-mono text-xs break-all max-w-xs"
+                          >
                             {ep.url}
                           </TableCell>
                           <TableCell>
                             <div className="flex flex-wrap gap-1">
                               {ep.events.map((ev) => (
-                                <Badge key={ev} variant="secondary" className="font-mono text-xs">
+                                <Badge
+                                  key={ev}
+                                  variant="secondary"
+                                  dir="ltr"
+                                  translate="no"
+                                  className="font-mono text-xs"
+                                >
                                   {ev}
                                 </Badge>
                               ))}
@@ -389,10 +384,10 @@ export function WebhooksPage() {
                               {ep.enabled ? t('common.enabled') : t('common.disabled')}
                             </Badge>
                           </TableCell>
-                          <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
+                          <TableCell className="text-xs text-muted-foreground whitespace-nowrap tabular-nums">
                             {formatDateTime(ep.updated_at, locale)}
                           </TableCell>
-                          <TableCell className="text-right">
+                          <TableCell className="text-end">
                             <div className="flex justify-end gap-1">
                               <Button
                                 type="button"
@@ -516,13 +511,15 @@ export function WebhooksPage() {
                         <TableHead>{t('admin.webhooks.colAttempts')}</TableHead>
                         <TableHead>{t('admin.webhooks.colLastError')}</TableHead>
                         <TableHead>{t('admin.webhooks.colCreated')}</TableHead>
-                        <TableHead className="text-right">{t('common.actions')}</TableHead>
+                        <TableHead className="text-end">{t('common.actions')}</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
                       {outboxEvents.map((ev) => (
                         <TableRow key={ev.id}>
-                          <TableCell className="font-mono text-xs">{ev.topic}</TableCell>
+                          <TableCell dir="ltr" translate="no" className="font-mono text-xs">
+                            {ev.topic}
+                          </TableCell>
                           <TableCell>
                             <Badge variant={statusBadgeVariant(ev.status)}>{ev.status}</Badge>
                           </TableCell>
@@ -532,10 +529,10 @@ export function WebhooksPage() {
                           <TableCell className="max-w-xs truncate text-xs text-muted-foreground">
                             {ev.last_error ?? '—'}
                           </TableCell>
-                          <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
+                          <TableCell className="text-xs text-muted-foreground whitespace-nowrap tabular-nums">
                             {formatDateTime(ev.created_at, locale)}
                           </TableCell>
-                          <TableCell className="text-right">
+                          <TableCell className="text-end">
                             {ev.status !== 'delivered' && (
                               <Button
                                 type="button"
@@ -544,7 +541,7 @@ export function WebhooksPage() {
                                 disabled={retryOutboxMutation.isPending}
                                 onClick={() => retryOutboxMutation.mutate(ev.id)}
                               >
-                                <RotateCcw className="mr-1.5 h-3.5 w-3.5" aria-hidden="true" />
+                                <RotateCcw className="me-1.5 h-3.5 w-3.5" aria-hidden="true" />
                                 {t('admin.webhooks.retryButton')}
                               </Button>
                             )}
@@ -578,6 +575,8 @@ export function WebhooksPage() {
               <Input
                 id="webhook_url"
                 type="url"
+                dir="ltr"
+                translate="no"
                 className="font-mono text-xs"
                 placeholder="https://hooks.example.com/idwick"
                 value={urlInput}
@@ -599,7 +598,9 @@ export function WebhooksPage() {
                       checked={selectedEvents.includes(ev)}
                       onChange={() => toggleEvent(ev)}
                     />
-                    <span>{ev}</span>
+                    <span dir="ltr" translate="no">
+                      {ev}
+                    </span>
                   </label>
                 ))}
               </div>
@@ -655,23 +656,12 @@ export function WebhooksPage() {
             <DialogTitle>{t('admin.webhooks.secretDialogTitle')}</DialogTitle>
             <DialogDescription>{t('admin.webhooks.secretDialogDescription')}</DialogDescription>
           </DialogHeader>
-          <div className="flex items-center gap-2 rounded-md border bg-muted/50 p-3">
-            <code className="flex-1 break-all font-mono text-xs">{revealedSecret}</code>
-            <Button
-              type="button"
-              variant="outline"
-              size="icon"
-              aria-label={copiedSecret ? t('common.copied') : t('common.copy')}
-              title={copiedSecret ? t('common.copied') : t('common.copy')}
-              onClick={() => void handleCopySecret()}
-            >
-              {copiedSecret ? (
-                <Check className="h-4 w-4" aria-hidden="true" />
-              ) : (
-                <Copy className="h-4 w-4" aria-hidden="true" />
-              )}
-            </Button>
-          </div>
+          {revealedSecret ? (
+            <SecretRevealField
+              value={revealedSecret}
+              copyKey="webhook-signing-secret"
+            />
+          ) : null}
           <DialogFooter>
             <Button onClick={() => setRevealedSecret(null)}>{t('common.done')}</Button>
           </DialogFooter>

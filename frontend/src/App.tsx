@@ -35,6 +35,11 @@ const RevokeSessionPage = lazy(() =>
     default: m.RevokeSessionPage,
   })),
 )
+const WorkspaceOverviewPage = lazy(() =>
+  import('@/features/workspace/WorkspaceOverviewPage').then((m) => ({
+    default: m.WorkspaceOverviewPage,
+  })),
+)
 const ProfilePage = lazy(() =>
   import('@/features/profile/ProfilePage').then((m) => ({ default: m.ProfilePage })),
 )
@@ -145,7 +150,8 @@ export function App() {
           <ErrorBoundary>
             <Suspense fallback={<PageSkeleton />}>
               <Routes>
-                <Route path="/" element={<Navigate to="/profile" replace />} />
+                <Route path="/" element={<Navigate to="/overview" replace />} />
+                <Route path="/overview" element={<WorkspaceOverviewPage />} />
                 <Route path="/login" element={<LoginPage />} />
                 <Route
                   path="/login/magic-link"

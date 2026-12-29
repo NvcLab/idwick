@@ -77,7 +77,7 @@ function ConsentContent() {
       showcaseSubtitle={t('consent.showcaseSubtitle', { brand: config.brand_name })}
       framed={false}
     >
-      <Card className="rounded-xl border border-border/90 bg-card/95 backdrop-blur-sm shadow-sm dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.05),0_24px_60px_-24px_rgba(0,0,0,0.85)]">
+      <Card className="rounded-xl border border-border bg-card shadow-xs">
         <CardHeader className="flex flex-col gap-1.5">
           <div className="flex items-center gap-2.5">
             <div className="flex size-8 items-center justify-center rounded-lg bg-primary/12 text-primary ring-1 ring-primary/20">
@@ -150,6 +150,7 @@ function ConsentContent() {
                   </span>
                   <Badge
                     variant="secondary"
+                    dir="ltr"
                     className="font-mono text-xs max-w-full truncate w-fit"
                     translate="no"
                   >
@@ -161,6 +162,7 @@ function ConsentContent() {
                     {t('consent.redirectTarget')}
                   </span>
                   <span
+                    dir="ltr"
                     className="font-mono text-xs min-w-0 flex items-center gap-1 text-foreground"
                     translate="no"
                   >
@@ -188,6 +190,7 @@ function ConsentContent() {
                         />
                         <div className="min-w-0">
                           <span
+                            dir="ltr"
                             className="font-mono text-xs font-semibold block text-foreground break-all"
                             translate="no"
                           >
