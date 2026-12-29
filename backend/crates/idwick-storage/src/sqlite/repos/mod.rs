@@ -1,0 +1,11 @@
+mod alerts;
+mod credentials;
+mod governance;
+mod oidc;
+mod ops;
+mod outbox;
+mod sessions;
+mod users;
+
+pub(crate) use oidc::UPSERT_OAUTH_CLIENT_SQL;
+pub(crate) use ops::UPSERT_TELEGRAM_BOT_SQL;

@@ -85,8 +85,13 @@ jobs:
             exit 1
           fi
           storage_tree=$(cargo tree --locked -p idwick-storage --edges normal --format "{p}" | sed 's/ (.*)$//')
-          if grep -E '\b(sqlx-mysql|sqlx-sqlite|libsqlite3-sys|rsa)\b' <<<"$storage_tree"; then
-            echo "ERROR: idwick-storage must not compile unused mysql/sqlite/rsa dependencies"
+          if grep -E '\b(sqlx-mysql|rsa)\b' <<<"$storage_tree"; then
+            echo "ERROR: idwick-storage must not compile unused mysql/rsa dependencies"
+            exit 1
+          fi
+          storage_pg_only_tree=$(cargo tree --locked -p idwick-storage --no-default-features --features postgres --edges normal --format "{p}" | sed 's/ (.*)$//')
+          if grep -E '\b(sqlx-mysql|sqlx-sqlite|libsqlite3-sys|rsa)\b' <<<"$storage_pg_only_tree"; then
+            echo "ERROR: idwick-storage --no-default-features --features postgres must not compile sqlite/mysql/rsa dependencies"
             exit 1
           fi
 
@@ -236,6 +241,9 @@ jobs:
           DATABASE_URL: "postgres://idwick:placeholder@postgres:5432/idwick"
           VALKEY_URL: "redis://valkey:6379"
         run: docker compose -f docker-compose.external.yml config --quiet
+
+      - name: Validate docker-compose.sqlite.yml
+        run: docker compose -f docker-compose.sqlite.yml config --quiet
 
   sdk-typescript:
     name: TypeScript SDK (OpenAPI drift, typecheck, build, test)

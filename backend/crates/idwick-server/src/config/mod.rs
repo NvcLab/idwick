@@ -48,10 +48,10 @@ pub use security::{
     validate_privacy_config, validate_security_alerts_config, validate_security_config,
 };
 pub use server::{
-    BrandingConfig, CryptoConfig, DatabaseConfig, DeclarativeOAuthClientConfig, InternalConfig,
-    LanguageOption, MetricsConfig, ObservabilityConfig, OidcServerConfig, ProxyConfig,
-    RateLimitConfig, RetentionConfig, ServerConfig, ValkeyConfig, default_ui_dir,
-    validate_branding,
+    BrandingConfig, CacheBackend, CacheConfig, CryptoConfig, DatabaseBackend, DatabaseConfig,
+    DeclarativeOAuthClientConfig, InternalConfig, LanguageOption, MetricsConfig,
+    ObservabilityConfig, OidcServerConfig, ProxyConfig, RateLimitConfig, ResolvedCacheBackend,
+    RetentionConfig, ServerConfig, ValkeyConfig, default_ui_dir, validate_branding,
 };
 
 /// Default SSO session lifetime (7 days).
@@ -66,6 +66,8 @@ pub struct AppConfig {
     pub server: ServerConfig,
     pub database: DatabaseConfig,
     pub valkey: ValkeyConfig,
+    #[serde(default)]
+    pub cache: CacheConfig,
     pub crypto: CryptoConfig,
     pub oidc: OidcServerConfig,
     pub proxy: ProxyConfig,

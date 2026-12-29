@@ -34,6 +34,7 @@ default = [
     "obs-sentry",
     "obs-otlp",
     "bundled-ui",
+    "sqlite",
 ]
 provider-google = ["idwick-providers/provider-google"]
 provider-github = ["idwick-providers/provider-github"]
@@ -53,6 +54,7 @@ obs-otlp = [
     "dep:tracing-opentelemetry",
 ]
 bundled-ui = []
+sqlite = ["idwick-storage/sqlite"]
 
 [dependencies]
 anyhow.workspace = true
@@ -70,7 +72,7 @@ idwick-core.workspace = true
 idwick-crypto.workspace = true
 idwick-oidc.workspace = true
 idwick-providers = { workspace = true, default-features = false }
-idwick-storage.workspace = true
+idwick-storage = { workspace = true, default-features = false, features = ["postgres"] }
 ipnet.workspace = true
 prometheus-client.workspace = true
 opentelemetry = { workspace = true, optional = true }

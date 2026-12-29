@@ -166,3 +166,168 @@ fn oidc_config_rejects_overflowing_ttls_and_control_char_issuer() {
     assert!(idwick_core::ids::ClientId::new(" leading-space").is_err());
     assert!(idwick_core::ids::ClientId::new("bad\nid").is_err());
 }
+
+#[test]
+fn database_backend_detection_and_cache_resolution_rules() {
+    use figment::Figment;
+    use figment::providers::Serialized;
+
+    let make_cfg = |db_url: &str, valkey_url: &str, cache_backend: &str, dev_mode: bool| {
+        let dummy_kek = "a".repeat(64);
+        let yaml = format!(
+            r#"
+server:
+  host: "127.0.0.1"
+  port: 8080
+  serve_ui: false
+  enable_docs: true
+database:
+  url: "{db_url}"
+  max_connections: 10
+  connect_timeout_secs: 5
+  run_migrations: true
+valkey:
+  url: "{valkey_url}"
+  command_timeout_secs: 3
+cache:
+  backend: "{cache_backend}"
+crypto:
+  master_encryption_key: "{dummy_kek}"
+  kek_version: 1
+  max_token_ttl_secs: 3600
+  key_rotation_buffer_secs: 3600
+  jwks_cache_ttl_secs: 60
+oidc:
+  issuer: "https://auth.example.com"
+  access_token_ttl_secs: 900
+  id_token_ttl_secs: 900
+  refresh_token_ttl_secs: 2592000
+  auth_code_ttl_secs: 60
+  session_ttl_secs: 604800
+  session_cookie_name: "idwick_session"
+  csrf_cookie_name: "idwick_csrf"
+proxy:
+  trusted_proxies: []
+  client_ip_header: "X-Forwarded-For"
+  forward_auth_allowed_origins: []
+rate_limit:
+  token_max_requests: 30
+  token_window_secs: 60
+  auth_max_requests: 60
+  auth_window_secs: 60
+retention:
+  audit_retention_days: 90
+  cleanup_interval_secs: 3600
+observability:
+  log_level: "info"
+  log_format: "json"
+  metrics:
+    enabled: false
+    host: "127.0.0.1"
+    port: 9090
+  sentry_traces_sample_rate: 0.0
+"#
+        );
+        let value: serde_json::Value = serde_saphyr::from_str(&yaml).unwrap();
+        let mut cfg: AppConfig = Figment::from(Serialized::defaults(value))
+            .extract()
+            .unwrap();
+        cfg.dev_mode = dev_mode;
+        cfg
+    };
+
+    // SQLite + empty VALKEY_URL + auto => MemoryCache (boots cleanly out of the box when sqlite feature enabled)
+    let sqlite_auto = make_cfg("sqlite:///data/idwick.db", "", "auto", false);
+    assert_eq!(
+        sqlite_auto.database_backend().unwrap(),
+        Some(DatabaseBackend::Sqlite)
+    );
+    assert_eq!(
+        sqlite_auto.resolved_cache_backend().unwrap(),
+        ResolvedCacheBackend::Memory
+    );
+    #[cfg(feature = "sqlite")]
+    assert!(sqlite_auto.validate().is_ok());
+    #[cfg(not(feature = "sqlite"))]
+    assert!(sqlite_auto.validate().is_err());
+
+    // SQLite + VALKEY_URL + auto => Valkey (valid hybrid)
+    let sqlite_hybrid = make_cfg(
+        "sqlite:///data/idwick.db",
+        "redis://127.0.0.1:6379",
+        "auto",
+        false,
+    );
+    assert_eq!(
+        sqlite_hybrid.resolved_cache_backend().unwrap(),
+        ResolvedCacheBackend::Valkey
+    );
+
+    // SQLite + VALKEY_URL + explicit memory => Memory
+    let sqlite_mem = make_cfg(
+        "sqlite:///data/idwick.db",
+        "redis://127.0.0.1:6379",
+        "memory",
+        false,
+    );
+    assert_eq!(
+        sqlite_mem.resolved_cache_backend().unwrap(),
+        ResolvedCacheBackend::Memory
+    );
+
+    // PostgreSQL + empty VALKEY_URL + auto => FAIL FAST
+    let pg_no_valkey = make_cfg(
+        "postgres://user:pass@localhost:5432/idwick",
+        "",
+        "auto",
+        false,
+    );
+    assert_eq!(
+        pg_no_valkey.database_backend().unwrap(),
+        Some(DatabaseBackend::Postgres)
+    );
+    let err = pg_no_valkey.validate().unwrap_err().to_string();
+    assert!(
+        err.contains("VALKEY_URL is required with PostgreSQL"),
+        "unexpected error: {err}"
+    );
+
+    // PostgreSQL + empty VALKEY_URL + explicit CACHE_BACKEND=memory => allowed
+    let pg_explicit_mem = make_cfg(
+        "postgresql://user:pass@localhost:5432/idwick",
+        "",
+        "memory",
+        false,
+    );
+    assert_eq!(
+        pg_explicit_mem.resolved_cache_backend().unwrap(),
+        ResolvedCacheBackend::Memory
+    );
+    assert!(pg_explicit_mem.validate().is_ok());
+
+    // PostgreSQL + VALKEY_URL + auto => Valkey
+    let pg_valkey = make_cfg(
+        "postgres://user:pass@localhost:5432/idwick",
+        "redis://127.0.0.1:6379",
+        "auto",
+        false,
+    );
+    assert_eq!(
+        pg_valkey.resolved_cache_backend().unwrap(),
+        ResolvedCacheBackend::Valkey
+    );
+    assert!(pg_valkey.validate().is_ok());
+
+    // Explicit valkey backend with empty URL => FAIL FAST even with SQLite
+    let sqlite_forced_valkey = make_cfg("sqlite:///data/idwick.db", "", "valkey", false);
+    assert!(sqlite_forced_valkey.resolved_cache_backend().is_err());
+
+    // Unsupported DB scheme => FAIL FAST
+    let bad_scheme = make_cfg(
+        "mysql://user:pass@localhost:3306/idwick",
+        "redis://127.0.0.1:6379",
+        "auto",
+        false,
+    );
+    assert!(bad_scheme.validate().is_err());
+}

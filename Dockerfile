@@ -26,7 +26,7 @@ COPY --from=planner /app/backend/recipe.json recipe.json
 RUN cargo chef cook --release --locked --recipe-path recipe.json
 
 COPY backend/ ./
-RUN cargo build --release --locked --bin idwick
+RUN cargo build --release --locked --bin idwick && install -d -m 0750 /tmp/idwick-data
 
 FROM gcr.io/distroless/cc-debian13:nonroot AS runtime
 
@@ -38,6 +38,7 @@ LABEL org.opencontainers.image.title="idwick" \
 USER 10001:10001
 
 COPY --from=backend-builder --chown=10001:10001 /app/backend/target/release/idwick /usr/local/bin/idwick
+COPY --from=backend-builder --chown=10001:10001 /tmp/idwick-data /data
 COPY --from=frontend-builder --chown=10001:10001 /app/frontend/dist /usr/share/idwick/ui
 
 EXPOSE 8080

@@ -32,6 +32,7 @@ branding:
 
 database:
   # Prefer passing credentials via DATABASE_URL environment variable rather than plaintext files.
+  # Supports PostgreSQL (`postgres://...` / `postgresql://...`) and embedded SQLite WAL (`sqlite:///data/idwick.db`).
   url: ""
   max_connections: 20
   connect_timeout_secs: 5
@@ -39,8 +40,14 @@ database:
 
 valkey:
   # Prefer passing credentials via VALKEY_URL environment variable rather than plaintext files.
+  # Optional when using `sqlite://` (defaults to single-instance in-memory cache).
   url: ""
   command_timeout_secs: 3
+
+cache:
+  # Cache backend selection: "auto" (default) | "valkey" | "memory" (overridden by CACHE_BACKEND).
+  # With PostgreSQL and an empty VALKEY_URL, startup fails fast unless backend is explicitly "memory".
+  backend: "auto"
 
 crypto:
   # Prefer passing the 256-bit KEK via MASTER_ENCRYPTION_KEY environment variable.

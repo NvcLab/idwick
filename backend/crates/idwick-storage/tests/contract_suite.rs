@@ -6,18 +6,27 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use idwick_core::clock::{Clock, FakeClock};
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
 use idwick_core::domain::{DEFAULT_OAUTH_GRANTS, OAuthClient, SigningAlgorithm};
 use idwick_core::events::{
     SessionEventPublisher, SessionInvalidationEvent, SessionInvalidationReason,
 };
-use idwick_core::ids::{ClientId, SessionId};
-use idwick_core::ports::{CacheStore, Storage};
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+use idwick_core::ids::ClientId;
+use idwick_core::ids::SessionId;
+use idwick_core::ports::CacheStore;
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
+use idwick_core::ports::Storage;
+#[cfg(feature = "postgres")]
+use idwick_storage::PostgresStorage;
+#[cfg(feature = "sqlite")]
+use idwick_storage::SqliteStorage;
 use idwick_storage::{
-    MemoryCache, MemoryStorage, PostgresStorage, RetentionCleanupConfig, ValkeyCache,
-    spawn_retention_cleanup_task,
+    MemoryCache, MemoryStorage, RetentionCleanupConfig, ValkeyCache, spawn_retention_cleanup_task,
 };
 use time::OffsetDateTime;
 use tokio::sync::{broadcast, watch};
+#[cfg(any(feature = "postgres", feature = "sqlite"))]
 use tokio::task::JoinSet;
 use uuid::Uuid;
 
@@ -121,6 +130,65 @@ async fn valkey_cache_passes_contract_suite() {
     cache.quit().await;
 }
 
+#[cfg(feature = "sqlite")]
+#[tokio::test]
+async fn sqlite_storage_passes_contract_suite() {
+    let temp_dir = std::env::temp_dir().join(format!("idwick-sqlite-test-{}", Uuid::now_v7()));
+    let db_path = temp_dir.join("nested").join("idwick.db");
+    let db_url = format!("sqlite://{}", db_path.display());
+
+    let storage = Arc::new(
+        SqliteStorage::connect(&db_url, 4, Duration::from_secs(5))
+            .await
+            .expect("sqlite storage should connect and create parent dirs"),
+    );
+
+    // Concurrent startup migration simulation.
+    let mut migrate_set = JoinSet::new();
+    for _ in 0..4 {
+        let st = Arc::clone(&storage);
+        migrate_set.spawn(async move { st.migrate().await });
+    }
+    while let Some(res) = migrate_set.join_next().await {
+        res.unwrap().unwrap();
+    }
+
+    // Concurrent declarative oauth_clients sync under single-writer BEGIN IMMEDIATE discipline.
+    let now = OffsetDateTime::from_unix_timestamp(1_760_000_000).unwrap();
+    let sync_client = OAuthClient {
+        client_id: ClientId::new(format!("sqlite-concurrent-sync-{}", Uuid::now_v7())).unwrap(),
+        name: "SQLite Concurrent Sync Client".into(),
+        client_secret_hash: None,
+        redirect_uris: vec!["https://sync.example.com/cb".into()],
+        post_logout_redirect_uris: Vec::new(),
+        allowed_scopes: vec!["openid".into()],
+        allowed_grants: DEFAULT_OAUTH_GRANTS.iter().map(|s| (*s).into()).collect(),
+        signing_algorithm: SigningAlgorithm::EdDsa,
+        is_public: true,
+        backchannel_logout_uri: None,
+        backchannel_logout_session_required: false,
+        custom_claims_config: None,
+        default_max_age_secs: None,
+        default_acr_values: Vec::new(),
+        created_at: now,
+        updated_at: now,
+    };
+    let mut sync_set = JoinSet::new();
+    for _ in 0..4 {
+        let st = Arc::clone(&storage);
+        let client = sync_client.clone();
+        sync_set.spawn(async move { st.sync_oauth_clients(&[client]).await });
+    }
+    while let Some(res) = sync_set.join_next().await {
+        assert_eq!(res.unwrap().unwrap(), 1);
+    }
+
+    contracts::storage::run_storage_contract_suite(storage.clone()).await;
+    storage.close().await;
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[cfg(feature = "postgres")]
 #[tokio::test]
 #[ignore = "requires TEST_DATABASE_URL pointing to a live PostgreSQL 16+ instance"]
 async fn postgres_storage_passes_contract_suite_and_advisory_locks() {

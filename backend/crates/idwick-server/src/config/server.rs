@@ -193,6 +193,22 @@ pub fn validate_branding(branding: &BrandingConfig) -> anyhow::Result<BrandingCo
     })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DatabaseBackend {
+    Postgres,
+    Sqlite,
+}
+
+impl DatabaseBackend {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Postgres => "postgres",
+            Self::Sqlite => "sqlite",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct DatabaseConfig {
     pub url: SecretString,
@@ -201,10 +217,75 @@ pub struct DatabaseConfig {
     pub run_migrations: bool,
 }
 
+impl DatabaseConfig {
+    /// Detects the configured database backend from `database.url` scheme.
+    pub fn detect_backend(&self) -> anyhow::Result<DatabaseBackend> {
+        let raw = self.url.expose_secret().trim();
+        let lower = raw.to_ascii_lowercase();
+        if lower.starts_with("postgres://") || lower.starts_with("postgresql://") {
+            Ok(DatabaseBackend::Postgres)
+        } else if lower.starts_with("sqlite://") || lower.starts_with("sqlite:") {
+            Ok(DatabaseBackend::Sqlite)
+        } else {
+            anyhow::bail!(
+                "unsupported database.url scheme (expected postgres://, postgresql://, or sqlite://)"
+            );
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct ValkeyConfig {
     pub url: SecretString,
     pub command_timeout_secs: u64,
+}
+
+/// Configured cache backend selection (`auto` default | `valkey` | `memory`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CacheBackend {
+    #[default]
+    Auto,
+    Valkey,
+    Memory,
+}
+
+impl std::str::FromStr for CacheBackend {
+    type Err = anyhow::Error;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "auto" => Ok(Self::Auto),
+            "valkey" | "redis" => Ok(Self::Valkey),
+            "memory" => Ok(Self::Memory),
+            other => anyhow::bail!(
+                "invalid cache.backend '{other}': expected 'auto', 'valkey', or 'memory'"
+            ),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct CacheConfig {
+    #[serde(default)]
+    pub backend: CacheBackend,
+}
+
+/// Concrete cache backend resolved from `database.url`, `valkey.url`, and `cache.backend`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResolvedCacheBackend {
+    Valkey,
+    Memory,
+}
+
+impl ResolvedCacheBackend {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Valkey => "valkey",
+            Self::Memory => "memory",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -590,6 +671,49 @@ impl AppConfig {
     #[must_use]
     pub fn retention_cleanup_interval(&self) -> Duration {
         Duration::from_secs(self.retention.cleanup_interval_secs.max(1))
+    }
+
+    /// Detects the configured storage backend when `database.url` is set.
+    pub fn database_backend(&self) -> anyhow::Result<Option<DatabaseBackend>> {
+        if self.database.url.expose_secret().trim().is_empty() {
+            return Ok(None);
+        }
+        self.database.detect_backend().map(Some)
+    }
+
+    /// Resolves the concrete cache backend according to storage & cache selection rules:
+    /// - `sqlite://` + empty `VALKEY_URL` (`auto` or `memory`) -> `Memory`
+    /// - `postgres://` + empty `VALKEY_URL` -> fail fast unless `CACHE_BACKEND=memory`
+    /// - any DB + non-empty `VALKEY_URL` -> `Valkey` (unless `CACHE_BACKEND=memory`)
+    pub fn resolved_cache_backend(&self) -> anyhow::Result<ResolvedCacheBackend> {
+        let has_valkey = !self.valkey.url.expose_secret().trim().is_empty();
+        let db_backend = self.database_backend()?;
+
+        match self.cache.backend {
+            CacheBackend::Memory => Ok(ResolvedCacheBackend::Memory),
+            CacheBackend::Valkey => {
+                if has_valkey {
+                    Ok(ResolvedCacheBackend::Valkey)
+                } else {
+                    anyhow::bail!(
+                        "valkey.url (or VALKEY_URL) must be configured when cache.backend is 'valkey'"
+                    );
+                }
+            }
+            CacheBackend::Auto => {
+                if has_valkey {
+                    Ok(ResolvedCacheBackend::Valkey)
+                } else if db_backend == Some(DatabaseBackend::Sqlite)
+                    || (self.dev_mode && db_backend.is_none())
+                {
+                    Ok(ResolvedCacheBackend::Memory)
+                } else {
+                    anyhow::bail!(
+                        "VALKEY_URL is required with PostgreSQL unless CACHE_BACKEND=memory is explicitly set"
+                    );
+                }
+            }
+        }
     }
 }
 
