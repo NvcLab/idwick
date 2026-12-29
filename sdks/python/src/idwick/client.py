@@ -475,9 +475,7 @@ class IdwickClient:
             raise IdwickConfigError("bot_id must not be empty")
         if not init_data.strip():
             raise IdwickConfigError("init_data must not be empty")
-        req = InternalTelegramMiniAppRequest(
-            bot_id=bot_id, init_data=init_data, invite_code=None
-        )
+        req = InternalTelegramMiniAppRequest(bot_id=bot_id, init_data=init_data, invite_code=None)
         response = self._post_internal(
             "/internal/auth/telegram-miniapp",
             req.model_dump(mode="json"),
@@ -1004,9 +1002,7 @@ class AsyncIdwickClient:
             raise IdwickConfigError("bot_id must not be empty")
         if not init_data.strip():
             raise IdwickConfigError("init_data must not be empty")
-        req = InternalTelegramMiniAppRequest(
-            bot_id=bot_id, init_data=init_data, invite_code=None
-        )
+        req = InternalTelegramMiniAppRequest(bot_id=bot_id, init_data=init_data, invite_code=None)
         response = await self._post_internal(
             "/internal/auth/telegram-miniapp",
             req.model_dump(mode="json"),
