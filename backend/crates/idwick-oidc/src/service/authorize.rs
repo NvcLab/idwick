@@ -168,7 +168,14 @@ impl OidcService {
         };
 
         // OIDC Core 1.0 §3.1.2.1: enforce effective `max_age` and `acr_values`.
-        let effective_max_age = req.max_age.or(client.default_max_age_secs);
+        // `client.default_max_age_secs` acts as an enforceable ceiling: `req.max_age` may tighten
+        // it (smaller value) but can never relax or bypass the client's configured policy.
+        let effective_max_age = match (req.max_age, client.default_max_age_secs) {
+            (Some(req_max), Some(default_max)) => Some(req_max.min(default_max)),
+            (Some(req_max), None) => Some(req_max),
+            (None, Some(default_max)) => Some(default_max),
+            (None, None) => None,
+        };
         let required_aal =
             parse_requested_acr(req.acr_values.as_deref(), &client.default_acr_values);
         let session_aal =
@@ -345,14 +352,17 @@ impl OidcService {
         })
     }
 
-    /// Atomically resolves (`GETDEL`) a pending consent challenge for `user_id`, returning the
-    /// validated `redirect_uri` with either an authorization `code` or `error=access_denied`.
+    /// Atomically resolves (`GETDEL`) a pending consent challenge for `user_id` and `session_id`,
+    /// re-validating client registration, `redirect_uri`, and `allowed_scopes` before returning the
+    /// redirect URL with either an authorization `code` or `error=access_denied`.
     pub async fn resolve_consent_challenge(
         &self,
         cfg: &OidcConfig,
         challenge_token: &SecretString,
         user_id: UserId,
+        session_id: SessionId,
         decision: ConsentDecision,
+        ctx: &RequestContext,
     ) -> Result<String, OidcError> {
         let token = challenge_token.expose_secret().trim();
         if token.is_empty() {
@@ -362,7 +372,7 @@ impl OidcService {
         }
         let challenge_key = format!("{CONSENT_CHALLENGE_KEY_PREFIX}{}", sha256_hex(token));
 
-        // Verify ownership before atomic GETDEL so another user cannot invalidate the challenge.
+        // Verify ownership and session binding before atomic GETDEL so another user/session cannot invalidate the challenge.
         let Some(peek_raw) = self.cache.get(&challenge_key).await? else {
             return Err(OidcError::InvalidRequest(
                 "consent challenge is invalid or expired".into(),
@@ -371,7 +381,10 @@ impl OidcService {
         let peek: ConsentChallengeRecord = serde_json::from_str(&peek_raw)
             .map_err(|_| OidcError::ServerError("corrupted consent challenge payload".into()))?;
         let now = self.clock.now();
-        if peek.user_id != user_id || peek.expires_at <= now {
+        if peek.user_id != user_id
+            || peek.session_id.is_some_and(|sid| sid != session_id)
+            || peek.expires_at <= now
+        {
             return Err(OidcError::InvalidRequest(
                 "consent challenge is invalid or expired".into(),
             ));
@@ -385,14 +398,35 @@ impl OidcService {
         };
         let record: ConsentChallengeRecord = serde_json::from_str(&consumed_raw)
             .map_err(|_| OidcError::ServerError("corrupted consent challenge payload".into()))?;
-        if record.user_id != user_id || record.expires_at <= now {
+        if record.user_id != user_id
+            || record.session_id.is_some_and(|sid| sid != session_id)
+            || record.expires_at <= now
+        {
             return Err(OidcError::InvalidRequest(
                 "consent challenge is invalid or expired".into(),
             ));
         }
 
-        let redirect_url = url::Url::parse(&record.redirect_uri)
-            .map_err(|_| OidcError::ServerError("stored consent redirect_uri is invalid".into()))?;
+        // Reload client and re-verify exact redirect_uri & allowed_scopes so revocations during the
+        // consent window take effect immediately.
+        let client_id = ClientId::new(&record.client_id)
+            .map_err(|_| OidcError::ServerError("stored consent client_id is invalid".into()))?;
+        let client = {
+            let mut tx = self.storage.begin().await?;
+            let client = tx.find_oauth_client(&client_id).await?;
+            tx.commit().await?;
+            client.ok_or_else(|| {
+                OidcError::InvalidRequest("consent client no longer exists".into())
+            })?
+        };
+        let redirect_url = match_exact_oauth_redirect_uri(
+            &record.redirect_uri,
+            &client.redirect_uris,
+            "redirect_uri",
+        )
+        .map_err(|_| {
+            OidcError::InvalidRequest("consent redirect_uri is no longer registered".into())
+        })?;
 
         match decision {
             ConsentDecision::Deny => {
@@ -406,17 +440,32 @@ impl OidcService {
                 Ok(append_query_params(&redirect_url, &params))
             }
             ConsentDecision::Approve => {
-                let client_id = ClientId::new(&record.client_id).map_err(|_| {
-                    OidcError::ServerError("stored consent client_id is invalid".into())
-                })?;
+                if !record
+                    .scopes
+                    .iter()
+                    .all(|scope| client.allowed_scopes.iter().any(|allowed| allowed == scope))
+                {
+                    let mut params: Vec<(&str, &str)> = vec![
+                        ("error", "invalid_scope"),
+                        (
+                            "error_description",
+                            "requested scope is no longer permitted",
+                        ),
+                    ];
+                    if let Some(ref st) = record.state {
+                        params.push(("state", st.as_str()));
+                    }
+                    return Ok(append_query_params(&redirect_url, &params));
+                }
+
                 let policy_decision = self
                     .auth_policy
                     .evaluate(&AuthPolicyContext {
                         user_id: record.user_id,
                         client_id,
                         scopes: record.scopes.clone(),
-                        ip_address: None,
-                        user_agent: None,
+                        ip_address: ctx.ip_address.clone(),
+                        user_agent: ctx.user_agent.clone(),
                         action: AuthPolicyAction::Authorize,
                     })
                     .await?;

@@ -625,5 +625,20 @@ describe('JWT verification and JWKS caching', () => {
         requiredAcrValues: ['urn:idwick:aal:2'],
       }),
     ).rejects.toMatchObject({ code: 'invalid_acr' })
+
+    // Regression: IdwickClient.verifyIdToken() MUST forward maxAgeSeconds and requiredAcrValues.
+    const client = new IdwickClient({
+      baseUrl: ISSUER,
+      issuer: ISSUER,
+      audience: AUDIENCE,
+      fetch: mockFetch,
+      now: clock,
+    })
+    await expect(
+      client.verifyIdToken(stale, { maxAgeSeconds: 300 }),
+    ).rejects.toMatchObject({ code: 'max_age_exceeded' })
+    await expect(
+      client.verifyIdToken(weakAcr, { requiredAcrValues: ['urn:idwick:aal:2'] }),
+    ).rejects.toMatchObject({ code: 'invalid_acr' })
   })
 })

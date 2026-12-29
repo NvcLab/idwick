@@ -32,6 +32,31 @@ export function safeReturnTo(raw: string | null | undefined): string | null {
   return trimmed
 }
 
+const BLOCKED_REDIRECT_PROTOCOLS = new Set([
+  'javascript:',
+  'data:',
+  'vbscript:',
+  'blob:',
+  'file:',
+])
+
+/**
+ * Defense-in-depth validator for backend-returned OIDC redirect URLs (permits `https:`,
+ * `http:`, and RFC 8252 native custom schemes while blocking executable/dangerous schemes).
+ */
+export function safeRedirectUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null
+  const trimmed = raw.trim()
+  if (!trimmed || trimmed.length > 4096) return null
+  try {
+    const parsed = new URL(trimmed)
+    if (BLOCKED_REDIRECT_PROTOCOLS.has(parsed.protocol.toLowerCase())) return null
+    return parsed.toString()
+  } catch {
+    return null
+  }
+}
+
 /**
  * Extracts a safe display origin/host for an OIDC redirect URI.
  */

@@ -5,9 +5,9 @@ Run locally against `idwick serve --dev`:
     uvicorn sdk_api:app --port 8001 --reload
 """
 
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-import os
 from typing import Annotated
 
 from fastapi import Depends, FastAPI

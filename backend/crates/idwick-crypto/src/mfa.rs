@@ -11,6 +11,7 @@ use idwick_core::ports::KeyCipher;
 use idwick_core::secrets::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use totp_rs::{Algorithm, Builder, Secret, Totp};
+use zeroize::Zeroizing;
 
 use crate::oidc::sha256_hex;
 
@@ -40,11 +41,11 @@ struct EncryptedTotpEnvelope {
 
 /// Generates a new 160-bit (20-byte) CSPRNG TOTP secret encoded as unpadded Base32.
 pub fn generate_totp_secret() -> Result<SecretString, CoreError> {
-    let mut raw = [0u8; 20];
+    let mut raw = Zeroizing::new([0u8; 20]);
     SystemRandom::new()
-        .fill(&mut raw)
+        .fill(raw.as_mut())
         .map_err(|_| CoreError::Crypto("failed to generate CSPRNG TOTP secret".into()))?;
-    let encoded = Secret::new_stack(raw).to_base32();
+    let encoded = Secret::new_stack(*raw).to_base32();
     Ok(SecretString::from(encoded))
 }
 
@@ -75,17 +76,18 @@ pub fn build_totp_otpauth_uri(
     account_name: &str,
     secret_base32: &SecretString,
 ) -> Result<SecretString, CoreError> {
-    let clean_issuer = issuer.trim();
+    // `totp-rs` rejects `:` in issuer/account_name per Key Uri Format; sanitize to `-`.
+    let clean_issuer = issuer.trim().replace(':', "-");
     let issuer_opt = if clean_issuer.is_empty() {
         Some("idwick".to_owned())
     } else {
-        Some(clean_issuer.to_owned())
+        Some(clean_issuer)
     };
-    let clean_account = account_name.trim();
+    let clean_account = account_name.trim().replace(':', "-");
     let account = if clean_account.is_empty() {
         "user".to_owned()
     } else {
-        clean_account.to_owned()
+        clean_account
     };
     let totp = build_totp_instance(secret_base32, issuer_opt, account)?;
     let url = totp
@@ -168,22 +170,24 @@ pub fn decrypt_totp_secret(
         .decode(&envelope.ct)
         .map_err(|err| CoreError::Crypto(format!("invalid base64 TOTP ciphertext: {err}")))?;
     let plaintext = cipher.decrypt(envelope.v, &ciphertext)?;
-    let decoded = String::from_utf8(plaintext.expose_secret().to_vec())
-        .map_err(|_| CoreError::Crypto("decrypted TOTP secret is not valid UTF-8".into()))?;
+    let buf = Zeroizing::new(plaintext.expose_secret().to_vec());
+    let decoded = std::str::from_utf8(&buf)
+        .map_err(|_| CoreError::Crypto("decrypted TOTP secret is not valid UTF-8".into()))?
+        .to_owned();
     Ok(SecretString::from(decoded))
 }
 
-/// Generates `count` CSPRNG single-use backup codes formatted as `XXXX-XXXX` (40 bits entropy each).
+/// Generates `count` CSPRNG single-use backup codes formatted as `XXXX-XXXX-XXXX-XXXX` (80 bits entropy each).
 pub fn generate_backup_codes(count: usize) -> Result<Vec<SecretString>, CoreError> {
     let rng = SystemRandom::new();
     let mut codes = Vec::with_capacity(count);
-    let mut raw = [0u8; 8];
+    let mut raw = Zeroizing::new([0u8; 16]);
     for _ in 0..count {
-        rng.fill(&mut raw)
+        rng.fill(raw.as_mut())
             .map_err(|_| CoreError::Crypto("failed to generate CSPRNG backup code".into()))?;
-        let mut s = String::with_capacity(9);
+        let mut s = String::with_capacity(19);
         for (idx, byte) in raw.iter().enumerate() {
-            if idx == 4 {
+            if idx > 0 && idx % 4 == 0 {
                 s.push('-');
             }
             let ch = BACKUP_CODE_ALPHABET[usize::from(byte & 0x1f)] as char;
@@ -274,8 +278,10 @@ mod tests {
         assert_eq!(codes.len(), BACKUP_CODE_COUNT);
         for code in &codes {
             let s = code.expose_secret();
-            assert_eq!(s.len(), 9);
+            assert_eq!(s.len(), 19);
             assert_eq!(&s[4..5], "-");
+            assert_eq!(&s[9..10], "-");
+            assert_eq!(&s[14..15], "-");
             let h1 = hash_backup_code(s);
             let h2 = hash_backup_code(&format!("  {} ", s.to_lowercase().replace('-', "")));
             assert_eq!(h1, h2);

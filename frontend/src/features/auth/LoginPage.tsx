@@ -43,7 +43,6 @@ export function LoginPage() {
 
   const returnTo = safeReturnTo(searchParams.get('return_to'))
   const queryErrorCode = searchParams.get('error')
-  const queryErrorDesc = searchParams.get('error_description')
   const queryUntil = searchParams.get('until')
   const queryReason = searchParams.get('reason')
 
@@ -181,9 +180,8 @@ export function LoginPage() {
             : 400,
         code: queryErrorCode,
         title: t('login.errorTitle'),
-        detail: queryErrorDesc ?? t(`errors.${queryErrorCode}`, { defaultValue: queryErrorCode }),
+        detail: t(`errors.${queryErrorCode}`, { defaultValue: t('errors.unknown_error') }),
         suspendedUntil: queryUntil || undefined,
-        suspendedReason: queryReason || undefined,
       }
     : null
 

@@ -27,13 +27,14 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Setup Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "24"
-          cache: "npm"
-          cache-dependency-path: "sdks/typescript/package-lock.json"
+          package-manager-cache: false
 
       - name: Install, verify, and pack @idwick/sdk
         working-directory: sdks/typescript
@@ -60,12 +61,13 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          enable-cache: true
-          cache-dependency-glob: "sdks/python/uv.lock"
+          enable-cache: false
 
       - name: Install Python 3.12
         run: uv python install 3.12
@@ -94,16 +96,13 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           components: rustfmt, clippy
-
-      - name: Cache Cargo dependencies
-        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: sdks/rust/idwick-sdk
 
       - name: Verify and dry-run package idwick-sdk
         working-directory: sdks/rust/idwick-sdk
@@ -128,6 +127,7 @@ jobs:
         with:
           node-version: "24"
           registry-url: "https://registry.npmjs.org"
+          package-manager-cache: false
 
       - name: Download verified TypeScript tarball artifact
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
@@ -138,7 +138,7 @@ jobs:
       - name: Publish pre-built tarball to npm (OIDC Trusted Publishing)
         run: |
           set -euo pipefail
-          tarball=$(ls /tmp/ts-dist/*.tgz | head -n 1)
+          tarball=$(find /tmp/ts-dist -maxdepth 1 -name '*.tgz' | head -n 1)
           version=$(basename "$tarball" | sed -E 's/^idwick-sdk-(.*)\.tgz$/\1/')
           if [[ "${GITHUB_REF_NAME}" == sdk-ts-v* && "${GITHUB_REF_NAME#sdk-ts-v}" != "$version" ]]; then
             echo "ERROR: tag ${GITHUB_REF_NAME} does not match tarball version ${version}"
@@ -170,7 +170,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "${GITHUB_REF_NAME}" == sdk-py-v* ]]; then
-            wheel=$(ls dist/idwick-*.whl | head -n 1)
+            wheel=$(find dist -maxdepth 1 -name 'idwick-*.whl' | head -n 1)
             version=$(basename "$wheel" | sed -E 's/^idwick-([^-]+)-.*\.whl$/\1/')
             if [[ "${GITHUB_REF_NAME#sdk-py-v}" != "$version" ]]; then
               echo "ERROR: tag ${GITHUB_REF_NAME} does not match wheel version ${version}"
@@ -179,7 +179,7 @@ jobs:
           fi
 
       - name: Publish to PyPI (OIDC Trusted Publishing)
-        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: dist
           skip-existing: true
@@ -196,6 +196,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable

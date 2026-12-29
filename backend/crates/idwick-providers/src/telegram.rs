@@ -179,6 +179,11 @@ pub fn verify_mini_app_init_data(
             "telegram init_data must not be empty".into(),
         ));
     }
+    if raw.len() > 16_384 {
+        return Err(CoreError::Unauthorized(
+            "telegram init_data exceeds maximum allowed size".into(),
+        ));
+    }
 
     let mut pairs: BTreeMap<String, String> = BTreeMap::new();
     let mut provided_hash: Option<String> = None;
@@ -186,6 +191,16 @@ pub fn verify_mini_app_init_data(
     for (key, value) in url::form_urlencoded::parse(raw.as_bytes()) {
         let k = key.into_owned();
         let v = value.into_owned();
+        if k.is_empty() || k.contains('=') || k.chars().any(char::is_control) {
+            return Err(CoreError::Unauthorized(
+                "invalid parameter key in telegram init_data".into(),
+            ));
+        }
+        if v.contains(['\n', '\r', '\0']) {
+            return Err(CoreError::Unauthorized(
+                "invalid control character in telegram init_data value".into(),
+            ));
+        }
         if k == "hash" {
             if provided_hash.is_some() {
                 return Err(CoreError::Unauthorized(

@@ -23,8 +23,10 @@ use crate::common::{
 };
 
 /// Built-in provider identifiers reserved from use by custom OIDC entries.
-pub const RESERVED_PROVIDER_IDS: &[&str] =
-    &["google", "github", "discord", "apple", "telegram", "dev"];
+pub const RESERVED_PROVIDER_IDS: &[&str] = &[
+    "google", "github", "discord", "apple", "telegram", "dev", "password", "webauthn", "email",
+    "mfa", "totp",
+];
 
 /// Validates a custom OIDC provider identifier slug (`^[a-z0-9][a-z0-9_-]{0,31}$`).
 pub fn validate_custom_oidc_provider_id(raw: &str) -> Result<String, CoreError> {

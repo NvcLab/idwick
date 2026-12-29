@@ -64,8 +64,8 @@ config:
   databaseUrl: "sqlite:///data/idwick.db"
   # Optional Valkey/Redis URL (leave empty for automatic in-memory cache in single-replica SQLite mode).
   valkeyUrl: ""
-  # Comma-separated CIDRs of trusted ingress/reverse proxies.
-  trustedProxies: "127.0.0.1/32,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+  # Comma-separated CIDRs of trusted ingress/reverse proxies (empty = fail-closed; configure your ingress controller CIDR).
+  trustedProxies: ""
   # Optional Prometheus metrics listener on internal port 9090.
   metricsEnabled: false
   # Optional path to a local offline MaxMind .mmdb file mounted inside the container.

@@ -175,6 +175,7 @@ async def callback(
         algorithms=["EdDSA", "ES256", "RS256"],
         audience=CLIENT_ID,
         issuer=discovery["issuer"],
+        options={"require": ["iss", "sub", "aud", "exp", "iat"]},
     )
     if claims.get("token_use") is not None or "events" in claims:
         raise HTTPException(status_code=400, detail="Token is not a valid OIDC ID token")

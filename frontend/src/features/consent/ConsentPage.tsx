@@ -22,7 +22,7 @@ import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useSessionGuard } from '@/hooks/useSessionGuard'
 import { useBranding } from '@/lib/branding-context'
-import { formatRedirectHost } from '@/lib/security'
+import { formatRedirectHost, safeRedirectUrl } from '@/lib/security'
 
 function ConsentContent() {
   const { t, i18n } = useTranslation()
@@ -53,7 +53,10 @@ function ConsentContent() {
       return res.data
     },
     onSuccess: (data) => {
-      window.location.assign(data.redirect_to)
+      const safeUrl = safeRedirectUrl(data.redirect_to)
+      if (safeUrl) {
+        window.location.assign(safeUrl)
+      }
     },
   })
 

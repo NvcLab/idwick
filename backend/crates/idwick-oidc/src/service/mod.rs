@@ -533,11 +533,33 @@ impl OidcService {
         )
         .await?;
 
+        // Reject machine-to-machine (client_credentials) access tokens on /oauth/userinfo.
+        if claims.client_id.as_deref() == Some(claims.sub.as_str()) && claims.aud == claims.sub {
+            return Err(OidcError::InvalidToken(
+                "client_credentials access tokens are not valid for userinfo".into(),
+            ));
+        }
+
         let user_uuid = uuid::Uuid::parse_str(&claims.sub)
             .map_err(|_| OidcError::InvalidToken("invalid subject claim".into()))?;
         let user_id = UserId::from_uuid(user_uuid);
 
         let mut tx = self.storage.begin().await?;
+        if let Some(ref sid_str) = claims.sid {
+            let sid = uuid::Uuid::parse_str(sid_str)
+                .map(idwick_core::ids::ClientSessionId::from_uuid)
+                .map_err(|_| OidcError::InvalidToken("invalid session claim".into()))?;
+            let Some(cs) = tx.find_client_session_by_sid(sid).await? else {
+                return Err(OidcError::InvalidToken(
+                    "client session is no longer active".into(),
+                ));
+            };
+            if cs.revoked_at.is_some() {
+                return Err(OidcError::InvalidToken(
+                    "client session has been revoked".into(),
+                ));
+            }
+        }
         let user = tx
             .find_user_by_id(user_id)
             .await?

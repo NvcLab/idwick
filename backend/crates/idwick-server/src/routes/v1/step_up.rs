@@ -733,6 +733,12 @@ pub async fn step_up_verify(
                     "invalid or replayed TOTP code",
                 ));
             };
+            if !crate::routes::v1::mfa::claim_totp_step(&state, auth.user.id, step).await? {
+                return Err(ApiProblem::unauthorized(
+                    "invalid_mfa_code",
+                    "invalid or replayed TOTP code",
+                ));
+            }
             totp_step_to_persist = Some(step);
             for factor in ["otp", "mfa"] {
                 if !new_amr.iter().any(|m| m == factor) {
@@ -758,10 +764,27 @@ pub async fn step_up_verify(
                     "code is required for email_otp step-up",
                 ));
             };
-            let cache_key = format!(
-                "{STEP_UP_EMAIL_OTP_CACHE_PREFIX}{}",
-                sha256_hex(challenge_id)
-            );
+            let challenge_hash = sha256_hex(challenge_id);
+            let cache_key = format!("{STEP_UP_EMAIL_OTP_CACHE_PREFIX}{challenge_hash}");
+            // Atomically enforce per-challenge attempt limit before verifying to prevent
+            // concurrent brute-force races.
+            let attempt_rl = state
+                .cache
+                .check_rate_limit(
+                    &format!("rl:stepup:email_otp:{challenge_hash}"),
+                    u64::from(STEP_UP_EMAIL_OTP_MAX_ATTEMPTS),
+                    Duration::from_secs(600),
+                    now,
+                )
+                .await
+                .map_err(|err| ApiProblem::from_core_error(&err))?;
+            if !attempt_rl.allowed {
+                let _ = state.cache.delete(&cache_key).await;
+                return Err(ApiProblem::unauthorized(
+                    "step_up_challenge_invalid",
+                    "step-up email OTP challenge is invalid or expired",
+                ));
+            }
             let Some(raw) = state
                 .cache
                 .get(&cache_key)
@@ -773,7 +796,7 @@ pub async fn step_up_verify(
                     "step-up email OTP challenge is invalid or expired",
                 ));
             };
-            let mut stored: StoredStepUpEmailOtp = serde_json::from_str(&raw)
+            let stored: StoredStepUpEmailOtp = serde_json::from_str(&raw)
                 .map_err(|_| ApiProblem::internal("corrupted step-up email OTP state"))?;
             if stored.user_id != auth.user.id.as_uuid()
                 || stored.session_id != auth.session.id.as_uuid()
@@ -787,28 +810,25 @@ pub async fn step_up_verify(
             }
             let actual_hash = sha256_hex(code);
             if !constant_time_eq(actual_hash.as_bytes(), stored.code_hash.as_bytes()) {
-                stored.attempts = stored.attempts.saturating_add(1);
-                if stored.attempts >= STEP_UP_EMAIL_OTP_MAX_ATTEMPTS {
-                    let _ = state.cache.delete(&cache_key).await;
-                } else if let Ok(updated_raw) = serde_json::to_string(&stored) {
-                    let remaining = u64::try_from(
-                        stored
-                            .expires_at_unix
-                            .saturating_sub(now.unix_timestamp())
-                            .max(1),
-                    )
-                    .unwrap_or(60);
-                    let _ = state
-                        .cache
-                        .set_ex(&cache_key, &updated_raw, Duration::from_secs(remaining))
-                        .await;
-                }
                 return Err(ApiProblem::unauthorized(
                     "invalid_otp_code",
                     "invalid email verification code",
                 ));
             }
-            let _ = state.cache.delete(&cache_key).await;
+            // Atomic single-use consumption via GETDEL so two concurrent valid requests
+            // cannot both succeed on the same email OTP.
+            if state
+                .cache
+                .get_del(&cache_key)
+                .await
+                .map_err(|err| ApiProblem::from_core_error(&err))?
+                .is_none()
+            {
+                return Err(ApiProblem::unauthorized(
+                    "step_up_challenge_invalid",
+                    "step-up email OTP challenge is invalid or expired",
+                ));
+            }
             if !new_amr.iter().any(|m| m == "otp") {
                 new_amr.push("otp".to_owned());
             }

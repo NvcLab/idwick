@@ -255,6 +255,8 @@ export class IdwickClient {
       audience,
       nonce: overrides.nonce,
       authorizedParty: overrides.authorizedParty,
+      maxAgeSeconds: overrides.maxAgeSeconds,
+      requiredAcrValues: overrides.requiredAcrValues,
       jwksCache: this.jwksCache,
       algorithms: overrides.algorithms ?? this.algorithms,
       clockToleranceSeconds: overrides.clockToleranceSeconds,

@@ -1073,6 +1073,12 @@ async fn handle_logout(
                 {
                     response.headers_mut().append(SET_COOKIE, val);
                 }
+                if let Ok(val) = clear_session_cookie(
+                    crate::http::session::IMPERSONATOR_SESSION_COOKIE_NAME,
+                    &runtime.oidc.issuer,
+                ) {
+                    response.headers_mut().append(SET_COOKIE, val);
+                }
             }
             response
         }

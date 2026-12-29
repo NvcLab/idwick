@@ -25,6 +25,9 @@ fn map_device_error(err: &OidcError) -> ApiProblem {
     match err {
         OidcError::InvalidRequest(msg) => ApiProblem::not_found("device_code_invalid", msg),
         OidcError::AccessDenied(msg) => ApiProblem::forbidden("access_denied", msg),
+        OidcError::UnmetAuthenticationRequirements(msg) | OidcError::LoginRequired(msg) => {
+            ApiProblem::forbidden("step_up_required", msg)
+        }
         OidcError::ServerError(_) => ApiProblem::internal("failed to process device authorization"),
         other => ApiProblem::bad_request(other.error_code(), other.error_description()),
     }
@@ -154,6 +157,8 @@ pub async fn submit_device_decision(
             auth.user.id,
             auth.session.created_at,
             auth.session.amr.clone(),
+            Some(auth.session.acr.as_str()),
+            auth.session.step_up_at,
             decision,
             &ctx,
         )

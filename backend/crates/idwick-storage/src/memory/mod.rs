@@ -2532,11 +2532,19 @@ struct CacheEntry {
     expires_at: OffsetDateTime,
 }
 
+#[derive(Clone, Copy)]
+struct RateLimitHit {
+    recorded_at: OffsetDateTime,
+    expires_at: OffsetDateTime,
+}
+
+const MAX_MEMORY_RATE_LIMIT_KEYS: usize = 65_536;
+
 /// In-memory `CacheStore` adapter with `Clock`-driven TTL expiration for deterministic unit tests.
 #[derive(Clone)]
 pub struct MemoryCache {
     entries: Arc<RwLock<HashMap<String, CacheEntry>>>,
-    rate_limits: Arc<RwLock<HashMap<String, VecDeque<OffsetDateTime>>>>,
+    rate_limits: Arc<RwLock<HashMap<String, VecDeque<RateLimitHit>>>>,
     clock: Arc<dyn Clock>,
     healthy: Arc<AtomicBool>,
 }
@@ -2733,25 +2741,36 @@ impl CacheStore for MemoryCache {
         let time_window = time::Duration::try_from(window)
             .map_err(|_| CoreError::InvalidInput("rate limit window out of range".into()))?;
         let cutoff = now - time_window;
+        let hit_expires_at = now
+            .checked_add(time_window)
+            .ok_or_else(|| CoreError::InvalidInput("rate limit window out of range".into()))?;
 
         let mut guard = self
             .rate_limits
             .write()
             .map_err(|_| CoreError::Cache("rate limit lock poisoned".into()))?;
-        // Periodically prune expired buckets to avoid unbounded memory growth in --dev mode.
-        if guard.len() >= 1_024 {
+        // Prune using each hit's own `expires_at` so short-window buckets never evict
+        // longer-window buckets (such as Telegram replay guards or daily quotas).
+        if !guard.contains_key(key) && guard.len() >= MAX_MEMORY_RATE_LIMIT_KEYS {
             guard.retain(|_, b| {
-                b.retain(|&ts| ts > cutoff);
+                b.retain(|hit| hit.expires_at > now);
                 !b.is_empty()
             });
-            guard.shrink_to_fit();
+            if guard.len() >= MAX_MEMORY_RATE_LIMIT_KEYS
+                && let Some(evict_key) = guard
+                    .iter()
+                    .min_by_key(|(_, b)| b.back().map_or(now, |h| h.expires_at))
+                    .map(|(k, _)| k.clone())
+            {
+                guard.remove(&evict_key);
+            }
         }
         let bucket = guard.entry(key.to_owned()).or_default();
-        bucket.retain(|&ts| ts > cutoff);
+        bucket.retain(|hit| hit.recorded_at > cutoff && hit.expires_at > now);
 
         let current = bucket.len() as u64;
         if current >= limit {
-            let oldest_ts = bucket.iter().copied().min();
+            let oldest_ts = bucket.iter().map(|hit| hit.recorded_at).min();
             let reset_ms = oldest_ts.map_or_else(
                 || window.as_millis().max(1),
                 |oldest| {
@@ -2767,7 +2786,10 @@ impl CacheStore for MemoryCache {
             });
         }
 
-        bucket.push_back(now);
+        bucket.push_back(RateLimitHit {
+            recorded_at: now,
+            expires_at: hit_expires_at,
+        });
         let reset_after_secs = u64::try_from(window.as_millis().max(1))
             .unwrap_or(1)
             .div_ceil(1000)
@@ -2888,5 +2910,46 @@ mod tests {
 
         storage.set_healthy(false);
         assert!(storage.health_check().await.is_err());
+    }
+
+    #[tokio::test]
+    async fn memory_cache_short_window_never_evicts_longer_window_buckets() {
+        let clock = Arc::new(FakeClock::new(
+            OffsetDateTime::from_unix_timestamp(1_700_000_000).unwrap(),
+        ));
+        let cache = MemoryCache::with_clock(clock.clone());
+
+        // Record a 300-second replay-protection bucket (e.g. Telegram Login Widget).
+        let first = cache
+            .check_rate_limit("tg:replay:abc", 1, Duration::from_secs(300), clock.now())
+            .await
+            .unwrap();
+        assert!(first.allowed);
+
+        // Advance 90s (still within the 300s window, but older than a 60s window).
+        clock.advance(time::Duration::seconds(90));
+
+        // Trigger many 60s short-window buckets.
+        for i in 0..1_100 {
+            let _ = cache
+                .check_rate_limit(
+                    &format!("short:ip:{i}"),
+                    5,
+                    Duration::from_secs(60),
+                    clock.now(),
+                )
+                .await
+                .unwrap();
+        }
+
+        // The 300s replay-protection bucket must still block replays.
+        let replay = cache
+            .check_rate_limit("tg:replay:abc", 1, Duration::from_secs(300), clock.now())
+            .await
+            .unwrap();
+        assert!(
+            !replay.allowed,
+            "60s rate-limit pruning must never wipe active 300s buckets"
+        );
     }
 }

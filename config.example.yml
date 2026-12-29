@@ -10,7 +10,7 @@ server:
   host: "0.0.0.0"
   port: 8080
   serve_ui: false
-  enable_docs: true
+  enable_docs: false
   # Optional override for static SPA assets directory (defaults to /usr/share/idwick/ui in Docker, ./frontend/dist locally).
   ui_dir: null
 

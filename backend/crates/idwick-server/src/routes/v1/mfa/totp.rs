@@ -181,8 +181,23 @@ pub async fn update_mfa_preferences(
         next.webauthn_enabled = enable_webauthn;
     }
 
-    // If disabling the last active 2FA factor when previously enabled, require verification if
-    // the user has a password or unused backup codes or TOTP.
+    // Enforce fresh step-up when disabling any active 2FA factor or weakening MFA policies.
+    let weakening_mfa = current.as_ref().is_some_and(|cur| {
+        (cur.email_otp_enabled && !next.email_otp_enabled)
+            || (cur.webauthn_enabled && !next.webauthn_enabled)
+            || (cur.require_mfa_on_magic_link && !next.require_mfa_on_magic_link)
+            || (cur.require_mfa_after_passkey && !next.require_mfa_after_passkey)
+    });
+    if weakening_mfa
+        && let Err(problem) =
+            crate::http::session::require_fresh_step_up(&state, tx.as_mut(), &auth.session).await
+    {
+        let _ = tx.rollback().await;
+        return Err(problem);
+    }
+
+    // If disabling the last active 2FA factor when previously enabled, require verification
+    // (fail-closed) whenever the user has a password or unused backup codes.
     let was_enabled = current.as_ref().is_some_and(UserMfaSettings::any_enabled);
     if was_enabled && !next.any_enabled() {
         let code = req
@@ -193,7 +208,14 @@ pub async fn update_mfa_preferences(
         let has_password = credentials
             .iter()
             .any(|c| c.kind == CREDENTIAL_KIND_PASSWORD);
-        if (has_password || unused_backup_codes > 0) && !code.is_empty() {
+        if has_password || unused_backup_codes > 0 {
+            if code.is_empty() {
+                let _ = tx.rollback().await;
+                return Err(ApiProblem::unauthorized(
+                    "mfa_verification_required",
+                    "verification_code (password or backup code) is required to disable 2FA",
+                ));
+            }
             let mut verified = false;
             // Try backup code first
             let backup_hash = hash_backup_code(code);
@@ -324,6 +346,36 @@ pub async fn totp_enroll_start(
 ) -> Result<Json<MfaTotpEnrollStartResponse>, ApiProblem> {
     verify_csrf(&state, &headers)?;
     crate::http::session::reject_if_impersonated(&auth.session)?;
+
+    // Always require a fresh AAL1 session before enrolling TOTP, and refuse to silently
+    // overwrite an already-active TOTP authenticator.
+    {
+        let mut tx = state
+            .storage
+            .begin()
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+        let existing_mfa = tx
+            .get_mfa_settings(auth.user.id)
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+        if existing_mfa.as_ref().is_some_and(|s| s.totp_enabled) {
+            let _ = tx.rollback().await;
+            return Err(ApiProblem::conflict(
+                "totp_already_enabled",
+                "disable existing TOTP before enrolling a new authenticator",
+            ));
+        }
+        if let Err(problem) =
+            crate::http::session::require_fresh_step_up(&state, tx.as_mut(), &auth.session).await
+        {
+            let _ = tx.rollback().await;
+            return Err(problem);
+        }
+        tx.commit()
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+    }
 
     let runtime = state.runtime_config.load();
     let now = state.clock.now();
@@ -471,11 +523,31 @@ pub async fn totp_enroll_confirm(
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
 
-    // Replace any existing TOTP credential for this user.
+    // Re-check inside transaction: refuse to overwrite an already-enabled TOTP credential,
+    // and enforce a fresh AAL1 session before elevating to ACR_AAL2.
     let existing_creds = tx
         .list_credentials_for_user(auth.user.id)
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
+    let existing_mfa = tx
+        .get_mfa_settings(auth.user.id)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
+    if existing_mfa.as_ref().is_some_and(|s| s.totp_enabled) {
+        let _ = tx.rollback().await;
+        return Err(ApiProblem::conflict(
+            "totp_already_enabled",
+            "disable existing TOTP before enrolling a new authenticator",
+        ));
+    }
+    if let Err(problem) =
+        crate::http::session::require_fresh_step_up(&state, tx.as_mut(), &auth.session).await
+    {
+        let _ = tx.rollback().await;
+        return Err(problem);
+    }
+
+    // Remove any stale inactive TOTP credential remnants before inserting the new one.
     for old_totp in existing_creds
         .iter()
         .filter(|c| c.kind == CREDENTIAL_KIND_TOTP)
@@ -688,6 +760,7 @@ pub async fn disable_totp(
             effective_last_totp_step(&state, auth.user.id, settings.totp_last_step).await;
         if let Some(step) = verify_totp_code_at(&secret, code, unix_secs, last_step)
             .map_err(|err| ApiProblem::from_core_error(&err))?
+            && super::helpers::claim_totp_step(&state, auth.user.id, step).await?
         {
             verified = true;
             new_step = Some(step);

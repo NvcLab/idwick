@@ -50,9 +50,16 @@ pub fn hash_password_sync(
     password: &SecretString,
     params: Argon2Params,
 ) -> Result<SecretString, CoreError> {
+    let raw = password.expose_secret();
+    if raw.len() > idwick_core::domain::PASSWORD_MAX_BYTES {
+        return Err(CoreError::InvalidInput(format!(
+            "password exceeds maximum length of {} bytes",
+            idwick_core::domain::PASSWORD_MAX_BYTES
+        )));
+    }
     let hasher = params.build_hasher()?;
     let hash = hasher
-        .hash_password(password.expose_secret().as_bytes())
+        .hash_password(raw.as_bytes())
         .map_err(|err| CoreError::Crypto(format!("Argon2id hashing failed: {err}")))?
         .to_string();
     Ok(SecretString::from(hash))
@@ -63,9 +70,13 @@ pub fn verify_password_sync(
     password: &SecretString,
     phc_hash: &SecretString,
 ) -> Result<bool, CoreError> {
+    let raw = password.expose_secret();
+    if raw.len() > idwick_core::domain::PASSWORD_MAX_BYTES {
+        return Ok(false);
+    }
     let parsed = PasswordHash::new(phc_hash.expose_secret())
         .map_err(|err| CoreError::Crypto(format!("invalid PHC password hash: {err}")))?;
-    match Argon2::default().verify_password(password.expose_secret().as_bytes(), &parsed) {
+    match Argon2::default().verify_password(raw.as_bytes(), &parsed) {
         Ok(()) => Ok(true),
         Err(argon2::password_hash::Error::PasswordInvalid) => Ok(false),
         Err(err) => Err(CoreError::Crypto(format!(
@@ -206,5 +217,15 @@ mod tests {
         assert!(verify_pow_solution(challenge, &nonce, difficulty));
         assert!(!verify_pow_solution("other-challenge", &nonce, difficulty));
         assert!(!verify_pow_solution(challenge, "", difficulty));
+    }
+
+    #[test]
+    fn password_length_cap_rejects_oversized_inputs() {
+        let oversized = SecretString::from("a".repeat(idwick_core::domain::PASSWORD_MAX_BYTES + 1));
+        assert!(hash_password_sync(&oversized, fast_test_params()).is_err());
+
+        let valid = SecretString::from("valid-password-123".to_owned());
+        let hash = hash_password_sync(&valid, fast_test_params()).expect("hash");
+        assert!(!verify_password_sync(&oversized, &hash).expect("verify must return Ok(false)"));
     }
 }

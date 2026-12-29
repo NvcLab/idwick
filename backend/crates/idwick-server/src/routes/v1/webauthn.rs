@@ -181,6 +181,17 @@ pub async fn register_passkey_start(
 ) -> Result<Json<PasskeyRegisterStartResponse>, ApiProblem> {
     verify_csrf(&state, &headers)?;
     crate::http::session::reject_if_impersonated(&auth.session)?;
+    {
+        let mut tx = state
+            .storage
+            .begin()
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+        crate::http::session::require_fresh_step_up(&state, tx.as_mut(), &auth.session).await?;
+        tx.commit()
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
+    }
 
     let body: PasskeyRegisterStartRequest = if raw_body.is_empty() {
         PasskeyRegisterStartRequest::default()
@@ -411,22 +422,14 @@ pub async fn register_passkey_finish(
             .list_credentials_for_user(auth.user.id)
             .await
             .map_err(|err| ApiProblem::from_core_error(&err))?;
-        let existing_mfa = tx
-            .get_mfa_settings(auth.user.id)
-            .await
-            .map_err(|err| ApiProblem::from_core_error(&err))?;
         let has_existing_passkey = existing_creds
             .iter()
             .any(|c| c.kind == CREDENTIAL_KIND_PASSKEY);
-        let has_existing_mfa = existing_mfa.as_ref().is_some_and(|s| s.any_enabled());
 
-        // Require fresh step-up when adding an additional passkey or when 2FA is already configured.
-        // First-time AAL2 passkey enrollment is exempted so on-the-fly `/step-up` enrollment works
-        // without a chicken-and-egg deadlock.
-        if (has_existing_passkey || has_existing_mfa)
-            && let Err(problem) =
-                crate::http::session::require_fresh_step_up(&state, tx.as_mut(), &auth.session)
-                    .await
+        // Always require a fresh AAL1 session before enrolling a passkey (prevents a stale
+        // stolen session from planting a passwordless backdoor and minting fresh ACR_AAL2).
+        if let Err(problem) =
+            crate::http::session::require_fresh_step_up(&state, tx.as_mut(), &auth.session).await
         {
             let _ = tx.rollback().await;
             return Err(problem);
@@ -672,8 +675,15 @@ pub async fn delete_passkey(
         .list_identities_for_user(auth.user.id)
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
+    let primary_cred_count = credentials
+        .iter()
+        .filter(|c| {
+            c.kind == idwick_core::domain::CREDENTIAL_KIND_PASSWORD
+                || c.kind == CREDENTIAL_KIND_PASSKEY
+        })
+        .count();
 
-    if identities.is_empty() && credentials.len() <= 1 {
+    if identities.is_empty() && primary_cred_count <= 1 {
         let _ = tx.rollback().await;
         return Err(ApiProblem::conflict(
             "last_login_method",
