@@ -2,7 +2,23 @@
   "name": "@idwick/sdk",
   "version": "0.8.0",
   "description": "Thin OpenAPI-backed TypeScript SDK for idwick (OIDC, EdDSA JWT/JWKS verification, PKCE, and internal APIs)",
+  "author": {
+    "name": "NvcLab",
+    "email": "nuncvc1v0@nvclab.com",
+    "url": "https://nvclab.com"
+  },
+  "contributors": [
+    {
+      "name": "Nuncvc1v0",
+      "email": "nuncvc1v0@nvclab.com",
+      "url": "https://github.com/Nuncvc1v0"
+    }
+  ],
   "license": "MPL-2.0",
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
   "type": "module",
   "sideEffects": false,
   "main": "./dist/index.js",
@@ -26,22 +42,27 @@
     "url": "git+https://github.com/NvcLab/idwick.git",
     "directory": "sdks/typescript"
   },
-  "homepage": "https://github.com/NvcLab/idwick/tree/main/sdks/typescript",
+  "homepage": "https://idwick.nvclab.com",
   "bugs": {
-    "url": "https://github.com/NvcLab/idwick/issues"
+    "url": "https://github.com/NvcLab/idwick/issues",
+    "email": "nuncvc1v0@nvclab.com"
   },
   "keywords": [
     "idwick",
     "oidc",
+    "openid-connect",
     "oauth2",
     "jwt",
     "jwks",
     "eddsa",
     "pkce",
     "auth",
+    "sso",
+    "identity-provider",
     "passkeys",
     "webauthn",
-    "telegram"
+    "telegram",
+    "typescript"
   ],
   "scripts": {
     "api:generate": "orval --config orval.config.ts && node -e \"const fs=require('node:fs');const p='src/generated/openapi.ts';fs.writeFileSync(p,fs.readFileSync(p,'utf8').trimEnd()+'\\n')\"",

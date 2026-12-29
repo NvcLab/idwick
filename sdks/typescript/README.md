@@ -1,10 +1,17 @@
 # `@idwick/sdk`
 
-OpenAPI 3.1-backed TypeScript SDK for **[idwick](https://github.com/NvcLab/idwick)** targeting Node 20+, Bun, Deno, Edge runtimes, and browsers.
+[![npm](https://img.shields.io/npm/v/%40idwick%2Fsdk.svg)](https://www.npmjs.com/package/@idwick/sdk)
+[![Node.js](https://img.shields.io/node/v/%40idwick%2Fsdk.svg)](https://www.npmjs.com/package/@idwick/sdk)
+[![Socket Badge](https://socket.dev/api/badge/npm/package/@idwick/sdk)](https://socket.dev/npm/package/@idwick/sdk)
+[![License: MPL 2.0](https://img.shields.io/badge/License-MPL_2.0-brightgreen.svg)](https://github.com/NvcLab/idwick/blob/main/LICENSE)
+[![Website](https://img.shields.io/badge/website-idwick.nvclab.com-EB550C.svg)](https://idwick.nvclab.com)
 
-- One runtime dependency (`jose`); uses standard Web `fetch` (with `redirect: 'error'` and 1 MiB response caps) and `crypto.subtle`.
-- Verifies JWTs against an explicit `EdDSA`, `ES256`, `RS256` default allowlist with `iss`, `aud`, `azp`, `exp`, and `token_use` checks (rejecting `logout+jwt` / `events` as `id_token`), `Cache-Control` + `ETag` (`304`) JWKS caching, and throttled unknown-`kid` refreshes.
-- Includes PKCE `S256` generation, `state`/`nonce` helpers, Discovery (split-horizon `baseUrl` support), code exchange, `refreshToken`, `revokeToken`, `client_credentials`, Device Flow, `introspectToken`, `POST /internal/users/batch`, and `POST /internal/auth/telegram-miniapp`.
+OpenAPI 3.1-backed TypeScript SDK for **[idwick](https://idwick.nvclab.com)** targeting Node 20+, Bun, Deno, Edge runtimes, and browsers.
+
+- One runtime dependency (`jose`); uses standard Web `fetch` (with `redirect: 'error'` and 1 MiB response caps) and `crypto.subtle`, with zero install scripts and `sideEffects: false`.
+- Verifies JWTs against an explicit `EdDSA`, `ES256`, `RS256` default allowlist with `iss`, `aud`, `azp`, `exp`, `acr`, `max_age`, and `token_use` checks (rejecting `logout+jwt` / `events` as `id_token`), `Cache-Control` + `ETag` (`304`) JWKS caching, and throttled unknown-`kid` refreshes.
+- Includes PKCE `S256` generation, `state`/`nonce` helpers, Step-Up Auth (`acrValues`/`maxAge`), Discovery (split-horizon `baseUrl` support), code exchange, `refreshToken`, `revokeToken`, `client_credentials`, Device Flow, `introspectToken`, `POST /internal/users/batch`, and `POST /internal/auth/telegram-miniapp`.
+- Published with npm OIDC Trusted Publishing and SLSA v1 provenance attestations.
 
 ## Installation
 
@@ -91,6 +98,14 @@ npm run build
 npm test
 ```
 
+## Security & links
+
+- **Website:** [idwick.nvclab.com](https://idwick.nvclab.com)
+- **Repository:** [github.com/NvcLab/idwick](https://github.com/NvcLab/idwick)
+- **Releases & Changelog:** [GitHub Releases](https://github.com/NvcLab/idwick/releases)
+- **Security Policy:** Report vulnerabilities privately via [GitHub Private Vulnerability Reporting](https://github.com/NvcLab/idwick/blob/main/SECURITY.md) (never open public issues for security bugs).
+- **Maintainers:** Maintained by [NvcLab](https://github.com/NvcLab) ([@Nuncvc1v0](https://github.com/Nuncvc1v0)).
+
 ## License
 
-MPL-2.0
+Licensed under the **Mozilla Public License 2.0** ([MPL-2.0](https://github.com/NvcLab/idwick/blob/main/LICENSE)).

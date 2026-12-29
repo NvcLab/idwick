@@ -1997,7 +1997,7 @@ export interface RedeemSupportCodeRequest {
  * Request body for `POST /api/v1/admin/clients/presets/{preset_id}/render`.
  */
 export interface RenderAdminClientPresetRequest {
-  /** Base URL of the protected application (e.g. `https://grafana.example.com` or `http://localhost:3000`). */
+  /** Base URL of the protected application (HTTPS origin, or loopback HTTP for local development). */
   app_url: string;
   /**
      * Optional client ID override (defaults to the preset's `suggested_client_id`).

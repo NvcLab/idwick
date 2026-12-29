@@ -10,17 +10,40 @@ readme = "README.md"
 license = "MPL-2.0"
 license-files = ["LICENSE"]
 requires-python = ">=3.11"
-authors = [{ name = "NvcLab" }]
-keywords = ["idwick", "oidc", "oauth2", "jwt", "jwks", "eddsa", "fastapi", "auth", "passkeys", "webauthn", "telegram"]
+authors = [{ name = "NvcLab", email = "nuncvc1v0@nvclab.com" }]
+maintainers = [{ name = "NvcLab", email = "nuncvc1v0@nvclab.com" }]
+keywords = [
+  "idwick",
+  "oidc",
+  "openid-connect",
+  "oauth2",
+  "jwt",
+  "jwks",
+  "eddsa",
+  "pkce",
+  "fastapi",
+  "auth",
+  "sso",
+  "passkeys",
+  "webauthn",
+  "telegram",
+]
 classifiers = [
   "Development Status :: 3 - Alpha",
+  "Framework :: AsyncIO",
+  "Framework :: FastAPI",
+  "Framework :: Pydantic :: 2",
   "Intended Audience :: Developers",
   "License :: OSI Approved :: Mozilla Public License 2.0 (MPL 2.0)",
+  "Operating System :: OS Independent",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
   "Programming Language :: Python :: 3.14",
+  "Topic :: Internet :: WWW/HTTP",
+  "Topic :: Security",
+  "Topic :: Software Development :: Libraries :: Python Modules",
   "Typing :: Typed",
 ]
 dependencies = [
@@ -35,10 +58,12 @@ fastapi = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/NvcLab/idwick"
-Repository = "https://github.com/NvcLab/idwick"
+Homepage = "https://idwick.nvclab.com"
 Documentation = "https://github.com/NvcLab/idwick/tree/main/sdks/python"
+Repository = "https://github.com/NvcLab/idwick"
+Changelog = "https://github.com/NvcLab/idwick/releases"
 Issues = "https://github.com/NvcLab/idwick/issues"
+Security = "https://github.com/NvcLab/idwick/blob/main/SECURITY.md"
 
 [dependency-groups]
 dev = [

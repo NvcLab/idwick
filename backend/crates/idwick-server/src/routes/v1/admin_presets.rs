@@ -62,7 +62,7 @@ pub struct AdminClientPresetsResponse {
 /// Request body for `POST /api/v1/admin/clients/presets/{preset_id}/render`.
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct RenderAdminClientPresetRequest {
-    /// Base URL of the protected application (e.g. `https://grafana.example.com` or `http://localhost:3000`).
+    /// Base URL of the protected application (HTTPS origin, or loopback HTTP for local development).
     pub app_url: String,
     /// Optional client ID override (defaults to the preset's `suggested_client_id`).
     #[serde(default)]
