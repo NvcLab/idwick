@@ -1,0 +1,44 @@
+apiVersion: v2
+name: idwick
+description: Lightweight, headless-first self-hosted OpenID Connect (OIDC) Identity Provider written in Rust (~18 MB RAM)
+type: application
+version: 0.8.0
+appVersion: "0.8.0"
+home: https://idwick.nvclab.com
+icon: https://raw.githubusercontent.com/NvcLab/idwick/main/assets/logo.png
+keywords:
+  - oidc
+  - oauth2
+  - sso
+  - identity-provider
+  - passkeys
+  - webauthn
+  - authentication
+  - rust
+  - self-hosted
+  - sqlite
+sources:
+  - https://github.com/NvcLab/idwick
+maintainers:
+  - name: NvcLab
+    email: nuncvc1v0@nvclab.com
+    url: https://nvclab.com
+annotations:
+  artifacthub.io/category: security
+  artifacthub.io/license: MPL-2.0
+  artifacthub.io/prerelease: "true"
+  artifacthub.io/links: |
+    - name: Website
+      url: https://idwick.nvclab.com
+    - name: Live Demo
+      url: https://id.nvclab.com
+    - name: Documentation
+      url: https://github.com/NvcLab/idwick/blob/main/docs/architecture.md
+    - name: Security Policy
+      url: https://github.com/NvcLab/idwick/blob/main/SECURITY.md
+  artifacthub.io/images: |
+    - name: idwick
+      image: ghcr.io/nvclab/idwick:v0.8.0
+  artifacthub.io/changes: |
+    - kind: added
+      description: Initial Helm chart for idwick v0.8.0 supporting single-replica SQLite WAL mode and external PostgreSQL 16+ / Valkey 9 deployments.

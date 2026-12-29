@@ -1,0 +1,142 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "idwick.fullname" . }}
+  labels:
+    {{- include "idwick.labels" . | nindent 4 }}
+spec:
+  replicas: {{ .Values.replicaCount }}
+  {{- if .Values.persistence.enabled }}
+  strategy:
+    type: Recreate
+  {{- end }}
+  selector:
+    matchLabels:
+      {{- include "idwick.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      labels:
+        {{- include "idwick.labels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      serviceAccountName: {{ include "idwick.serviceAccountName" . }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: {{ .Chart.Name }}
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default (printf "v%s" .Chart.AppVersion) }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+            {{- if .Values.config.metricsEnabled }}
+            - name: metrics
+              containerPort: 9090
+              protocol: TCP
+            {{- end }}
+          env:
+            - name: OIDC_ISSUER
+              value: {{ .Values.config.oidcIssuer | quote }}
+            - name: SERVE_UI
+              value: {{ .Values.config.serveUi | quote }}
+            - name: TRUSTED_PROXIES
+              value: {{ .Values.config.trustedProxies | quote }}
+            {{- if .Values.config.metricsEnabled }}
+            - name: METRICS_ENABLED
+              value: "true"
+            - name: METRICS_LISTEN_ADDR
+              value: "0.0.0.0:9090"
+            {{- end }}
+            {{- if .Values.config.geoipMmdbPath }}
+            - name: GEOIP_MMDB_PATH
+              value: {{ .Values.config.geoipMmdbPath | quote }}
+            {{- end }}
+            {{- if or .Values.secret.existingSecret .Values.secret.masterEncryptionKey }}
+            - name: MASTER_ENCRYPTION_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "idwick.secretName" . }}
+                  key: MASTER_ENCRYPTION_KEY
+            {{- end }}
+            {{- if .Values.secret.databaseUrl }}
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "idwick.secretName" . }}
+                  key: DATABASE_URL
+            {{- else if and .Values.secret.existingSecret (not .Values.config.databaseUrl) }}
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "idwick.secretName" . }}
+                  key: DATABASE_URL
+            {{- else if .Values.config.databaseUrl }}
+            - name: DATABASE_URL
+              value: {{ .Values.config.databaseUrl | quote }}
+            {{- end }}
+            {{- if .Values.secret.valkeyUrl }}
+            - name: VALKEY_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "idwick.secretName" . }}
+                  key: VALKEY_URL
+            {{- else if and .Values.secret.existingSecret (not .Values.config.valkeyUrl) }}
+            - name: VALKEY_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "idwick.secretName" . }}
+                  key: VALKEY_URL
+                  optional: true
+            {{- else if .Values.config.valkeyUrl }}
+            - name: VALKEY_URL
+              value: {{ .Values.config.valkeyUrl | quote }}
+            {{- end }}
+            {{- with .Values.config.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          {{- with .Values.livenessProbe }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.readinessProbe }}
+          readinessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          {{- if .Values.persistence.enabled }}
+          volumeMounts:
+            - name: data
+              mountPath: /data
+          {{- end }}
+      {{- if .Values.persistence.enabled }}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .Values.persistence.existingClaim | default (printf "%s-data" (include "idwick.fullname" .)) }}
+      {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

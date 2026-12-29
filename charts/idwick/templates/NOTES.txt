@@ -1,0 +1,20 @@
+idwick {{ .Chart.AppVersion }} has been deployed!
+
+1. Access idwick:
+{{- if .Values.ingress.enabled }}
+{{- range $host := .Values.ingress.hosts }}
+  https://{{ $host.host }}
+{{- end }}
+{{- else }}
+  kubectl --namespace {{ .Release.Namespace }} port-forward svc/{{ include "idwick.fullname" . }} 8080:{{ .Values.service.port }}
+  Then visit http://127.0.0.1:8080/.well-known/openid-configuration
+{{- end }}
+
+{{- if and (not .Values.secret.existingSecret) (not .Values.secret.masterEncryptionKey) }}
+
+WARNING: Neither secret.existingSecret nor secret.masterEncryptionKey was provided!
+idwick requires a 256-bit MASTER_ENCRYPTION_KEY (generate via `openssl rand -hex 32`).
+{{- end }}
+
+2. Run diagnostics inside the pod:
+  kubectl --namespace {{ .Release.Namespace }} exec deploy/{{ include "idwick.fullname" . }} -- /usr/local/bin/idwick doctor
