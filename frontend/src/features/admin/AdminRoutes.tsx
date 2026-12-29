@@ -4,9 +4,9 @@ import { PageSkeleton } from '@/components/feedback/PageSkeleton'
 import { AdminShell } from '@/components/layout/AdminShell'
 import { ProtectedRoute } from '@/components/layout/ProtectedRoute'
 
-const WorkspaceOverviewContent = lazy(() =>
-  import('@/features/workspace/WorkspaceOverviewPage').then((m) => ({
-    default: m.WorkspaceOverviewContent,
+const AdminOverviewPage = lazy(() =>
+  import('@/features/admin/overview/AdminOverviewPage').then((m) => ({
+    default: m.AdminOverviewPage,
   })),
 )
 const ClientsPage = lazy(() =>
@@ -48,7 +48,7 @@ export function AdminRoutes() {
         <AdminShell profile={profile}>
           <Suspense fallback={<PageSkeleton />}>
             <Routes>
-              <Route index element={<WorkspaceOverviewContent profile={profile} />} />
+              <Route index element={<AdminOverviewPage />} />
               <Route path="clients" element={<ClientsPage />} />
               <Route path="users" element={<UsersPage />} />
               <Route path="invites" element={<InvitesPage />} />

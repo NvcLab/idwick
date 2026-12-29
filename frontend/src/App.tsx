@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect } from 'react'
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { BrowserRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router'
+import { ProtectedRoute } from '@/components/layout/ProtectedRoute'
 import { ErrorBoundary } from '@/components/feedback/ErrorBoundary'
 import { PageSkeleton } from '@/components/feedback/PageSkeleton'
 import { Toaster } from '@/components/ui/toast'
@@ -33,11 +34,6 @@ const StepUpPage = lazy(() =>
 const RevokeSessionPage = lazy(() =>
   import('@/features/security/RevokeSessionPage').then((m) => ({
     default: m.RevokeSessionPage,
-  })),
-)
-const WorkspaceOverviewPage = lazy(() =>
-  import('@/features/workspace/WorkspaceOverviewPage').then((m) => ({
-    default: m.WorkspaceOverviewPage,
   })),
 )
 const ProfilePage = lazy(() =>
@@ -140,6 +136,19 @@ function SessionGuardBridge() {
   return null
 }
 
+function RoleHomeRedirect() {
+  return (
+    <ProtectedRoute>
+      {(profile) => (
+        <Navigate
+          to={profile.role === 'admin' && !profile.impersonation ? '/admin' : '/profile'}
+          replace
+        />
+      )}
+    </ProtectedRoute>
+  )
+}
+
 export function App() {
   return (
     <QueryClientProvider client={queryClient}>
@@ -150,8 +159,8 @@ export function App() {
           <ErrorBoundary>
             <Suspense fallback={<PageSkeleton />}>
               <Routes>
-                <Route path="/" element={<Navigate to="/overview" replace />} />
-                <Route path="/overview" element={<WorkspaceOverviewPage />} />
+                <Route path="/" element={<RoleHomeRedirect />} />
+                <Route path="/overview" element={<RoleHomeRedirect />} />
                 <Route path="/login" element={<LoginPage />} />
                 <Route
                   path="/login/magic-link"

@@ -14,6 +14,7 @@ import {
 } from '@/components/layout/ProfileShell'
 import { ProtectedRoute } from '@/components/layout/ProtectedRoute'
 import { FadeIn } from '@/components/motion/MotionPrimitives'
+import { AccountOverviewSection } from '@/features/profile/AccountOverviewSection'
 import { ConnectedAccountsSection } from '@/features/profile/ConnectedAccountsSection'
 import { PasswordSection } from '@/features/profile/PasswordSection'
 import { PendingDeletionScreen } from '@/features/profile/PrivacyDataSection'
@@ -54,7 +55,8 @@ const PrivacyDataSection = lazy(() =>
 )
 
 const SECTION_PATH: Record<ProfileSectionId, string> = {
-  general: '/profile',
+  overview: '/profile',
+  details: '/profile/details',
   connections: '/profile/connections',
   security: '/profile/security',
   sessions: '/profile/sessions',
@@ -92,7 +94,9 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
 
   const sessionsQuery = useQuery({
     queryKey: ['sessions'],
-    enabled: !isPendingDeletion && (activeSection === 'general' || activeSection === 'sessions'),
+    enabled:
+      !isPendingDeletion &&
+      (activeSection === 'overview' || activeSection === 'details' || activeSection === 'sessions'),
     queryFn: async ({ signal }) => {
       const res = await listSessions({ signal })
       if (res.status !== 200) {
@@ -162,7 +166,13 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
   }
 
   const headerMeta: Record<ProfileSectionId, { title: string; subtitle: string }> = {
-    general: {
+    overview: {
+      title: t('workspace.overview.greeting', {
+        name: profile.display_name || profile.username || profile.email || t('common.user'),
+      }),
+      subtitle: t('workspace.overview.subtitleUser'),
+    },
+    details: {
       title: t('profile.sections.general'),
       subtitle: t('profile.subtitle'),
     },
@@ -214,7 +224,9 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
         ) : null}
 
         <Suspense fallback={<PageSkeleton />}>
-          {activeSection === 'general' ? (
+          {activeSection === 'overview' ? (
+            <AccountOverviewSection profile={profile} />
+          ) : activeSection === 'details' ? (
             <ProfileDetailsSection
               profile={profile}
               sessionsCount={sessionsQuery.data?.length}

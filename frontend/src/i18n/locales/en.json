@@ -53,13 +53,21 @@
   },
   "nav": {
     "workspaceAccount": "Account",
-    "workspaceAdmin": "Admin",
+    "workspaceAdmin": "Admin Console",
     "workspaceConsole": "Console",
+    "openAdminConsole": "Admin Console",
+    "accountMenu": "Account menu",
     "switchWorkspace": "Switch workspace"
   },
   "workspace": {
     "nav": {
       "overview": "Overview"
+    },
+    "endpoints": {
+      "title": "OIDC Endpoints",
+      "issuer": "Issuer URL",
+      "discovery": "Discovery URL",
+      "jwks": "JWKS URI"
     },
     "overview": {
       "greeting": "Welcome back, {{name}}",
