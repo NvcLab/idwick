@@ -59,7 +59,7 @@ from idwick.models import (
     UserInfoResponse,
 )
 
-__version__ = "0.7.0"
+__version__ = "0.8.0"
 
 __all__ = [
     "DEFAULT_ALLOWED_ALGORITHMS",

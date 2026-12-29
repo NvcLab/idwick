@@ -25,7 +25,7 @@ Or in `Cargo.toml`:
 ```toml
 [dependencies]
 axum = "0.8"
-idwick-sdk = { version = "0.7", features = ["axum"] }
+idwick-sdk = { version = "0.8", features = ["axum"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
