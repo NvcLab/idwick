@@ -9,6 +9,7 @@
   <a href="https://id.nvclab.com"><img src="https://img.shields.io/badge/live%20demo-id.nvclab.com-10B981.svg" alt="Live Demo" /></a>
   <a href="docs/roadmap.md"><img src="https://img.shields.io/badge/release-v0.8.0%20WIP-orange.svg" alt="Release: v0.8.0 WIP" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MPL_2.0-brightgreen.svg" alt="License: MPL 2.0" /></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/NvcLab/idwick"><img src="https://api.scorecard.dev/projects/github.com/NvcLab/idwick/badge" alt="OpenSSF Scorecard" /></a>
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/backend-Rust%20%28Axum%29-000000.svg?logo=rust" alt="Rust (Axum)" /></a>
 </p>
 
