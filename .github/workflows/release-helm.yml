@@ -1,0 +1,105 @@
+name: Release Helm Chart (OCI / Artifact Hub)
+
+on:
+  push:
+    tags:
+      - "v*"
+      - "chart-v*"
+  pull_request:
+    paths:
+      - "charts/**"
+      - ".github/workflows/release-helm.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-helm-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint-and-package:
+    name: Lint & Package Helm Chart (idwick)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Set up Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+
+      - name: Lint Helm chart (strict)
+        run: helm lint --strict charts/idwick
+
+      - name: Render Helm chart (SQLite default mode)
+        run: |
+          helm template idwick charts/idwick \
+            --set config.oidcIssuer="https://auth.example.com" \
+            --set secret.existingSecret="idwick-secrets" > /dev/null
+
+      - name: Render Helm chart (External PostgreSQL + Ingress + Metrics)
+        run: |
+          helm template idwick charts/idwick \
+            --set replicaCount=2 \
+            --set persistence.enabled=false \
+            --set config.oidcIssuer="https://auth.example.com" \
+            --set config.metricsEnabled=true \
+            --set ingress.enabled=true \
+            --set secret.existingSecret="idwick-secrets" > /dev/null
+
+      - name: Package Helm chart
+        run: |
+          mkdir -p /tmp/helm-dist
+          helm package charts/idwick --destination /tmp/helm-dist
+
+      - name: Upload Helm chart artifact
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: idwick-helm-chart
+          path: /tmp/helm-dist/*.tgz
+          if-no-files-found: error
+          retention-days: 7
+
+  publish-oci:
+    name: Publish Helm Chart to GHCR OCI (Artifact Hub)
+    needs: lint-and-package
+    if: (github.event_name == 'push' && (startsWith(github.ref, 'refs/tags/v') || startsWith(github.ref, 'refs/tags/chart-v'))) || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - name: Set up Helm
+        uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4.3.1
+
+      - name: Download packaged Helm chart
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: idwick-helm-chart
+          path: /tmp/helm-dist
+
+      - name: Log in to GHCR OCI registry
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GITHUB_TOKEN" | helm registry login ghcr.io --username "${{ github.actor }}" --password-stdin
+
+      - name: Push OCI Helm chart to ghcr.io/nvclab/charts
+        id: push
+        run: |
+          set -euo pipefail
+          chart=$(ls /tmp/helm-dist/idwick-*.tgz | head -n 1)
+          output=$(helm push "$chart" oci://ghcr.io/nvclab/charts 2>&1)
+          echo "$output"
+          digest=$(printf '%s\n' "$output" | awk '/Digest:/ {print $2}')
+          echo "digest=${digest}" >> "$GITHUB_OUTPUT"
+
+      - name: Attest SLSA Build Provenance for Helm chart
+        if: steps.push.outputs.digest != ''
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/nvclab/charts/idwick
+          subject-digest: ${{ steps.push.outputs.digest }}
