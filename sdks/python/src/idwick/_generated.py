@@ -1001,6 +1001,21 @@ class PendingImpersonationRequestDto(BaseModel):
     request_id: str
 
 
+class PlatformWorkspaceSummaryDto(BaseModel):
+    active_invites_total: conint(ge=0)
+    audit_events_total: conint(ge=0)
+    clients_total: conint(ge=0)
+    impersonation_mode: str
+    recent_audit: list[AuditLogEntryDto] = Field(
+        ..., description="Up to 8 most recent platform audit log entries."
+    )
+    registration_mode: str
+    step_up_enabled: bool
+    telegram_bots_total: conint(ge=0)
+    users_total: conint(ge=0)
+    webhooks_total: conint(ge=0)
+
+
 class PowChallengeResponse(BaseModel):
     challenge: str
     difficulty_bits: conint(ge=0)
@@ -1385,6 +1400,10 @@ class UiConfigResponse(BaseModel):
     email_magic_link_enabled: bool
     email_otp_enabled: bool
     email_verification_enabled: bool
+    environment: str | None = Field(
+        None,
+        description='Server-authoritative deployment environment: `"production" | "staging" | "development"`.',
+    )
     impersonation_mode: str = Field(
         ...,
         description='Active admin impersonation mode: `"disabled" | "admin_request" | "user_code" | "admin_only"`.',
@@ -1541,6 +1560,25 @@ class ValidateInviteRequest(BaseModel):
 class ValidateInviteResponse(BaseModel):
     email_bound: bool
     valid: bool
+
+
+class AccountWorkspaceSummaryDto(BaseModel):
+    active_sessions_count: conint(ge=0)
+    connected_identities_count: conint(ge=0)
+    email_verified: bool
+    has_password: bool
+    mfa_enabled: bool
+    passkeys_count: conint(ge=0)
+    recent_activity: list[ProfileActivityEntryDto] = Field(
+        ..., description="Up to 5 most recent sanitized personal security events."
+    )
+    recommendations: list[str] = Field(
+        ...,
+        description='Machine-readable recommendation codes (localized by the UI):\n`"verify_email" | "enable_mfa" | "add_passkey" | "review_sessions" | "add_backup_method"`.',
+    )
+    security_score: conint(ge=0) = Field(
+        ..., description="Deterministic 0..=100 security posture score."
+    )
 
 
 class AdminClientPresetDto(BaseModel):
@@ -1757,6 +1795,15 @@ class UpdateAdminClientRequest(BaseModel):
     post_logout_redirect_uris: list[str] | None = None
     redirect_uris: list[str] | None = None
     signing_algorithm: str | None = None
+
+
+class WorkspaceSummaryResponse(BaseModel):
+    account: AccountWorkspaceSummaryDto
+    environment: str = Field(
+        ...,
+        description='Server-authoritative deployment environment: `"production" | "staging" | "development"`.',
+    )
+    platform: PlatformWorkspaceSummaryDto | None = None
 
 
 class AdminClientDto(BaseModel):
