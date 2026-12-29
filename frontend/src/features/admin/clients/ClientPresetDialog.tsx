@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useMutation, useQuery } from '@tanstack/react-query'
 import {
   Activity,
@@ -120,7 +120,7 @@ export function ClientPresetDialog({
       return { ...vars, rendered: res.data }
     },
     onSuccess: ({ preset, normalizedUrl, optionalIds, rendered }) => {
-      setApiError(null)
+      resetDialogState()
       onOpenChange(false)
       if (preset.kind === 'forward_auth') {
         onShowForwardAuthGuide({ preset, rendered })
@@ -138,16 +138,21 @@ export function ClientPresetDialog({
     },
   })
 
-  useEffect(() => {
-    if (!open) {
-      setSearch('')
-      setSelectedPreset(null)
-      setAppUrl('')
-      setEnabledOptionalIds([])
-      setValidationErrorKey(null)
-      setApiError(null)
+  const resetDialogState = () => {
+    setSearch('')
+    setSelectedPreset(null)
+    setAppUrl('')
+    setEnabledOptionalIds([])
+    setValidationErrorKey(null)
+    setApiError(null)
+  }
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    if (!nextOpen) {
+      resetDialogState()
     }
-  }, [open])
+    onOpenChange(nextOpen)
+  }
 
   const filteredPresets = useMemo(
     () => filterPresets(presetsQuery.data?.presets ?? [], search),
@@ -182,7 +187,7 @@ export function ClientPresetDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="sm:max-w-2xl max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
@@ -318,7 +323,6 @@ export function ClientPresetDialog({
                 }}
                 placeholder={selectedPreset.example_app_url}
                 className="font-mono text-xs"
-                autoFocus
               />
               <p className="text-xs text-muted-foreground">
                 {t('admin.clients.presets.appUrlHint', { example: selectedPreset.example_app_url })}
