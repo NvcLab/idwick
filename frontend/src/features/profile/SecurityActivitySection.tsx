@@ -7,6 +7,7 @@ import {
   Clock,
   Globe,
   Laptop,
+  MapPin,
   RefreshCw,
 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -20,6 +21,7 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { formatDateTime, formatRelativeTime } from '@/lib/format'
+import { normalizeLocationLabel } from '@/lib/location'
 
 type ActivityCategory = 'all' | 'auth' | 'security' | 'sessions' | 'account'
 
@@ -71,6 +73,15 @@ function ActivityRow({
             <span className="inline-flex items-center gap-1 font-mono">
               <Globe className="size-3.5 shrink-0" aria-hidden="true" />
               <span>{entry.ip_address}</span>
+            </span>
+          ) : null}
+          {normalizeLocationLabel(entry.location) ? (
+            <span
+              className="inline-flex items-center gap-1"
+              title={t('profile.sessions.locationTooltip')}
+            >
+              <MapPin className="size-3.5 shrink-0" aria-hidden="true" />
+              <span>{normalizeLocationLabel(entry.location)}</span>
             </span>
           ) : null}
           {entry.provider ? (

@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use arc_swap::ArcSwap;
+use idwick_core::GeoIpLookup;
 use idwick_core::clock::Clock;
 use idwick_core::events::{EventBus, SessionInvalidationEvent};
 use idwick_core::ports::{CacheStore, Storage};
@@ -24,6 +25,7 @@ pub struct AppState {
     pub key_manager: Arc<KeyManager>,
     pub oidc: Arc<OidcService>,
     pub providers: Arc<ProviderRegistry>,
+    pub geoip: Arc<dyn GeoIpLookup>,
     pub runtime_config: Arc<ArcSwap<RuntimeConfig>>,
     pub rate_limiter: Arc<HybridRateLimiter>,
     pub metrics: Arc<Metrics>,

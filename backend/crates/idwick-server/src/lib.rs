@@ -1,5 +1,6 @@
 pub mod cli;
 pub mod config;
+pub mod geoip;
 pub mod http;
 pub mod observability;
 pub mod outbox;

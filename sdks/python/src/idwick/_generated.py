@@ -669,6 +669,7 @@ class ExportedSessionDto(BaseModel):
     id: UUID
     ip_address: str | None = None
     last_seen_at: AwareDatetime
+    location: str | None = None
     revoked_at: AwareDatetime | None = None
     user_agent: str | None = None
 
@@ -1021,6 +1022,7 @@ class ProfileActivityEntryDto(BaseModel):
     event_type: str
     id: UUID
     ip_address: str | None = None
+    location: str | None = None
     method: str | None = None
     occurred_at: AwareDatetime
     provider: str | None = None
@@ -1196,6 +1198,7 @@ class SessionDto(BaseModel):
     ip_address: str | None = None
     is_current: bool
     last_seen_at: AwareDatetime
+    location: str | None = None
     os: str | None = None
     step_up_at: AwareDatetime | None = None
     user_agent: str | None = None
@@ -1583,6 +1586,7 @@ class AdminSessionDto(BaseModel):
     id: UUID
     ip_address: str | None = None
     last_seen_at: AwareDatetime
+    location: str | None = None
     os: str | None = None
     revoked_at: AwareDatetime | None = None
     step_up_at: AwareDatetime | None = None

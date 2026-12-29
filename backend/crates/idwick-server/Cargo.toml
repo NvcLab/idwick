@@ -35,6 +35,7 @@ default = [
     "obs-otlp",
     "bundled-ui",
     "sqlite",
+    "geoip",
 ]
 provider-google = ["idwick-providers/provider-google"]
 provider-github = ["idwick-providers/provider-github"]
@@ -55,6 +56,7 @@ obs-otlp = [
 ]
 bundled-ui = []
 sqlite = ["idwick-storage/sqlite"]
+geoip = ["dep:maxminddb"]
 
 [dependencies]
 anyhow.workspace = true
@@ -74,6 +76,7 @@ idwick-oidc.workspace = true
 idwick-providers = { workspace = true, default-features = false }
 idwick-storage = { workspace = true, default-features = false, features = ["postgres"] }
 ipnet.workspace = true
+maxminddb = { workspace = true, optional = true }
 prometheus-client.workspace = true
 opentelemetry = { workspace = true, optional = true }
 opentelemetry_sdk = { workspace = true, optional = true }

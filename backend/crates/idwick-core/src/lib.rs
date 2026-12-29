@@ -6,6 +6,7 @@ pub mod clock;
 pub mod domain;
 pub mod errors;
 pub mod events;
+pub mod geoip;
 pub mod ids;
 pub mod ports;
 pub mod secrets;
@@ -17,6 +18,7 @@ pub use events::{
     SESSION_EVENTS_CHANNEL, SessionEventPublisher, SessionInvalidationEvent,
     SessionInvalidationReason,
 };
+pub use geoip::{GeoIpLookup, GeoIpMetadata, GeoLocation, NoopGeoIpLookup};
 pub use ids::{
     AuditLogId, ClientId, ClientSessionId, CredentialId, IdentityId, InviteId, InviteRedemptionId,
     KeyId, KnownDeviceId, OutboxEventId, RefreshTokenId, SessionId, TelegramBotId, TokenFamilyId,

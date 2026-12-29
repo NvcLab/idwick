@@ -10,6 +10,7 @@ import {
   Laptop,
   Link2,
   Mail,
+  MapPin,
   ShieldCheck,
   Smartphone,
   Tablet,
@@ -30,6 +31,7 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { useClipboard } from '@/hooks/useClipboard'
 import { formatDateTime, formatRelativeTime } from '@/lib/format'
+import { normalizeLocationLabel } from '@/lib/location'
 import { parseUserAgent } from '@/lib/user-agent'
 import { cn } from '@/lib/utils'
 
@@ -212,6 +214,28 @@ export function SecuritySessionsSection() {
                 <code className="font-mono text-[11px] text-foreground/85 break-all" translate="no">
                   {session.ip_address || '—'}
                 </code>
+
+                {normalizeLocationLabel(session.location) ? (
+                  <>
+                    <span aria-hidden="true" className="text-border">
+                      ·
+                    </span>
+                    <Tooltip>
+                      <TooltipTrigger
+                        render={
+                          <span className="inline-flex items-center gap-1 cursor-default text-foreground/85">
+                            <MapPin
+                              className="size-3 shrink-0 text-muted-foreground/75"
+                              aria-hidden="true"
+                            />
+                            <span>{normalizeLocationLabel(session.location)}</span>
+                          </span>
+                        }
+                      />
+                      <TooltipContent>{t('profile.sessions.locationTooltip')}</TooltipContent>
+                    </Tooltip>
+                  </>
+                ) : null}
 
                 <span aria-hidden="true" className="text-border">
                   ·

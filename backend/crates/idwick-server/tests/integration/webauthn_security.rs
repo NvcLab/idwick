@@ -94,6 +94,7 @@ async fn setup_webauthn_app(auth_max_requests: u64, challenge_ttl_secs: u64) -> 
         key_manager,
         oidc,
         providers: Arc::new(ProviderRegistry::new()),
+        geoip: std::sync::Arc::new(idwick_core::NoopGeoIpLookup),
         runtime_config: Arc::new(ArcSwap::from_pointee(runtime_cfg)),
         rate_limiter,
         metrics: Default::default(),

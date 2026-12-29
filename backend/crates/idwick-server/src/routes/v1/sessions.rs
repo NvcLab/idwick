@@ -38,8 +38,11 @@ use crate::state::AppState;
 pub async fn list_sessions(
     State(state): State<AppState>,
     auth: AuthenticatedSession,
+    headers: HeaderMap,
 ) -> Result<Json<SessionsListResponse>, ApiProblem> {
     let now = state.clock.now();
+    let locale =
+        crate::geoip::extract_accept_language_tag(&headers).or(auth.user.locale.as_deref());
     let mut tx = state
         .storage
         .begin()
@@ -60,7 +63,12 @@ pub async fn list_sessions(
         .filter(|s| s.revoked_at.is_none() && s.expires_at > now)
         .map(|s| {
             let is_current = s.id == auth.session.id;
-            SessionDto::from_domain(&s, is_current)
+            let location = crate::geoip::lookup_ip_label(
+                state.geoip.as_ref(),
+                s.ip_address.as_deref(),
+                locale,
+            );
+            SessionDto::from_domain(&s, is_current).with_location(location)
         })
         .collect();
 

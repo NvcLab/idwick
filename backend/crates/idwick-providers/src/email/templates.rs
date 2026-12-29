@@ -25,6 +25,15 @@ impl EmailLocale {
             Self::En
         }
     }
+
+    /// Returns the canonical lowercase ISO 639-1 tag for this locale.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::En => "en",
+            Self::Ru => "ru",
+        }
+    }
 }
 
 /// Rendered subject, plain-text body, and HTML body ready for `EmailMessage`.
@@ -531,11 +540,13 @@ pub fn render_registration_invite(
 /// Renders a localized new-device / new-IP login security alert email with a prefetch-safe
 /// one-click session revoke link.
 #[must_use]
+#[allow(clippy::too_many_arguments)]
 pub fn render_new_login_alert(
     locale: EmailLocale,
     brand: &str,
     device_summary: &str,
     ip_address: &str,
+    location: Option<&str>,
     occurred_at_display: &str,
     sign_in_method: &str,
     revoke_url: &str,
@@ -545,18 +556,30 @@ pub fn render_new_login_alert(
     let ip_esc = escape_html(ip_address);
     let time_esc = escape_html(occurred_at_display);
     let method_esc = escape_html(sign_in_method);
+    let clean_location = location.map(str::trim).filter(|s| !s.is_empty());
 
     match locale {
         EmailLocale::En => {
             let subject = format!("New sign-in to your {brand} account");
+            let location_text = clean_location
+                .map(|loc| format!("\nLocation: {loc}"))
+                .unwrap_or_default();
+            let location_html = clean_location
+                .map(|loc| {
+                    let loc_esc = escape_html(loc);
+                    format!(
+                        "\n      <tr><td style=\"padding:12px 16px;font-size:13px;color:#475569;border-bottom:1px solid #e2e8f0;\"><strong>Location:</strong> {loc_esc}</td></tr>"
+                    )
+                })
+                .unwrap_or_default();
             let text_body = format!(
-                "We noticed a new sign-in to your {brand} account from an unrecognized device or location.\n\nDevice: {device_summary}\nIP address: {ip_address}\nTime (UTC): {occurred_at_display}\nSign-in method: {sign_in_method}\n\nIf this was you, you can safely ignore this email.\n\nIf this wasn't you, revoke this session immediately:\n{revoke_url}"
+                "We noticed a new sign-in to your {brand} account from an unrecognized device or location.\n\nDevice: {device_summary}\nIP address: {ip_address}{location_text}\nTime (UTC): {occurred_at_display}\nSign-in method: {sign_in_method}\n\nIf this was you, you can safely ignore this email.\n\nIf this wasn't you, revoke this session immediately:\n{revoke_url}"
             );
             let body_html = format!(
                 r#"<p style="font-size:14px;color:#334155;margin:0 0 16px 0;">We noticed a new sign-in to your <strong>{}</strong> account from an unrecognized device or network.</p>
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;margin:0 0 20px 0;">
       <tr><td style="padding:12px 16px;font-size:13px;color:#475569;border-bottom:1px solid #e2e8f0;"><strong>Device:</strong> {device_esc}</td></tr>
-      <tr><td style="padding:12px 16px;font-size:13px;color:#475569;border-bottom:1px solid #e2e8f0;"><strong>IP address:</strong> <span style="font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;">{ip_esc}</span></td></tr>
+      <tr><td style="padding:12px 16px;font-size:13px;color:#475569;border-bottom:1px solid #e2e8f0;"><strong>IP address:</strong> <span style="font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;">{ip_esc}</span></td></tr>{location_html}
       <tr><td style="padding:12px 16px;font-size:13px;color:#475569;border-bottom:1px solid #e2e8f0;"><strong>Time (UTC):</strong> {time_esc}</td></tr>
       <tr><td style="padding:12px 16px;font-size:13px;color:#475569;"><strong>Sign-in method:</strong> {method_esc}</td></tr>
     </table>
@@ -578,14 +601,25 @@ pub fn render_new_login_alert(
         }
         EmailLocale::Ru => {
             let subject = format!("Новый вход в ваш аккаунт {brand}");
+            let location_text = clean_location
+                .map(|loc| format!("\nМестоположение: {loc}"))
+                .unwrap_or_default();
+            let location_html = clean_location
+                .map(|loc| {
+                    let loc_esc = escape_html(loc);
+                    format!(
+                        "\n      <tr><td style=\"padding:12px 16px;font-size:13px;color:#475569;border-bottom:1px solid #e2e8f0;\"><strong>Местоположение:</strong> {loc_esc}</td></tr>"
+                    )
+                })
+                .unwrap_or_default();
             let text_body = format!(
-                "Зафиксирован новый вход в ваш аккаунт {brand} с нового устройства или из новой сети.\n\nУстройство: {device_summary}\nIP-адрес: {ip_address}\nВремя (UTC): {occurred_at_display}\nСпособ входа: {sign_in_method}\n\nЕсли это были вы, просто проигнорируйте это письмо.\n\nЕсли это были не вы, немедленно отзовите эту сессию:\n{revoke_url}"
+                "Зафиксирован новый вход в ваш аккаунт {brand} с нового устройства или из новой сети.\n\nУстройство: {device_summary}\nIP-адрес: {ip_address}{location_text}\nВремя (UTC): {occurred_at_display}\nСпособ входа: {sign_in_method}\n\nЕсли это были вы, просто проигнорируйте это письмо.\n\nЕсли это были не вы, немедленно отзовите эту сессию:\n{revoke_url}"
             );
             let body_html = format!(
                 r#"<p style="font-size:14px;color:#334155;margin:0 0 16px 0;">Зафиксирован новый вход в ваш аккаунт <strong>{}</strong> с нового устройства или из новой сети.</p>
     <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;margin:0 0 20px 0;">
       <tr><td style="padding:12px 16px;font-size:13px;color:#475569;border-bottom:1px solid #e2e8f0;"><strong>Устройство:</strong> {device_esc}</td></tr>
-      <tr><td style="padding:12px 16px;font-size:13px;color:#475569;border-bottom:1px solid #e2e8f0;"><strong>IP-адрес:</strong> <span style="font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;">{ip_esc}</span></td></tr>
+      <tr><td style="padding:12px 16px;font-size:13px;color:#475569;border-bottom:1px solid #e2e8f0;"><strong>IP-адрес:</strong> <span style="font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;">{ip_esc}</span></td></tr>{location_html}
       <tr><td style="padding:12px 16px;font-size:13px;color:#475569;border-bottom:1px solid #e2e8f0;"><strong>Время (UTC):</strong> {time_esc}</td></tr>
       <tr><td style="padding:12px 16px;font-size:13px;color:#475569;"><strong>Способ входа:</strong> {method_esc}</td></tr>
     </table>

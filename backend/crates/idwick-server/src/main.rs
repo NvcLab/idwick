@@ -22,6 +22,7 @@ use idwick_server::cli::{
     write_secrets_file_atomic,
 };
 use idwick_server::config::{AppConfig, DatabaseBackend, ResolvedCacheBackend};
+use idwick_server::geoip::{build_geoip_lookup, format_geoip_doctor_metadata};
 use idwick_server::http::rate_limit::HybridRateLimiter;
 use idwick_server::observability::{
     Metrics, MetricsEventBus, build_metrics_router, init_otlp, init_sentry, init_tracing,
@@ -489,6 +490,33 @@ async fn run_doctor(config_path: Option<&std::path::Path>) -> anyhow::Result<()>
     }
 
     let mut failures: u8 = 0;
+
+    let geoip_path = config
+        .geoip
+        .mmdb_path
+        .as_deref()
+        .filter(|p| !p.as_os_str().is_empty());
+    match geoip_path {
+        None => {
+            println!("[OK] GeoIP disabled (GEOIP_MMDB_PATH not set)");
+        }
+        Some(path) => match build_geoip_lookup(Some(path)) {
+            Ok(lookup) => {
+                if let Some(meta) = lookup.metadata() {
+                    println!(
+                        "[OK] GeoIP database valid ({})",
+                        format_geoip_doctor_metadata(&meta)
+                    );
+                } else {
+                    println!("[OK] GeoIP lookup initialized from '{}'", path.display());
+                }
+            }
+            Err(err) => {
+                eprintln!("[FAIL] GeoIP database validation failed: {err:#}");
+                failures = failures.saturating_add(1);
+            }
+        },
+    }
 
     match StorageHandle::connect(&config, 1, false, false).await {
         Ok(handle) => {
@@ -970,6 +998,21 @@ async fn run_server(
         );
     }
     let providers = Arc::new(provider_registry);
+    let geoip_path = config
+        .geoip
+        .mmdb_path
+        .as_deref()
+        .filter(|p| !p.as_os_str().is_empty());
+    let geoip =
+        build_geoip_lookup(geoip_path).context("failed to initialize offline GeoIP database")?;
+    if let Some(meta) = geoip.metadata() {
+        tracing::info!(
+            database_type = %meta.database_type,
+            ip_version = meta.ip_version,
+            build_epoch = meta.build_epoch,
+            "offline MaxMind GeoIP database loaded"
+        );
+    }
 
     let (worker_shutdown_tx, worker_shutdown_rx) = watch::channel(false);
     let retention_config = RetentionCleanupConfig::from_days_and_interval(
@@ -993,7 +1036,8 @@ async fn run_server(
         Arc::clone(&key_manager),
         Arc::clone(&runtime_config),
         Arc::clone(&metrics),
-    );
+    )
+    .with_geoip(Arc::clone(&geoip));
     let outbox_poll_interval =
         Duration::from_millis(config.outbound.outbox_poll_interval_ms.max(100));
     let outbox_wake = Arc::new(Notify::new());
@@ -1026,6 +1070,7 @@ async fn run_server(
         key_manager,
         oidc,
         providers,
+        geoip,
         runtime_config,
         rate_limiter,
         metrics,

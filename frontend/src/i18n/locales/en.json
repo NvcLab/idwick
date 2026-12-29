@@ -615,6 +615,7 @@
       "signedInLabel": "Signed in",
       "lastActiveLabel": "Last active",
       "expiresLabel": "Expires",
+      "locationTooltip": "Approximate location from offline GeoIP database",
       "methodPasskey": "Passkey",
       "methodPasskeyMfa": "Passkey + 2FA",
       "methodPassword": "Password",

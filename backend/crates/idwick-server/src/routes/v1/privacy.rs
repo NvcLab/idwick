@@ -127,6 +127,8 @@ pub struct ExportedSessionDto {
     pub user_agent: Option<String>,
     pub device_summary: String,
     pub ip_address: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<String>,
     pub acr: String,
     pub amr: Vec<String>,
     #[serde(with = "time::serde::rfc3339")]
@@ -467,6 +469,8 @@ pub async fn export_profile_data(
     let now = state.clock.now();
     let (client_ip, user_agent) = extract_ip_and_ua(&state, peer_ip, &headers);
     let user_id = auth.user.id;
+    let locale =
+        crate::geoip::extract_accept_language_tag(&headers).or(auth.user.locale.as_deref());
 
     let mut tx = state
         .storage
@@ -624,11 +628,17 @@ pub async fn export_profile_data(
             .map(|s| {
                 let sanitized_ua = sanitize_user_agent(s.user_agent.as_deref());
                 let device_summary = parse_user_agent(sanitized_ua.as_deref()).device_summary();
+                let location = crate::geoip::lookup_ip_label(
+                    state.geoip.as_ref(),
+                    s.ip_address.as_deref(),
+                    locale,
+                );
                 ExportedSessionDto {
                     id: s.id.as_uuid(),
                     user_agent: sanitized_ua,
                     device_summary,
                     ip_address: s.ip_address,
+                    location,
                     acr: s.acr,
                     amr: s.amr,
                     created_at: s.created_at,
@@ -663,7 +673,14 @@ pub async fn export_profile_data(
         activity: activity_page
             .items
             .into_iter()
-            .map(ProfileActivityEntryDto::from)
+            .map(|entry| {
+                let location = crate::geoip::lookup_ip_label(
+                    state.geoip.as_ref(),
+                    entry.ip_address.as_deref(),
+                    locale,
+                );
+                ProfileActivityEntryDto::from(entry).with_location(location)
+            })
             .collect(),
     };
 

@@ -17,8 +17,8 @@ use super::server::{
 };
 use super::{
     AppConfig, BrandingConfig, CacheBackend, CacheConfig, DEFAULT_SESSION_TTL_SECS,
-    DeclarativeTelegramBotConfig, LanguageOption, MetricsConfig, OidcServerConfig, ProxyConfig,
-    RateLimitConfig, RetentionConfig, ServerConfig,
+    DeclarativeTelegramBotConfig, GeoIpConfig, LanguageOption, MetricsConfig, OidcServerConfig,
+    ProxyConfig, RateLimitConfig, RetentionConfig, ServerConfig,
 };
 
 #[derive(Serialize)]
@@ -33,6 +33,7 @@ struct DefaultConfig {
     rate_limit: RateLimitConfig,
     retention: RetentionConfig,
     observability: DefaultObservabilityConfig,
+    geoip: GeoIpConfig,
     branding: BrandingConfig,
     oauth_clients: Vec<()>,
 }
@@ -144,6 +145,7 @@ impl Default for DefaultConfig {
                 otel_service_name: default_otel_service_name(),
                 otel_traces_sampler_arg: default_otel_traces_sampler_arg(),
             },
+            geoip: GeoIpConfig::default(),
             branding: BrandingConfig::default(),
             oauth_clients: Vec::new(),
         }
@@ -410,6 +412,9 @@ impl AppConfig {
                 format!("invalid OTEL_TRACES_SAMPLER_ARG value: '{otel_sampler_arg}'")
             })?;
             figment = figment.merge(("observability.otel_traces_sampler_arg", parsed));
+        }
+        if let Some(geoip_mmdb_path) = non_empty_env("GEOIP_MMDB_PATH") {
+            figment = figment.merge(("geoip.mmdb_path", geoip_mmdb_path));
         }
         if let Some(audit_retention_days) = non_empty_env("AUDIT_RETENTION_DAYS") {
             let parsed = audit_retention_days.parse::<u32>().with_context(|| {

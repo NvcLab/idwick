@@ -184,6 +184,7 @@ async fn setup_harness(reg_cfg: RegistrationRuntimeConfig) -> RegGovHarness {
         key_manager: key_manager.clone(),
         oidc,
         providers: Arc::new(providers),
+        geoip: std::sync::Arc::new(idwick_core::NoopGeoIpLookup),
         runtime_config: runtime_config.clone(),
         rate_limiter,
         metrics: metrics.clone(),
