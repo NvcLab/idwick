@@ -36,12 +36,90 @@
       "light": "Light",
       "dark": "Dark"
     },
-    "language": "Language"
+    "language": "Language",
+    "env": {
+      "production": "Production",
+      "staging": "Staging",
+      "development": "Development",
+      "ariaLabel": "Environment: {{env}}"
+    },
+    "secret": {
+      "reveal": "Reveal",
+      "hide": "Hide",
+      "revealedAnnouncement": "Secret value revealed",
+      "hiddenAnnouncement": "Secret value hidden",
+      "copiedAnnouncement": "Copied to clipboard"
+    }
   },
   "nav": {
     "workspaceAccount": "Account",
     "workspaceAdmin": "Admin",
+    "workspaceConsole": "Console",
     "switchWorkspace": "Switch workspace"
+  },
+  "workspace": {
+    "nav": {
+      "overview": "Overview"
+    },
+    "overview": {
+      "greeting": "Welcome back, {{name}}",
+      "subtitleAdmin": "Unified platform operations and personal security posture.",
+      "subtitleUser": "Manage your identity, authentication factors, and active sessions.",
+      "platformSection": "Platform operations",
+      "governanceBar": "Security & access policy",
+      "registrationPolicy": "Registration",
+      "stepUpPolicy": "Step-Up MFA",
+      "impersonationPolicy": "Impersonation",
+      "accountPostureTitle": "Account security posture",
+      "accountPostureDesc": "Real-time score based on your verified factors and active sessions.",
+      "scoreLabel": "Security score",
+      "scoreStrong": "Strong",
+      "scoreGood": "Good",
+      "scoreNeedsAttention": "Needs attention",
+      "emailVerified": "Verified email",
+      "emailUnverified": "Email unverified",
+      "mfaEnabled": "2FA enabled",
+      "mfaDisabled": "2FA off",
+      "passkeysCount": "Passkeys",
+      "activeSessions": "Active sessions",
+      "connectedAccounts": "Connected",
+      "checklistTitle": "Recommended actions",
+      "checklistAllGood": "Your account meets all recommended security checks.",
+      "recentActivityTitle": "Recent account activity",
+      "recentActivityEmpty": "No recent security events recorded for your account.",
+      "viewAllActivity": "View all activity",
+      "manageSecurity": "Manage security",
+      "manageClients": "OIDC Clients",
+      "manageUsers": "Users",
+      "activeInvites": "Active invites",
+      "recommendations": {
+        "verify_email": {
+          "title": "Verify your email address",
+          "desc": "Required for account recovery and security alerts.",
+          "action": "Verify"
+        },
+        "enable_mfa": {
+          "title": "Enable two-factor authentication",
+          "desc": "Protect your account with TOTP, Passkey, or Email 2FA.",
+          "action": "Configure"
+        },
+        "add_passkey": {
+          "title": "Register a passkey",
+          "desc": "Sign in faster with phishing-resistant WebAuthn credentials.",
+          "action": "Add passkey"
+        },
+        "add_backup_method": {
+          "title": "Add a backup sign-in method",
+          "desc": "Link an external provider or set a password so you never lose access.",
+          "action": "Add method"
+        },
+        "review_sessions": {
+          "title": "Review active sessions",
+          "desc": "You have more than 5 active sessions across devices.",
+          "action": "Review"
+        }
+      }
+    }
   },
   "authShell": {
     "headline": "Single sign-on for your infrastructure.",

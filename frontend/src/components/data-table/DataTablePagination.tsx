@@ -58,7 +58,7 @@ export function DataTablePagination({
             onClick={() => onOffsetChange(Math.max(0, offset - limit))}
             aria-label={t('common.previousPage')}
           >
-            <ChevronLeft className="size-4" aria-hidden="true" />
+            <ChevronLeft className="size-4 rtl:rotate-180" aria-hidden="true" />
           </Button>
           <Button
             type="button"
@@ -69,7 +69,7 @@ export function DataTablePagination({
             onClick={() => onOffsetChange(offset + limit)}
             aria-label={t('common.nextPage')}
           >
-            <ChevronRight className="size-4" aria-hidden="true" />
+            <ChevronRight className="size-4 rtl:rotate-180" aria-hidden="true" />
           </Button>
         </div>
       </div>

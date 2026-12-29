@@ -156,7 +156,7 @@ export function RegisterView({
                 autoComplete="new-password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                className="h-11 sm:h-10 pr-11"
+                className="h-11 sm:h-10 pe-11"
                 minLength={12}
                 maxLength={128}
                 required
@@ -165,7 +165,7 @@ export function RegisterView({
                 type="button"
                 onClick={() => setShowPassword((prev) => !prev)}
                 aria-label={showPassword ? t('login.hidePassword') : t('login.showPassword')}
-                className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex size-9 items-center justify-center rounded-md text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                className="absolute end-1.5 top-1/2 -translate-y-1/2 inline-flex size-9 items-center justify-center rounded-md text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
               >
                 {showPassword ? (
                   <EyeOff className="size-4" aria-hidden="true" />
@@ -188,6 +188,8 @@ export function RegisterView({
                 value={inviteCode}
                 onChange={(e) => onInviteCodeChange(e.target.value)}
                 placeholder={t('login.invite.placeholder')}
+                dir="ltr"
+                translate="no"
                 className="h-11 sm:h-10 font-mono text-xs"
                 required={inviteRequired}
               />
@@ -235,7 +237,7 @@ export function RegisterView({
         onClick={onBack}
         className="inline-flex items-center gap-1.5 self-start text-xs text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
       >
-        <ArrowLeft className="size-3.5" aria-hidden="true" />
+        <ArrowLeft className="size-3.5 rtl:rotate-180" aria-hidden="true" />
         {t('login.password.backToSignIn')}
       </button>
     </div>

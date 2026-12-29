@@ -83,12 +83,12 @@ export function AuditEventBadge({
   const content = (
     <>
       <span className={cn('size-1.5 rounded-full shrink-0', DOT_CLASSES[tone])} aria-hidden="true" />
-      <span className="truncate" translate="no">
+      <span className="truncate" dir="ltr" translate="no">
         {eventType}
       </span>
       {interactive ? (
         <Filter
-          className="size-3 shrink-0 opacity-0 -ml-0.5 transition-opacity duration-150 group-hover/evt:opacity-80"
+          className="size-3 shrink-0 opacity-0 -ms-0.5 transition-opacity duration-150 group-hover/evt:opacity-80"
           aria-hidden="true"
         />
       ) : null}

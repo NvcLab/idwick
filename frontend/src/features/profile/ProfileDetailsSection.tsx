@@ -269,6 +269,7 @@ export function ProfileDetailsSection({
             <div className="flex items-center gap-1.5 min-w-0">
               <span className="font-mono text-[11px] text-muted-foreground shrink-0">ID</span>
               <code
+                dir="ltr"
                 className="font-mono text-xs text-foreground truncate sm:max-w-[148px]"
                 translate="no"
               >
@@ -442,6 +443,8 @@ export function ProfileDetailsSection({
                 maxLength={MAX_USERNAME_LEN + 10}
                 aria-invalid={Boolean(form.formState.errors.username)}
                 aria-describedby="username_hint"
+                dir="ltr"
+                translate="no"
                 className="h-10 sm:h-9 font-mono"
                 {...form.register('username')}
               />

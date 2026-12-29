@@ -7,6 +7,56 @@
  */
 import { customFetch } from './mutator';
 /**
+ * Sanitized personal security activity log entry returned by `GET /api/v1/profile/activity`.
+ */
+export interface ProfileActivityEntryDto {
+  /** Event category: `"auth" | "security" | "sessions" | "account"`. */
+  category: string;
+  /** @nullable */
+  device_summary?: string | null;
+  event_type: string;
+  id: string;
+  /** @nullable */
+  ip_address?: string | null;
+  /** @nullable */
+  location?: string | null;
+  /** @nullable */
+  method?: string | null;
+  occurred_at: string;
+  /** @nullable */
+  provider?: string | null;
+  /** @nullable */
+  reason_code?: string | null;
+}
+
+/**
+ * Personal account security posture and recent activity summary.
+ */
+export interface AccountWorkspaceSummaryDto {
+  /** @minimum 0 */
+  active_sessions_count: number;
+  /** @minimum 0 */
+  connected_identities_count: number;
+  email_verified: boolean;
+  has_password: boolean;
+  mfa_enabled: boolean;
+  /** @minimum 0 */
+  passkeys_count: number;
+  /** Up to 5 most recent sanitized personal security events. */
+  recent_activity: ProfileActivityEntryDto[];
+  /**
+     * Machine-readable recommendation codes (localized by the UI):
+     * `"verify_email" | "enable_mfa" | "add_passkey" | "review_sessions" | "add_backup_method"`.
+     */
+  recommendations: string[];
+  /**
+     * Deterministic 0..=100 security posture score.
+     * @minimum 0
+     */
+  security_score: number;
+}
+
+/**
  * Banner metadata embedded in `GET /api/v1/profile` when the current session is an impersonation session.
  */
 export interface ActiveImpersonationBannerDto {
@@ -1846,29 +1896,6 @@ export interface PendingImpersonationRequestDto {
 }
 
 /**
- * Sanitized personal security activity log entry returned by `GET /api/v1/profile/activity`.
- */
-export interface ProfileActivityEntryDto {
-  /** Event category: `"auth" | "security" | "sessions" | "account"`. */
-  category: string;
-  /** @nullable */
-  device_summary?: string | null;
-  event_type: string;
-  id: string;
-  /** @nullable */
-  ip_address?: string | null;
-  /** @nullable */
-  location?: string | null;
-  /** @nullable */
-  method?: string | null;
-  occurred_at: string;
-  /** @nullable */
-  provider?: string | null;
-  /** @nullable */
-  reason_code?: string | null;
-}
-
-/**
  * Strictly allowlisted GDPR personal data export payload (`GET /api/v1/profile/export`).
  */
 export interface PersonalDataExportResponse {
@@ -1883,6 +1910,29 @@ export interface PersonalDataExportResponse {
   profile: ExportedProfileDto;
   schema_version: string;
   sessions: ExportedSessionDto[];
+}
+
+/**
+ * Platform-wide operational summary returned strictly to non-impersonated administrators.
+ */
+export interface PlatformWorkspaceSummaryDto {
+  /** @minimum 0 */
+  active_invites_total: number;
+  /** @minimum 0 */
+  audit_events_total: number;
+  /** @minimum 0 */
+  clients_total: number;
+  impersonation_mode: string;
+  /** Up to 8 most recent platform audit log entries. */
+  recent_audit: AuditLogEntryDto[];
+  registration_mode: string;
+  step_up_enabled: boolean;
+  /** @minimum 0 */
+  telegram_bots_total: number;
+  /** @minimum 0 */
+  users_total: number;
+  /** @minimum 0 */
+  webhooks_total: number;
 }
 
 /**
@@ -2442,6 +2492,8 @@ export interface UiConfigResponse {
   email_magic_link_enabled: boolean;
   email_otp_enabled: boolean;
   email_verification_enabled: boolean;
+  /** Server-authoritative deployment environment: `"production" | "staging" | "development"`. */
+  environment?: string;
   /** Active admin impersonation mode: `"disabled" | "admin_request" | "user_code" | "admin_only"`. */
   impersonation_mode: string;
   /** Convenience flag (`true` when `registration_mode == "invite_only"`). */
@@ -2692,6 +2744,16 @@ export interface ValidateInviteRequest {
 export interface ValidateInviteResponse {
   email_bound: boolean;
   valid: boolean;
+}
+
+/**
+ * Unified workspace overview payload for `GET /api/v1/workspace/summary`.
+ */
+export interface WorkspaceSummaryResponse {
+  account: AccountWorkspaceSummaryDto;
+  /** Server-authoritative deployment environment: `"production" | "staging" | "development"`. */
+  environment: string;
+  platform?: PlatformWorkspaceSummaryDto | null;
 }
 
 export type ListAuditLogsParams = {
@@ -10474,6 +10536,55 @@ export const getGetUiConfigUrl = () => {
 export const getUiConfig = async ( options?: Parameters<typeof customFetch>[1]): Promise<getUiConfigResponse> => {
 
   return customFetch<getUiConfigResponse>(getGetUiConfigUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+export type getWorkspaceSummaryResponse200 = {
+  data: WorkspaceSummaryResponse
+  status: 200
+}
+
+export type getWorkspaceSummaryResponse401 = {
+  data: ApiProblem
+  status: 401
+}
+
+export type getWorkspaceSummaryResponse429 = {
+  data: ApiProblem
+  status: 429
+}
+
+export type getWorkspaceSummaryResponseSuccess = (getWorkspaceSummaryResponse200) & {
+  headers: Headers;
+};
+export type getWorkspaceSummaryResponseError = (getWorkspaceSummaryResponse401 | getWorkspaceSummaryResponse429) & {
+  headers: Headers;
+};
+
+export type getWorkspaceSummaryResponse = (getWorkspaceSummaryResponseSuccess | getWorkspaceSummaryResponseError)
+
+export const getGetWorkspaceSummaryUrl = () => {
+
+
+
+
+  return `/api/v1/workspace/summary`
+}
+
+/**
+ * @summary Returns the unified workspace overview for the signed-in user (including platform
+metrics strictly for non-impersonated administrators).
+ */
+export const getWorkspaceSummary = async ( options?: Parameters<typeof customFetch>[1]): Promise<getWorkspaceSummaryResponse> => {
+
+  return customFetch<getWorkspaceSummaryResponse>(getGetWorkspaceSummaryUrl(),
   {
     ...options,
     method: 'GET'

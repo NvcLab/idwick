@@ -74,7 +74,7 @@ export function RevokeSessionPage() {
                 {t('securityAlerts.revoke.successTitle')}
               </h1>
             </div>
-            <p className="text-sm text-muted-foreground">
+            <p className="text-sm text-muted-foreground tabular-nums">
               {t('securityAlerts.revoke.successDesc', { count: revokedCount })}
             </p>
             <p className="text-xs text-muted-foreground">

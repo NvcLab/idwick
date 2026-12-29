@@ -499,21 +499,21 @@ export function ClientsPage() {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="relative w-full sm:flex-1 sm:min-w-[220px] sm:max-w-sm">
           <Search
-            className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground"
+            className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground"
             aria-hidden="true"
           />
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder={t('admin.clients.searchPlaceholder')}
-            className="pl-9 pr-8"
+            className="ps-9 pe-8"
           />
           {search ? (
             <button
               type="button"
               onClick={() => setSearch('')}
               aria-label={t('common.clear')}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-sm p-0.5 text-muted-foreground hover:text-foreground cursor-pointer"
+              className="absolute end-2.5 top-1/2 -translate-y-1/2 rounded-sm p-0.5 text-muted-foreground hover:text-foreground cursor-pointer"
             >
               <X className="size-3.5" aria-hidden="true" />
             </button>

@@ -223,7 +223,7 @@ function RegistrationGovernanceForm({
                 <Badge
                   key={domain}
                   variant="secondary"
-                  className="font-mono text-xs gap-1 pl-2.5 pr-1 py-1"
+                  className="font-mono text-xs gap-1 ps-2.5 pe-1 py-1"
                 >
                   <span>{domain}</span>
                   <button

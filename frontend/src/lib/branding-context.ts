@@ -22,6 +22,7 @@ export const DEFAULT_UI_CONFIG: UiConfigResponse = {
     { code: 'en', label: 'English' },
     { code: 'ru', label: 'Русский' },
   ],
+  environment: 'development',
   issuer: typeof window !== 'undefined' ? window.location.origin : 'http://localhost:8080',
   oidc_discovery_url:
     typeof window !== 'undefined'

@@ -410,7 +410,7 @@ export function PendingDeletionScreen({ profile }: { profile: ProfileResponse })
             <span className="text-xs font-medium text-muted-foreground">
               {t('profile.privacy.scheduledAtLabel')}
             </span>
-            <span className="font-mono text-sm font-semibold text-destructive">
+            <span className="font-mono tabular-nums text-sm font-semibold text-destructive">
               {scheduledFormatted}
             </span>
           </div>

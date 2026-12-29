@@ -36,12 +36,90 @@
       "light": "Светлая",
       "dark": "Тёмная"
     },
-    "language": "Язык"
+    "language": "Язык",
+    "env": {
+      "production": "Production",
+      "staging": "Staging",
+      "development": "Development",
+      "ariaLabel": "Окружение: {{env}}"
+    },
+    "secret": {
+      "reveal": "Показать",
+      "hide": "Скрыть",
+      "revealedAnnouncement": "Значение секрета показано",
+      "hiddenAnnouncement": "Значение секрета скрыто",
+      "copiedAnnouncement": "Скопировано в буфер обмена"
+    }
   },
   "nav": {
     "workspaceAccount": "Аккаунт",
     "workspaceAdmin": "Админ",
+    "workspaceConsole": "Консоль",
     "switchWorkspace": "Переключить раздел"
+  },
+  "workspace": {
+    "nav": {
+      "overview": "Обзор"
+    },
+    "overview": {
+      "greeting": "С возвращением, {{name}}",
+      "subtitleAdmin": "Единый центр управления платформой и безопасностью вашего аккаунта.",
+      "subtitleUser": "Управляйте профилем, факторами входа и активными сессиями.",
+      "platformSection": "Состояние платформы",
+      "governanceBar": "Политики доступа и безопасности",
+      "registrationPolicy": "Регистрация",
+      "stepUpPolicy": "Step-Up MFA",
+      "impersonationPolicy": "Имперсонация",
+      "accountPostureTitle": "Защищённость аккаунта",
+      "accountPostureDesc": "Оценка на основе подтверждённых факторов входа и активных сессий.",
+      "scoreLabel": "Индекс защиты",
+      "scoreStrong": "Высокий",
+      "scoreGood": "Хороший",
+      "scoreNeedsAttention": "Требует внимания",
+      "emailVerified": "Email подтверждён",
+      "emailUnverified": "Email не подтверждён",
+      "mfaEnabled": "2FA включена",
+      "mfaDisabled": "2FA выключена",
+      "passkeysCount": "Passkeys",
+      "activeSessions": "Активные сессии",
+      "connectedAccounts": "Привязки",
+      "checklistTitle": "Рекомендуемые действия",
+      "checklistAllGood": "Все рекомендуемые проверки безопасности выполнены.",
+      "recentActivityTitle": "Недавняя активность аккаунта",
+      "recentActivityEmpty": "События безопасности для вашего аккаунта пока не зафиксированы.",
+      "viewAllActivity": "Вся активность",
+      "manageSecurity": "Безопасность",
+      "manageClients": "OIDC-клиенты",
+      "manageUsers": "Пользователи",
+      "activeInvites": "Активные инвайты",
+      "recommendations": {
+        "verify_email": {
+          "title": "Подтвердите адрес электронной почты",
+          "desc": "Необходимо для восстановления доступа и уведомлений безопасности.",
+          "action": "Подтвердить"
+        },
+        "enable_mfa": {
+          "title": "Включите двухфакторную аутентификацию",
+          "desc": "Защитите аккаунт с помощью TOTP, Passkey или Email 2FA.",
+          "action": "Настроить"
+        },
+        "add_passkey": {
+          "title": "Добавьте Passkey",
+          "desc": "Быстрый вход с защитой от фишинга по стандарту WebAuthn.",
+          "action": "Добавить"
+        },
+        "add_backup_method": {
+          "title": "Добавьте резервный способ входа",
+          "desc": "Привяжите внешний провайдер или задайте пароль, чтобы не потерять доступ.",
+          "action": "Настроить"
+        },
+        "review_sessions": {
+          "title": "Проверьте активные сессии",
+          "desc": "У вас открыто более 5 активных сессий на разных устройствах.",
+          "action": "Проверить"
+        }
+      }
+    }
   },
   "authShell": {
     "headline": "Единый вход для вашей инфраструктуры.",

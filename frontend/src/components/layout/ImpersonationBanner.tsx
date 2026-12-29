@@ -50,7 +50,7 @@ export function ImpersonationBanner({ profile }: ImpersonationBannerProps) {
   return (
     <div
       role="alert"
-      className="w-full border-b border-amber-500/40 bg-amber-500/15 backdrop-blur-md text-amber-950 dark:text-amber-100"
+      className="w-full border-b border-amber-500/40 bg-amber-50 text-amber-950 dark:bg-amber-950/90 dark:text-amber-100"
     >
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-sm">
         <div className="flex items-center gap-2.5 min-w-0">
@@ -60,7 +60,7 @@ export function ImpersonationBanner({ profile }: ImpersonationBannerProps) {
               {t('impersonation.banner.title', { target: targetLabel })}
             </span>
             <span className="mx-1.5 opacity-60">•</span>
-            <span className="text-xs opacity-90">
+            <span className="text-xs opacity-90 tabular-nums">
               {t('impersonation.banner.meta', {
                 actor: actorLabel,
                 expiresAt: formatDateTime(imp.expires_at, i18n.resolvedLanguage),

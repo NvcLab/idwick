@@ -67,7 +67,7 @@ export function ClientQuickstartSheet({
         {client ? (
           <>
             <SheetHeader className="p-4 sm:p-6 pb-4 border-b min-w-0">
-              <div className="flex items-start justify-between gap-3 pr-8 min-w-0">
+              <div className="flex items-start justify-between gap-3 pe-8 min-w-0">
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <SheetTitle className="text-lg truncate max-w-full">{client.name}</SheetTitle>
@@ -88,7 +88,7 @@ export function ClientQuickstartSheet({
                     </Badge>
                   </div>
                   <SheetDescription className="mt-1 flex items-center gap-1.5 min-w-0">
-                    <code className="font-mono text-xs text-foreground truncate min-w-0" translate="no">
+                    <code dir="ltr" className="font-mono text-xs text-foreground truncate min-w-0" translate="no">
                       {client.client_id}
                     </code>
                     <CopyButton
@@ -255,7 +255,7 @@ export function ClientQuickstartSheet({
                       <Info className="size-3.5 text-primary shrink-0" aria-hidden="true" />
                       <span>{t('admin.clients.sdkHintsTitle')}</span>
                     </div>
-                    <ul className="space-y-1.5 text-xs text-muted-foreground leading-relaxed list-disc pl-4">
+                    <ul className="space-y-1.5 text-xs text-muted-foreground leading-relaxed list-disc ps-4">
                       {hints.map((hintId) => (
                         <li key={hintId}>
                           {t(`admin.clients.sdkHints.${hintId}`, { algorithm: signingAlg })}

@@ -369,6 +369,8 @@ export function TelegramAuthSection({
                       value={otpTelegramId}
                       onChange={(event) => setOtpTelegramId(event.target.value)}
                       disabled={otpStartMutation.isPending}
+                      dir="ltr"
+                      translate="no"
                       className="h-11 sm:h-9 font-mono"
                     />
                   </div>
@@ -410,7 +412,9 @@ export function TelegramAuthSection({
                       value={otpCode}
                       onChange={(event) => setOtpCode(event.target.value)}
                       disabled={otpVerifyMutation.isPending}
-                      className="h-11 sm:h-9 font-mono tracking-[0.35em] text-center text-base"
+                      dir="ltr"
+                      translate="no"
+                      className="h-11 sm:h-9 font-mono tabular-nums tracking-[0.35em] text-center text-base"
                     />
                   </div>
                   <div className="flex flex-col-reverse sm:flex-row sm:items-center gap-2">
@@ -425,7 +429,7 @@ export function TelegramAuthSection({
                         setTelegramError(null)
                       }}
                     >
-                      <ArrowLeft className="size-3.5" aria-hidden="true" />
+                      <ArrowLeft className="size-3.5 rtl:rotate-180" aria-hidden="true" />
                       {t('common.back')}
                     </Button>
                     <Button

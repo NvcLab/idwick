@@ -10,7 +10,7 @@ use crate::routes::v1::{
     admin, admin_email, admin_governance, admin_invites, admin_moderation, admin_presets,
     admin_roles, admin_telegram, admin_webhooks, alerts, auth, consent, device, dto, email,
     forward, impersonation, mfa, password, privacy, profile, session_events, sessions, step_up,
-    telegram, ui_config, webauthn,
+    telegram, ui_config, webauthn, workspace,
 };
 
 struct SecurityAddon;
@@ -52,6 +52,7 @@ impl Modify for SecurityAddon {
     modifiers(&SecurityAddon),
     paths(
         ui_config::get_ui_config,
+        workspace::get_workspace_summary,
         consent::get_consent,
         consent::submit_consent,
         device::get_device_verification,
@@ -219,6 +220,9 @@ impl Modify for SecurityAddon {
             dto::InternalUsersBatchResponse,
             dto::LanguageOptionDto,
             dto::UiConfigResponse,
+            workspace::AccountWorkspaceSummaryDto,
+            workspace::PlatformWorkspaceSummaryDto,
+            workspace::WorkspaceSummaryResponse,
             dto::TelegramUiConfigDto,
             dto::InternalTelegramMiniAppRequest,
             dto::InternalTelegramMiniAppResponse,

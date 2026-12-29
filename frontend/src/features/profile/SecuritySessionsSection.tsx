@@ -211,7 +211,11 @@ export function SecuritySessionsSection() {
 
               {/* Metadata row: IP + Last active + Signed in + Expires */}
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-muted-foreground min-w-0">
-                <code className="font-mono text-[11px] text-foreground/85 break-all" translate="no">
+                <code
+                  dir="ltr"
+                  className="font-mono text-[11px] text-foreground/85 break-all"
+                  translate="no"
+                >
                   {session.ip_address || '—'}
                 </code>
 
@@ -330,11 +334,15 @@ export function SecuritySessionsSection() {
 
         {/* Expandable Technical Details */}
         {isExpanded ? (
-          <div className="sm:ml-12.5 rounded-lg border bg-muted/30 p-3 text-xs space-y-2 min-w-0">
+          <div className="sm:ms-12.5 rounded-lg border bg-muted/30 p-3 text-xs space-y-2 min-w-0">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-muted-foreground">{t('profile.sessions.sessionId')}</span>
               <div className="flex items-center gap-1.5 min-w-0">
-                <code className="font-mono text-[11px] text-foreground break-all" translate="no">
+                <code
+                  dir="ltr"
+                  className="font-mono text-[11px] text-foreground break-all"
+                  translate="no"
+                >
                   {session.id}
                 </code>
                 <CopyButton
@@ -383,6 +391,7 @@ export function SecuritySessionsSection() {
                 {session.amr.map((tag) => (
                   <code
                     key={tag}
+                    dir="ltr"
                     className="rounded bg-background border px-1.5 py-0.5 font-mono text-[10px] text-foreground"
                     translate="no"
                   >
@@ -396,6 +405,7 @@ export function SecuritySessionsSection() {
               <div className="pt-1 border-t border-border/60 min-w-0">
                 <p className="text-[11px] text-muted-foreground mb-0.5">User-Agent</p>
                 <code
+                  dir="ltr"
                   className="block font-mono text-[11px] text-muted-foreground break-all leading-relaxed"
                   translate="no"
                 >
@@ -463,7 +473,7 @@ export function SecuritySessionsSection() {
 
             {otherSessions.length > 0 ? (
               <div>
-                <div className="px-4 sm:px-6 pt-3 pb-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground">
+                <div className="px-4 sm:px-6 pt-3 pb-1 text-[11px] font-medium uppercase tracking-wider text-muted-foreground tabular-nums">
                   {t('profile.otherSessionsHeading')} ({otherSessions.length})
                 </div>
                 <div className="divide-y divide-border/60">

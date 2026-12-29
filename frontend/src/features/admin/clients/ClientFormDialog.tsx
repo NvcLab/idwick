@@ -226,7 +226,7 @@ export function ClientFormDialog({
                       }}
                       aria-pressed={field.value}
                       className={cn(
-                        'flex flex-col items-start gap-1.5 rounded-xl border p-3 text-left transition-[border-color,background-color] duration-150 cursor-pointer',
+                        'flex flex-col items-start gap-1.5 rounded-xl border p-3 text-start transition-[border-color,background-color] duration-150 cursor-pointer',
                         field.value
                           ? 'border-primary bg-primary/[0.06]'
                           : 'bg-background hover:bg-muted/40',
@@ -252,7 +252,7 @@ export function ClientFormDialog({
                       onClick={() => field.onChange(false)}
                       aria-pressed={!field.value}
                       className={cn(
-                        'flex flex-col items-start gap-1.5 rounded-xl border p-3 text-left transition-[border-color,background-color] duration-150 cursor-pointer',
+                        'flex flex-col items-start gap-1.5 rounded-xl border p-3 text-start transition-[border-color,background-color] duration-150 cursor-pointer',
                         !field.value
                           ? 'border-primary bg-primary/[0.06]'
                           : 'bg-background hover:bg-muted/40',

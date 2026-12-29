@@ -122,7 +122,7 @@ export function ForgotPasswordView({
         onClick={onBack}
         className="inline-flex items-center gap-1.5 self-start text-xs text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
       >
-        <ArrowLeft className="size-3.5" aria-hidden="true" />
+        <ArrowLeft className="size-3.5 rtl:rotate-180" aria-hidden="true" />
         {t('login.password.backToSignIn')}
       </button>
     </div>

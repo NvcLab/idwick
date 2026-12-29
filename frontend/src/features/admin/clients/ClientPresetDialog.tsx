@@ -213,21 +213,21 @@ export function ClientPresetDialog({
           <div className="flex flex-col gap-4">
             <div className="relative">
               <Search
-                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground"
+                className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground"
                 aria-hidden="true"
               />
               <Input
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder={t('admin.clients.presets.searchPlaceholder')}
-                className="pl-9 pr-8"
+                className="ps-9 pe-8"
               />
               {search ? (
                 <button
                   type="button"
                   onClick={() => setSearch('')}
                   aria-label={t('common.clear')}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-sm p-0.5 text-muted-foreground hover:text-foreground cursor-pointer"
+                  className="absolute end-2.5 top-1/2 -translate-y-1/2 rounded-sm p-0.5 text-muted-foreground hover:text-foreground cursor-pointer"
                 >
                   <X className="size-3.5" aria-hidden="true" />
                 </button>
@@ -251,7 +251,7 @@ export function ClientPresetDialog({
                     key={preset.id}
                     type="button"
                     onClick={() => handleSelectPreset(preset)}
-                    className="group flex flex-col justify-between gap-2.5 rounded-xl border bg-background p-3.5 text-left transition-colors hover:border-primary/50 hover:bg-muted/35 cursor-pointer"
+                    className="group flex flex-col justify-between gap-2.5 rounded-xl border bg-background p-3.5 text-start transition-colors hover:border-primary/50 hover:bg-muted/35 cursor-pointer"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">
@@ -363,6 +363,7 @@ export function ClientPresetDialog({
                       <div className="flex flex-col gap-0.5 min-w-0">
                         <span className="text-xs font-medium text-foreground">{opt.label}</span>
                         <code
+                          dir="ltr"
                           className="font-mono text-[11px] text-muted-foreground break-all"
                           translate="no"
                         >
@@ -386,7 +387,7 @@ export function ClientPresetDialog({
                   setApiError(null)
                 }}
               >
-                <ArrowLeft className="size-3.5" aria-hidden="true" />
+                <ArrowLeft className="size-3.5 rtl:rotate-180" aria-hidden="true" />
                 {t('admin.clients.presets.backToCatalog')}
               </Button>
               <Button type="submit" disabled={renderMutation.isPending}>
@@ -397,7 +398,7 @@ export function ClientPresetDialog({
                       ? t('admin.clients.presets.generateForwardAuth')
                       : t('admin.clients.presets.continueToForm')}
                 </span>
-                <ArrowRight className="size-3.5" aria-hidden="true" />
+                <ArrowRight className="size-3.5 rtl:rotate-180" aria-hidden="true" />
               </Button>
             </DialogFooter>
           </form>

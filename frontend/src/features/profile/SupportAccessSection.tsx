@@ -240,7 +240,9 @@ export function SupportAccessSection({
                     }
                     placeholder="000000"
                     maxLength={6}
-                    className="w-36 font-mono tracking-widest"
+                    dir="ltr"
+                    translate="no"
+                    className="w-36 font-mono tabular-nums tracking-widest"
                   />
                 </div>
                 <Button
@@ -285,13 +287,17 @@ export function SupportAccessSection({
             {generatedCode ? (
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-primary/30 bg-primary/5 p-3">
                 <div>
-                  <p className="text-xs text-muted-foreground">
+                  <p className="text-xs text-muted-foreground tabular-nums">
                     {t('impersonation.profile.oneTimeCodeHint', {
                       duration: generatedCode.durationMinutes,
                       expiresAt: formatDateTime(generatedCode.expiresAt, i18n.resolvedLanguage),
                     })}
                   </p>
-                  <p className="mt-1 font-mono text-lg font-semibold tracking-wider">
+                  <p
+                    dir="ltr"
+                    translate="no"
+                    className="mt-1 font-mono tabular-nums text-lg font-semibold tracking-wider"
+                  >
                     {generatedCode.code}
                   </p>
                 </div>
@@ -324,7 +330,7 @@ export function SupportAccessSection({
               </div>
             ) : activeSupportCode ? (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm">
-                <span className="text-muted-foreground">
+                <span className="text-muted-foreground tabular-nums">
                   {t('impersonation.profile.activeCodeMetadata', {
                     duration: activeSupportCode.duration_minutes,
                     expiresAt: formatDateTime(activeSupportCode.expires_at, i18n.resolvedLanguage),

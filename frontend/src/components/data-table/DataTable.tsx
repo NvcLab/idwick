@@ -95,7 +95,7 @@ export function DataTable<TData extends RowData>({
                     key={row.id}
                     className={cn(
                       'p-4 transition-colors duration-150 min-w-0',
-                      isSelected && 'bg-primary/[0.06] border-l-2 border-l-primary',
+                      isSelected && 'bg-primary/[0.06] border-s-2 border-s-primary',
                     )}
                   >
                     {renderMobileCard(row.original, isSelected)}
@@ -107,7 +107,7 @@ export function DataTable<TData extends RowData>({
                   key={row.id}
                   className={cn(
                     'relative p-4 transition-colors duration-150 min-w-0 hover:bg-muted/35 active:bg-muted/50 focus-within:bg-accent/40',
-                    isSelected && 'bg-primary/[0.06] border-l-2 border-l-primary',
+                    isSelected && 'bg-primary/[0.06] border-s-2 border-s-primary',
                   )}
                 >
                   <button
@@ -130,11 +130,11 @@ export function DataTable<TData extends RowData>({
         <Table>
           <TableHeader>
             {table.getHeaderGroups().map((headerGroup) => (
-              <TableRow key={headerGroup.id} className="bg-muted/35 hover:bg-muted/35">
+              <TableRow key={headerGroup.id} className="bg-muted/45 hover:bg-muted/45">
                 {headerGroup.headers.map((header) => (
                   <TableHead
                     key={header.id}
-                    className="font-mono text-[11px] font-medium uppercase tracking-wider text-muted-foreground whitespace-nowrap"
+                    className="text-start text-xs font-medium text-muted-foreground whitespace-nowrap"
                   >
                     {header.isPlaceholder
                       ? null
@@ -165,7 +165,7 @@ export function DataTable<TData extends RowData>({
                     className={cn(
                       'transition-colors duration-150',
                       clickable && 'cursor-pointer',
-                      isSelected && 'bg-primary/[0.07] hover:bg-primary/[0.09] border-l-2 border-l-primary',
+                      isSelected && 'bg-primary/[0.07] hover:bg-primary/[0.09] border-s-2 border-s-primary',
                     )}
                   >
                     {row.getAllCells().map((cell) => (

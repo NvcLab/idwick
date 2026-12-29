@@ -25,6 +25,7 @@ import {
   updateMfaPreferences,
 } from '@/api/generated'
 import { ProblemAlert } from '@/components/ProblemAlert'
+import { SecretRevealField } from '@/components/security/SecretRevealField'
 import { StepUpDialog } from '@/components/security/StepUpDialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -463,7 +464,7 @@ export function MfaSection() {
                         <span className="text-sm font-medium">
                           {t('profile.mfa.backupCodesTitle')}
                         </span>
-                        <span className="text-xs text-muted-foreground">
+                        <span className="text-xs text-muted-foreground tabular-nums">
                           {t('profile.mfa.backupCodesDesc', {
                             remaining: status.backup_codes_remaining,
                           })}
@@ -516,27 +517,11 @@ export function MfaSection() {
                 <LocalQrSvg value={enrollData.otpauth_uri} />
               </div>
 
-              <div className="flex flex-col gap-1.5">
-                <Label className="text-xs font-medium">{t('profile.mfa.manualSecretLabel')}</Label>
-                <div className="flex items-center gap-2">
-                  <code className="flex-1 truncate rounded-md border bg-muted/40 px-3 py-2 font-mono text-xs select-all">
-                    {enrollData.secret}
-                  </code>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => void copy('mfa-secret', enrollData.secret)}
-                  >
-                    {isCopied('mfa-secret') ? (
-                      <Check className="size-3.5" />
-                    ) : (
-                      <Copy className="size-3.5" />
-                    )}
-                    {isCopied('mfa-secret') ? t('common.copied') : t('common.copy')}
-                  </Button>
-                </div>
-              </div>
+              <SecretRevealField
+                label={t('profile.mfa.manualSecretLabel')}
+                value={enrollData.secret}
+                copyKey="mfa-secret"
+              />
 
               <div className="flex flex-col gap-1.5">
                 <Label htmlFor="totp-enroll-code" className="text-xs font-medium">
@@ -551,7 +536,9 @@ export function MfaSection() {
                   maxLength={8}
                   value={enrollCode}
                   onChange={(e) => setEnrollCode(e.target.value)}
-                  className="h-10 font-mono text-center text-base tracking-[0.25em]"
+                  dir="ltr"
+                  translate="no"
+                  className="h-10 font-mono tabular-nums text-center text-base tracking-[0.25em]"
                   required
                 />
               </div>
@@ -591,7 +578,9 @@ export function MfaSection() {
                 placeholder="000000"
                 value={disableCode}
                 onChange={(e) => setDisableCode(e.target.value)}
-                className="h-10 font-mono text-center tracking-widest"
+                dir="ltr"
+                translate="no"
+                className="h-10 font-mono tabular-nums text-center tracking-widest"
                 required
               />
             </div>
@@ -673,7 +662,11 @@ export function MfaSection() {
 
           {oneTimeBackupCodes ? (
             <div className="flex flex-col gap-4">
-              <div className="grid grid-cols-2 gap-2 rounded-xl border bg-muted/30 p-3 font-mono text-xs">
+              <div
+                dir="ltr"
+                translate="no"
+                className="grid grid-cols-2 gap-2 rounded-xl border bg-muted/30 p-3 font-mono tabular-nums text-xs"
+              >
                 {oneTimeBackupCodes.map((code) => (
                   <div
                     key={code}

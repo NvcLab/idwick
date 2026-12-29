@@ -302,14 +302,14 @@ export function SignInView({
                   autoComplete="current-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  className="h-11 sm:h-10 pr-11"
+                  className="h-11 sm:h-10 pe-11"
                   required
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword((prev) => !prev)}
                   aria-label={showPassword ? t('login.hidePassword') : t('login.showPassword')}
-                  className="absolute right-1.5 top-1/2 -translate-y-1/2 inline-flex size-9 items-center justify-center rounded-md text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+                  className="absolute end-1.5 top-1/2 -translate-y-1/2 inline-flex size-9 items-center justify-center rounded-md text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
                 >
                   {showPassword ? (
                     <EyeOff className="size-4" aria-hidden="true" />
@@ -331,7 +331,7 @@ export function SignInView({
               ) : null}
               <span>{t('login.signIn')}</span>
               {lastMethod === 'password' ? (
-                <span className="ml-2 rounded-full bg-primary-foreground/15 px-2 py-0.5 text-[10px] font-medium">
+                <span className="ms-2 rounded-full bg-primary-foreground/15 px-2 py-0.5 text-[10px] font-medium">
                   {t('login.lastUsed')}
                 </span>
               ) : null}
@@ -372,7 +372,7 @@ export function SignInView({
                 : t('login.passkeySignIn')}
             </span>
             {lastMethod === 'passkey' ? (
-              <span className="ml-2 rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">
+              <span className="ms-2 rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">
                 {t('login.lastUsed')}
               </span>
             ) : null}
@@ -438,7 +438,7 @@ export function SignInView({
                   <ProviderIcon provider={provider.id} className="size-4 shrink-0" />
                   <span className="truncate">{provider.display_name}</span>
                   {isLast ? (
-                    <span className="absolute -top-2 right-1.5 rounded-full border border-primary/35 bg-card px-1.5 py-px text-[9px] font-medium text-primary shadow-2xs">
+                    <span className="absolute -top-2 end-1.5 rounded-full border border-primary/35 bg-card px-1.5 py-px text-[9px] font-medium text-primary shadow-2xs">
                       {t('login.lastUsed')}
                     </span>
                   ) : null}
@@ -458,7 +458,7 @@ export function SignInView({
                 <ProviderIcon provider="telegram" className="size-4 shrink-0" />
                 <span className="truncate">Telegram</span>
                 {lastMethod === 'telegram' ? (
-                  <span className="absolute -top-2 right-1.5 rounded-full border border-primary/35 bg-card px-1.5 py-px text-[9px] font-medium text-primary shadow-2xs">
+                  <span className="absolute -top-2 end-1.5 rounded-full border border-primary/35 bg-card px-1.5 py-px text-[9px] font-medium text-primary shadow-2xs">
                     {t('login.lastUsed')}
                   </span>
                 ) : null}
@@ -484,6 +484,8 @@ export function SignInView({
               value={inviteCode}
               onChange={(e) => onInviteCodeChange(e.target.value)}
               placeholder={t('login.invite.placeholder')}
+              dir="ltr"
+              translate="no"
               className="h-9 font-mono text-xs"
             />
             <p className="text-[11px] text-muted-foreground">

@@ -46,7 +46,7 @@ export function AuditEventDialog({
     <Sheet open={Boolean(event)} onOpenChange={(open) => !open && onClose()}>
       <SheetContent side="right" className="w-full sm:max-w-lg p-0 flex flex-col">
         <SheetHeader className="p-4 sm:p-6 pb-4 border-b">
-          <SheetTitle className="flex flex-wrap items-center gap-2 pr-8 min-w-0">
+          <SheetTitle className="flex flex-wrap items-center gap-2 pe-8 min-w-0">
             <span>{t('admin.audit.detailTitle')}</span>
             {event ? <AuditEventBadge eventType={event.event_type} /> : null}
           </SheetTitle>
@@ -99,7 +99,7 @@ export function AuditEventDialog({
                   {t('admin.audit.userColumn')}
                 </span>
                 <div className="flex items-center gap-1 min-w-0">
-                  <code className="font-mono break-all sm:truncate" translate="no">
+                  <code dir="ltr" className="font-mono break-all sm:truncate" translate="no">
                     {event.user_id || '—'}
                   </code>
                   {event.user_id ? (
@@ -117,7 +117,7 @@ export function AuditEventDialog({
               </div>
               <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between px-3.5 sm:px-4 py-3 min-w-0">
                 <span className="text-muted-foreground shrink-0">{t('admin.audit.ipColumn')}</span>
-                <code className="font-mono break-all" translate="no">
+                <code dir="ltr" className="font-mono break-all" translate="no">
                   {event.ip_address || '—'}
                 </code>
               </div>
@@ -133,7 +133,7 @@ export function AuditEventDialog({
                     </span>
                   ) : null}
                 </div>
-                <span className="font-mono text-[11px] break-all text-muted-foreground">
+                <span dir="ltr" translate="no" className="font-mono text-[11px] break-all text-muted-foreground">
                   {event.user_agent || '—'}
                 </span>
               </div>
@@ -155,6 +155,7 @@ export function AuditEventDialog({
                 />
               </div>
               <pre
+                dir="ltr"
                 className="w-full max-w-full min-w-0 rounded-xl border bg-muted/40 p-3.5 sm:p-4 font-mono text-xs leading-relaxed overflow-x-auto"
                 translate="no"
               >

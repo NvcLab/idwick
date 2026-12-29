@@ -44,6 +44,8 @@ export function JwtDecoderPanel({ value, onChange }: JwtDecoderPanelProps) {
           <Label htmlFor="jwt-input">{t('admin.tester.jwtInput')}</Label>
           <Textarea
             id="jwt-input"
+            dir="ltr"
+            translate="no"
             rows={4}
             value={value}
             onChange={(event) => onChange(event.target.value)}
@@ -95,6 +97,7 @@ export function JwtDecoderPanel({ value, onChange }: JwtDecoderPanelProps) {
                 />
               </div>
               <pre
+                dir="ltr"
                 className="w-full max-w-full min-w-0 rounded-xl border bg-muted/40 p-3 font-mono text-xs overflow-x-auto"
                 translate="no"
               >
@@ -116,6 +119,7 @@ export function JwtDecoderPanel({ value, onChange }: JwtDecoderPanelProps) {
                 />
               </div>
               <pre
+                dir="ltr"
                 className="w-full max-w-full min-w-0 rounded-xl border bg-muted/40 p-3 font-mono text-xs overflow-x-auto max-h-72"
                 translate="no"
               >

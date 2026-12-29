@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next'
 import { Link, useLocation } from 'react-router'
 import type { ProfileResponse } from '@/api/client'
 import { BrandMark } from '@/components/branding/BrandMark'
+import { EnvironmentBadge } from '@/components/layout/EnvironmentBadge'
 import { ThemeLangMenu } from '@/components/layout/ThemeLangMenu'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Button } from '@/components/ui/button'
@@ -43,7 +44,7 @@ export function AppShell({ profile, children }: AppShellProps) {
       <header className="sticky top-0 z-30 border-b bg-background isolate [transform:translateZ(0)] [backface-visibility:hidden]">
         <a
           href="#main-content"
-          className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-background focus:px-3 focus:py-2 focus:text-sm focus:ring-2 focus:ring-ring"
+          className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:start-2 focus:z-50 focus:rounded-md focus:bg-background focus:px-3 focus:py-2 focus:text-sm focus:ring-2 focus:ring-ring"
         >
           {t('common.skipToContent')}
         </a>
@@ -99,6 +100,7 @@ export function AppShell({ profile, children }: AppShellProps) {
           </div>
 
           <div className="flex items-center gap-1 sm:gap-2 shrink-0">
+            <EnvironmentBadge className="hidden sm:inline-flex" />
             <ThemeLangMenu />
             <span className="hidden sm:block h-4 w-px bg-border" aria-hidden="true" />
 
@@ -109,7 +111,7 @@ export function AppShell({ profile, children }: AppShellProps) {
                     type="button"
                     variant="ghost"
                     size="sm"
-                    className="h-9 sm:h-8 gap-2 rounded-full pl-1 pr-1 sm:pr-2.5"
+                    className="h-9 sm:h-8 gap-2 rounded-full ps-1 pe-1 sm:pe-2.5"
                     aria-label={displayName}
                   />
                 }

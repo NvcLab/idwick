@@ -44,7 +44,7 @@ export function AlreadySignedInCard({ profile, returnTo }: AlreadySignedInCardPr
             )}
           >
             {t('login.continue')}
-            <ArrowRight className="size-3.5" aria-hidden="true" />
+            <ArrowRight className="size-3.5 rtl:rotate-180" aria-hidden="true" />
           </a>
         ) : (
           <Link
@@ -55,7 +55,7 @@ export function AlreadySignedInCard({ profile, returnTo }: AlreadySignedInCardPr
             )}
           >
             {t('login.goToProfile')}
-            <ArrowRight className="size-3.5" aria-hidden="true" />
+            <ArrowRight className="size-3.5 rtl:rotate-180" aria-hidden="true" />
           </Link>
         )}
       </div>
