@@ -7,7 +7,6 @@ use std::time::Duration;
 use arc_swap::ArcSwap;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
-use idwick_core::CoreError;
 use idwick_core::clock::Clock;
 use idwick_core::domain::{
     AuditLogEntry, OUTBOX_TOPIC_AUDIT_EXPORT, OUTBOX_TOPIC_BACKCHANNEL_LOGOUT,
@@ -17,6 +16,7 @@ use idwick_core::domain::{
 use idwick_core::ids::{ClientId, UserId, WebhookEndpointId};
 use idwick_core::ports::{EmailMessage, EmailSender, Storage};
 use idwick_core::secrets::{ExposeSecret, SecretString};
+use idwick_core::{CoreError, GeoIpLookup, NoopGeoIpLookup};
 use idwick_crypto::{KeyManager, hmac_sha256};
 use idwick_oidc::{build_logout_token_claims, sign_logout_token};
 #[cfg(feature = "provider-telegram")]
@@ -90,6 +90,15 @@ struct InviteEmailPayload {
     expires_at: Option<OffsetDateTime>,
 }
 
+struct TelegramSecurityAlertContext<'a> {
+    chat_id: i64,
+    locale: EmailLocale,
+    payload: &'a SecurityAlertNewLoginPayload,
+    location: Option<&'a str>,
+    occurred_display: &'a str,
+    revoke_url: &'a str,
+}
+
 #[derive(Deserialize)]
 struct SecurityAlertNewLoginPayload {
     #[serde(default)]
@@ -157,6 +166,7 @@ pub struct OutboxDispatcher {
     key_manager: Arc<KeyManager>,
     runtime_config: Arc<ArcSwap<RuntimeConfig>>,
     metrics: Arc<Metrics>,
+    geoip: Arc<dyn GeoIpLookup>,
 }
 
 impl OutboxDispatcher {
@@ -174,7 +184,15 @@ impl OutboxDispatcher {
             key_manager,
             runtime_config,
             metrics,
+            geoip: Arc::new(NoopGeoIpLookup),
         }
+    }
+
+    /// Attaches an optional offline [`GeoIpLookup`] provider for enriching login security alerts.
+    #[must_use]
+    pub fn with_geoip(mut self, geoip: Arc<dyn GeoIpLookup>) -> Self {
+        self.geoip = geoip;
+        self
     }
 
     /// Claims up to `outbound.outbox_batch_size` due events via `SELECT ... FOR UPDATE SKIP LOCKED`
@@ -719,6 +737,16 @@ impl OutboxDispatcher {
         let email_enabled = prefs.as_ref().is_none_or(|p| p.new_login_email);
         let telegram_enabled = prefs.as_ref().is_none_or(|p| p.new_login_telegram);
         let locale = EmailLocale::from_hint(payload.locale.as_deref().or(user.locale.as_deref()));
+        let location_locale = payload
+            .locale
+            .as_deref()
+            .or(user.locale.as_deref())
+            .or(Some(locale.as_str()));
+        let resolved_location = crate::geoip::lookup_ip_label(
+            self.geoip.as_ref(),
+            Some(payload.ip_address.as_str()),
+            location_locale,
+        );
         let occurred_display = time::OffsetDateTime::parse(
             &payload.occurred_at,
             &time::format_description::well_known::Rfc3339,
@@ -753,6 +781,7 @@ impl OutboxDispatcher {
                         &runtime.branding.name,
                         &payload.device_summary,
                         &payload.ip_address,
+                        resolved_location.as_deref(),
                         &occurred_display,
                         &payload.sign_in_method,
                         &revoke_url,
@@ -786,11 +815,14 @@ impl OutboxDispatcher {
             && let Err(err) = self
                 .deliver_telegram_security_alert(
                     runtime,
-                    chat_id,
-                    locale,
-                    &payload,
-                    &occurred_display,
-                    &revoke_url,
+                    TelegramSecurityAlertContext {
+                        chat_id,
+                        locale,
+                        payload: &payload,
+                        location: resolved_location.as_deref(),
+                        occurred_display: &occurred_display,
+                        revoke_url: &revoke_url,
+                    },
                 )
                 .await
         {
@@ -807,12 +839,16 @@ impl OutboxDispatcher {
     async fn deliver_telegram_security_alert(
         &self,
         runtime: &RuntimeConfig,
-        chat_id: i64,
-        locale: EmailLocale,
-        payload: &SecurityAlertNewLoginPayload,
-        occurred_display: &str,
-        revoke_url: &str,
+        alert: TelegramSecurityAlertContext<'_>,
     ) -> Result<(), String> {
+        let TelegramSecurityAlertContext {
+            chat_id,
+            locale,
+            payload,
+            location,
+            occurred_display,
+            revoke_url,
+        } = alert;
         #[cfg(not(feature = "provider-telegram"))]
         {
             let _ = (
@@ -820,6 +856,7 @@ impl OutboxDispatcher {
                 chat_id,
                 locale,
                 payload,
+                location,
                 occurred_display,
                 revoke_url,
             );
@@ -876,31 +913,44 @@ impl OutboxDispatcher {
                     .map_err(|err| format!("invalid telegram api_base_url: {err}"))?,
             };
 
+            let clean_location = location.map(str::trim).filter(|s| !s.is_empty());
             let (text, button_label) = match locale {
-                EmailLocale::En => (
-                    format!(
-                        "New sign-in to your {} account\n\nDevice: {}\nIP: {}\nTime: {}\nMethod: {}\n\nIf this wasn't you, revoke this session:\n{}",
-                        runtime.branding.name,
-                        payload.device_summary,
-                        payload.ip_address,
-                        occurred_display,
-                        payload.sign_in_method,
-                        revoke_url
-                    ),
-                    "This wasn't me — revoke session",
-                ),
-                EmailLocale::Ru => (
-                    format!(
-                        "Новый вход в ваш аккаунт {}\n\nУстройство: {}\nIP: {}\nВремя: {}\nСпособ входа: {}\n\nЕсли это были не вы, отзовите сессию:\n{}",
-                        runtime.branding.name,
-                        payload.device_summary,
-                        payload.ip_address,
-                        occurred_display,
-                        payload.sign_in_method,
-                        revoke_url
-                    ),
-                    "Это был не я — отозвать сессию",
-                ),
+                EmailLocale::En => {
+                    let loc_line = clean_location
+                        .map(|loc| format!("\nLocation: {loc}"))
+                        .unwrap_or_default();
+                    (
+                        format!(
+                            "New sign-in to your {} account\n\nDevice: {}\nIP: {}{}\nTime: {}\nMethod: {}\n\nIf this wasn't you, revoke this session:\n{}",
+                            runtime.branding.name,
+                            payload.device_summary,
+                            payload.ip_address,
+                            loc_line,
+                            occurred_display,
+                            payload.sign_in_method,
+                            revoke_url
+                        ),
+                        "This wasn't me — revoke session",
+                    )
+                }
+                EmailLocale::Ru => {
+                    let loc_line = clean_location
+                        .map(|loc| format!("\nМестоположение: {loc}"))
+                        .unwrap_or_default();
+                    (
+                        format!(
+                            "Новый вход в ваш аккаунт {}\n\nУстройство: {}\nIP: {}{}\nВремя: {}\nСпособ входа: {}\n\nЕсли это были не вы, отзовите сессию:\n{}",
+                            runtime.branding.name,
+                            payload.device_summary,
+                            payload.ip_address,
+                            loc_line,
+                            occurred_display,
+                            payload.sign_in_method,
+                            revoke_url
+                        ),
+                        "Это был не я — отозвать сессию",
+                    )
+                }
             };
 
             client

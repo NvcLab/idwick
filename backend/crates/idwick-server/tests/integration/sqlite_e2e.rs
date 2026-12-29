@@ -246,6 +246,7 @@ async fn sqlite_wal_single_container_end_to_end_flows() {
         key_manager,
         oidc,
         providers: Arc::new(ProviderRegistry::new()),
+        geoip: std::sync::Arc::new(idwick_core::NoopGeoIpLookup),
         runtime_config,
         rate_limiter,
         metrics,

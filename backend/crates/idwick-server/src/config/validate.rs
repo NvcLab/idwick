@@ -118,6 +118,17 @@ impl AppConfig {
                 );
             }
         }
+        if let Some(path) = self.geoip.mmdb_path.as_deref()
+            && !path.as_os_str().is_empty()
+        {
+            #[cfg(not(feature = "geoip"))]
+            {
+                anyhow::bail!(
+                    "geoip.mmdb_path (or GEOIP_MMDB_PATH) is set to '{}', but idwick was compiled without the 'geoip' feature",
+                    path.display()
+                );
+            }
+        }
         if self.providers.google.enabled {
             #[cfg(not(feature = "provider-google"))]
             {

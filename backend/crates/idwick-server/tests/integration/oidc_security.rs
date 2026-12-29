@@ -210,6 +210,7 @@ async fn make_harness_with_hooks(
         key_manager: Arc::clone(&key_manager),
         oidc,
         providers,
+        geoip: Arc::new(idwick_core::NoopGeoIpLookup),
         runtime_config,
         rate_limiter,
         metrics: Arc::new(idwick_server::observability::Metrics::new()),

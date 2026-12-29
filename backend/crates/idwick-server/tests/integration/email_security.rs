@@ -90,6 +90,7 @@ async fn setup_email_app(enabled: bool, max_requests: u64) -> EmailTestHarness {
         key_manager,
         oidc,
         providers: Arc::new(ProviderRegistry::new()),
+        geoip: std::sync::Arc::new(idwick_core::NoopGeoIpLookup),
         runtime_config: Arc::new(ArcSwap::from_pointee(runtime_cfg)),
         rate_limiter,
         metrics: Arc::new(Metrics::new()),

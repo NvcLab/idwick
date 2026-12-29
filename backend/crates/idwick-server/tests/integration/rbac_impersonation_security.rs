@@ -86,6 +86,7 @@ async fn setup_env(mode: ImpersonationMode, allow_admin_target: bool) -> TestEnv
         oidc,
         events,
         providers: Arc::new(ProviderRegistry::new()),
+        geoip: std::sync::Arc::new(idwick_core::NoopGeoIpLookup),
         runtime_config: Arc::new(ArcSwap::from_pointee(runtime)),
         rate_limiter,
         metrics: Arc::new(idwick_server::observability::Metrics::new()),

@@ -74,6 +74,7 @@ async fn setup_harness() -> TestHarness {
         key_manager,
         oidc,
         providers: Arc::new(ProviderRegistry::new()),
+        geoip: std::sync::Arc::new(idwick_core::NoopGeoIpLookup),
         runtime_config: Arc::new(ArcSwap::from_pointee(runtime_cfg)),
         rate_limiter,
         metrics: Arc::new(idwick_server::observability::Metrics::new()),

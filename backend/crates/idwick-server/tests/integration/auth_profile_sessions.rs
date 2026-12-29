@@ -313,6 +313,7 @@ async fn setup_harness(
         key_manager,
         oidc,
         providers: Arc::new(registry),
+        geoip: std::sync::Arc::new(idwick_core::NoopGeoIpLookup),
         runtime_config: Arc::new(ArcSwap::from_pointee(runtime)),
         rate_limiter,
         metrics: Arc::new(idwick_server::observability::Metrics::new()),

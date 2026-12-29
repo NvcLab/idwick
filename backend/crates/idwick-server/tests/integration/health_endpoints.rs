@@ -53,6 +53,7 @@ fn make_test_state() -> (AppState, Arc<MemoryStorage>, Arc<MemoryCache>) {
         key_manager,
         oidc,
         providers,
+        geoip: Arc::new(idwick_core::NoopGeoIpLookup),
         runtime_config,
         rate_limiter,
         metrics: Arc::new(idwick_server::observability::Metrics::new()),

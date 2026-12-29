@@ -615,6 +615,7 @@
       "signedInLabel": "Время входа",
       "lastActiveLabel": "Последняя активность",
       "expiresLabel": "Истекает",
+      "locationTooltip": "Примерное местоположение по локальной базе GeoIP",
       "methodPasskey": "Passkey",
       "methodPasskeyMfa": "Passkey + 2FA",
       "methodPassword": "Пароль",

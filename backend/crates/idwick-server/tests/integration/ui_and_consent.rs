@@ -95,6 +95,7 @@ async fn setup_harness(
         key_manager,
         oidc,
         providers: Arc::new(ProviderRegistry::new()),
+        geoip: std::sync::Arc::new(idwick_core::NoopGeoIpLookup),
         runtime_config: runtime_config.clone(),
         rate_limiter,
         metrics: Arc::new(idwick_server::observability::Metrics::new()),

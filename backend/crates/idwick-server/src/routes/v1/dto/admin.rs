@@ -234,6 +234,8 @@ pub struct AdminSessionDto {
     pub browser: Option<String>,
     pub os: Option<String>,
     pub ip_address: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<String>,
     pub amr: Vec<String>,
     pub acr: String,
     #[serde(with = "time::serde::rfc3339")]
@@ -265,6 +267,7 @@ impl From<&Session> for AdminSessionDto {
             browser: parsed.browser,
             os: parsed.os,
             ip_address: session.ip_address.clone(),
+            location: None,
             amr: session.amr.clone(),
             acr: session.acr.clone(),
             auth_time: session.auth_time,
@@ -274,6 +277,14 @@ impl From<&Session> for AdminSessionDto {
             expires_at: session.expires_at,
             revoked_at: session.revoked_at,
         }
+    }
+}
+
+impl AdminSessionDto {
+    #[must_use]
+    pub fn with_location(mut self, location: Option<String>) -> Self {
+        self.location = location;
+        self
     }
 }
 

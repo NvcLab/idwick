@@ -163,6 +163,7 @@ async fn setup_harness() -> StepUpHarness {
         key_manager,
         oidc,
         providers: Arc::new(providers),
+        geoip: std::sync::Arc::new(idwick_core::NoopGeoIpLookup),
         runtime_config: Arc::new(ArcSwap::from_pointee(runtime)),
         rate_limiter,
         metrics: Arc::new(Metrics::new()),

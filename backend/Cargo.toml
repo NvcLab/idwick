@@ -80,6 +80,7 @@ axum = "0.8"
 bytes = "1"
 governor = "0.10"
 ipnet = { version = "2", features = ["serde"] }
+maxminddb = { version = "0.35", default-features = false }
 lettre = { version = "0.11", default-features = false, features = ["tokio1", "tokio1-rustls", "aws-lc-rs", "webpki-roots", "smtp-transport", "builder", "hostname"] }
 prometheus-client = "0.26"
 opentelemetry = { version = "0.33", default-features = false, features = ["trace"] }

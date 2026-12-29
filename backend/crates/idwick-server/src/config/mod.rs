@@ -49,7 +49,7 @@ pub use security::{
 };
 pub use server::{
     BrandingConfig, CacheBackend, CacheConfig, CryptoConfig, DatabaseBackend, DatabaseConfig,
-    DeclarativeOAuthClientConfig, InternalConfig, LanguageOption, MetricsConfig,
+    DeclarativeOAuthClientConfig, GeoIpConfig, InternalConfig, LanguageOption, MetricsConfig,
     ObservabilityConfig, OidcServerConfig, ProxyConfig, RateLimitConfig, ResolvedCacheBackend,
     RetentionConfig, ServerConfig, ValkeyConfig, default_ui_dir, validate_branding,
 };
@@ -74,6 +74,8 @@ pub struct AppConfig {
     pub rate_limit: RateLimitConfig,
     pub retention: RetentionConfig,
     pub observability: ObservabilityConfig,
+    #[serde(default)]
+    pub geoip: GeoIpConfig,
     #[serde(default)]
     pub providers: ProvidersConfig,
     #[serde(default)]

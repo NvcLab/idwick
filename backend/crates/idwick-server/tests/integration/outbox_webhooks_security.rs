@@ -94,6 +94,7 @@ async fn setup_harness(allow_private_ips: bool) -> TestHarness {
         key_manager: key_manager.clone(),
         oidc,
         providers: Arc::new(ProviderRegistry::new()),
+        geoip: std::sync::Arc::new(idwick_core::NoopGeoIpLookup),
         runtime_config: runtime_config.clone(),
         rate_limiter,
         metrics: metrics.clone(),

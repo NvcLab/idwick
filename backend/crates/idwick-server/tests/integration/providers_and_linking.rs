@@ -92,6 +92,7 @@ async fn build_test_app(
         key_manager,
         oidc,
         providers: Arc::new(providers),
+        geoip: Arc::new(idwick_core::NoopGeoIpLookup),
         events,
         clock: Arc::clone(&clock) as Arc<dyn Clock>,
         rate_limiter,

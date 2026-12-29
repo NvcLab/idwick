@@ -206,6 +206,7 @@ async fn setup_harness(mode: AccountDeletionMode, grace_days: u32) -> PrivacyHar
         key_manager,
         oidc,
         providers: Arc::new(ProviderRegistry::new()),
+        geoip: std::sync::Arc::new(idwick_core::NoopGeoIpLookup),
         runtime_config,
         rate_limiter,
         metrics,

@@ -184,3 +184,14 @@ webhook_endpoints:
    ```
 
 Every live import executes inside a single atomic transaction and records a `config.imported` entry in `audit_logs` with safe summary counts (zero secret values).
+
+## Offline GeoIP Enrichment (Optional)
+
+idwick supports optional read-time approximate location enrichment for active sessions (`GET /api/v1/sessions`, `GET /api/v1/admin/users/{id}`), personal security activity (`GET /api/v1/profile/activity`), GDPR exports (`GET /api/v1/profile/export`), and new-login security alerts (Email and Telegram) using a local MaxMind `.mmdb` database.
+
+- **Configuration:** Set `GEOIP_MMDB_PATH=/path/to/GeoLite2-City.mmdb` (or `geoip.mmdb_path` in YAML). When unset, a zero-overhead no-op implementation is used.
+- **Supported formats:** Any valid MaxMind DB v2 `.mmdb` file with city or country records (e.g. `GeoLite2-City`, `DB-IP City Lite`, `GeoLite2-Country`).
+- **Privacy & safety:** Loaded purely in safe Rust (`maxminddb::Reader::open_readfile`, no `unsafe` or `mmap`). Zero outbound HTTP calls, zero automatic database downloads, and zero GeoIP labels in Prometheus `/metrics` or structured error logs. Non-global addresses (loopback, RFC 1918, link-local, CGNAT `100.64.0.0/10`, IPv6 ULA `fc00::/7`, unspecified, broadcast, multicast) are skipped before lookup.
+- **Localization:** Respects `Accept-Language` on API requests and the alert/user locale for Email and Telegram notifications, falling back to English and then ISO country code.
+- **Verification:** `idwick` fails fast on startup if `GEOIP_MMDB_PATH` points to a missing, unreadable, or corrupt file. Run `idwick doctor` to validate the file and print its `database_type`, `ip_version`, and `build_epoch`.
+- **Minimal builds:** Binaries compiled with `--no-default-features` (without the `geoip` Cargo feature) still run when `GEOIP_MMDB_PATH` is unset, and fail fast with a clear message if `GEOIP_MMDB_PATH` is explicitly configured.

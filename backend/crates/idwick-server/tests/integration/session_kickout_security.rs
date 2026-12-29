@@ -122,6 +122,7 @@ async fn setup_harness(backchannel_logout_uri: Option<String>) -> KickoutHarness
         key_manager,
         oidc,
         providers: Arc::new(ProviderRegistry::new()),
+        geoip: std::sync::Arc::new(idwick_core::NoopGeoIpLookup),
         runtime_config,
         rate_limiter,
         metrics,

@@ -212,6 +212,8 @@ pub struct ProfileActivityEntryDto {
     pub occurred_at: OffsetDateTime,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ip_address: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub location: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub device_summary: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -240,11 +242,20 @@ impl From<AuditLogEntry> for ProfileActivityEntryDto {
             category,
             occurred_at: entry.created_at,
             ip_address: entry.ip_address,
+            location: None,
             device_summary,
             provider,
             method,
             reason_code,
         }
+    }
+}
+
+impl ProfileActivityEntryDto {
+    #[must_use]
+    pub fn with_location(mut self, location: Option<String>) -> Self {
+        self.location = location;
+        self
     }
 }
 
@@ -485,8 +496,11 @@ pub async fn revoke_session_by_token(
 pub async fn get_profile_activity(
     State(state): State<AppState>,
     auth: AuthenticatedSession,
+    headers: HeaderMap,
     query: Result<Query<ProfileActivityQuery>, QueryRejection>,
 ) -> Result<Json<ProfileActivityListResponse>, ApiProblem> {
+    let locale =
+        crate::geoip::extract_accept_language_tag(&headers).or(auth.user.locale.as_deref());
     let Query(params) = query.map_err(|_| {
         ApiProblem::bad_request("invalid_query", "invalid activity query parameters")
     })?;
@@ -529,7 +543,14 @@ pub async fn get_profile_activity(
         items: page
             .items
             .into_iter()
-            .map(ProfileActivityEntryDto::from)
+            .map(|entry| {
+                let location = crate::geoip::lookup_ip_label(
+                    state.geoip.as_ref(),
+                    entry.ip_address.as_deref(),
+                    locale,
+                );
+                ProfileActivityEntryDto::from(entry).with_location(location)
+            })
             .collect(),
         total: page.total,
         limit,

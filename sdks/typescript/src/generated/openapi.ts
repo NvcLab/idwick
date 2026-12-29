@@ -398,6 +398,8 @@ export interface AdminSessionDto {
   ip_address?: string | null;
   last_seen_at: string;
   /** @nullable */
+  location?: string | null;
+  /** @nullable */
   os?: string | null;
   /** @nullable */
   revoked_at?: string | null;
@@ -1228,6 +1230,8 @@ export interface ExportedSessionDto {
   ip_address?: string | null;
   last_seen_at: string;
   /** @nullable */
+  location?: string | null;
+  /** @nullable */
   revoked_at?: string | null;
   /** @nullable */
   user_agent?: string | null;
@@ -1853,6 +1857,8 @@ export interface ProfileActivityEntryDto {
   /** @nullable */
   ip_address?: string | null;
   /** @nullable */
+  location?: string | null;
+  /** @nullable */
   method?: string | null;
   occurred_at: string;
   /** @nullable */
@@ -2131,6 +2137,8 @@ export interface SessionDto {
   ip_address?: string | null;
   is_current: boolean;
   last_seen_at: string;
+  /** @nullable */
+  location?: string | null;
   /** @nullable */
   os?: string | null;
   /** @nullable */

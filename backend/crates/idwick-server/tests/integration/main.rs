@@ -12,6 +12,8 @@ mod cli_commands;
 mod device_flow_security;
 mod email_security;
 mod forward_auth_and_internal;
+#[cfg(all(feature = "geoip", feature = "provider-telegram", feature = "sqlite"))]
+mod geoip_security;
 mod health_endpoints;
 mod jwks_endpoint;
 #[cfg(all(feature = "provider-password", feature = "provider-webauthn"))]

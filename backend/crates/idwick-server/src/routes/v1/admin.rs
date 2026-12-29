@@ -904,7 +904,9 @@ pub async fn get_user_detail(
     State(state): State<AppState>,
     _admin: AdminSession,
     path: Result<Path<Uuid>, PathRejection>,
+    headers: HeaderMap,
 ) -> Result<Json<AdminUserDetailResponse>, ApiProblem> {
+    let locale = crate::geoip::extract_accept_language_tag(&headers);
     let user_id = extract_uuid_path(path)?;
     let mut tx = state
         .storage
@@ -933,7 +935,17 @@ pub async fn get_user_detail(
     let normalized = user.normalized_at(now);
     Ok(Json(AdminUserDetailResponse {
         user: ProfileResponse::from_domain(&normalized, &identities),
-        sessions: sessions.iter().map(AdminSessionDto::from).collect(),
+        sessions: sessions
+            .iter()
+            .map(|s| {
+                let location = crate::geoip::lookup_ip_label(
+                    state.geoip.as_ref(),
+                    s.ip_address.as_deref(),
+                    locale,
+                );
+                AdminSessionDto::from(s).with_location(location)
+            })
+            .collect(),
         status: normalized.status.as_str().to_owned(),
         suspended_until: normalized.suspended_until,
         suspended_reason: normalized.suspended_reason,

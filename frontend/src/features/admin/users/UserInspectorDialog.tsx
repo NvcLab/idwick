@@ -6,6 +6,7 @@ import {
   Clock,
   Fingerprint,
   Laptop,
+  MapPin,
   Shield,
   ShieldOff,
   Smartphone,
@@ -39,6 +40,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useClipboard } from '@/hooks/useClipboard'
 import { useProfile } from '@/hooks/useProfile'
 import { formatDateTime, formatRelativeTime } from '@/lib/format'
+import { normalizeLocationLabel } from '@/lib/location'
 import { safeHttpsUrl } from '@/lib/security'
 import { parseUserAgent } from '@/lib/user-agent'
 import { cn } from '@/lib/utils'
@@ -336,6 +338,20 @@ export function UserInspectorDialog({ userId, onClose }: UserInspectorDialogProp
                                   <code className="font-mono break-all" translate="no">
                                     {session.ip_address || '—'}
                                   </code>
+                                  {normalizeLocationLabel(session.location) ? (
+                                    <>
+                                      <span aria-hidden="true" className="text-border">
+                                        ·
+                                      </span>
+                                      <span
+                                        className="inline-flex items-center gap-1"
+                                        title={t('profile.sessions.locationTooltip')}
+                                      >
+                                        <MapPin className="size-3 shrink-0" aria-hidden="true" />
+                                        <span>{normalizeLocationLabel(session.location)}</span>
+                                      </span>
+                                    </>
+                                  ) : null}
                                   <span aria-hidden="true" className="text-border">
                                     ·
                                   </span>

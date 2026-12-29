@@ -444,6 +444,16 @@ pub struct ObservabilityConfig {
     pub otel_traces_sampler_arg: f64,
 }
 
+/// Optional offline MaxMind `.mmdb` GeoIP enrichment configuration.
+///
+/// When `mmdb_path` is `None`, GeoIP enrichment is disabled with zero memory/CPU overhead.
+/// Zero outbound network calls or automatic database downloads are ever performed.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct GeoIpConfig {
+    #[serde(default)]
+    pub mmdb_path: Option<PathBuf>,
+}
+
 /// Declarative OAuth2/OIDC client entry synced idempotently to PostgreSQL at startup.
 ///
 /// Confidential clients provide a pre-hashed `client_secret_hash` wrapped in `SecretString`

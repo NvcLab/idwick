@@ -121,6 +121,11 @@ observability:
   otel_service_name: "idwick"
   otel_traces_sampler_arg: 1.0
 
+# Optional offline MaxMind .mmdb GeoIP enrichment (disabled by default; zero outbound network calls).
+# Overridden by GEOIP_MMDB_PATH. Verify database validity and metadata with `idwick doctor`.
+geoip:
+  mmdb_path: null
+
 # Pluggable identity providers (disabled by default until configured).
 providers:
   google:
