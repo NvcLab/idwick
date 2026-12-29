@@ -53,6 +53,9 @@ crypto:
   # Prefer passing the 256-bit KEK via MASTER_ENCRYPTION_KEY environment variable.
   master_encryption_key: ""
   kek_version: 1
+  # Optional previous KEK versions for zero-downtime `idwick keys rotate-kek`:
+  # previous_encryption_keys:
+  #   1: "<previous-256-bit-key>"
   max_token_ttl_secs: 3600
   key_rotation_buffer_secs: 3600
   jwks_cache_ttl_secs: 60

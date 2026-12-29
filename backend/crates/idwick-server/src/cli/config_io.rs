@@ -1,0 +1,1613 @@
+//! Declarative non-secret configuration export (`idwick config export`) and atomic
+//! validated import (`idwick config import`).
+//!
+//! Security invariants:
+//! - Export NEVER includes secrets, password hashes, signing keys, users, sessions, invites,
+//!   or `audit_logs`.
+//! - Import validates EVERY resource before opening the write transaction (RFC 8252 §7.1
+//!   redirect URIs, strict `http(s)` logout URIs, SSRF guard on outbound URLs & SMTP host,
+//!   governance bounds, duplicate detection, and `schema_version == 1`).
+//! - Existing `oauth_clients`, `webhook_endpoints`, and `email_smtp_config` preserve their
+//!   stored secrets/hashes untouched.
+//! - New confidential `oauth_clients` and new `webhook_endpoints` FAIL CLOSED unless either
+//!   `*_env` is provided or `--generate-missing-secrets` is passed explicitly.
+//! - `--secrets-out` writes generated secrets atomically with `0o600` permissions on Unix.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+
+use anyhow::Context;
+use idwick_core::ExposeSecret;
+use idwick_core::clock::Clock;
+use idwick_core::domain::{
+    AccountDeletionMode, AuditLogEntry, CustomClaimsConfig, DEFAULT_OAUTH_GRANTS,
+    GRANT_AUTHORIZATION_CODE, GRANT_CLIENT_CREDENTIALS, OAuthClient, RegistrationMode,
+    SUPPORTED_OAUTH_GRANTS, SigningAlgorithm, SmtpTlsMode, StoredEmailSmtpConfig,
+    StoredGovernanceSettings, WebhookEndpoint, normalize_allowed_email_domains,
+    normalize_and_validate_email, validate_custom_claims_config, validate_default_acr_values,
+    validate_default_max_age_secs, validate_privacy_deletion_grace_period_days,
+    validate_security_alerts_cooldown_secs, validate_security_alerts_revoke_link_ttl_secs,
+    validate_sensitive_action_max_age_secs, validate_webhook_events,
+};
+use idwick_core::ids::{AuditLogId, ClientId, WebhookEndpointId};
+use idwick_core::ports::{KeyCipher, Storage};
+use idwick_core::secrets::SecretString;
+use idwick_crypto::{generate_opaque_token, hash_client_secret};
+use idwick_oidc::{validate_oauth_redirect_uri_syntax, validate_redirect_uri_syntax};
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use uuid::Uuid;
+
+use crate::config::DEFAULT_SMTP_TIMEOUT_SECS;
+use crate::outbox::{validate_outbound_host, validate_outbound_url};
+
+/// Current supported schema version for `idwick config export` / `import`.
+pub const CONFIG_SCHEMA_VERSION: u32 = 1;
+
+const MAX_CLIENT_NAME_LEN: usize = 128;
+const MAX_REDIRECT_URIS: usize = 50;
+const MAX_ALLOWED_SCOPES: usize = 50;
+const MAX_ENV_SECRET_LEN: usize = 1024;
+
+/// Supported serialization formats for `idwick config export` / `import`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfigExportFormat {
+    Yaml,
+    Json,
+}
+
+impl ConfigExportFormat {
+    /// Infers serialization format from a file extension (defaults to `Yaml`).
+    #[must_use]
+    pub fn from_path_hint(path: &Path) -> Self {
+        match path
+            .extension()
+            .and_then(std::ffi::OsStr::to_str)
+            .map(str::to_ascii_lowercase)
+            .as_deref()
+        {
+            Some("json") => Self::Json,
+            _ => Self::Yaml,
+        }
+    }
+}
+
+/// Top-level versioned declarative configuration document (strictly non-secret on export).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeclarativeInstanceConfig {
+    pub schema_version: u32,
+    #[serde(default)]
+    pub oauth_clients: Vec<ExportedOAuthClient>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub governance_settings: Option<ExportedGovernanceSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email_smtp: Option<ExportedEmailSmtpConfig>,
+    #[serde(default)]
+    pub webhook_endpoints: Vec<ExportedWebhookEndpoint>,
+}
+
+/// Non-secret OAuth2/OIDC client definition for declarative export/import.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExportedOAuthClient {
+    pub client_id: String,
+    pub name: String,
+    #[serde(default)]
+    pub is_public: bool,
+    #[serde(default)]
+    pub redirect_uris: Vec<String>,
+    #[serde(default)]
+    pub post_logout_redirect_uris: Vec<String>,
+    #[serde(default)]
+    pub allowed_scopes: Vec<String>,
+    #[serde(default = "default_oauth_grants")]
+    pub allowed_grants: Vec<String>,
+    #[serde(default)]
+    pub signing_algorithm: SigningAlgorithm,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub backchannel_logout_uri: Option<String>,
+    #[serde(default)]
+    pub backchannel_logout_session_required: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_claims_config: Option<CustomClaimsConfig>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_max_age_secs: Option<u64>,
+    #[serde(default)]
+    pub default_acr_values: Vec<String>,
+    /// Import-only environment variable name containing a client secret for newly created
+    /// confidential clients (NEVER exported).
+    #[serde(default, skip_serializing)]
+    pub client_secret_env: Option<String>,
+}
+
+/// Runtime governance settings override for declarative export/import.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExportedGovernanceSettings {
+    pub registration_mode: RegistrationMode,
+    #[serde(default)]
+    pub allowed_email_domains: Vec<String>,
+    #[serde(default = "default_true")]
+    pub allow_existing_users_outside_domains: bool,
+    pub sensitive_action_max_age_secs: u64,
+    pub security_alerts_enabled: bool,
+    pub security_alerts_revoke_link_ttl_secs: u64,
+    pub security_alerts_cooldown_secs: u64,
+    pub privacy_data_export_enabled: bool,
+    pub privacy_account_deletion_mode: AccountDeletionMode,
+    pub privacy_deletion_grace_period_days: u32,
+}
+
+/// Non-secret SMTP metadata for declarative export/import.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExportedEmailSmtpConfig {
+    pub enabled: bool,
+    pub host: String,
+    pub port: u16,
+    #[serde(default)]
+    pub tls_mode: SmtpTlsMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    pub from_address: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub from_name: Option<String>,
+    #[serde(default = "default_smtp_timeout_secs")]
+    pub timeout_secs: u64,
+    #[serde(default = "default_true")]
+    pub magic_link_enabled: bool,
+    #[serde(default = "default_true")]
+    pub otp_enabled: bool,
+    /// Import-only environment variable name containing an SMTP password (NEVER exported).
+    #[serde(default, skip_serializing)]
+    pub password_env: Option<String>,
+}
+
+/// Non-secret webhook endpoint metadata for declarative export/import.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExportedWebhookEndpoint {
+    pub url: String,
+    pub events: Vec<String>,
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    /// Import-only environment variable name containing the HMAC signing secret for newly
+    /// created webhook endpoints (NEVER exported).
+    #[serde(default, skip_serializing)]
+    pub signing_secret_env: Option<String>,
+}
+
+fn default_oauth_grants() -> Vec<String> {
+    DEFAULT_OAUTH_GRANTS
+        .iter()
+        .map(|g| (*g).to_owned())
+        .collect()
+}
+
+const fn default_true() -> bool {
+    true
+}
+
+const fn default_smtp_timeout_secs() -> u64 {
+    DEFAULT_SMTP_TIMEOUT_SECS
+}
+
+/// Action taken (or planned in `--dry-run`) for a single declarative resource.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResourceDiffAction {
+    Create,
+    Update,
+    Unchanged,
+    Prune,
+}
+
+impl ResourceDiffAction {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Create => "create",
+            Self::Update => "update",
+            Self::Unchanged => "unchanged",
+            Self::Prune => "prune",
+        }
+    }
+}
+
+/// Diff entry for a single named resource (`oauth_clients` or `webhook_endpoints`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResourceDiffItem {
+    pub id: String,
+    pub action: ResourceDiffAction,
+    pub secret_generated: bool,
+}
+
+/// Options controlling `idwick config import`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ConfigImportOptions {
+    pub dry_run: bool,
+    pub prune: bool,
+    pub generate_missing_secrets: bool,
+    pub allow_private_ips: bool,
+}
+
+/// One-time generated secrets returned by `idwick config import --generate-missing-secrets`.
+/// Custom `Debug` redacts all secret values so they can never accidentally leak to logs.
+#[derive(Clone, Default)]
+pub struct GeneratedSecretsOutput {
+    pub oauth_clients: BTreeMap<String, SecretString>,
+    pub webhook_endpoints: BTreeMap<String, SecretString>,
+}
+
+impl GeneratedSecretsOutput {
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.oauth_clients.is_empty() && self.webhook_endpoints.is_empty()
+    }
+
+    #[must_use]
+    pub fn count(&self) -> usize {
+        self.oauth_clients.len() + self.webhook_endpoints.len()
+    }
+
+    /// Serializes generated secrets as pretty JSON for stdout or `--secrets-out`.
+    pub fn to_pretty_json(&self) -> anyhow::Result<String> {
+        let clients: BTreeMap<&str, &str> = self
+            .oauth_clients
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.expose_secret()))
+            .collect();
+        let webhooks: BTreeMap<&str, &str> = self
+            .webhook_endpoints
+            .iter()
+            .map(|(k, v)| (k.as_str(), v.expose_secret()))
+            .collect();
+        serde_json::to_string_pretty(&json!({
+            "oauth_clients": clients,
+            "webhook_endpoints": webhooks,
+        }))
+        .context("failed to serialize generated secrets output")
+    }
+}
+
+impl std::fmt::Debug for GeneratedSecretsOutput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let client_ids: Vec<&str> = self.oauth_clients.keys().map(String::as_str).collect();
+        let webhook_urls: Vec<&str> = self.webhook_endpoints.keys().map(String::as_str).collect();
+        f.debug_struct("GeneratedSecretsOutput")
+            .field("oauth_client_ids", &client_ids)
+            .field("webhook_urls", &webhook_urls)
+            .finish()
+    }
+}
+
+/// Structured diff report returned by `idwick config import`.
+#[derive(Debug, Clone)]
+pub struct ConfigImportReport {
+    pub dry_run: bool,
+    pub prune: bool,
+    pub oauth_clients: Vec<ResourceDiffItem>,
+    pub webhook_endpoints: Vec<ResourceDiffItem>,
+    pub governance_settings: Option<ResourceDiffAction>,
+    pub email_smtp: Option<ResourceDiffAction>,
+    pub generated_secrets: GeneratedSecretsOutput,
+}
+
+impl From<&OAuthClient> for ExportedOAuthClient {
+    fn from(c: &OAuthClient) -> Self {
+        Self {
+            client_id: c.client_id.as_str().to_owned(),
+            name: c.name.clone(),
+            is_public: c.is_public,
+            redirect_uris: c.redirect_uris.clone(),
+            post_logout_redirect_uris: c.post_logout_redirect_uris.clone(),
+            allowed_scopes: c.allowed_scopes.clone(),
+            allowed_grants: c.allowed_grants.clone(),
+            signing_algorithm: c.signing_algorithm,
+            backchannel_logout_uri: c.backchannel_logout_uri.clone(),
+            backchannel_logout_session_required: c.backchannel_logout_session_required,
+            custom_claims_config: c.custom_claims_config.clone(),
+            default_max_age_secs: c.default_max_age_secs,
+            default_acr_values: c.default_acr_values.clone(),
+            client_secret_env: None,
+        }
+    }
+}
+
+impl From<&StoredGovernanceSettings> for ExportedGovernanceSettings {
+    fn from(g: &StoredGovernanceSettings) -> Self {
+        Self {
+            registration_mode: g.registration_mode,
+            allowed_email_domains: g.allowed_email_domains.clone(),
+            allow_existing_users_outside_domains: g.allow_existing_users_outside_domains,
+            sensitive_action_max_age_secs: g.sensitive_action_max_age_secs,
+            security_alerts_enabled: g.security_alerts_enabled,
+            security_alerts_revoke_link_ttl_secs: g.security_alerts_revoke_link_ttl_secs,
+            security_alerts_cooldown_secs: g.security_alerts_cooldown_secs,
+            privacy_data_export_enabled: g.privacy_data_export_enabled,
+            privacy_account_deletion_mode: g.privacy_account_deletion_mode,
+            privacy_deletion_grace_period_days: g.privacy_deletion_grace_period_days,
+        }
+    }
+}
+
+impl From<&StoredEmailSmtpConfig> for ExportedEmailSmtpConfig {
+    fn from(s: &StoredEmailSmtpConfig) -> Self {
+        Self {
+            enabled: s.enabled,
+            host: s.host.clone(),
+            port: s.port,
+            tls_mode: s.tls_mode,
+            username: s.username.clone(),
+            from_address: s.from_address.clone(),
+            from_name: s.from_name.clone(),
+            timeout_secs: s.timeout_secs,
+            magic_link_enabled: s.magic_link_enabled,
+            otp_enabled: s.otp_enabled,
+            password_env: None,
+        }
+    }
+}
+
+impl From<&WebhookEndpoint> for ExportedWebhookEndpoint {
+    fn from(w: &WebhookEndpoint) -> Self {
+        Self {
+            url: w.url.clone(),
+            events: w.events.clone(),
+            enabled: w.enabled,
+            signing_secret_env: None,
+        }
+    }
+}
+
+/// Exports strictly non-secret instance configuration deterministically sorted for GitOps diffs.
+pub async fn export_config_cli(storage: &dyn Storage) -> anyhow::Result<DeclarativeInstanceConfig> {
+    let mut tx = storage
+        .begin()
+        .await
+        .map_err(|err| anyhow::anyhow!("failed to start config export transaction: {err}"))?;
+
+    let mut clients = tx
+        .list_oauth_clients()
+        .await
+        .map_err(|err| anyhow::anyhow!("failed to list oauth_clients: {err}"))?;
+    clients.sort_by(|a, b| a.client_id.as_str().cmp(b.client_id.as_str()));
+
+    let governance = tx
+        .get_governance_settings()
+        .await
+        .map_err(|err| anyhow::anyhow!("failed to load governance_settings: {err}"))?;
+
+    let email_smtp = tx
+        .get_email_smtp_config()
+        .await
+        .map_err(|err| anyhow::anyhow!("failed to load email_smtp_config: {err}"))?;
+
+    let mut webhooks = tx
+        .list_webhook_endpoints()
+        .await
+        .map_err(|err| anyhow::anyhow!("failed to list webhook_endpoints: {err}"))?;
+    webhooks.sort_by(|a, b| a.url.cmp(&b.url).then_with(|| a.id.cmp(&b.id)));
+
+    tx.commit()
+        .await
+        .map_err(|err| anyhow::anyhow!("failed to commit config export read tx: {err}"))?;
+
+    Ok(DeclarativeInstanceConfig {
+        schema_version: CONFIG_SCHEMA_VERSION,
+        oauth_clients: clients.iter().map(ExportedOAuthClient::from).collect(),
+        governance_settings: governance.as_ref().map(ExportedGovernanceSettings::from),
+        email_smtp: email_smtp.as_ref().map(ExportedEmailSmtpConfig::from),
+        webhook_endpoints: webhooks.iter().map(ExportedWebhookEndpoint::from).collect(),
+    })
+}
+
+/// Serializes a declarative config document as YAML or pretty JSON.
+pub fn serialize_config(
+    config: &DeclarativeInstanceConfig,
+    format: ConfigExportFormat,
+) -> anyhow::Result<String> {
+    match format {
+        ConfigExportFormat::Yaml => serde_saphyr::to_string(config)
+            .context("failed to serialize declarative config as YAML"),
+        ConfigExportFormat::Json => serde_json::to_string_pretty(config)
+            .context("failed to serialize declarative config as JSON"),
+    }
+}
+
+/// Parses a YAML or JSON declarative config document, auto-detecting format and enforcing
+/// `schema_version == 1`.
+pub fn parse_declarative_config(
+    raw: &str,
+    format_hint: Option<ConfigExportFormat>,
+) -> anyhow::Result<DeclarativeInstanceConfig> {
+    let trimmed = raw.trim_start();
+    let format = format_hint.unwrap_or_else(|| {
+        if trimmed.starts_with('{') {
+            ConfigExportFormat::Json
+        } else {
+            ConfigExportFormat::Yaml
+        }
+    });
+
+    let parsed: DeclarativeInstanceConfig = match format {
+        ConfigExportFormat::Json => serde_json::from_str(raw)
+            .context("failed to parse declarative JSON config (check schema and unknown fields)")?,
+        ConfigExportFormat::Yaml => serde_saphyr::from_str(raw)
+            .context("failed to parse declarative YAML config (check schema and unknown fields)")?,
+    };
+
+    if parsed.schema_version != CONFIG_SCHEMA_VERSION {
+        anyhow::bail!(
+            "unsupported declarative config schema_version {} (expected {CONFIG_SCHEMA_VERSION})",
+            parsed.schema_version
+        );
+    }
+
+    Ok(parsed)
+}
+
+/// Imports declarative configuration using process environment variables for `*_env` secret pointers.
+pub async fn import_config_cli(
+    storage: &dyn Storage,
+    cipher: &dyn KeyCipher,
+    clock: &dyn Clock,
+    raw_config: &str,
+    format_hint: Option<ConfigExportFormat>,
+    opts: &ConfigImportOptions,
+) -> anyhow::Result<ConfigImportReport> {
+    import_config_cli_with_env(
+        storage,
+        cipher,
+        clock,
+        raw_config,
+        format_hint,
+        opts,
+        |var_name| std::env::var(var_name).ok(),
+    )
+    .await
+}
+
+struct ValidatedClientSpec {
+    client_id: ClientId,
+    name: String,
+    is_public: bool,
+    redirect_uris: Vec<String>,
+    post_logout_redirect_uris: Vec<String>,
+    allowed_scopes: Vec<String>,
+    allowed_grants: Vec<String>,
+    signing_algorithm: SigningAlgorithm,
+    backchannel_logout_uri: Option<String>,
+    backchannel_logout_session_required: bool,
+    custom_claims_config: Option<CustomClaimsConfig>,
+    default_max_age_secs: Option<u64>,
+    default_acr_values: Vec<String>,
+    client_secret_env: Option<String>,
+}
+
+struct ValidatedWebhookSpec {
+    url: String,
+    events: Vec<String>,
+    enabled: bool,
+    signing_secret_env: Option<String>,
+}
+
+struct ValidatedSmtpSpec {
+    enabled: bool,
+    host: String,
+    port: u16,
+    tls_mode: SmtpTlsMode,
+    username: Option<String>,
+    from_address: String,
+    from_name: Option<String>,
+    timeout_secs: u64,
+    magic_link_enabled: bool,
+    otp_enabled: bool,
+    password_env: Option<String>,
+}
+
+fn validate_client_uris(
+    uris: &[String],
+    field_name: &str,
+    require_non_empty: bool,
+    allow_native_reverse_dns: bool,
+    client_id: &str,
+) -> anyhow::Result<Vec<String>> {
+    if require_non_empty && uris.is_empty() {
+        anyhow::bail!("oauth client '{client_id}': {field_name} must contain at least one URI");
+    }
+    if uris.len() > MAX_REDIRECT_URIS {
+        anyhow::bail!(
+            "oauth client '{client_id}': {field_name} must not exceed {MAX_REDIRECT_URIS} entries"
+        );
+    }
+    let mut validated = Vec::with_capacity(uris.len());
+    for uri in uris {
+        if uri.contains('*') {
+            anyhow::bail!(
+                "oauth client '{client_id}': {field_name} entry '{uri}' must not contain wildcards"
+            );
+        }
+        let syntax_res = if allow_native_reverse_dns {
+            validate_oauth_redirect_uri_syntax(uri)
+        } else {
+            validate_redirect_uri_syntax(uri)
+        };
+        syntax_res.map_err(|err| {
+            anyhow::anyhow!("oauth client '{client_id}': invalid {field_name} '{uri}': {err}")
+        })?;
+        if !validated.iter().any(|existing: &String| existing == uri) {
+            validated.push(uri.clone());
+        }
+    }
+    Ok(validated)
+}
+
+fn validate_client_scopes(
+    scopes: &[String],
+    default_openid: bool,
+    client_id: &str,
+) -> anyhow::Result<Vec<String>> {
+    if scopes.len() > MAX_ALLOWED_SCOPES {
+        anyhow::bail!(
+            "oauth client '{client_id}': allowed_scopes must not exceed {MAX_ALLOWED_SCOPES} entries"
+        );
+    }
+    let mut out = Vec::with_capacity(scopes.len());
+    for scope in scopes {
+        let trimmed = scope.trim();
+        if trimmed.is_empty()
+            || trimmed.len() > 64
+            || !trimmed
+                .bytes()
+                .all(|b| b.is_ascii_graphic() && !b.is_ascii_whitespace())
+        {
+            anyhow::bail!("oauth client '{client_id}': invalid scope token '{scope}'");
+        }
+        if !out.iter().any(|existing: &String| existing == trimmed) {
+            out.push(trimmed.to_owned());
+        }
+    }
+    if default_openid && out.is_empty() {
+        out.push("openid".to_owned());
+    }
+    Ok(out)
+}
+
+fn validate_client_grants(
+    grants: &[String],
+    is_public: bool,
+    client_id: &str,
+) -> anyhow::Result<Vec<String>> {
+    if grants.is_empty() {
+        anyhow::bail!(
+            "oauth client '{client_id}': allowed_grants must contain at least one grant type"
+        );
+    }
+    let mut out = Vec::with_capacity(grants.len());
+    for grant in grants {
+        let trimmed = grant.trim();
+        if !SUPPORTED_OAUTH_GRANTS.contains(&trimmed) {
+            anyhow::bail!("oauth client '{client_id}': unsupported grant type '{grant}'");
+        }
+        if !out.iter().any(|existing: &String| existing == trimmed) {
+            out.push(trimmed.to_owned());
+        }
+    }
+    if is_public && out.iter().any(|g| g == GRANT_CLIENT_CREDENTIALS) {
+        anyhow::bail!(
+            "oauth client '{client_id}': public clients cannot enable the client_credentials grant"
+        );
+    }
+    Ok(out)
+}
+
+fn validate_env_var_name(raw: &str, context_label: &str) -> anyhow::Result<String> {
+    let trimmed = raw.trim();
+    let valid = !trimmed.is_empty()
+        && trimmed.len() <= 128
+        && trimmed
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    if !valid {
+        anyhow::bail!("{context_label}: invalid environment variable name '{raw}'");
+    }
+    Ok(trimmed.to_owned())
+}
+
+fn read_env_secret<F>(
+    env_lookup: &F,
+    var_name: &str,
+    context_label: &str,
+) -> anyhow::Result<SecretString>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    let raw = env_lookup(var_name).ok_or_else(|| {
+        anyhow::anyhow!("{context_label}: environment variable '{var_name}' is not set")
+    })?;
+    if raw.is_empty() || raw.len() > MAX_ENV_SECRET_LEN || raw.chars().any(char::is_control) {
+        anyhow::bail!(
+            "{context_label}: environment variable '{var_name}' must be a non-empty printable secret (<= {MAX_ENV_SECRET_LEN} bytes)"
+        );
+    }
+    Ok(SecretString::from(raw))
+}
+
+fn validate_clients(
+    clients: &[ExportedOAuthClient],
+    allow_private_ips: bool,
+) -> anyhow::Result<Vec<ValidatedClientSpec>> {
+    let mut seen_ids = BTreeSet::new();
+    let mut validated = Vec::with_capacity(clients.len());
+
+    for raw in clients {
+        let client_id = ClientId::new(&raw.client_id)
+            .map_err(|err| anyhow::anyhow!("invalid client_id '{}': {err}", raw.client_id))?;
+        if !seen_ids.insert(client_id.as_str().to_owned()) {
+            anyhow::bail!(
+                "duplicate oauth client_id '{}' in config",
+                client_id.as_str()
+            );
+        }
+
+        let name = raw.name.trim();
+        if name.len() > MAX_CLIENT_NAME_LEN || name.chars().any(char::is_control) {
+            anyhow::bail!(
+                "oauth client '{}': name must be <= {MAX_CLIENT_NAME_LEN} printable bytes",
+                client_id.as_str()
+            );
+        }
+
+        let allowed_grants =
+            validate_client_grants(&raw.allowed_grants, raw.is_public, client_id.as_str())?;
+        let has_auth_code = allowed_grants.iter().any(|g| g == GRANT_AUTHORIZATION_CODE);
+
+        let redirect_uris = validate_client_uris(
+            &raw.redirect_uris,
+            "redirect_uris",
+            has_auth_code,
+            true,
+            client_id.as_str(),
+        )?;
+        let post_logout_redirect_uris = validate_client_uris(
+            &raw.post_logout_redirect_uris,
+            "post_logout_redirect_uris",
+            false,
+            false,
+            client_id.as_str(),
+        )?;
+
+        let backchannel_logout_uri = match raw.backchannel_logout_uri.as_deref() {
+            Some(uri) if !uri.trim().is_empty() => {
+                let trimmed = uri.trim();
+                if trimmed.contains('*') {
+                    anyhow::bail!(
+                        "oauth client '{}': backchannel_logout_uri must not contain wildcards",
+                        client_id.as_str()
+                    );
+                }
+                validate_redirect_uri_syntax(trimmed).map_err(|err| {
+                    anyhow::anyhow!(
+                        "oauth client '{}': invalid backchannel_logout_uri: {err}",
+                        client_id.as_str()
+                    )
+                })?;
+                validate_outbound_url(trimmed, allow_private_ips).map_err(|err| {
+                    anyhow::anyhow!(
+                        "oauth client '{}': backchannel_logout_uri failed SSRF check: {err}",
+                        client_id.as_str()
+                    )
+                })?;
+                Some(trimmed.to_owned())
+            }
+            _ => None,
+        };
+
+        let allowed_scopes =
+            validate_client_scopes(&raw.allowed_scopes, has_auth_code, client_id.as_str())?;
+
+        if let Some(ref cfg) = raw.custom_claims_config {
+            validate_custom_claims_config(cfg).map_err(|err| {
+                anyhow::anyhow!(
+                    "oauth client '{}': invalid custom_claims_config: {err}",
+                    client_id.as_str()
+                )
+            })?;
+        }
+
+        let default_max_age_secs = validate_default_max_age_secs(raw.default_max_age_secs)
+            .map_err(|err| {
+                anyhow::anyhow!(
+                    "oauth client '{}': invalid default_max_age_secs: {err}",
+                    client_id.as_str()
+                )
+            })?;
+        let default_acr_values =
+            validate_default_acr_values(&raw.default_acr_values).map_err(|err| {
+                anyhow::anyhow!(
+                    "oauth client '{}': invalid default_acr_values: {err}",
+                    client_id.as_str()
+                )
+            })?;
+
+        let client_secret_env = match raw.client_secret_env.as_deref() {
+            Some(var) if raw.is_public => {
+                anyhow::bail!(
+                    "public oauth client '{}' must not specify client_secret_env ('{var}')",
+                    client_id.as_str()
+                );
+            }
+            Some(var) => Some(validate_env_var_name(
+                var,
+                &format!("oauth client '{}'", client_id.as_str()),
+            )?),
+            None => None,
+        };
+
+        validated.push(ValidatedClientSpec {
+            client_id,
+            name: name.to_owned(),
+            is_public: raw.is_public,
+            redirect_uris,
+            post_logout_redirect_uris,
+            allowed_scopes,
+            allowed_grants,
+            signing_algorithm: raw.signing_algorithm,
+            backchannel_logout_uri,
+            backchannel_logout_session_required: raw.backchannel_logout_session_required,
+            custom_claims_config: raw.custom_claims_config.clone(),
+            default_max_age_secs,
+            default_acr_values,
+            client_secret_env,
+        });
+    }
+
+    Ok(validated)
+}
+
+fn validate_governance(
+    raw: &ExportedGovernanceSettings,
+) -> anyhow::Result<ExportedGovernanceSettings> {
+    let allowed_email_domains = normalize_allowed_email_domains(&raw.allowed_email_domains)
+        .map_err(|err| anyhow::anyhow!("governance_settings: {err}"))?;
+    let sensitive_action_max_age_secs =
+        validate_sensitive_action_max_age_secs(raw.sensitive_action_max_age_secs)
+            .map_err(|err| anyhow::anyhow!("governance_settings: {err}"))?;
+    let security_alerts_revoke_link_ttl_secs =
+        validate_security_alerts_revoke_link_ttl_secs(raw.security_alerts_revoke_link_ttl_secs)
+            .map_err(|err| anyhow::anyhow!("governance_settings: {err}"))?;
+    let security_alerts_cooldown_secs =
+        validate_security_alerts_cooldown_secs(raw.security_alerts_cooldown_secs)
+            .map_err(|err| anyhow::anyhow!("governance_settings: {err}"))?;
+    let privacy_deletion_grace_period_days =
+        validate_privacy_deletion_grace_period_days(raw.privacy_deletion_grace_period_days)
+            .map_err(|err| anyhow::anyhow!("governance_settings: {err}"))?;
+
+    Ok(ExportedGovernanceSettings {
+        registration_mode: raw.registration_mode,
+        allowed_email_domains,
+        allow_existing_users_outside_domains: raw.allow_existing_users_outside_domains,
+        sensitive_action_max_age_secs,
+        security_alerts_enabled: raw.security_alerts_enabled,
+        security_alerts_revoke_link_ttl_secs,
+        security_alerts_cooldown_secs,
+        privacy_data_export_enabled: raw.privacy_data_export_enabled,
+        privacy_account_deletion_mode: raw.privacy_account_deletion_mode,
+        privacy_deletion_grace_period_days,
+    })
+}
+
+fn validate_smtp(
+    raw: &ExportedEmailSmtpConfig,
+    allow_private_ips: bool,
+) -> anyhow::Result<ValidatedSmtpSpec> {
+    let host = raw.host.trim();
+    if host.is_empty()
+        || host.len() > 255
+        || host.chars().any(|c| c.is_control() || c.is_whitespace())
+    {
+        anyhow::bail!("email_smtp.host must be a valid non-empty hostname without whitespace");
+    }
+    validate_outbound_host(host, allow_private_ips)
+        .map_err(|err| anyhow::anyhow!("email_smtp.host failed SSRF check: {err}"))?;
+    if raw.port == 0 {
+        anyhow::bail!("email_smtp.port must be between 1 and 65535");
+    }
+    let from_address = normalize_and_validate_email(&raw.from_address)
+        .map_err(|err| anyhow::anyhow!("email_smtp.from_address: {err}"))?;
+    let from_name = raw
+        .from_name
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            if s.len() > 128 || s.chars().any(char::is_control) {
+                anyhow::bail!("email_smtp.from_name must be <= 128 printable characters");
+            }
+            Ok(s.to_owned())
+        })
+        .transpose()?;
+    let username = raw
+        .username
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            if s.len() > 256 || s.chars().any(char::is_control) {
+                anyhow::bail!("email_smtp.username must be <= 256 printable characters");
+            }
+            Ok(s.to_owned())
+        })
+        .transpose()?;
+    if raw.timeout_secs == 0 || raw.timeout_secs > 120 {
+        anyhow::bail!("email_smtp.timeout_secs must be between 1 and 120");
+    }
+    let password_env = raw
+        .password_env
+        .as_deref()
+        .map(|v| validate_env_var_name(v, "email_smtp.password_env"))
+        .transpose()?;
+
+    Ok(ValidatedSmtpSpec {
+        enabled: raw.enabled,
+        host: host.to_owned(),
+        port: raw.port,
+        tls_mode: raw.tls_mode,
+        username,
+        from_address,
+        from_name,
+        timeout_secs: raw.timeout_secs,
+        magic_link_enabled: raw.magic_link_enabled,
+        otp_enabled: raw.otp_enabled,
+        password_env,
+    })
+}
+
+fn validate_webhooks(
+    webhooks: &[ExportedWebhookEndpoint],
+    allow_private_ips: bool,
+) -> anyhow::Result<Vec<ValidatedWebhookSpec>> {
+    let mut seen_urls = BTreeSet::new();
+    let mut validated = Vec::with_capacity(webhooks.len());
+
+    for raw in webhooks {
+        let parsed_url = validate_outbound_url(&raw.url, allow_private_ips)
+            .map_err(|err| anyhow::anyhow!("webhook '{}': {err}", raw.url))?;
+        let canonical_url = parsed_url.to_string();
+        if !seen_urls.insert(canonical_url.clone()) {
+            anyhow::bail!("duplicate webhook_endpoints url '{canonical_url}' in config");
+        }
+        let events = validate_webhook_events(&raw.events)
+            .map_err(|err| anyhow::anyhow!("webhook '{canonical_url}': {err}"))?;
+        let signing_secret_env = raw
+            .signing_secret_env
+            .as_deref()
+            .map(|v| validate_env_var_name(v, &format!("webhook '{canonical_url}'")))
+            .transpose()?;
+        validated.push(ValidatedWebhookSpec {
+            url: canonical_url,
+            events,
+            enabled: raw.enabled,
+            signing_secret_env,
+        });
+    }
+
+    Ok(validated)
+}
+
+fn client_metadata_matches(existing: &OAuthClient, spec: &ValidatedClientSpec) -> bool {
+    existing.name == spec.name
+        && existing.is_public == spec.is_public
+        && existing.redirect_uris == spec.redirect_uris
+        && existing.post_logout_redirect_uris == spec.post_logout_redirect_uris
+        && existing.allowed_scopes == spec.allowed_scopes
+        && existing.allowed_grants == spec.allowed_grants
+        && existing.signing_algorithm == spec.signing_algorithm
+        && existing.backchannel_logout_uri == spec.backchannel_logout_uri
+        && existing.backchannel_logout_session_required == spec.backchannel_logout_session_required
+        && existing.custom_claims_config == spec.custom_claims_config
+        && existing.default_max_age_secs == spec.default_max_age_secs
+        && existing.default_acr_values == spec.default_acr_values
+}
+
+fn governance_matches(
+    existing: &StoredGovernanceSettings,
+    spec: &ExportedGovernanceSettings,
+) -> bool {
+    existing.registration_mode == spec.registration_mode
+        && existing.allowed_email_domains == spec.allowed_email_domains
+        && existing.allow_existing_users_outside_domains
+            == spec.allow_existing_users_outside_domains
+        && existing.sensitive_action_max_age_secs == spec.sensitive_action_max_age_secs
+        && existing.security_alerts_enabled == spec.security_alerts_enabled
+        && existing.security_alerts_revoke_link_ttl_secs
+            == spec.security_alerts_revoke_link_ttl_secs
+        && existing.security_alerts_cooldown_secs == spec.security_alerts_cooldown_secs
+        && existing.privacy_data_export_enabled == spec.privacy_data_export_enabled
+        && existing.privacy_account_deletion_mode == spec.privacy_account_deletion_mode
+        && existing.privacy_deletion_grace_period_days == spec.privacy_deletion_grace_period_days
+}
+
+fn smtp_metadata_matches(existing: &StoredEmailSmtpConfig, spec: &ValidatedSmtpSpec) -> bool {
+    existing.enabled == spec.enabled
+        && existing.host == spec.host
+        && existing.port == spec.port
+        && existing.tls_mode == spec.tls_mode
+        && existing.username == spec.username
+        && existing.from_address == spec.from_address
+        && existing.from_name == spec.from_name
+        && existing.timeout_secs == spec.timeout_secs
+        && existing.magic_link_enabled == spec.magic_link_enabled
+        && existing.otp_enabled == spec.otp_enabled
+}
+
+/// Imports declarative configuration using a caller-supplied environment lookup function
+/// (allowing deterministic, parallel-safe tests without mutating process env vars).
+pub async fn import_config_cli_with_env<F>(
+    storage: &dyn Storage,
+    cipher: &dyn KeyCipher,
+    clock: &dyn Clock,
+    raw_config: &str,
+    format_hint: Option<ConfigExportFormat>,
+    opts: &ConfigImportOptions,
+    env_lookup: F,
+) -> anyhow::Result<ConfigImportReport>
+where
+    F: Fn(&str) -> Option<String>,
+{
+    // Phase 1: Parse and validate EVERYTHING before touching the database.
+    let parsed = parse_declarative_config(raw_config, format_hint)?;
+    let validated_clients = validate_clients(&parsed.oauth_clients, opts.allow_private_ips)?;
+    let validated_governance = parsed
+        .governance_settings
+        .as_ref()
+        .map(validate_governance)
+        .transpose()?;
+    let validated_smtp = parsed
+        .email_smtp
+        .as_ref()
+        .map(|s| validate_smtp(s, opts.allow_private_ips))
+        .transpose()?;
+    let validated_webhooks = validate_webhooks(&parsed.webhook_endpoints, opts.allow_private_ips)?;
+
+    // Validate SMTP password_env early if specified.
+    let smtp_env_password = match validated_smtp
+        .as_ref()
+        .and_then(|s| s.password_env.as_deref())
+    {
+        Some(var_name) => Some(read_env_secret(&env_lookup, var_name, "email_smtp")?),
+        None => None,
+    };
+
+    // Phase 2: Snapshot existing DB state (read-only) to compute exact diff and enforce
+    // fail-closed secret policy before opening the write transaction.
+    let (existing_clients, existing_governance, existing_smtp, existing_webhooks) =
+        {
+            let mut tx = storage
+                .begin()
+                .await
+                .map_err(|err| anyhow::anyhow!("failed to start config import read tx: {err}"))?;
+            let clients = tx
+                .list_oauth_clients()
+                .await
+                .map_err(|err| anyhow::anyhow!("failed to load existing oauth_clients: {err}"))?;
+            let gov = tx.get_governance_settings().await.map_err(|err| {
+                anyhow::anyhow!("failed to load existing governance_settings: {err}")
+            })?;
+            let smtp = tx.get_email_smtp_config().await.map_err(|err| {
+                anyhow::anyhow!("failed to load existing email_smtp_config: {err}")
+            })?;
+            let webhooks = tx.list_webhook_endpoints().await.map_err(|err| {
+                anyhow::anyhow!("failed to load existing webhook_endpoints: {err}")
+            })?;
+            tx.commit()
+                .await
+                .map_err(|err| anyhow::anyhow!("failed to finish config import read tx: {err}"))?;
+            (clients, gov, smtp, webhooks)
+        };
+
+    let existing_clients_map: BTreeMap<String, OAuthClient> = existing_clients
+        .into_iter()
+        .map(|c| (c.client_id.as_str().to_owned(), c))
+        .collect();
+    let existing_webhooks_map: BTreeMap<String, WebhookEndpoint> = existing_webhooks
+        .into_iter()
+        .map(|w| (w.url.clone(), w))
+        .collect();
+
+    // Validate secret policy for every client and webhook before mutating anything.
+    let mut client_env_secrets: BTreeMap<String, SecretString> = BTreeMap::new();
+    let mut client_diffs: Vec<ResourceDiffItem> = Vec::new();
+    let mut desired_client_ids: BTreeSet<String> = BTreeSet::new();
+
+    for spec in &validated_clients {
+        let cid = spec.client_id.as_str().to_owned();
+        desired_client_ids.insert(cid.clone());
+
+        match existing_clients_map.get(&cid) {
+            Some(existing) => {
+                let needs_new_secret = !spec.is_public && existing.client_secret_hash.is_none();
+                let mut will_generate = false;
+                if needs_new_secret {
+                    if let Some(ref var_name) = spec.client_secret_env {
+                        let secret = read_env_secret(
+                            &env_lookup,
+                            var_name,
+                            &format!("oauth client '{cid}'"),
+                        )?;
+                        client_env_secrets.insert(cid.clone(), secret);
+                    } else if opts.generate_missing_secrets {
+                        will_generate = true;
+                    } else {
+                        anyhow::bail!(
+                            "confidential oauth client '{cid}' has no existing client_secret_hash and no client_secret_env; set client_secret_env or pass --generate-missing-secrets"
+                        );
+                    }
+                }
+                let action = if client_metadata_matches(existing, spec) && !needs_new_secret {
+                    ResourceDiffAction::Unchanged
+                } else {
+                    ResourceDiffAction::Update
+                };
+                client_diffs.push(ResourceDiffItem {
+                    id: cid,
+                    action,
+                    secret_generated: will_generate,
+                });
+            }
+            None => {
+                let mut will_generate = false;
+                if !spec.is_public {
+                    if let Some(ref var_name) = spec.client_secret_env {
+                        let secret = read_env_secret(
+                            &env_lookup,
+                            var_name,
+                            &format!("oauth client '{cid}'"),
+                        )?;
+                        client_env_secrets.insert(cid.clone(), secret);
+                    } else if opts.generate_missing_secrets {
+                        will_generate = true;
+                    } else {
+                        anyhow::bail!(
+                            "new confidential oauth client '{cid}' has no client_secret_env configured; set client_secret_env or pass --generate-missing-secrets"
+                        );
+                    }
+                }
+                client_diffs.push(ResourceDiffItem {
+                    id: cid,
+                    action: ResourceDiffAction::Create,
+                    secret_generated: will_generate,
+                });
+            }
+        }
+    }
+
+    let mut prune_client_ids: Vec<ClientId> = Vec::new();
+    if opts.prune {
+        for (cid, client) in &existing_clients_map {
+            if !desired_client_ids.contains(cid) {
+                prune_client_ids.push(client.client_id.clone());
+                client_diffs.push(ResourceDiffItem {
+                    id: cid.clone(),
+                    action: ResourceDiffAction::Prune,
+                    secret_generated: false,
+                });
+            }
+        }
+    }
+
+    let mut webhook_env_secrets: BTreeMap<String, SecretString> = BTreeMap::new();
+    let mut webhook_diffs: Vec<ResourceDiffItem> = Vec::new();
+    let mut desired_webhook_urls: BTreeSet<String> = BTreeSet::new();
+
+    for spec in &validated_webhooks {
+        desired_webhook_urls.insert(spec.url.clone());
+
+        match existing_webhooks_map.get(&spec.url) {
+            Some(existing) => {
+                let action = if existing.events == spec.events && existing.enabled == spec.enabled {
+                    ResourceDiffAction::Unchanged
+                } else {
+                    ResourceDiffAction::Update
+                };
+                webhook_diffs.push(ResourceDiffItem {
+                    id: spec.url.clone(),
+                    action,
+                    secret_generated: false,
+                });
+            }
+            None => {
+                let mut will_generate = false;
+                if let Some(ref var_name) = spec.signing_secret_env {
+                    let secret =
+                        read_env_secret(&env_lookup, var_name, &format!("webhook '{}'", spec.url))?;
+                    webhook_env_secrets.insert(spec.url.clone(), secret);
+                } else if opts.generate_missing_secrets {
+                    will_generate = true;
+                } else {
+                    anyhow::bail!(
+                        "new webhook endpoint '{}' has no signing_secret_env configured; set signing_secret_env or pass --generate-missing-secrets",
+                        spec.url
+                    );
+                }
+                webhook_diffs.push(ResourceDiffItem {
+                    id: spec.url.clone(),
+                    action: ResourceDiffAction::Create,
+                    secret_generated: will_generate,
+                });
+            }
+        }
+    }
+
+    let mut prune_webhook_ids: Vec<WebhookEndpointId> = Vec::new();
+    if opts.prune {
+        for (url, ep) in &existing_webhooks_map {
+            if !desired_webhook_urls.contains(url) {
+                prune_webhook_ids.push(ep.id);
+                webhook_diffs.push(ResourceDiffItem {
+                    id: url.clone(),
+                    action: ResourceDiffAction::Prune,
+                    secret_generated: false,
+                });
+            }
+        }
+    }
+
+    let governance_action = validated_governance
+        .as_ref()
+        .map(|spec| match &existing_governance {
+            None => ResourceDiffAction::Create,
+            Some(existing) if governance_matches(existing, spec) => ResourceDiffAction::Unchanged,
+            Some(_) => ResourceDiffAction::Update,
+        });
+
+    let smtp_action = validated_smtp.as_ref().map(|spec| match &existing_smtp {
+        None => ResourceDiffAction::Create,
+        Some(existing) if smtp_metadata_matches(existing, spec) && smtp_env_password.is_none() => {
+            ResourceDiffAction::Unchanged
+        }
+        Some(_) => ResourceDiffAction::Update,
+    });
+
+    // Dry-run stops here: zero DB writes, zero secret generation.
+    if opts.dry_run {
+        return Ok(ConfigImportReport {
+            dry_run: true,
+            prune: opts.prune,
+            oauth_clients: client_diffs,
+            webhook_endpoints: webhook_diffs,
+            governance_settings: governance_action,
+            email_smtp: smtp_action,
+            generated_secrets: GeneratedSecretsOutput::default(),
+        });
+    }
+
+    // Phase 3: Prepare all secrets & domain entities, then apply atomically in a single UnitOfWork.
+    let now = clock.now();
+    let mut generated_secrets = GeneratedSecretsOutput::default();
+
+    let mut tx = storage
+        .begin()
+        .await
+        .map_err(|err| anyhow::anyhow!("failed to begin atomic config import tx: {err}"))?;
+
+    for spec in &validated_clients {
+        let cid = spec.client_id.as_str();
+        let existing = tx
+            .find_oauth_client_for_update(&spec.client_id)
+            .await
+            .map_err(|err| anyhow::anyhow!("failed to load oauth client '{cid}': {err}"))?;
+
+        match existing {
+            Some(prev) => {
+                let needs_new_secret = !spec.is_public && prev.client_secret_hash.is_none();
+                if client_metadata_matches(&prev, spec) && !needs_new_secret {
+                    continue;
+                }
+                let secret_hash = if spec.is_public {
+                    None
+                } else if let Some(existing_hash) = prev.client_secret_hash {
+                    // Strictly preserve existing client_secret_hash untouched.
+                    Some(existing_hash)
+                } else if let Some(env_secret) = client_env_secrets.get(cid) {
+                    Some(hash_client_secret(env_secret))
+                } else {
+                    let raw_secret = generate_opaque_token(32).map_err(|err| {
+                        anyhow::anyhow!("failed to generate client secret: {err}")
+                    })?;
+                    let hash = hash_client_secret(&raw_secret);
+                    generated_secrets
+                        .oauth_clients
+                        .insert(cid.to_owned(), raw_secret);
+                    Some(hash)
+                };
+
+                let updated = OAuthClient {
+                    client_id: spec.client_id.clone(),
+                    name: spec.name.clone(),
+                    client_secret_hash: secret_hash,
+                    redirect_uris: spec.redirect_uris.clone(),
+                    post_logout_redirect_uris: spec.post_logout_redirect_uris.clone(),
+                    allowed_scopes: spec.allowed_scopes.clone(),
+                    allowed_grants: spec.allowed_grants.clone(),
+                    signing_algorithm: spec.signing_algorithm,
+                    is_public: spec.is_public,
+                    backchannel_logout_uri: spec.backchannel_logout_uri.clone(),
+                    backchannel_logout_session_required: spec.backchannel_logout_session_required,
+                    custom_claims_config: spec.custom_claims_config.clone(),
+                    default_max_age_secs: spec.default_max_age_secs,
+                    default_acr_values: spec.default_acr_values.clone(),
+                    created_at: prev.created_at,
+                    updated_at: now,
+                };
+                tx.update_oauth_client(&updated).await.map_err(|err| {
+                    anyhow::anyhow!("failed to update oauth client '{cid}': {err}")
+                })?;
+            }
+            None => {
+                let secret_hash = if spec.is_public {
+                    None
+                } else if let Some(env_secret) = client_env_secrets.get(cid) {
+                    Some(hash_client_secret(env_secret))
+                } else {
+                    let raw_secret = generate_opaque_token(32).map_err(|err| {
+                        anyhow::anyhow!("failed to generate client secret: {err}")
+                    })?;
+                    let hash = hash_client_secret(&raw_secret);
+                    generated_secrets
+                        .oauth_clients
+                        .insert(cid.to_owned(), raw_secret);
+                    Some(hash)
+                };
+
+                let created = OAuthClient {
+                    client_id: spec.client_id.clone(),
+                    name: spec.name.clone(),
+                    client_secret_hash: secret_hash,
+                    redirect_uris: spec.redirect_uris.clone(),
+                    post_logout_redirect_uris: spec.post_logout_redirect_uris.clone(),
+                    allowed_scopes: spec.allowed_scopes.clone(),
+                    allowed_grants: spec.allowed_grants.clone(),
+                    signing_algorithm: spec.signing_algorithm,
+                    is_public: spec.is_public,
+                    backchannel_logout_uri: spec.backchannel_logout_uri.clone(),
+                    backchannel_logout_session_required: spec.backchannel_logout_session_required,
+                    custom_claims_config: spec.custom_claims_config.clone(),
+                    default_max_age_secs: spec.default_max_age_secs,
+                    default_acr_values: spec.default_acr_values.clone(),
+                    created_at: now,
+                    updated_at: now,
+                };
+                tx.create_oauth_client(&created).await.map_err(|err| {
+                    anyhow::anyhow!("failed to create oauth client '{cid}': {err}")
+                })?;
+            }
+        }
+    }
+
+    if opts.prune {
+        for cid in &prune_client_ids {
+            tx.delete_oauth_client(cid).await.map_err(|err| {
+                anyhow::anyhow!("failed to prune oauth client '{}': {err}", cid.as_str())
+            })?;
+        }
+    }
+
+    if let Some(ref gov) = validated_governance
+        && !matches!(governance_action, Some(ResourceDiffAction::Unchanged))
+    {
+        let stored = StoredGovernanceSettings {
+            registration_mode: gov.registration_mode,
+            allowed_email_domains: gov.allowed_email_domains.clone(),
+            allow_existing_users_outside_domains: gov.allow_existing_users_outside_domains,
+            sensitive_action_max_age_secs: gov.sensitive_action_max_age_secs,
+            security_alerts_enabled: gov.security_alerts_enabled,
+            security_alerts_revoke_link_ttl_secs: gov.security_alerts_revoke_link_ttl_secs,
+            security_alerts_cooldown_secs: gov.security_alerts_cooldown_secs,
+            privacy_data_export_enabled: gov.privacy_data_export_enabled,
+            privacy_account_deletion_mode: gov.privacy_account_deletion_mode,
+            privacy_deletion_grace_period_days: gov.privacy_deletion_grace_period_days,
+            updated_at: now,
+        };
+        tx.upsert_governance_settings(&stored)
+            .await
+            .map_err(|err| anyhow::anyhow!("failed to upsert governance_settings: {err}"))?;
+    }
+
+    if let Some(ref smtp) = validated_smtp
+        && !matches!(smtp_action, Some(ResourceDiffAction::Unchanged))
+    {
+        let prev = tx
+            .get_email_smtp_config()
+            .await
+            .map_err(|err| anyhow::anyhow!("failed to reload email_smtp_config: {err}"))?;
+        let (kek_version, password_encrypted) = if let Some(ref raw_pass) = smtp_env_password {
+            let (kv, ct) = cipher
+                .encrypt(raw_pass.expose_secret().as_bytes())
+                .map_err(|err| anyhow::anyhow!("failed to encrypt SMTP password: {err}"))?;
+            (Some(kv), Some(ct))
+        } else if let Some(existing) = prev {
+            // Strictly preserve existing stored SMTP password untouched.
+            (existing.kek_version, existing.password_encrypted)
+        } else {
+            (None, None)
+        };
+
+        let stored = StoredEmailSmtpConfig {
+            enabled: smtp.enabled,
+            host: smtp.host.clone(),
+            port: smtp.port,
+            username: smtp.username.clone(),
+            kek_version,
+            password_encrypted,
+            tls_mode: smtp.tls_mode,
+            from_address: smtp.from_address.clone(),
+            from_name: smtp.from_name.clone(),
+            timeout_secs: smtp.timeout_secs,
+            magic_link_enabled: smtp.magic_link_enabled,
+            otp_enabled: smtp.otp_enabled,
+            updated_at: now,
+        };
+        tx.upsert_email_smtp_config(&stored)
+            .await
+            .map_err(|err| anyhow::anyhow!("failed to upsert email_smtp_config: {err}"))?;
+    }
+
+    for spec in &validated_webhooks {
+        if let Some(prev) = existing_webhooks_map.get(&spec.url) {
+            if prev.events == spec.events && prev.enabled == spec.enabled {
+                continue;
+            }
+            let Some(mut locked) = tx
+                .find_webhook_endpoint_for_update(prev.id)
+                .await
+                .map_err(|err| anyhow::anyhow!("failed to reload webhook '{}': {err}", spec.url))?
+            else {
+                continue;
+            };
+            // Strictly preserve existing signing_secret_encrypted & kek_version untouched.
+            locked.events = spec.events.clone();
+            locked.enabled = spec.enabled;
+            locked.updated_at = now;
+            tx.update_webhook_endpoint(&locked)
+                .await
+                .map_err(|err| anyhow::anyhow!("failed to update webhook '{}': {err}", spec.url))?;
+        } else {
+            let signing_secret = if let Some(env_secret) = webhook_env_secrets.get(&spec.url) {
+                env_secret.clone()
+            } else {
+                let raw = generate_opaque_token(32)
+                    .map_err(|err| anyhow::anyhow!("failed to generate webhook secret: {err}"))?;
+                let prefixed = SecretString::from(format!("whsec_{}", raw.expose_secret()));
+                generated_secrets
+                    .webhook_endpoints
+                    .insert(spec.url.clone(), prefixed.clone());
+                prefixed
+            };
+
+            let (kek_version, signing_secret_encrypted) = cipher
+                .encrypt(signing_secret.expose_secret().as_bytes())
+                .map_err(|err| {
+                    anyhow::anyhow!("failed to encrypt webhook secret for '{}': {err}", spec.url)
+                })?;
+
+            let endpoint = WebhookEndpoint {
+                id: WebhookEndpointId::new_at(now),
+                url: spec.url.clone(),
+                events: spec.events.clone(),
+                signing_secret_encrypted,
+                kek_version,
+                enabled: spec.enabled,
+                created_at: now,
+                updated_at: now,
+            };
+            tx.create_webhook_endpoint(&endpoint)
+                .await
+                .map_err(|err| anyhow::anyhow!("failed to create webhook '{}': {err}", spec.url))?;
+        }
+    }
+
+    if opts.prune {
+        for id in &prune_webhook_ids {
+            tx.delete_webhook_endpoint(*id)
+                .await
+                .map_err(|err| anyhow::anyhow!("failed to prune webhook {id}: {err}"))?;
+        }
+    }
+
+    // Record durable audit log entry with safe summary counts (zero secrets / zero PII).
+    let count_action = |items: &[ResourceDiffItem], target: ResourceDiffAction| -> usize {
+        items.iter().filter(|i| i.action == target).count()
+    };
+    tx.insert_audit_log(&AuditLogEntry {
+        id: AuditLogId::new_at(now),
+        user_id: None,
+        event_type: "config.imported".to_owned(),
+        ip_address: None,
+        user_agent: Some("idwick-cli".to_owned()),
+        metadata: json!({
+            "source": "cli",
+            "schema_version": CONFIG_SCHEMA_VERSION,
+            "prune": opts.prune,
+            "oauth_clients": {
+                "created": count_action(&client_diffs, ResourceDiffAction::Create),
+                "updated": count_action(&client_diffs, ResourceDiffAction::Update),
+                "unchanged": count_action(&client_diffs, ResourceDiffAction::Unchanged),
+                "pruned": count_action(&client_diffs, ResourceDiffAction::Prune),
+            },
+            "webhook_endpoints": {
+                "created": count_action(&webhook_diffs, ResourceDiffAction::Create),
+                "updated": count_action(&webhook_diffs, ResourceDiffAction::Update),
+                "unchanged": count_action(&webhook_diffs, ResourceDiffAction::Unchanged),
+                "pruned": count_action(&webhook_diffs, ResourceDiffAction::Prune),
+            },
+            "governance_settings": governance_action.map(ResourceDiffAction::as_str),
+            "email_smtp": smtp_action.map(ResourceDiffAction::as_str),
+            "secrets_generated_count": generated_secrets.count(),
+        }),
+        created_at: now,
+    })
+    .await
+    .map_err(|err| anyhow::anyhow!("failed to record config.imported audit log: {err}"))?;
+
+    tx.commit()
+        .await
+        .map_err(|err| anyhow::anyhow!("failed to commit atomic config import tx: {err}"))?;
+
+    Ok(ConfigImportReport {
+        dry_run: false,
+        prune: opts.prune,
+        oauth_clients: client_diffs,
+        webhook_endpoints: webhook_diffs,
+        governance_settings: governance_action,
+        email_smtp: smtp_action,
+        generated_secrets,
+    })
+}
+
+/// Atomically writes generated secrets to `path` with `0o600` file permissions on Unix.
+pub fn write_secrets_file_atomic(
+    path: &Path,
+    secrets: &GeneratedSecretsOutput,
+) -> anyhow::Result<()> {
+    let payload = secrets.to_pretty_json()?;
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    if !parent.is_dir() {
+        anyhow::bail!(
+            "secrets output directory '{}' does not exist",
+            parent.display()
+        );
+    }
+
+    let tmp_name = format!(".idwick-secrets-{}.tmp", Uuid::now_v7());
+    let tmp_path = parent.join(tmp_name);
+
+    let write_res = (|| -> anyhow::Result<()> {
+        let mut opts = std::fs::OpenOptions::new();
+        opts.create_new(true).write(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+
+        let mut file = opts.open(&tmp_path).with_context(|| {
+            format!(
+                "failed to create temporary secrets file '{}'",
+                tmp_path.display()
+            )
+        })?;
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.set_permissions(std::fs::Permissions::from_mode(0o600))
+                .with_context(|| {
+                    format!(
+                        "failed to enforce 0600 permissions on '{}'",
+                        tmp_path.display()
+                    )
+                })?;
+        }
+
+        use std::io::Write;
+        file.write_all(payload.as_bytes())
+            .and_then(|()| file.write_all(b"\n"))
+            .and_then(|()| file.sync_all())
+            .with_context(|| {
+                format!(
+                    "failed to write temporary secrets file '{}'",
+                    tmp_path.display()
+                )
+            })?;
+        drop(file);
+
+        std::fs::rename(&tmp_path, path).with_context(|| {
+            format!(
+                "failed to move secrets file into place at '{}'",
+                path.display()
+            )
+        })?;
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).with_context(
+                || format!("failed to enforce 0600 permissions on '{}'", path.display()),
+            )?;
+        }
+
+        Ok(())
+    })();
+
+    if write_res.is_err() {
+        let _ = std::fs::remove_file(&tmp_path);
+    }
+
+    write_res
+}
+
+/// Formats a human-readable diff report for `idwick config import` (zero secret material).
+#[must_use]
+pub fn format_import_report(report: &ConfigImportReport) -> String {
+    let mode = if report.dry_run { "DRY-RUN" } else { "APPLIED" };
+    let mut lines = vec![format!(
+        "[{mode}] Declarative config import (prune={})",
+        report.prune
+    )];
+
+    if !report.oauth_clients.is_empty() {
+        lines.push("  oauth_clients:".to_owned());
+        for item in &report.oauth_clients {
+            let suffix = if item.secret_generated {
+                if report.dry_run {
+                    " [would generate secret]"
+                } else {
+                    " [secret generated]"
+                }
+            } else {
+                ""
+            };
+            lines.push(format!(
+                "    - [{}] {}{suffix}",
+                item.action.as_str(),
+                item.id
+            ));
+        }
+    }
+
+    if let Some(action) = report.governance_settings {
+        lines.push(format!("  governance_settings: [{}]", action.as_str()));
+    }
+
+    if let Some(action) = report.email_smtp {
+        lines.push(format!("  email_smtp: [{}]", action.as_str()));
+    }
+
+    if !report.webhook_endpoints.is_empty() {
+        lines.push("  webhook_endpoints:".to_owned());
+        for item in &report.webhook_endpoints {
+            let suffix = if item.secret_generated {
+                if report.dry_run {
+                    " [would generate signing secret]"
+                } else {
+                    " [signing secret generated]"
+                }
+            } else {
+                ""
+            };
+            lines.push(format!(
+                "    - [{}] {}{suffix}",
+                item.action.as_str(),
+                item.id
+            ));
+        }
+    }
+
+    lines.join("\n")
+}

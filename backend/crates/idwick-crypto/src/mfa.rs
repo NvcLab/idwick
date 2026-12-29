@@ -150,6 +150,13 @@ pub fn encrypt_totp_secret(
         .map_err(|err| CoreError::Crypto(format!("failed to serialize encrypted TOTP: {err}")))
 }
 
+/// Extracts the KEK version (`v`) from an encrypted TOTP secret envelope without decrypting.
+pub fn totp_secret_kek_version(encrypted_blob: &[u8]) -> Result<i16, CoreError> {
+    let envelope: EncryptedTotpEnvelope = serde_json::from_slice(encrypted_blob)
+        .map_err(|err| CoreError::Crypto(format!("corrupted encrypted TOTP envelope: {err}")))?;
+    Ok(envelope.v)
+}
+
 /// Decrypts a TOTP secret encrypted by [`encrypt_totp_secret`].
 pub fn decrypt_totp_secret(
     cipher: &dyn KeyCipher,

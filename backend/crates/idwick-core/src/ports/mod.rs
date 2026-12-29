@@ -164,10 +164,25 @@ pub trait CredentialRepo: Send {
         &mut self,
         user_id: UserId,
     ) -> Result<Vec<UserCredential>, CoreError>;
+    /// Lists paginated credentials matching `kind` (e.g. `"totp"`), ordered deterministically
+    /// by `(created_at ASC, id ASC)`.
+    async fn list_credentials_by_kind(
+        &mut self,
+        kind: &str,
+        limit: u32,
+        offset: u64,
+    ) -> Result<Paginated<UserCredential>, CoreError>;
     async fn touch_credential_last_used(
         &mut self,
         id: CredentialId,
         used_at: OffsetDateTime,
+    ) -> Result<bool, CoreError>;
+    /// Updates only `secret_data` without modifying `last_used_at` or passkey backup flags
+    /// (used by zero-downtime KEK rotation).
+    async fn update_credential_secret_data(
+        &mut self,
+        id: CredentialId,
+        secret_data: &[u8],
     ) -> Result<bool, CoreError>;
     async fn update_credential_secret_and_last_used(
         &mut self,
@@ -310,6 +325,14 @@ pub trait SigningKeyRepo: Send {
         kid: &KeyId,
         status: SigningKeyStatus,
         rotated_at: Option<OffsetDateTime>,
+    ) -> Result<Option<SigningKey>, CoreError>;
+    /// Re-encrypts an existing signing key's ciphertext under a new `kek_version` without
+    /// modifying its `status`, `public_jwk`, or rotation timestamps.
+    async fn update_signing_key_encryption(
+        &mut self,
+        kid: &KeyId,
+        kek_version: i16,
+        private_key_encrypted: &[u8],
     ) -> Result<Option<SigningKey>, CoreError>;
 }
 
@@ -512,6 +535,13 @@ pub trait OutboxRepo: Send {
         &mut self,
         filter: &OutboxListFilter,
     ) -> Result<Paginated<OutboxEvent>, CoreError>;
+    /// Updates only `payload` for an existing outbox event without changing delivery `status`,
+    /// `attempts`, or scheduling metadata (used by zero-downtime KEK rotation).
+    async fn update_outbox_payload(
+        &mut self,
+        id: OutboxEventId,
+        payload: &Value,
+    ) -> Result<bool, CoreError>;
     async fn count_outbox_by_status(&mut self) -> Result<OutboxStatusCounts, CoreError>;
 }
 
@@ -755,6 +785,10 @@ pub trait CacheStore: Send + Sync {
 /// Decrypted key material is always returned inside `SecretBox<[u8]>` so it is
 /// redacted in debug output and zeroized on drop.
 pub trait KeyCipher: Send + Sync {
+    /// Active KEK version used for all new encryptions.
+    fn active_kek_version(&self) -> i16;
+    /// Returns `true` if `kek_version` is loaded in this cipher's keyring for decryption.
+    fn has_kek_version(&self, kek_version: i16) -> bool;
     fn encrypt(&self, plaintext: &[u8]) -> Result<(i16, Vec<u8>), CoreError>;
     fn decrypt(&self, kek_version: i16, ciphertext: &[u8]) -> Result<SecretBox<[u8]>, CoreError>;
 }

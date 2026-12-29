@@ -258,6 +258,21 @@ impl OutboxRepo for PostgresUnitOfWork {
         })
     }
 
+    async fn update_outbox_payload(
+        &mut self,
+        id: OutboxEventId,
+        payload: &serde_json::Value,
+    ) -> Result<bool, CoreError> {
+        let res = sqlx::query("UPDATE outbox_events SET payload = $2 WHERE id = $1")
+            .bind(id.as_uuid())
+            .bind(Json(payload))
+            .execute(self.conn())
+            .await
+            .map_err(|err| map_sqlx_error(&err, "update_outbox_payload"))?;
+
+        Ok(res.rows_affected() > 0)
+    }
+
     async fn count_outbox_by_status(&mut self) -> Result<OutboxStatusCounts, CoreError> {
         let rows: Vec<(String, i64)> = sqlx::query_as(
             r#"

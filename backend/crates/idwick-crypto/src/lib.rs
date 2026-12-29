@@ -29,7 +29,8 @@ pub use key_manager::{
 pub use mfa::{
     BACKUP_CODE_COUNT, TOTP_DIGITS, TOTP_PERIOD_SECS, TOTP_SKEW_STEPS, build_totp_otpauth_uri,
     decrypt_totp_secret, encrypt_totp_secret, generate_backup_codes, generate_totp_code_at,
-    generate_totp_secret, hash_backup_code, normalize_backup_code, verify_totp_code_at,
+    generate_totp_secret, hash_backup_code, normalize_backup_code, totp_secret_kek_version,
+    verify_totp_code_at,
 };
 pub use oidc::{
     PKCE_VERIFIER_MAX_LEN, PKCE_VERIFIER_MIN_LEN, compute_at_hash, compute_at_hash_sha512,

@@ -698,6 +698,30 @@ impl CredentialRepo for MemoryUnitOfWork {
         Ok(items)
     }
 
+    async fn list_credentials_by_kind(
+        &mut self,
+        kind: &str,
+        limit: u32,
+        offset: u64,
+    ) -> Result<Paginated<UserCredential>, CoreError> {
+        if i64::try_from(offset).is_err() {
+            return Err(CoreError::InvalidInput("offset out of range".into()));
+        }
+        let mut items: Vec<UserCredential> = self
+            .staging
+            .credentials
+            .values()
+            .filter(|c| c.kind == kind)
+            .cloned()
+            .collect();
+        items.sort_by_key(|c| (c.created_at, c.id));
+        let total = u64::try_from(items.len()).unwrap_or(u64::MAX);
+        let offset = usize::try_from(offset).unwrap_or(usize::MAX);
+        let limit = usize::try_from(limit.clamp(1, 1000)).unwrap_or(100);
+        let page = items.into_iter().skip(offset).take(limit).collect();
+        Ok(Paginated { items: page, total })
+    }
+
     async fn touch_credential_last_used(
         &mut self,
         id: CredentialId,
@@ -705,6 +729,20 @@ impl CredentialRepo for MemoryUnitOfWork {
     ) -> Result<bool, CoreError> {
         if let Some(cred) = self.staging.credentials.get_mut(&id) {
             cred.last_used_at = Some(used_at);
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    async fn update_credential_secret_data(
+        &mut self,
+        id: CredentialId,
+        secret_data: &[u8],
+    ) -> Result<bool, CoreError> {
+        if let Some(cred) = self.staging.credentials.get_mut(&id) {
+            cred.secret_data =
+                idwick_core::secrets::SecretBox::new(secret_data.to_vec().into_boxed_slice());
             Ok(true)
         } else {
             Ok(false)
@@ -1221,6 +1259,25 @@ impl SigningKeyRepo for MemoryUnitOfWork {
             if let Some(ts) = rotated_at {
                 key.rotated_at = Some(ts);
             }
+            return Ok(Some(key.clone()));
+        }
+        Ok(None)
+    }
+
+    async fn update_signing_key_encryption(
+        &mut self,
+        kid: &KeyId,
+        kek_version: i16,
+        private_key_encrypted: &[u8],
+    ) -> Result<Option<SigningKey>, CoreError> {
+        if kek_version <= 0 {
+            return Err(CoreError::InvalidInput(
+                "signing_keys_kek_version_check violated".into(),
+            ));
+        }
+        if let Some(key) = self.staging.signing_keys.get_mut(kid) {
+            key.kek_version = kek_version;
+            key.private_key_encrypted = private_key_encrypted.to_vec();
             return Ok(Some(key.clone()));
         }
         Ok(None)
@@ -2192,6 +2249,19 @@ impl OutboxRepo for MemoryUnitOfWork {
         let limit = usize::try_from(filter.limit.clamp(1, 200)).unwrap_or(50);
         let page = items.into_iter().skip(offset).take(limit).collect();
         Ok(Paginated { items: page, total })
+    }
+
+    async fn update_outbox_payload(
+        &mut self,
+        id: OutboxEventId,
+        payload: &serde_json::Value,
+    ) -> Result<bool, CoreError> {
+        if let Some(ev) = self.staging.outbox_events.get_mut(&id) {
+            ev.payload = payload.clone();
+            Ok(true)
+        } else {
+            Ok(false)
+        }
     }
 
     async fn count_outbox_by_status(&mut self) -> Result<OutboxStatusCounts, CoreError> {
