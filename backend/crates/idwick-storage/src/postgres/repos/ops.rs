@@ -478,6 +478,14 @@ impl TelegramBotRepo for PostgresUnitOfWork {
         rows.into_iter().map(TelegramBot::try_from).collect()
     }
 
+    async fn count_telegram_bots(&mut self) -> Result<u64, CoreError> {
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM telegram_bots")
+            .fetch_one(self.conn())
+            .await
+            .map_err(|err| map_sqlx_error(&err, "count_telegram_bots"))?;
+        Ok(u64::try_from(count).unwrap_or(0))
+    }
+
     async fn delete_telegram_bot(&mut self, bot_id: &TelegramBotId) -> Result<bool, CoreError> {
         let res = sqlx::query("DELETE FROM telegram_bots WHERE bot_id = $1")
             .bind(bot_id.as_str())

@@ -220,6 +220,7 @@ pub trait OAuthClientRepo: Send {
         client_id: &ClientId,
     ) -> Result<Option<OAuthClient>, CoreError>;
     async fn list_oauth_clients(&mut self) -> Result<Vec<OAuthClient>, CoreError>;
+    async fn count_oauth_clients(&mut self) -> Result<u64, CoreError>;
     async fn delete_oauth_client(&mut self, client_id: &ClientId) -> Result<bool, CoreError>;
 }
 
@@ -380,6 +381,7 @@ pub trait TelegramBotRepo: Send {
         bot_id: &TelegramBotId,
     ) -> Result<Option<TelegramBot>, CoreError>;
     async fn list_telegram_bots(&mut self) -> Result<Vec<TelegramBot>, CoreError>;
+    async fn count_telegram_bots(&mut self) -> Result<u64, CoreError>;
     async fn delete_telegram_bot(&mut self, bot_id: &TelegramBotId) -> Result<bool, CoreError>;
 }
 
@@ -573,6 +575,7 @@ pub trait WebhookEndpointRepo: Send {
         id: WebhookEndpointId,
     ) -> Result<Option<WebhookEndpoint>, CoreError>;
     async fn list_webhook_endpoints(&mut self) -> Result<Vec<WebhookEndpoint>, CoreError>;
+    async fn count_webhook_endpoints(&mut self) -> Result<u64, CoreError>;
     async fn list_enabled_webhooks_for_event(
         &mut self,
         event_type: &str,

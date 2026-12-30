@@ -278,6 +278,14 @@ impl OAuthClientRepo for SqliteUnitOfWork {
         rows.into_iter().map(OAuthClient::try_from).collect()
     }
 
+    async fn count_oauth_clients(&mut self) -> Result<u64, CoreError> {
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM oauth_clients")
+            .fetch_one(self.conn())
+            .await
+            .map_err(|err| map_sqlite_error(&err, "count_oauth_clients"))?;
+        Ok(u64::try_from(count).unwrap_or(0))
+    }
+
     async fn delete_oauth_client(&mut self, client_id: &ClientId) -> Result<bool, CoreError> {
         let res = sqlx::query("DELETE FROM oauth_clients WHERE client_id = ?1")
             .bind(client_id.as_str())

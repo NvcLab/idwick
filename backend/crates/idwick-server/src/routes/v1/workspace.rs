@@ -223,16 +223,16 @@ pub async fn get_workspace_summary(
             })
             .await
             .map_err(|err| ApiProblem::from_core_error(&err))?;
-        let clients = tx
-            .list_oauth_clients()
+        let clients_total = tx
+            .count_oauth_clients()
             .await
             .map_err(|err| ApiProblem::from_core_error(&err))?;
-        let bots = tx
-            .list_telegram_bots()
+        let telegram_bots_total = tx
+            .count_telegram_bots()
             .await
             .map_err(|err| ApiProblem::from_core_error(&err))?;
-        let webhooks = tx
-            .list_webhook_endpoints()
+        let webhooks_total = tx
+            .count_webhook_endpoints()
             .await
             .map_err(|err| ApiProblem::from_core_error(&err))?;
         let invites_page = tx
@@ -261,9 +261,9 @@ pub async fn get_workspace_summary(
 
         Some(PlatformWorkspaceSummaryDto {
             users_total: users_page.total,
-            clients_total: clients.len() as u64,
-            telegram_bots_total: bots.len() as u64,
-            webhooks_total: webhooks.len() as u64,
+            clients_total,
+            telegram_bots_total,
+            webhooks_total,
             active_invites_total: invites_page.total,
             audit_events_total: audit_page.total,
             registration_mode,

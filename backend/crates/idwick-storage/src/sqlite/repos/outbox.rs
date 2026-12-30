@@ -373,6 +373,14 @@ impl WebhookEndpointRepo for SqliteUnitOfWork {
         rows.into_iter().map(WebhookEndpoint::try_from).collect()
     }
 
+    async fn count_webhook_endpoints(&mut self) -> Result<u64, CoreError> {
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM webhook_endpoints")
+            .fetch_one(self.conn())
+            .await
+            .map_err(|err| map_sqlite_error(&err, "count_webhook_endpoints"))?;
+        Ok(u64::try_from(count).unwrap_or(0))
+    }
+
     async fn list_enabled_webhooks_for_event(
         &mut self,
         event_type: &str,
