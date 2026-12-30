@@ -46,6 +46,7 @@ export interface PortalNavItem<TId extends string = string> {
   labelKey: string
   icon: LucideIcon
   group: string
+  devOnly?: boolean
 }
 
 export const ACCOUNT_NAV_ITEMS: readonly PortalNavItem<AccountSectionId>[] = [
@@ -135,6 +136,7 @@ export const ADMIN_CONSOLE_NAV_ITEMS: readonly PortalNavItem<AdminSectionId>[] =
     labelKey: 'admin.tabs.tester',
     icon: FlaskConical,
     group: 'applications',
+    devOnly: true,
   },
   {
     id: 'webhooks',
@@ -217,7 +219,7 @@ export function buildAccountNavGroups(
   }))
 }
 
-export function buildAdminNavGroups(t: TFunction): WorkspaceNavGroup[] {
+export function buildAdminNavGroups(t: TFunction, isDev = false): WorkspaceNavGroup[] {
   const groups: readonly { id: string; labelKey: string | null }[] = [
     { id: 'overview', labelKey: null },
     { id: 'directory', labelKey: 'admin.nav.groupDirectory' },
@@ -225,14 +227,18 @@ export function buildAdminNavGroups(t: TFunction): WorkspaceNavGroup[] {
     { id: 'integrations', labelKey: 'admin.nav.groupIntegrations' },
     { id: 'security', labelKey: 'admin.nav.groupSecurity' },
   ]
-  return groups.map((group) => ({
-    id: group.id,
-    label: group.labelKey ? t(group.labelKey) : null,
-    items: ADMIN_CONSOLE_NAV_ITEMS.filter((item) => item.group === group.id).map((item) => ({
-      id: item.id,
-      to: item.to,
-      label: t(item.labelKey),
-      icon: item.icon,
-    })),
-  }))
+  return groups
+    .map((group) => ({
+      id: group.id,
+      label: group.labelKey ? t(group.labelKey) : null,
+      items: ADMIN_CONSOLE_NAV_ITEMS.filter(
+        (item) => item.group === group.id && (!item.devOnly || isDev),
+      ).map((item) => ({
+        id: item.id,
+        to: item.to,
+        label: t(item.labelKey),
+        icon: item.icon,
+      })),
+    }))
+    .filter((group) => group.items.length > 0)
 }

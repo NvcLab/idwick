@@ -1,11 +1,12 @@
 import { useTranslation } from 'react-i18next'
 import { useBranding } from '@/lib/branding-context'
-import { detectEnvironment, type DeploymentEnvironment } from '@/lib/environment'
+import { resolveRuntimeEnvironment, type DeploymentEnvironment } from '@/lib/environment'
 import { cn } from '@/lib/utils'
 
 interface EnvironmentBadgeProps {
   environment?: DeploymentEnvironment
   compact?: boolean
+  hideInProduction?: boolean
   className?: string
 }
 
@@ -33,26 +34,18 @@ const ENV_STYLES: Record<
   },
 }
 
-function normalizeServerEnvironment(
-  raw: string | null | undefined,
-): DeploymentEnvironment | null {
-  if (raw === 'production' || raw === 'staging' || raw === 'development') {
-    return raw
-  }
-  return null
-}
-
 export function EnvironmentBadge({
   environment,
   compact = false,
+  hideInProduction = false,
   className,
 }: EnvironmentBadgeProps) {
   const { t } = useTranslation()
   const { config } = useBranding()
-  const env =
-    environment ??
-    normalizeServerEnvironment(config.environment) ??
-    detectEnvironment(config.issuer)
+  const env = environment ?? resolveRuntimeEnvironment(config.environment, config.issuer)
+  if (hideInProduction && env === 'production') {
+    return null
+  }
   const style = ENV_STYLES[env]
   const label = t(style.labelKey)
 

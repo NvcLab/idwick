@@ -100,7 +100,7 @@ export function AppShell({ profile, children }: AppShellProps) {
           </div>
 
           <div className="flex items-center gap-1 sm:gap-2 shrink-0">
-            <EnvironmentBadge className="hidden sm:inline-flex" />
+            <EnvironmentBadge hideInProduction className="hidden sm:inline-flex" />
             <ThemeLangMenu />
             <span className="hidden sm:block h-4 w-px bg-border" aria-hidden="true" />
 

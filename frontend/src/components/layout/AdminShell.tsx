@@ -22,6 +22,8 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { useLogout } from '@/hooks/useProfile'
 import { useSessionGuard } from '@/hooks/useSessionGuard'
+import { useBranding } from '@/lib/branding-context'
+import { resolveRuntimeEnvironment } from '@/lib/environment'
 import { safeHttpsUrl } from '@/lib/security'
 
 const GlobalCommandPalette = lazy(() =>
@@ -37,10 +39,12 @@ interface AdminShellProps {
 
 export function AdminShell({ profile, children }: AdminShellProps) {
   const { t } = useTranslation()
+  const { config } = useBranding()
   const location = useLocation()
   const logoutMutation = useLogout()
   const [commandOpen, setCommandOpen] = useState(false)
   useSessionGuard(true)
+  const isDev = resolveRuntimeEnvironment(config.environment, config.issuer) === 'development'
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -57,7 +61,7 @@ export function AdminShell({ profile, children }: AdminShellProps) {
   const activeItem =
     ADMIN_CONSOLE_NAV_ITEMS.find((item) => item.id === activeId) ?? ADMIN_CONSOLE_NAV_ITEMS[0]
 
-  const navGroups = useMemo(() => buildAdminNavGroups(t), [t])
+  const navGroups = useMemo(() => buildAdminNavGroups(t, isDev), [t, isDev])
 
   const displayName = profile.display_name || profile.username || profile.email || t('common.user')
   const initials = displayName.slice(0, 2).toUpperCase()

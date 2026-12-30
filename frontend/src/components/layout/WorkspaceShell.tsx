@@ -448,7 +448,10 @@ export function WorkspaceShell({
               />
               <span className="font-medium text-foreground truncate">{activeSectionLabel}</span>
             </nav>
-            <EnvironmentBadge className="hidden md:inline-flex" />
+            <EnvironmentBadge
+              hideInProduction={mode === 'account'}
+              className="hidden md:inline-flex"
+            />
           </div>
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">

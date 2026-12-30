@@ -52,3 +52,13 @@ export function detectEnvironment(issuerOrUrl: string | null | undefined): Deplo
   }
   return 'production'
 }
+
+export function resolveRuntimeEnvironment(
+  serverEnv: string | null | undefined,
+  issuerOrUrl: string | null | undefined,
+): DeploymentEnvironment {
+  if (serverEnv === 'production' || serverEnv === 'staging' || serverEnv === 'development') {
+    return serverEnv
+  }
+  return detectEnvironment(issuerOrUrl)
+}
