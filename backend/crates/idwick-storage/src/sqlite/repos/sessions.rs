@@ -112,6 +112,34 @@ impl SessionRepo for SqliteUnitOfWork {
         rows.into_iter().map(Session::try_from).collect()
     }
 
+    async fn list_active_sessions_for_user(
+        &mut self,
+        user_id: UserId,
+        now: OffsetDateTime,
+    ) -> Result<Vec<Session>, CoreError> {
+        let rows = sqlx::query_as::<_, SessionRow>(
+            r#"
+            SELECT
+                id, user_id, session_hash, user_agent, ip_address, amr,
+                auth_time, acr, step_up_at,
+                impersonated_by, impersonation_reason, last_seen_at, expires_at, revoked_at, created_at
+            FROM sessions
+            WHERE user_id = ?1
+              AND revoked_at IS NULL
+              AND expires_at > ?2
+            ORDER BY created_at DESC, id DESC
+            LIMIT 500
+            "#,
+        )
+        .bind(user_id.as_uuid().to_string())
+        .bind(to_db_ts(now)?)
+        .fetch_all(self.conn())
+        .await
+        .map_err(|err| map_sqlite_error(&err, "list_active_sessions_for_user"))?;
+
+        rows.into_iter().map(Session::try_from).collect()
+    }
+
     async fn list_active_impersonation_sessions_for_user(
         &mut self,
         user_id: UserId,

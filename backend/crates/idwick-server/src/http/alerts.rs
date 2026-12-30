@@ -7,8 +7,8 @@ use std::time::Duration;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use idwick_core::domain::{
-    DEFAULT_OUTBOX_MAX_ATTEMPTS, OUTBOX_TOPIC_SECURITY_ALERT_NEW_LOGIN, OutboxEvent, OutboxStatus,
-    UserKnownDevice, parse_user_agent,
+    OUTBOX_TOPIC_SECURITY_ALERT_NEW_LOGIN, OutboxEvent, OutboxStatus, UserKnownDevice,
+    parse_user_agent,
 };
 use idwick_core::ids::{KnownDeviceId, OutboxEventId, SessionId, UserId};
 use idwick_core::ports::UnitOfWork;
@@ -246,6 +246,13 @@ pub async fn maybe_record_device_and_enqueue_login_alert(
         .map(str::to_owned);
     let ip_display = ctx.ip_address.unwrap_or("unknown");
 
+    let max_attempts = state
+        .runtime_config
+        .load()
+        .outbound
+        .outbox_max_attempts
+        .max(1);
+
     for channel in channels {
         tx.enqueue_outbox_event(&OutboxEvent {
             id: OutboxEventId::new_at(ctx.now),
@@ -265,7 +272,7 @@ pub async fn maybe_record_device_and_enqueue_login_alert(
             }),
             status: OutboxStatus::Pending,
             attempts: 0,
-            max_attempts: DEFAULT_OUTBOX_MAX_ATTEMPTS,
+            max_attempts,
             next_attempt_at: ctx.now,
             last_error: None,
             created_at: ctx.now,

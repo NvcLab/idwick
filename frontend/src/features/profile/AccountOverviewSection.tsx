@@ -64,7 +64,7 @@ export function AccountOverviewSection({ profile }: { profile: ProfileResponse }
   const locale = i18n.resolvedLanguage
 
   const summaryQuery = useQuery<WorkspaceSummaryResponse>({
-    queryKey: ['account-workspace-summary', profile.id],
+    queryKey: ['account-workspace-summary', profile.id, locale],
     queryFn: async ({ signal }) => {
       const res = await getWorkspaceSummary({ signal })
       if (res.status !== 200) {

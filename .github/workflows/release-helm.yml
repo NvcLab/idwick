@@ -42,13 +42,33 @@ jobs:
 
       - name: Render Helm chart (External PostgreSQL + Ingress + Metrics)
         run: |
-          helm template idwick charts/idwick \
+          set -euo pipefail
+          rendered=$(helm template idwick charts/idwick \
             --set replicaCount=2 \
             --set persistence.enabled=false \
             --set config.oidcIssuer="https://auth.example.com" \
             --set config.metricsEnabled=true \
+            --set config.metricsPort=9091 \
             --set ingress.enabled=true \
-            --set secret.existingSecret="idwick-secrets" > /dev/null
+            --set secret.existingSecret="idwick-secrets")
+          echo "$rendered" | grep -A4 'name: DATABASE_URL' | grep -q 'key: DATABASE_URL'
+          echo "$rendered" | grep -A4 'name: DATABASE_URL' | grep -q 'name: idwick-secrets'
+          ! echo "$rendered" | grep -q 'sqlite:///data/idwick.db'
+          echo "$rendered" | grep -A1 'name: METRICS_HOST' | grep -q 'value: "0.0.0.0"'
+          echo "$rendered" | grep -A1 'name: METRICS_PORT' | grep -q 'value: "9091"'
+          ! echo "$rendered" | grep -q 'METRICS_LISTEN_ADDR'
+
+      - name: Reject multi-replica SQLite configuration
+        run: |
+          set -euo pipefail
+          if helm template idwick charts/idwick \
+            --set replicaCount=2 \
+            --set config.oidcIssuer="https://auth.example.com" \
+            --set secret.masterEncryptionKey="0000000000000000000000000000000000000000000000000000000000000000" \
+            >/dev/null 2>&1; then
+            echo "Expected helm template to fail for replicaCount > 1 with SQLite" >&2
+            exit 1
+          fi
 
       - name: Package Helm chart
         run: |

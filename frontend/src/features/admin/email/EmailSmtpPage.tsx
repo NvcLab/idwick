@@ -11,6 +11,7 @@ import {
   upsertAdminEmailSmtp,
 } from '@/api/generated'
 import { PageSkeleton } from '@/components/feedback/PageSkeleton'
+import { PageHeader } from '@/components/layout/PagePrimitives'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -319,18 +320,18 @@ export function EmailSmtpPage() {
   }
 
   return (
-    <div className="flex flex-col gap-6 max-w-3xl">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">{t('admin.email.title')}</h1>
-          <p className="mt-1 text-sm text-muted-foreground">{t('admin.email.subtitle')}</p>
-        </div>
-        {current ? (
-          <Badge variant="secondary" className="font-mono text-xs">
-            {t('admin.email.sourceLabel')}: {current.source}
-          </Badge>
-        ) : null}
-      </div>
+    <div className="flex flex-col gap-6 max-w-3xl min-w-0">
+      <PageHeader
+        title={t('admin.email.title')}
+        subtitle={t('admin.email.subtitle')}
+        badge={
+          current ? (
+            <Badge variant="secondary" className="font-mono text-xs">
+              {t('admin.email.sourceLabel')}: {current.source}
+            </Badge>
+          ) : null
+        }
+      />
 
       <ProblemAlert
         error={actionError ?? (smtpQuery.error ? normalizeApiError(smtpQuery.error) : null)}

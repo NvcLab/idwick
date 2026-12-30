@@ -157,6 +157,7 @@ pub fn router() -> Router<AppState> {
     let asset_cache = Arc::new(UiAssetCache::default());
     Router::new()
         .route("/", get(serve_spa_index))
+        .route("/overview", get(serve_spa_index))
         .route("/login", get(serve_spa_index))
         .route("/login/magic-link", get(serve_spa_index))
         .route("/verify-email", get(serve_spa_index))
@@ -166,6 +167,7 @@ pub fn router() -> Router<AppState> {
         .route("/step-up", get(serve_spa_index))
         .route("/security/revoke-session", get(serve_spa_index))
         .route("/profile", get(serve_spa_index))
+        .route("/profile/details", get(serve_spa_index))
         .route("/profile/{*rest}", get(serve_spa_index))
         .route("/admin", get(serve_spa_index))
         .route("/admin/{*rest}", get(serve_spa_index))

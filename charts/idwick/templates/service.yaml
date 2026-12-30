@@ -16,7 +16,7 @@ spec:
       protocol: TCP
       name: http
     {{- if .Values.config.metricsEnabled }}
-    - port: 9090
+    - port: {{ .Values.config.metricsPort | default 9090 }}
       targetPort: metrics
       protocol: TCP
       name: metrics

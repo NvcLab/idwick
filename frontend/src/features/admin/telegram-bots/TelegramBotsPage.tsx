@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bot, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { Bot, MoreHorizontal, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { toast } from '@/components/ui/toast'
 import {
@@ -17,10 +17,18 @@ import {
 import { DataTable, type DataTableColumnDef } from '@/components/data-table/DataTable'
 import { ConfirmDialog } from '@/components/feedback/ConfirmDialog'
 import { EmptyState } from '@/components/feedback/EmptyState'
+import { PageHeader } from '@/components/layout/PagePrimitives'
 import { FadeIn } from '@/components/motion/MotionPrimitives'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import {
   TelegramBotFormDialog,
   type TelegramBotFormValues,
@@ -171,32 +179,41 @@ export function TelegramBotsPage() {
         id: 'actions',
         header: () => <span className="sr-only">{t('common.actions')}</span>,
         cell: ({ row }) => (
-          <div className="flex items-center justify-end gap-1">
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              title={t('common.edit')}
-              aria-label={t('common.edit')}
-              onClick={() => {
-                setEditingBot(row.original)
-                setFormError(null)
-                setFormOpen(true)
-              }}
-            >
-              <Pencil className="size-4" aria-hidden="true" />
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              size="icon-sm"
-              title={t('common.delete')}
-              aria-label={t('common.delete')}
-              className="text-muted-foreground hover:text-destructive"
-              onClick={() => setDeleteTarget(row.original)}
-            >
-              <Trash2 className="size-4" aria-hidden="true" />
-            </Button>
+          <div className="flex items-center justify-end">
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon-sm"
+                    aria-label={t('common.actions')}
+                  />
+                }
+              >
+                <MoreHorizontal className="size-4" aria-hidden="true" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem
+                  onClick={() => {
+                    setEditingBot(row.original)
+                    setFormError(null)
+                    setFormOpen(true)
+                  }}
+                >
+                  <Pencil className="size-4" aria-hidden="true" />
+                  {t('common.edit')}
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem
+                  variant="destructive"
+                  onClick={() => setDeleteTarget(row.original)}
+                >
+                  <Trash2 className="size-4" aria-hidden="true" />
+                  {t('common.delete')}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
         ),
       },
@@ -211,48 +228,44 @@ export function TelegramBotsPage() {
   }
 
   return (
-    <FadeIn className="flex flex-col gap-5">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl font-semibold tracking-tight text-balance">
-              {t('admin.telegramBots.title')}
-            </h1>
-            {botsQuery.data ? (
-              <Badge variant="secondary" className="font-mono text-xs tabular-nums">
-                {botsQuery.data.length}
-              </Badge>
-            ) : null}
-          </div>
-          <p className="mt-1 text-sm text-muted-foreground text-pretty">
-            {t('admin.telegramBots.subtitle')}
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => void botsQuery.refetch()}
-            disabled={botsQuery.isFetching}
-          >
-            <RefreshCw
-              className={`size-3.5 ${botsQuery.isFetching ? 'animate-spin' : ''}`}
-              aria-hidden="true"
-            />
-            {t('common.refresh')}
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            onClick={openCreate}
-            className="active:scale-[0.98] transition-[transform,background-color] duration-150"
-          >
-            <Plus className="size-4" aria-hidden="true" />
-            {t('admin.telegramBots.create')}
-          </Button>
-        </div>
-      </div>
+    <FadeIn className="flex flex-col gap-5 min-w-0">
+      <PageHeader
+        title={t('admin.telegramBots.title')}
+        subtitle={t('admin.telegramBots.subtitle')}
+        badge={
+          botsQuery.data ? (
+            <Badge variant="secondary" className="font-mono text-xs tabular-nums">
+              {botsQuery.data.length}
+            </Badge>
+          ) : null
+        }
+        actions={
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void botsQuery.refetch()}
+              disabled={botsQuery.isFetching}
+            >
+              <RefreshCw
+                className={`size-3.5 ${botsQuery.isFetching ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              {t('common.refresh')}
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={openCreate}
+              className="active:scale-[0.98] transition-[transform,background-color] duration-150"
+            >
+              <Plus className="size-4" aria-hidden="true" />
+              {t('admin.telegramBots.create')}
+            </Button>
+          </>
+        }
+      />
 
       <ProblemAlert
         error={pageError ?? (botsQuery.error ? normalizeApiError(botsQuery.error) : null)}
@@ -302,33 +315,41 @@ export function TelegramBotsPage() {
                   {formatDateTime(bot.updated_at)}
                 </span>
               </div>
-              <div className="flex items-center gap-1 shrink-0">
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  title={t('common.edit')}
-                  aria-label={t('common.edit')}
-                  onClick={() => {
-                    setEditingBot(bot)
-                    setFormError(null)
-                    setFormOpen(true)
-                  }}
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={t('common.actions')}
+                      className="shrink-0"
+                    />
+                  }
                 >
-                  <Pencil className="size-4" aria-hidden="true" />
-                </Button>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  title={t('common.delete')}
-                  aria-label={t('common.delete')}
-                  className="text-muted-foreground hover:text-destructive"
-                  onClick={() => setDeleteTarget(bot)}
-                >
-                  <Trash2 className="size-4" aria-hidden="true" />
-                </Button>
-              </div>
+                  <MoreHorizontal className="size-4" aria-hidden="true" />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem
+                    onClick={() => {
+                      setEditingBot(bot)
+                      setFormError(null)
+                      setFormOpen(true)
+                    }}
+                  >
+                    <Pencil className="size-4" aria-hidden="true" />
+                    {t('common.edit')}
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    variant="destructive"
+                    onClick={() => setDeleteTarget(bot)}
+                  >
+                    <Trash2 className="size-4" aria-hidden="true" />
+                    {t('common.delete')}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
           </div>
         )}

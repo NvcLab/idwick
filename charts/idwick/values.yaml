@@ -68,6 +68,7 @@ config:
   trustedProxies: ""
   # Optional Prometheus metrics listener on internal port 9090.
   metricsEnabled: false
+  metricsPort: 9090
   # Optional path to a local offline MaxMind .mmdb file mounted inside the container.
   geoipMmdbPath: ""
   # Extra non-secret environment variables.

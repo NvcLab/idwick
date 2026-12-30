@@ -12,10 +12,11 @@ use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
 use crate::http::problem::ApiProblem;
-use crate::http::registration::resolve_effective_registration_policy;
+use crate::http::registration::resolve_effective_registration_policy_in_tx;
 use crate::http::session::AuthenticatedSession;
 use crate::routes::v1::alerts::{ALL_USER_ACTIVITY_EVENTS, ProfileActivityEntryDto};
 use crate::routes::v1::dto::AuditLogEntryDto;
+use crate::routes::v1::email::resolve_email_capabilities;
 use crate::routes::v1::ui_config::resolve_deployment_environment;
 use crate::state::AppState;
 
@@ -65,6 +66,7 @@ pub struct WorkspaceSummaryResponse {
 
 /// Computes a deterministic 0..=100 account security posture score and actionable recommendations.
 #[must_use]
+#[allow(clippy::too_many_arguments)]
 pub fn compute_security_posture(
     email_verified: bool,
     has_password: bool,
@@ -73,13 +75,14 @@ pub fn compute_security_posture(
     active_sessions_count: u64,
     connected_identities_count: u64,
     passkeys_supported: bool,
+    email_verification_supported: bool,
 ) -> (u8, Vec<String>) {
     let mut score: u8 = 0;
     let mut recommendations = Vec::new();
 
     if email_verified {
         score = score.saturating_add(20);
-    } else {
+    } else if email_verification_supported {
         recommendations.push("verify_email".to_owned());
     }
 
@@ -140,12 +143,7 @@ pub async fn get_workspace_summary(
         crate::geoip::extract_accept_language_tag(&headers).or(auth.user.locale.as_deref());
     let include_platform =
         auth.user.role == UserRole::Admin && auth.session.impersonated_by.is_none();
-
-    let effective_policy = if include_platform {
-        resolve_effective_registration_policy(&state).await.ok()
-    } else {
-        None
-    };
+    let email_caps = resolve_email_capabilities(&state).await;
 
     let mut tx = state
         .storage
@@ -162,7 +160,7 @@ pub async fn get_workspace_summary(
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
     let sessions = tx
-        .list_sessions_for_user(auth.user.id)
+        .list_active_sessions_for_user(auth.user.id, now)
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
     let mfa_settings = tx
@@ -200,6 +198,7 @@ pub async fn get_workspace_summary(
         active_sessions_count,
         connected_identities_count,
         runtime.webauthn.enabled,
+        email_caps.verification_enabled,
     );
 
     let recent_activity = activity_page
@@ -254,17 +253,11 @@ pub async fn get_workspace_summary(
             .await
             .map_err(|err| ApiProblem::from_core_error(&err))?;
 
-        let registration_mode = effective_policy
-            .as_ref()
-            .map(|p| p.registration_mode)
-            .unwrap_or(runtime.registration.mode)
-            .as_str()
-            .to_owned();
-        let step_up_enabled = effective_policy
-            .as_ref()
-            .map(|p| p.sensitive_action_max_age_secs)
-            .unwrap_or(runtime.security.sensitive_action_max_age_secs)
-            > 0;
+        let effective_policy =
+            resolve_effective_registration_policy_in_tx(&state, tx.as_mut()).await?;
+
+        let registration_mode = effective_policy.registration_mode.as_str().to_owned();
+        let step_up_enabled = effective_policy.sensitive_action_max_age_secs > 0;
 
         Some(PlatformWorkspaceSummaryDto {
             users_total: users_page.total,
@@ -310,17 +303,18 @@ pub async fn get_workspace_summary(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::routes::v1::ui_config::classify_environment_from_issuer;
 
     #[test]
     fn posture_reaches_100_when_fully_hardened() {
-        let (score, recs) = compute_security_posture(true, true, true, 1, 2, 1, true);
+        let (score, recs) = compute_security_posture(true, true, true, 1, 2, 1, true, true);
         assert_eq!(score, 100);
         assert!(recs.is_empty());
     }
 
     #[test]
     fn posture_flags_missing_email_mfa_and_passkey() {
-        let (score, recs) = compute_security_posture(false, true, false, 0, 7, 0, true);
+        let (score, recs) = compute_security_posture(false, true, false, 0, 7, 0, true, true);
         assert!(score < 50);
         assert!(recs.contains(&"verify_email".to_owned()));
         assert!(recs.contains(&"enable_mfa".to_owned()));
@@ -330,18 +324,46 @@ mod tests {
     }
 
     #[test]
-    fn environment_resolution_classifies_standard_issuers() {
+    fn posture_omits_verify_email_when_email_verification_disabled() {
+        let (_score, recs) = compute_security_posture(false, true, true, 1, 1, 1, true, false);
+        assert!(!recs.contains(&"verify_email".to_owned()));
+    }
+
+    #[test]
+    fn environment_resolution_classifies_standard_issuers_and_overrides() {
         assert_eq!(
-            resolve_deployment_environment("http://localhost:8080"),
+            classify_environment_from_issuer("http://localhost:8080", None),
             "development"
         );
         assert_eq!(
-            resolve_deployment_environment("https://staging.example.com"),
+            classify_environment_from_issuer("https://staging.example.com", None),
             "staging"
         );
         assert_eq!(
-            resolve_deployment_environment("https://id.example.com"),
+            classify_environment_from_issuer("https://id.example.com", None),
             "production"
+        );
+        // Explicit overrides take precedence over issuer hostname
+        assert_eq!(
+            classify_environment_from_issuer("http://localhost:8080", Some("prod")),
+            "production"
+        );
+        assert_eq!(
+            classify_environment_from_issuer("https://id.example.com", Some("STAGING")),
+            "staging"
+        );
+        assert_eq!(
+            classify_environment_from_issuer("https://id.example.com", Some("local")),
+            "development"
+        );
+        // Invalid or blank overrides fall back to issuer classification
+        assert_eq!(
+            classify_environment_from_issuer("https://staging.example.com", Some("invalid")),
+            "staging"
+        );
+        assert_eq!(
+            classify_environment_from_issuer("http://localhost:8080", Some("   ")),
+            "development"
         );
     }
 }

@@ -3,7 +3,14 @@ export const SESSION_STORAGE_SYNC_KEY = 'idwick:session_sync'
 
 const KICKOUT_COOLDOWN_MS = 1_000
 
-const PROTECTED_ROUTE_PREFIXES = ['/profile', '/admin', '/consent', '/device', '/step-up'] as const
+const PROTECTED_ROUTE_PREFIXES = [
+  '/overview',
+  '/profile',
+  '/admin',
+  '/consent',
+  '/device',
+  '/step-up',
+] as const
 
 const CREDENTIAL_VERIFY_ERROR_CODES = new Set([
   'invalid_credentials',

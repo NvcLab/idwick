@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import * as m from 'motion/react-m'
 import {
   AppWindow,
+  ChevronDown,
   Code2,
   Globe,
   KeyRound,
+  MoreHorizontal,
   Pencil,
   Plus,
   RefreshCw,
@@ -36,11 +37,25 @@ import { DataTable, type DataTableColumnDef } from '@/components/data-table/Data
 import { ConfirmDialog } from '@/components/feedback/ConfirmDialog'
 import { EmptyState } from '@/components/feedback/EmptyState'
 import { FadeIn } from '@/components/motion/MotionPrimitives'
-import { SPRING_SNAPPY } from '@/components/motion/motion-tokens'
+import { PageHeader } from '@/components/layout/PagePrimitives'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import {
   formatGrantBadgeLabel,
   parseLines,
@@ -92,7 +107,15 @@ export function ClientsPage() {
   const [deleteTarget, setDeleteTarget] = useState<AdminClientDto | null>(null)
 
   useEffect(() => {
-    if (searchParams.has('new') || searchParams.has('inspect')) {
+    const nextInspect = searchParams.get('inspect')
+    const wantsNew = searchParams.get('new') === '1'
+    if (nextInspect || wantsNew) {
+      if (nextInspect) {
+        setInspectClientId(nextInspect)
+      }
+      if (wantsNew) {
+        setFormOpen(true)
+      }
       const next = new URLSearchParams(searchParams)
       next.delete('new')
       next.delete('inspect')
@@ -361,66 +384,52 @@ export function ClientsPage() {
         cell: ({ row }) => {
           const client = row.original
           return (
-            <div className="flex items-center justify-end gap-1">
-              <Button
-                type="button"
-                variant="outline"
-                size="xs"
-                title={t('admin.clients.quickstartTitle')}
-                aria-label={t('admin.clients.quickstartTitle')}
-                className="font-mono text-[11px] gap-1"
-                onClick={(event) => {
-                  event.stopPropagation()
-                  setInspectClientId(client.client_id)
-                }}
-              >
-                <Code2 className="size-3.5 text-primary" aria-hidden="true" />
-                <span>SDK</span>
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                title={t('common.edit')}
-                aria-label={t('common.edit')}
-                onClick={(event) => {
-                  event.stopPropagation()
-                  setEditingClient(client)
-                  setFormError(null)
-                  setFormOpen(true)
-                }}
-              >
-                <Pencil className="size-4" aria-hidden="true" />
-              </Button>
-              {!client.is_public ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  title={t('admin.clients.rotateSecret')}
-                  aria-label={t('admin.clients.rotateSecret')}
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    setRotateTarget(client)
-                  }}
+            <div className="flex items-center justify-end">
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={t('common.actions')}
+                      onClick={(event) => event.stopPropagation()}
+                    />
+                  }
                 >
-                  <KeyRound className="size-4" aria-hidden="true" />
-                </Button>
-              ) : null}
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                title={t('common.delete')}
-                aria-label={t('common.delete')}
-                className="text-muted-foreground hover:text-destructive"
-                onClick={(event) => {
-                  event.stopPropagation()
-                  setDeleteTarget(client)
-                }}
-              >
-                <Trash2 className="size-4" aria-hidden="true" />
-              </Button>
+                  <MoreHorizontal className="size-4" aria-hidden="true" />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" onClick={(event) => event.stopPropagation()}>
+                  <DropdownMenuItem onClick={() => setInspectClientId(client.client_id)}>
+                    <Code2 className="size-4 text-primary" aria-hidden="true" />
+                    {t('admin.clients.quickstartTitle')}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() => {
+                      setEditingClient(client)
+                      setFormError(null)
+                      setFormOpen(true)
+                    }}
+                  >
+                    <Pencil className="size-4" aria-hidden="true" />
+                    {t('common.edit')}
+                  </DropdownMenuItem>
+                  {!client.is_public ? (
+                    <DropdownMenuItem onClick={() => setRotateTarget(client)}>
+                      <KeyRound className="size-4" aria-hidden="true" />
+                      {t('admin.clients.rotateSecret')}
+                    </DropdownMenuItem>
+                  ) : null}
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    variant="destructive"
+                    onClick={() => setDeleteTarget(client)}
+                  >
+                    <Trash2 className="size-4" aria-hidden="true" />
+                    {t('common.delete')}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
           )
         },
@@ -441,62 +450,65 @@ export function ClientsPage() {
 
   return (
     <FadeIn className="flex flex-col gap-5 min-w-0">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-2xl font-semibold tracking-tight text-balance">
-              {t('admin.clients.title')}
-            </h1>
-            {typeof totalClients === 'number' ? (
-              <span className="rounded-full border bg-muted/40 px-2.5 py-0.5 font-mono text-xs tabular-nums text-muted-foreground">
-                {totalClients}
-              </span>
-            ) : null}
-          </div>
-          <p className="mt-1 text-sm text-muted-foreground text-pretty">
-            {t('admin.clients.subtitle')}
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => void clientsQuery.refetch()}
-            disabled={clientsQuery.isFetching}
-          >
-            <RefreshCw
-              className={`size-3.5 ${clientsQuery.isFetching ? 'animate-spin' : ''}`}
-              aria-hidden="true"
-            />
-            {t('common.refresh')}
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() => setPresetPickerOpen(true)}
-          >
-            <Sparkles className="size-3.5 text-primary" aria-hidden="true" />
-            {t('admin.clients.presets.addFromPreset')}
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            onClick={openCreate}
-            className="active:scale-[0.98] transition-[transform,background-color] duration-150"
-          >
-            <Plus className="size-4" aria-hidden="true" />
-            {t('admin.clients.create')}
-          </Button>
-        </div>
-      </div>
+      <PageHeader
+        title={t('admin.clients.title')}
+        subtitle={t('admin.clients.subtitle')}
+        badge={
+          typeof totalClients === 'number' ? (
+            <span className="rounded-full border bg-muted/40 px-2.5 py-0.5 font-mono text-xs tabular-nums text-muted-foreground">
+              {totalClients}
+            </span>
+          ) : null
+        }
+        actions={
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => void clientsQuery.refetch()}
+              disabled={clientsQuery.isFetching}
+            >
+              <RefreshCw
+                className={`size-3.5 ${clientsQuery.isFetching ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              {t('common.refresh')}
+            </Button>
+            <DropdownMenu>
+              <DropdownMenuTrigger
+                render={
+                  <Button
+                    type="button"
+                    size="sm"
+                    className="active:scale-[0.98] transition-[transform,background-color] duration-150"
+                  />
+                }
+              >
+                <Plus className="size-4" aria-hidden="true" />
+                {t('admin.clients.create')}
+                <ChevronDown className="size-3.5 opacity-80" aria-hidden="true" />
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="min-w-48">
+                <DropdownMenuItem onClick={openCreate}>
+                  <Plus className="size-4" aria-hidden="true" />
+                  {t('admin.clients.create')}
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => setPresetPickerOpen(true)}>
+                  <Sparkles className="size-4 text-primary" aria-hidden="true" />
+                  {t('admin.clients.presets.addFromPreset')}
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </>
+        }
+      />
 
       <ProblemAlert
         error={pageError ?? (clientsQuery.error ? normalizeApiError(clientsQuery.error) : null)}
       />
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-stretch sm:items-center justify-between gap-2">
         <div className="relative w-full sm:flex-1 sm:min-w-[220px] sm:max-w-sm">
           <Search
             className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground"
@@ -520,43 +532,31 @@ export function ClientsPage() {
           ) : null}
         </div>
 
-        <div
-          role="tablist"
-          aria-label={t('admin.clients.type')}
-          className="inline-flex w-full sm:w-auto max-w-full overflow-x-auto no-scrollbar items-center rounded-lg border bg-muted/40 p-1"
+        <Select
+          value={typeFilter}
+          onValueChange={(value) => {
+            if (value === 'all' || value === 'public' || value === 'confidential') {
+              setTypeFilter(value)
+            }
+          }}
         >
-          {(
-            [
-              { id: 'all', label: t('admin.clients.filterAll', { defaultValue: 'All' }) },
-              { id: 'public', label: t('admin.clients.public') },
-              { id: 'confidential', label: t('admin.clients.confidential') },
-            ] as const
-          ).map((option) => {
-            const active = typeFilter === option.id
-            return (
-              <button
-                key={option.id}
-                type="button"
-                role="tab"
-                aria-selected={active}
-                onClick={() => setTypeFilter(option.id)}
-                className={cn(
-                  'relative flex-1 sm:flex-initial rounded-md px-2.5 sm:px-3 py-1 text-xs font-medium whitespace-nowrap transition-colors cursor-pointer',
-                  active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
-                )}
-              >
-                {active ? (
-                  <m.span
-                    layoutId="clients-type-filter"
-                    transition={SPRING_SNAPPY}
-                    className="absolute inset-0 rounded-md bg-background shadow-2xs ring-1 ring-border/70"
-                  />
-                ) : null}
-                <span className="relative z-10">{option.label}</span>
-              </button>
-            )
-          })}
-        </div>
+          <SelectTrigger className="w-full sm:w-44" aria-label={t('admin.clients.type')}>
+            <SelectValue>
+              {typeFilter === 'all'
+                ? t('admin.clients.filterAll', { defaultValue: 'All' })
+                : typeFilter === 'public'
+                  ? t('admin.clients.public')
+                  : t('admin.clients.confidential')}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent align="end" alignItemWithTrigger={false}>
+            <SelectItem value="all">
+              {t('admin.clients.filterAll', { defaultValue: 'All' })}
+            </SelectItem>
+            <SelectItem value="public">{t('admin.clients.public')}</SelectItem>
+            <SelectItem value="confidential">{t('admin.clients.confidential')}</SelectItem>
+          </SelectContent>
+        </Select>
       </div>
 
       <DataTable
@@ -569,7 +569,7 @@ export function ClientsPage() {
         renderMobileCard={(client) => (
           <div className="flex flex-col gap-3 min-w-0">
             <div className="flex items-start justify-between gap-2 min-w-0">
-              <div className="flex items-center gap-2.5 min-w-0">
+              <div className="flex items-center gap-2.5 min-w-0 flex-1">
                 <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border bg-muted/35 text-muted-foreground">
                   {client.is_public ? (
                     <Globe className="size-4 text-primary" aria-hidden="true" />
@@ -577,7 +577,7 @@ export function ClientsPage() {
                     <Server className="size-4" aria-hidden="true" />
                   )}
                 </div>
-                <div className="min-w-0">
+                <div className="min-w-0 flex-1">
                   <p className="font-medium text-sm text-foreground truncate">{client.name}</p>
                   <code
                     className="block font-mono text-[11px] text-muted-foreground truncate"
@@ -587,41 +587,83 @@ export function ClientsPage() {
                   </code>
                 </div>
               </div>
-              <div className="flex items-center gap-1 shrink-0">
-                <Badge
-                  variant={client.is_public ? 'default' : 'outline'}
-                  className={cn(
-                    'text-[10px] shrink-0',
-                    client.is_public &&
-                      'bg-primary/14 text-primary border border-primary/25 hover:bg-primary/14',
-                  )}
+              <DropdownMenu>
+                <DropdownMenuTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label={t('common.actions')}
+                      className="shrink-0"
+                      onClick={(event) => event.stopPropagation()}
+                    />
+                  }
                 >
-                  {client.is_public ? t('admin.clients.public') : t('admin.clients.confidential')}
-                </Badge>
-                <Badge
-                  variant="secondary"
-                  className="font-mono text-[10px] px-1.5 py-0 shrink-0"
-                  translate="no"
-                >
-                  {client.signing_algorithm}
-                </Badge>
-              </div>
+                  <MoreHorizontal className="size-4" aria-hidden="true" />
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end" onClick={(event) => event.stopPropagation()}>
+                  <DropdownMenuItem onClick={() => setInspectClientId(client.client_id)}>
+                    <Code2 className="size-4 text-primary" aria-hidden="true" />
+                    {t('admin.clients.quickstartTitle')}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    onClick={() => {
+                      setEditingClient(client)
+                      setFormError(null)
+                      setFormOpen(true)
+                    }}
+                  >
+                    <Pencil className="size-4" aria-hidden="true" />
+                    {t('common.edit')}
+                  </DropdownMenuItem>
+                  {!client.is_public ? (
+                    <DropdownMenuItem onClick={() => setRotateTarget(client)}>
+                      <KeyRound className="size-4" aria-hidden="true" />
+                      {t('admin.clients.rotateSecret')}
+                    </DropdownMenuItem>
+                  ) : null}
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    variant="destructive"
+                    onClick={() => setDeleteTarget(client)}
+                  >
+                    <Trash2 className="size-4" aria-hidden="true" />
+                    {t('common.delete')}
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             </div>
 
-            {client.allowed_grants.length > 0 ? (
-              <div className="flex flex-wrap gap-1">
-                {client.allowed_grants.map((grant) => (
-                  <Badge
-                    key={grant}
-                    variant="secondary"
-                    className="font-mono text-[10px] px-1.5 py-0"
-                    translate="no"
-                  >
-                    {formatGrantBadgeLabel(grant)}
-                  </Badge>
-                ))}
-              </div>
-            ) : null}
+            <div className="flex flex-wrap items-center gap-1">
+              <Badge
+                variant={client.is_public ? 'default' : 'outline'}
+                className={cn(
+                  'text-[10px] shrink-0',
+                  client.is_public &&
+                    'bg-primary/14 text-primary border border-primary/25 hover:bg-primary/14',
+                )}
+              >
+                {client.is_public ? t('admin.clients.public') : t('admin.clients.confidential')}
+              </Badge>
+              <Badge
+                variant="secondary"
+                className="font-mono text-[10px] px-1.5 py-0 shrink-0"
+                translate="no"
+              >
+                {client.signing_algorithm}
+              </Badge>
+              {client.allowed_grants.map((grant) => (
+                <Badge
+                  key={grant}
+                  variant="secondary"
+                  className="font-mono text-[10px] px-1.5 py-0"
+                  translate="no"
+                >
+                  {formatGrantBadgeLabel(grant)}
+                </Badge>
+              ))}
+            </div>
 
             {client.allowed_scopes.length > 0 ? (
               <div className="flex flex-wrap gap-1">
@@ -637,65 +679,6 @@ export function ClientsPage() {
                 ))}
               </div>
             ) : null}
-
-            <div className="flex flex-wrap items-center justify-end gap-1 pt-2 border-t border-border/60">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={(event) => {
-                  event.stopPropagation()
-                  setInspectClientId(client.client_id)
-                }}
-              >
-                <Code2 className="size-3.5" aria-hidden="true" />
-                {t('admin.clients.quickstartTitle')}
-              </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                title={t('common.edit')}
-                aria-label={t('common.edit')}
-                onClick={(event) => {
-                  event.stopPropagation()
-                  setEditingClient(client)
-                  setFormError(null)
-                  setFormOpen(true)
-                }}
-              >
-                <Pencil className="size-4" aria-hidden="true" />
-              </Button>
-              {!client.is_public ? (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  title={t('admin.clients.rotateSecret')}
-                  aria-label={t('admin.clients.rotateSecret')}
-                  onClick={(event) => {
-                    event.stopPropagation()
-                    setRotateTarget(client)
-                  }}
-                >
-                  <KeyRound className="size-4" aria-hidden="true" />
-                </Button>
-              ) : null}
-              <Button
-                type="button"
-                variant="ghost"
-                size="icon-sm"
-                title={t('common.delete')}
-                aria-label={t('common.delete')}
-                className="text-muted-foreground hover:text-destructive"
-                onClick={(event) => {
-                  event.stopPropagation()
-                  setDeleteTarget(client)
-                }}
-              >
-                <Trash2 className="size-4" aria-hidden="true" />
-              </Button>
-            </div>
           </div>
         )}
         emptyState={

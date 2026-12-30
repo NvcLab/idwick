@@ -87,6 +87,7 @@
 }
 
 :root {
+    color-scheme: light;
     --background: #f6f7f9;
     --foreground: #0c0f16;
     --card: #ffffff;
@@ -137,6 +138,7 @@
 }
 
 .dark {
+    color-scheme: dark;
     --background: #090a0d;
     --foreground: #f3f4f6;
     --card: #101217;
@@ -202,6 +204,11 @@
     #root {
         min-height: 100dvh;
         overflow-x: clip;
+    }
+    button,
+    a,
+    [role="button"] {
+        touch-action: manipulation;
     }
 }
 

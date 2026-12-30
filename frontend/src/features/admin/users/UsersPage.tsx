@@ -1,6 +1,5 @@
 import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import * as m from 'motion/react-m'
 import { Activity, Ban, Clock, Eye, RefreshCw, Search, ShieldCheck, Users, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
@@ -9,12 +8,20 @@ import { listUsers } from '@/api/generated'
 import { DataTable, type DataTableColumnDef } from '@/components/data-table/DataTable'
 import { DataTablePagination } from '@/components/data-table/DataTablePagination'
 import { EmptyState } from '@/components/feedback/EmptyState'
+import { PageHeader } from '@/components/layout/PagePrimitives'
 import { FadeIn } from '@/components/motion/MotionPrimitives'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { UserInspectorDialog } from '@/features/admin/users/UserInspectorDialog'
 import { useDebounce } from '@/hooks/useDebounce'
@@ -273,42 +280,37 @@ export function UsersPage() {
   )
 
   return (
-    <FadeIn className="flex flex-col gap-5">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl font-semibold tracking-tight text-balance">
-              {t('admin.users.title')}
-            </h1>
-            {typeof usersQuery.data?.total === 'number' ? (
-              <Badge variant="secondary" className="font-mono text-xs tabular-nums">
-                {usersQuery.data.total}
-              </Badge>
-            ) : null}
-          </div>
-          <p className="mt-1 text-sm text-muted-foreground text-pretty">
-            {t('admin.users.subtitle')}
-          </p>
-        </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => void usersQuery.refetch()}
-          disabled={usersQuery.isFetching}
-        >
-          <RefreshCw
-            className={`size-3.5 ${usersQuery.isFetching ? 'animate-spin' : ''}`}
-            aria-hidden="true"
-          />
-          {t('common.refresh')}
-        </Button>
-      </div>
+    <FadeIn className="flex flex-col gap-5 min-w-0">
+      <PageHeader
+        title={t('admin.users.title')}
+        subtitle={t('admin.users.subtitle')}
+        badge={
+          typeof usersQuery.data?.total === 'number' ? (
+            <Badge variant="secondary" className="font-mono text-xs tabular-nums">
+              {usersQuery.data.total}
+            </Badge>
+          ) : null
+        }
+        actions={
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => void usersQuery.refetch()}
+            disabled={usersQuery.isFetching}
+          >
+            <RefreshCw
+              className={`size-3.5 ${usersQuery.isFetching ? 'animate-spin' : ''}`}
+              aria-hidden="true"
+            />
+            {t('common.refresh')}
+          </Button>
+        }
+      />
 
       <ProblemAlert error={usersQuery.error ? normalizeApiError(usersQuery.error) : null} />
 
-      {/* Polished Toolbar: Debounced Search + Animated Segmented Role Switcher */}
-      <div className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center sm:justify-between gap-3">
+      <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-stretch sm:items-center justify-between gap-2">
         <div className="relative w-full sm:flex-1 sm:min-w-[220px] sm:max-w-sm">
           <Search
             className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground"
@@ -321,7 +323,7 @@ export function UsersPage() {
               setOffset(0)
             }}
             placeholder={t('admin.users.searchPlaceholder')}
-            className="ps-9 pe-8 h-10 sm:h-9"
+            className="ps-9 pe-8"
           />
           {search ? (
             <button
@@ -331,83 +333,71 @@ export function UsersPage() {
                 setOffset(0)
               }}
               aria-label={t('common.clear')}
-              className="absolute end-2.5 top-1/2 -translate-y-1/2 rounded-sm p-0.5 text-muted-foreground hover:text-foreground transition-colors"
+              className="absolute end-2.5 top-1/2 -translate-y-1/2 rounded-sm p-0.5 text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
             >
               <X className="size-3.5" aria-hidden="true" />
             </button>
           ) : null}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div
-            role="tablist"
-            aria-label={t('admin.users.statusColumn')}
-            className="inline-flex w-full sm:w-auto max-w-full overflow-x-auto no-scrollbar items-center rounded-lg border bg-muted/40 p-1"
+        <div className="grid grid-cols-1 xs:grid-cols-2 sm:flex sm:flex-wrap items-stretch sm:items-center gap-2">
+          <Select
+            value={statusFilter}
+            onValueChange={(value) => {
+              if (
+                value === 'all' ||
+                value === 'active' ||
+                value === 'suspended' ||
+                value === 'banned' ||
+                value === 'pending_deletion'
+              ) {
+                setStatusFilter(value)
+                setOffset(0)
+              }
+            }}
           >
-            {STATUS_TABS.map((tab) => {
-              const active = statusFilter === tab.id
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => {
-                    setStatusFilter(tab.id)
-                    setOffset(0)
-                  }}
-                  className={cn(
-                    'relative flex-1 sm:flex-initial whitespace-nowrap rounded-md px-2.5 sm:px-3 py-1.5 sm:py-1 text-xs font-medium transition-colors duration-150',
-                    active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  {active ? (
-                    <m.span
-                      layoutId="users-status-filter"
-                      transition={{ type: 'spring', stiffness: 440, damping: 34 }}
-                      className="absolute inset-0 rounded-md bg-card shadow-2xs ring-1 ring-border/80"
-                    />
-                  ) : null}
-                  <span className="relative z-10">{t(tab.labelKey)}</span>
-                </button>
-              )
-            })}
-          </div>
+            <SelectTrigger className="w-full sm:w-44" aria-label={t('admin.users.statusColumn')}>
+              <SelectValue>
+                {t(
+                  STATUS_TABS.find((tab) => tab.id === statusFilter)?.labelKey ??
+                    'admin.users.allStatuses',
+                )}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent align="end" alignItemWithTrigger={false}>
+              {STATUS_TABS.map((tab) => (
+                <SelectItem key={tab.id} value={tab.id}>
+                  {t(tab.labelKey)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
 
-          <div
-            role="tablist"
-            aria-label={t('admin.users.roleColumn')}
-            className="inline-flex w-full sm:w-auto max-w-full overflow-x-auto no-scrollbar items-center rounded-lg border bg-muted/40 p-1"
+          <Select
+            value={roleFilter}
+            onValueChange={(value) => {
+              if (value === 'all' || value === 'admin' || value === 'user') {
+                setRoleFilter(value)
+                setOffset(0)
+              }
+            }}
           >
-            {ROLE_TABS.map((tab) => {
-              const active = roleFilter === tab.id
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  onClick={() => {
-                    setRoleFilter(tab.id)
-                    setOffset(0)
-                  }}
-                  className={cn(
-                    'relative flex-1 sm:flex-initial whitespace-nowrap rounded-md px-2.5 sm:px-3 py-1.5 sm:py-1 text-xs font-medium transition-colors duration-150',
-                    active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground',
-                  )}
-                >
-                  {active ? (
-                    <m.span
-                      layoutId="users-role-filter"
-                      transition={{ type: 'spring', stiffness: 440, damping: 34 }}
-                      className="absolute inset-0 rounded-md bg-card shadow-2xs ring-1 ring-border/80"
-                    />
-                  ) : null}
-                  <span className="relative z-10">{t(tab.labelKey)}</span>
-                </button>
-              )
-            })}
-          </div>
+            <SelectTrigger className="w-full sm:w-36" aria-label={t('admin.users.roleColumn')}>
+              <SelectValue>
+                {t(
+                  ROLE_TABS.find((tab) => tab.id === roleFilter)?.labelKey ??
+                    'admin.users.allRoles',
+                )}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent align="end" alignItemWithTrigger={false}>
+              {ROLE_TABS.map((tab) => (
+                <SelectItem key={tab.id} value={tab.id}>
+                  {t(tab.labelKey)}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
         </div>
       </div>
 

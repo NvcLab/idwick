@@ -7,6 +7,7 @@ import {
   Info,
   Laptop,
   Loader2,
+  MoreHorizontal,
   Pencil,
   Plus,
   Smartphone,
@@ -39,11 +40,17 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
-import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { formatDateTime, formatRelativeTime } from '@/lib/format'
 import {
   isWebAuthnCancellationError,
@@ -106,6 +113,7 @@ export function PasskeysSection({
       setRenameTarget(null)
       toast.success(t('profile.passkeys.renamedToast'))
       void queryClient.invalidateQueries({ queryKey: PASSKEYS_QUERY_KEY })
+      void queryClient.invalidateQueries({ queryKey: ['account-workspace-summary'] })
     },
     onError: (err) => setRenameError(normalizeApiError(err)),
   })
@@ -117,6 +125,7 @@ export function PasskeysSection({
       setDeleteTarget(null)
       toast.success(t('profile.passkeys.deletedToast'))
       void queryClient.invalidateQueries({ queryKey: PASSKEYS_QUERY_KEY })
+      void queryClient.invalidateQueries({ queryKey: ['account-workspace-summary'] })
     },
     onError: (err, id) => {
       const normalized = normalizeApiError(err)
@@ -157,6 +166,7 @@ export function PasskeysSection({
       setNewLabel('')
       toast.success(t('profile.passkeys.addedToast'))
       void queryClient.invalidateQueries({ queryKey: PASSKEYS_QUERY_KEY })
+      void queryClient.invalidateQueries({ queryKey: ['account-workspace-summary'] })
     } catch (err) {
       if (!isWebAuthnCancellationError(err)) {
         const normalized = normalizeApiError(err)
@@ -254,19 +264,6 @@ export function PasskeysSection({
           <div className="divide-y divide-border/70">
             {items.map((pk) => {
               const displayLabel = pk.label?.trim() || t('profile.passkeys.unnamed')
-              const deleteButton = (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon-sm"
-                  disabled={isLastLoginMethod || deleteMutation.isPending}
-                  onClick={() => setDeleteTarget(pk)}
-                  aria-label={t('profile.passkeys.deleteButton')}
-                  className="text-muted-foreground hover:text-destructive"
-                >
-                  <Trash2 className="size-4" aria-hidden="true" />
-                </Button>
-              )
 
               return (
                 <div
@@ -324,31 +321,46 @@ export function PasskeysSection({
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-end gap-1 shrink-0">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon-sm"
-                      onClick={() => {
-                        setRenameError(null)
-                        setRenameValue(pk.label ?? '')
-                        setRenameTarget(pk)
-                      }}
-                      aria-label={t('profile.passkeys.renameButton')}
-                      title={t('profile.passkeys.renameButton')}
-                      className="text-muted-foreground hover:text-foreground"
-                    >
-                      <Pencil className="size-4" aria-hidden="true" />
-                    </Button>
-
-                    {isLastLoginMethod ? (
-                      <Tooltip>
-                        <TooltipTrigger render={<span className="inline-flex">{deleteButton}</span>} />
-                        <TooltipContent>{t('profile.passkeys.lastMethodTooltip')}</TooltipContent>
-                      </Tooltip>
-                    ) : (
-                      deleteButton
-                    )}
+                  <div className="flex items-center justify-end shrink-0">
+                    <DropdownMenu>
+                      <DropdownMenuTrigger
+                        render={
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={t('common.actions')}
+                            className="text-muted-foreground hover:text-foreground"
+                          />
+                        }
+                      >
+                        <MoreHorizontal className="size-4" aria-hidden="true" />
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        <DropdownMenuItem
+                          onClick={() => {
+                            setRenameError(null)
+                            setRenameValue(pk.label ?? '')
+                            setRenameTarget(pk)
+                          }}
+                        >
+                          <Pencil className="size-4" aria-hidden="true" />
+                          {t('profile.passkeys.renameButton')}
+                        </DropdownMenuItem>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          variant="destructive"
+                          disabled={isLastLoginMethod || deleteMutation.isPending}
+                          title={
+                            isLastLoginMethod ? t('profile.passkeys.lastMethodTooltip') : undefined
+                          }
+                          onClick={() => setDeleteTarget(pk)}
+                        >
+                          <Trash2 className="size-4" aria-hidden="true" />
+                          {t('profile.passkeys.deleteButton')}
+                        </DropdownMenuItem>
+                      </DropdownMenuContent>
+                    </DropdownMenu>
                   </div>
                 </div>
               )

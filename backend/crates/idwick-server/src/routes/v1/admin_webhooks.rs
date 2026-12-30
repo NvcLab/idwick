@@ -844,6 +844,7 @@ pub async fn list_outbox_events(
         (status = 401, description = "Not authenticated", body = ApiProblem, content_type = "application/problem+json"),
         (status = 403, description = "Admin privileges or valid CSRF token required", body = ApiProblem, content_type = "application/problem+json"),
         (status = 404, description = "Outbox event not found or already delivered", body = ApiProblem, content_type = "application/problem+json"),
+        (status = 409, description = "Outbox event is currently being processed by an active worker", body = ApiProblem, content_type = "application/problem+json"),
     )
 )]
 pub async fn retry_outbox_event(
@@ -871,7 +872,19 @@ pub async fn retry_outbox_event(
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?
     else {
+        let existing = tx
+            .find_outbox_event(id)
+            .await
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
         let _ = tx.rollback().await;
+        if let Some(ev) = existing
+            && ev.status == OutboxStatus::Processing
+        {
+            return Err(ApiProblem::conflict(
+                "outbox_event_processing",
+                "outbox event is currently being processed by an active worker",
+            ));
+        }
         return Err(ApiProblem::not_found(
             "outbox_event_not_retryable",
             "outbox event not found or already delivered",

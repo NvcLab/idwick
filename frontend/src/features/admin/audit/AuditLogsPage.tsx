@@ -11,6 +11,7 @@ import { DataTable, type DataTableColumnDef } from '@/components/data-table/Data
 import { DataTablePagination } from '@/components/data-table/DataTablePagination'
 import { AuditEventBadge } from '@/components/feedback/AuditEventBadge'
 import { EmptyState } from '@/components/feedback/EmptyState'
+import { PageHeader } from '@/components/layout/PagePrimitives'
 import { FadeIn } from '@/components/motion/MotionPrimitives'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { Badge } from '@/components/ui/badge'
@@ -174,44 +175,40 @@ export function AuditLogsPage() {
   const hasFilters = Boolean(urlEventType || urlUserId)
 
   return (
-    <FadeIn className="flex flex-col gap-5">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <div className="flex items-center gap-2.5">
-            <h1 className="text-2xl font-semibold tracking-tight text-balance">
-              {t('admin.audit.title')}
-            </h1>
-            {typeof auditQuery.data?.total === 'number' ? (
-              <Badge variant="secondary" className="font-mono text-xs tabular-nums">
-                {auditQuery.data.total}
-              </Badge>
-            ) : null}
-          </div>
-          <p className="mt-1 text-sm text-muted-foreground text-pretty">
-            {t('admin.audit.subtitleInteractive')}
-          </p>
-        </div>
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={() => void auditQuery.refetch()}
-          disabled={auditQuery.isFetching}
-        >
-          <RefreshCw
-            className={`size-3.5 ${auditQuery.isFetching ? 'animate-spin' : ''}`}
-            aria-hidden="true"
-          />
-          {t('common.refresh')}
-        </Button>
-      </div>
+    <FadeIn className="flex flex-col gap-5 min-w-0">
+      <PageHeader
+        title={t('admin.audit.title')}
+        subtitle={t('admin.audit.subtitleInteractive')}
+        badge={
+          typeof auditQuery.data?.total === 'number' ? (
+            <Badge variant="secondary" className="font-mono text-xs tabular-nums">
+              {auditQuery.data.total}
+            </Badge>
+          ) : null
+        }
+        actions={
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => void auditQuery.refetch()}
+            disabled={auditQuery.isFetching}
+          >
+            <RefreshCw
+              className={`size-3.5 ${auditQuery.isFetching ? 'animate-spin' : ''}`}
+              aria-hidden="true"
+            />
+            {t('common.refresh')}
+          </Button>
+        }
+      />
 
       <ProblemAlert error={auditQuery.error ? normalizeApiError(auditQuery.error) : null} />
 
       {/* Interactive Filter Card */}
       <div className="rounded-xl border bg-card p-3.5 flex flex-col gap-3 min-w-0">
         <form
-          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-center"
+          className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-stretch sm:items-center"
           onSubmit={(event) => {
             event.preventDefault()
             applyFilters(eventTypeInput, userIdInput)

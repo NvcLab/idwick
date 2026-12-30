@@ -128,6 +128,7 @@ export function SecuritySessionsSection() {
       setRevokeTarget(null)
       toast.success(t('profile.sessionRevoked'))
       void queryClient.invalidateQueries({ queryKey: ['sessions'] })
+      void queryClient.invalidateQueries({ queryKey: ['account-workspace-summary'] })
     },
     onError: (err) => {
       setRevokeTarget(null)
@@ -147,6 +148,7 @@ export function SecuritySessionsSection() {
       setConfirmRevokeAll(false)
       toast.success(t('profile.otherSessionsRevoked'))
       void queryClient.invalidateQueries({ queryKey: ['sessions'] })
+      void queryClient.invalidateQueries({ queryKey: ['account-workspace-summary'] })
     },
     onError: (err) => {
       setConfirmRevokeAll(false)
@@ -297,14 +299,14 @@ export function SecuritySessionsSection() {
           </div>
 
           {/* Actions: Expand Details + Revoke */}
-          <div className="flex items-center justify-end gap-1.5 shrink-0 sm:self-center">
+          <div className="flex items-center justify-end gap-2 w-full sm:w-auto shrink-0 sm:self-center">
             <Button
               type="button"
               variant="ghost"
               size="sm"
               aria-expanded={isExpanded}
               onClick={() => toggleDetails(session.id)}
-              className="h-9 sm:h-8 px-2.5 text-xs text-muted-foreground hover:text-foreground"
+              className="h-9 sm:h-8 flex-1 sm:flex-none px-2.5 text-xs text-muted-foreground hover:text-foreground"
             >
               <span>{t('profile.sessions.details')}</span>
               <ChevronDown
@@ -323,7 +325,7 @@ export function SecuritySessionsSection() {
                 size="sm"
                 disabled={revokeMutation.isPending}
                 onClick={() => setRevokeTarget(session)}
-                className="h-9 sm:h-8 text-xs text-muted-foreground hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive shrink-0"
+                className="h-9 sm:h-8 flex-1 sm:flex-none text-xs text-muted-foreground hover:border-destructive/40 hover:bg-destructive/10 hover:text-destructive shrink-0"
               >
                 <Trash2 className="size-3.5" aria-hidden="true" />
                 {t('profile.revoke')}
@@ -421,7 +423,7 @@ export function SecuritySessionsSection() {
 
   return (
     <>
-      <div className="rounded-xl border bg-card overflow-hidden">
+      <div className="rounded-xl border bg-card overflow-hidden min-w-0">
         <div className="p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="min-w-0">
             <h2 className="text-base font-semibold tracking-tight">{t('profile.sessionsTitle')}</h2>

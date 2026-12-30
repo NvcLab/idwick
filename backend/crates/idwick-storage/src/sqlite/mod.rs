@@ -90,6 +90,7 @@ pub struct SqliteStorage {
     writer_pool: SqlitePool,
     reader_pool: SqlitePool,
     is_memory: bool,
+    is_read_only: bool,
     health_timeout: Duration,
 }
 
@@ -155,6 +156,66 @@ impl SqliteStorage {
             writer_pool,
             reader_pool,
             is_memory,
+            is_read_only: false,
+            health_timeout: acquire_timeout,
+        })
+    }
+
+    /// Connects to an **existing** SQLite database in strict read-only mode (`create_if_missing(false)`,
+    /// `read_only(true)`), never creating directories, database files, or mutating the DB header.
+    /// Intended for read-only CLI inspection such as `idwick config import --dry-run`.
+    pub async fn connect_existing_read_only(
+        database_url: &str,
+        max_reader_connections: u32,
+        acquire_timeout: Duration,
+    ) -> Result<Self, CoreError> {
+        if max_reader_connections == 0 {
+            return Err(CoreError::InvalidInput(
+                "sqlite max_connections must be greater than zero".into(),
+            ));
+        }
+
+        let file_path = sqlite_file_path(database_url);
+        if let Some(ref path) = file_path
+            && !path.exists()
+        {
+            return Err(CoreError::Storage(format!(
+                "sqlite database file '{}' does not exist (refusing to create it in read-only mode)",
+                path.display()
+            )));
+        }
+
+        let opts = SqliteConnectOptions::from_str(database_url)
+            .map_err(|_| {
+                CoreError::Storage(
+                    "invalid sqlite connection URL (expected sqlite:///path/to/idwick.db or sqlite::memory:)"
+                        .into(),
+                )
+            })?
+            .create_if_missing(false)
+            .read_only(true)
+            .foreign_keys(true)
+            .busy_timeout(Duration::from_secs(5))
+            .pragma("temp_store", "MEMORY");
+
+        let conns = max_reader_connections.clamp(1, 16);
+        let pool = SqlitePoolOptions::new()
+            .max_connections(conns)
+            .acquire_timeout(acquire_timeout)
+            .connect_with(opts)
+            .await
+            .map_err(|err| {
+                tracing::error!(error = %err, "failed to connect sqlite read-only pool");
+                CoreError::Storage(
+                    "failed to open existing sqlite database in read-only mode".into(),
+                )
+            })?;
+
+        Ok(Self {
+            writer_pool: pool.clone(),
+            reader_pool: pool,
+            is_memory: file_path.is_none(),
+            is_read_only: true,
             health_timeout: acquire_timeout,
         })
     }
@@ -208,11 +269,17 @@ impl UnitOfWork for SqliteUnitOfWork {
 #[async_trait]
 impl Storage for SqliteStorage {
     async fn begin(&self) -> Result<Box<dyn UnitOfWork>, CoreError> {
-        let tx = self
-            .writer_pool
-            .begin_with("BEGIN IMMEDIATE")
-            .await
-            .map_err(|err| map_sqlite_error(&err, "begin transaction"))?;
+        let tx = if self.is_read_only {
+            self.reader_pool
+                .begin()
+                .await
+                .map_err(|err| map_sqlite_error(&err, "begin read-only transaction"))?
+        } else {
+            self.writer_pool
+                .begin_with("BEGIN IMMEDIATE")
+                .await
+                .map_err(|err| map_sqlite_error(&err, "begin transaction"))?
+        };
         Ok(Box::new(SqliteUnitOfWork { tx }))
     }
 
@@ -536,5 +603,35 @@ impl Storage for SqliteStorage {
             .map_err(|_| CoreError::Storage("sqlite health check timed out".into()))?
             .map_err(|_| CoreError::Storage("sqlite health check query failed".into()))?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn connect_existing_read_only_refuses_to_create_missing_db() {
+        let missing_dir =
+            std::env::temp_dir().join(format!("idwick-sqlite-ro-missing-{}", uuid::Uuid::now_v7()));
+        let missing_file = missing_dir.join("dry-run.db");
+        let url = format!("sqlite://{}", missing_file.display());
+
+        let err = SqliteStorage::connect_existing_read_only(&url, 1, Duration::from_secs(5))
+            .await
+            .expect_err("connect_existing_read_only must fail when database file is missing");
+        assert!(
+            err.to_string().contains("does not exist"),
+            "unexpected error: {err}"
+        );
+        assert!(
+            !missing_file.exists(),
+            "read-only connect must never create the SQLite database file"
+        );
+        assert!(
+            !missing_dir.exists(),
+            "read-only connect must never create parent directories"
+        );
     }
 }

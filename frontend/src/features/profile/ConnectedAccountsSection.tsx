@@ -125,6 +125,7 @@ export function ConnectedAccountsSection({
       setEmailOtpCode('')
       queryClient.setQueryData(PROFILE_QUERY_KEY, updatedProfile)
       void queryClient.invalidateQueries({ queryKey: PROFILE_QUERY_KEY })
+      void queryClient.invalidateQueries({ queryKey: ['account-workspace-summary'] })
       toast.success(t('profile.emailLink.linkedSuccess', { email: linkedAddress }))
     },
     onError: (err) => {
@@ -181,6 +182,7 @@ export function ConnectedAccountsSection({
       setUnlinkTarget(null)
       toast.success(t('profile.identityUnlinked'))
       void queryClient.invalidateQueries({ queryKey: PROFILE_QUERY_KEY })
+      void queryClient.invalidateQueries({ queryKey: ['account-workspace-summary'] })
     },
     onError: (err) => {
       setUnlinkTarget(null)
@@ -200,7 +202,7 @@ export function ConnectedAccountsSection({
 
   return (
     <>
-      <div className="rounded-xl border bg-card overflow-hidden">
+      <div className="rounded-xl border bg-card overflow-hidden min-w-0">
         <div className="p-4 sm:p-6">
           <h2 className="text-base font-semibold tracking-tight">{t('profile.identitiesTitle')}</h2>
           <p className="mt-1 text-xs text-muted-foreground text-pretty">
@@ -239,7 +241,7 @@ export function ConnectedAccountsSection({
                       providerUserId: identity.provider_user_id,
                     })
                   }
-                  className="shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                  className="w-full sm:w-auto shrink-0 text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
                 >
                   <Unlink className="size-3.5" aria-hidden="true" />
                   {t('profile.unlinkIdentity')}
@@ -249,7 +251,7 @@ export function ConnectedAccountsSection({
               return (
                 <div
                   key={identity.id}
-                  className="flex flex-col sm:flex-row sm:flex-wrap sm:items-center justify-between gap-3 px-4 sm:px-6 py-4 transition-colors hover:bg-muted/20"
+                  className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 sm:px-6 py-4 transition-colors hover:bg-muted/20 min-w-0"
                 >
                   <div className="flex items-center gap-3.5 min-w-0">
                     <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border bg-muted/35">
@@ -297,7 +299,7 @@ export function ConnectedAccountsSection({
                   {isLastIdentity ? (
                     <Tooltip>
                       <TooltipTrigger
-                        render={<span className="inline-flex">{unlinkButton}</span>}
+                        render={<span className="inline-flex w-full sm:w-auto">{unlinkButton}</span>}
                       />
                       <TooltipContent>{t('profile.lastIdentityHint')}</TooltipContent>
                     </Tooltip>
@@ -318,9 +320,9 @@ export function ConnectedAccountsSection({
             </div>
             <div className="divide-y">
               {canLinkEmail ? (
-                <div className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-3.5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 sm:px-6 py-3.5 min-w-0">
                   <div className="flex items-center gap-3 min-w-0">
-                    <ProviderIcon provider="email" className="size-4" />
+                    <ProviderIcon provider="email" className="size-4 shrink-0" />
                     <div className="min-w-0">
                       <span className="block text-sm font-medium truncate">
                         {t('profile.emailLink.providerLabel')}
@@ -333,7 +335,7 @@ export function ConnectedAccountsSection({
                   {emailAlreadyLinked ? (
                     <Badge
                       variant="outline"
-                      className="text-[11px] text-muted-foreground shrink-0"
+                      className="w-fit text-[11px] text-muted-foreground shrink-0"
                     >
                       {t('profile.connectedBadge')}
                     </Badge>
@@ -343,7 +345,7 @@ export function ConnectedAccountsSection({
                       variant="outline"
                       size="sm"
                       onClick={openEmailDialog}
-                      className="shrink-0 active:scale-[0.98] transition-[transform,background-color] duration-150"
+                      className="w-full sm:w-auto shrink-0 active:scale-[0.98] transition-[transform,background-color] duration-150"
                     >
                       <Plus className="size-3.5" aria-hidden="true" />
                       {t('profile.emailLink.button')}
@@ -356,16 +358,16 @@ export function ConnectedAccountsSection({
                 return (
                   <div
                     key={provider.id}
-                    className="flex flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-3.5"
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 sm:px-6 py-3.5 min-w-0"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <ProviderIcon provider={provider.id} className="size-4" />
+                      <ProviderIcon provider={provider.id} className="size-4 shrink-0" />
                       <span className="text-sm font-medium truncate">{provider.display_name}</span>
                     </div>
                     {alreadyLinked ? (
                       <Badge
                         variant="outline"
-                        className="text-[11px] text-muted-foreground shrink-0"
+                        className="w-fit text-[11px] text-muted-foreground shrink-0"
                       >
                         {t('profile.connectedBadge')}
                       </Badge>
@@ -376,7 +378,7 @@ export function ConnectedAccountsSection({
                         size="sm"
                         disabled={linkMutation.isPending}
                         onClick={() => linkMutation.mutate(provider.id)}
-                        className="shrink-0 active:scale-[0.98] transition-[transform,background-color] duration-150"
+                        className="w-full sm:w-auto shrink-0 active:scale-[0.98] transition-[transform,background-color] duration-150"
                       >
                         <Plus className="size-3.5" aria-hidden="true" />
                         {t('profile.linkProvider', { provider: provider.display_name })}

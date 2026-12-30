@@ -58,7 +58,7 @@ export function AuditEventDialog({
         </SheetHeader>
 
         {event ? (
-          <div className="flex-1 overflow-y-auto overflow-x-hidden p-4 sm:p-6 flex flex-col gap-5 min-w-0">
+          <div className="flex-1 overflow-y-auto overscroll-contain overflow-x-hidden p-4 sm:p-6 flex flex-col gap-5 min-w-0">
             {/* Quick Cross-Filter Actions */}
             <div className="flex flex-wrap items-center gap-2">
               {onFilterEventType ? (

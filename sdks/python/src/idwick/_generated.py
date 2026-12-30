@@ -1001,6 +1001,16 @@ class PendingImpersonationRequestDto(BaseModel):
     request_id: str
 
 
+class ExportLimits(BaseModel):
+    activity_truncated: bool | None = None
+    known_devices_truncated: bool | None = None
+    max_activity_entries: conint(ge=0) | None = None
+    max_known_devices: conint(ge=0) | None = None
+    max_sessions: conint(ge=0) | None = None
+    sessions_truncated: bool | None = None
+    truncated: bool | None = None
+
+
 class PlatformWorkspaceSummaryDto(BaseModel):
     active_invites_total: conint(ge=0)
     audit_events_total: conint(ge=0)
@@ -1741,6 +1751,9 @@ class PersonalDataExportResponse(BaseModel):
     alert_preferences: ExportedAlertPreferencesDto
     client_roles: list[ExportedClientRoleDto]
     credentials_summary: list[ExportedCredentialSummaryDto]
+    export_limits: ExportLimits | None = Field(
+        None, description="Export cap and truncation metadata inside `PersonalDataExportResponse`."
+    )
     exported_at: AwareDatetime
     identities: list[ExportedIdentityDto]
     known_devices: list[ExportedKnownDeviceDto]

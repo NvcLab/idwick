@@ -62,7 +62,7 @@ export function AdminOverviewPage() {
   const [selectedEvent, setSelectedEvent] = useState<AuditLogEntryDto | null>(null)
 
   const summaryQuery = useQuery<WorkspaceSummaryResponse>({
-    queryKey: ['admin-workspace-summary'],
+    queryKey: ['admin-workspace-summary', locale],
     queryFn: async ({ signal }) => {
       const res = await getWorkspaceSummary({ signal })
       if (res.status !== 200) {

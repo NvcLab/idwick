@@ -5,6 +5,7 @@ import {
   KeyRound,
   Loader2,
   Mail,
+  MoreHorizontal,
   Plus,
   Ticket,
 } from 'lucide-react'
@@ -18,6 +19,7 @@ import {
   type CreateAdminInviteResponse,
 } from '@/api/generated'
 import { PageSkeleton } from '@/components/feedback/PageSkeleton'
+import { PageHeader } from '@/components/layout/PagePrimitives'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
@@ -41,6 +43,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -194,44 +202,47 @@ export function InvitesPage() {
   const items = invitesQuery.data?.items ?? []
 
   return (
-    <div className="flex flex-col gap-6">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">{t('admin.invites.title')}</h1>
-          <p className="mt-1 text-sm text-muted-foreground">{t('admin.invites.subtitle')}</p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <Select
-            value={statusFilter}
-            onValueChange={(v) => {
-              if (v) setStatusFilter(v)
-            }}
-          >
-            <SelectTrigger className="w-36" aria-label={t('admin.invites.filterLabel')}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">{t('admin.invites.filters.all')}</SelectItem>
-              <SelectItem value="active">{t('admin.invites.statuses.active')}</SelectItem>
-              <SelectItem value="used">{t('admin.invites.statuses.used')}</SelectItem>
-              <SelectItem value="expired">{t('admin.invites.statuses.expired')}</SelectItem>
-              <SelectItem value="revoked">{t('admin.invites.statuses.revoked')}</SelectItem>
-            </SelectContent>
-          </Select>
-
-          <Button type="button" onClick={() => setCreateOpen(true)}>
+    <div className="flex flex-col gap-5 min-w-0">
+      <PageHeader
+        title={t('admin.invites.title')}
+        subtitle={t('admin.invites.subtitle')}
+        actions={
+          <Button type="button" size="sm" onClick={() => setCreateOpen(true)}>
             <Plus className="size-4" aria-hidden="true" />
             {t('admin.invites.createButton')}
           </Button>
-        </div>
-      </div>
+        }
+      />
 
       <ProblemAlert
         error={actionError ?? (invitesQuery.error ? normalizeApiError(invitesQuery.error) : null)}
       />
 
-      <div className="rounded-xl border bg-card overflow-hidden">
+      <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-stretch sm:items-center gap-2">
+        <Select
+          value={statusFilter}
+          onValueChange={(v) => {
+            if (v) setStatusFilter(v)
+          }}
+        >
+          <SelectTrigger className="w-full sm:w-44" aria-label={t('admin.invites.filterLabel')}>
+            <SelectValue>
+              {statusFilter === 'all'
+                ? t('admin.invites.filters.all')
+                : t(`admin.invites.statuses.${statusFilter}`, { defaultValue: statusFilter })}
+            </SelectValue>
+          </SelectTrigger>
+          <SelectContent align="start" alignItemWithTrigger={false}>
+            <SelectItem value="all">{t('admin.invites.filters.all')}</SelectItem>
+            <SelectItem value="active">{t('admin.invites.statuses.active')}</SelectItem>
+            <SelectItem value="used">{t('admin.invites.statuses.used')}</SelectItem>
+            <SelectItem value="expired">{t('admin.invites.statuses.expired')}</SelectItem>
+            <SelectItem value="revoked">{t('admin.invites.statuses.revoked')}</SelectItem>
+          </SelectContent>
+        </Select>
+      </div>
+
+      <div className="rounded-xl border bg-card overflow-hidden min-w-0">
         {items.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-2 px-6 py-12 text-center">
             <Ticket className="size-8 text-muted-foreground/60" aria-hidden="true" />
@@ -241,83 +252,167 @@ export function InvitesPage() {
             </p>
           </div>
         ) : (
-          <div className="overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>{t('admin.invites.columns.prefix')}</TableHead>
-                  <TableHead>{t('admin.invites.columns.status')}</TableHead>
-                  <TableHead>{t('admin.invites.columns.boundEmail')}</TableHead>
-                  <TableHead>{t('admin.invites.columns.uses')}</TableHead>
-                  <TableHead>{t('admin.invites.columns.expires')}</TableHead>
-                  <TableHead>{t('admin.invites.columns.note')}</TableHead>
-                  <TableHead>{t('admin.invites.columns.created')}</TableHead>
-                  <TableHead className="text-end">{t('admin.invites.columns.actions')}</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {items.map((invite) => (
-                  <TableRow key={invite.id}>
-                    <TableCell className="font-mono text-xs" dir="ltr" translate="no">
-                      {invite.code_prefix}…
-                    </TableCell>
-                    <TableCell>
-                      <Badge variant={inviteStatusVariant(invite.status)} className="text-xs">
-                        {t(`admin.invites.statuses.${invite.status}`, {
-                          defaultValue: invite.status,
-                        })}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-xs">
-                      {invite.bound_email ?? (
-                        <span className="text-muted-foreground">{t('admin.invites.anyEmail')}</span>
-                      )}
-                    </TableCell>
-                    <TableCell className="font-mono text-xs tabular-nums">
-                      {invite.uses_count} / {invite.max_uses}
-                    </TableCell>
-                    <TableCell className="text-xs text-muted-foreground whitespace-nowrap tabular-nums">
-                      {invite.expires_at ? formatDate(invite.expires_at) : t('admin.invites.never')}
-                    </TableCell>
-                    <TableCell className="text-xs max-w-[180px] truncate" title={invite.note ?? ''}>
-                      {invite.note ?? '—'}
-                    </TableCell>
-                    <TableCell className="text-xs text-muted-foreground whitespace-nowrap tabular-nums">
-                      {formatDate(invite.created_at)}
-                    </TableCell>
-                    <TableCell className="text-end">
-                      {invite.status === 'active' ? (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          className="text-destructive hover:text-destructive"
-                          onClick={() => setRevokeTarget(invite)}
-                        >
-                          <Ban className="size-3.5" aria-hidden="true" />
-                          {t('admin.invites.revokeButton')}
-                        </Button>
-                      ) : (
-                        <span className="text-xs text-muted-foreground">—</span>
-                      )}
-                    </TableCell>
+          <>
+            <div className="hidden md:block overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>{t('admin.invites.columns.prefix')}</TableHead>
+                    <TableHead>{t('admin.invites.columns.status')}</TableHead>
+                    <TableHead>{t('admin.invites.columns.boundEmail')}</TableHead>
+                    <TableHead>{t('admin.invites.columns.uses')}</TableHead>
+                    <TableHead>{t('admin.invites.columns.expires')}</TableHead>
+                    <TableHead>{t('admin.invites.columns.note')}</TableHead>
+                    <TableHead>{t('admin.invites.columns.created')}</TableHead>
+                    <TableHead className="text-end">
+                      <span className="sr-only">{t('admin.invites.columns.actions')}</span>
+                    </TableHead>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </div>
+                </TableHeader>
+                <TableBody>
+                  {items.map((invite) => (
+                    <TableRow key={invite.id}>
+                      <TableCell className="font-mono text-xs" dir="ltr" translate="no">
+                        {invite.code_prefix}…
+                      </TableCell>
+                      <TableCell>
+                        <Badge variant={inviteStatusVariant(invite.status)} className="text-xs">
+                          {t(`admin.invites.statuses.${invite.status}`, {
+                            defaultValue: invite.status,
+                          })}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="text-xs">
+                        {invite.bound_email ?? (
+                          <span className="text-muted-foreground">
+                            {t('admin.invites.anyEmail')}
+                          </span>
+                        )}
+                      </TableCell>
+                      <TableCell className="font-mono text-xs tabular-nums">
+                        {invite.uses_count} / {invite.max_uses}
+                      </TableCell>
+                      <TableCell className="text-xs text-muted-foreground whitespace-nowrap tabular-nums">
+                        {invite.expires_at
+                          ? formatDate(invite.expires_at)
+                          : t('admin.invites.never')}
+                      </TableCell>
+                      <TableCell className="text-xs max-w-[180px] truncate" title={invite.note ?? ''}>
+                        {invite.note ?? '—'}
+                      </TableCell>
+                      <TableCell className="text-xs text-muted-foreground whitespace-nowrap tabular-nums">
+                        {formatDate(invite.created_at)}
+                      </TableCell>
+                      <TableCell className="text-end">
+                        {invite.status === 'active' ? (
+                          <DropdownMenu>
+                            <DropdownMenuTrigger
+                              render={
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  aria-label={t('common.actions')}
+                                />
+                              }
+                            >
+                              <MoreHorizontal className="size-4" aria-hidden="true" />
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                              <DropdownMenuItem
+                                variant="destructive"
+                                onClick={() => setRevokeTarget(invite)}
+                              >
+                                <Ban className="size-4" aria-hidden="true" />
+                                {t('admin.invites.revokeButton')}
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        ) : (
+                          <span className="text-xs text-muted-foreground">—</span>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+
+            <div className="divide-y md:hidden">
+              {items.map((invite) => (
+                <div key={invite.id} className="flex flex-col gap-2.5 p-4 min-w-0">
+                  <div className="flex items-start justify-between gap-2 min-w-0">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <code className="font-mono text-xs font-medium" dir="ltr" translate="no">
+                          {invite.code_prefix}…
+                        </code>
+                        <Badge variant={inviteStatusVariant(invite.status)} className="text-[11px]">
+                          {t(`admin.invites.statuses.${invite.status}`, {
+                            defaultValue: invite.status,
+                          })}
+                        </Badge>
+                      </div>
+                      <p className="mt-1 text-xs text-muted-foreground truncate">
+                        {invite.bound_email ?? t('admin.invites.anyEmail')}
+                      </p>
+                    </div>
+                    {invite.status === 'active' ? (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger
+                          render={
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon-sm"
+                              aria-label={t('common.actions')}
+                              className="shrink-0"
+                            />
+                          }
+                        >
+                          <MoreHorizontal className="size-4" aria-hidden="true" />
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end">
+                          <DropdownMenuItem
+                            variant="destructive"
+                            onClick={() => setRevokeTarget(invite)}
+                          >
+                            <Ban className="size-4" aria-hidden="true" />
+                            {t('admin.invites.revokeButton')}
+                          </DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    ) : null}
+                  </div>
+
+                  {invite.note ? (
+                    <p className="text-xs text-foreground break-words">{invite.note}</p>
+                  ) : null}
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground tabular-nums">
+                    <span className="font-mono">
+                      {invite.uses_count} / {invite.max_uses}
+                    </span>
+                    <span>
+                      {invite.expires_at ? formatDate(invite.expires_at) : t('admin.invites.never')}
+                    </span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </>
         )}
       </div>
 
       {/* Create Invite Dialog */}
       <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-        <DialogContent className="sm:max-w-md">
+        <DialogContent className="sm:max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain">
           <DialogHeader>
             <DialogTitle>{t('admin.invites.createTitle')}</DialogTitle>
             <DialogDescription>{t('admin.invites.createDesc')}</DialogDescription>
           </DialogHeader>
 
-          <form onSubmit={handleCreateSubmit} className="flex flex-col gap-4">
+          <form onSubmit={handleCreateSubmit} className="flex flex-col gap-4 min-w-0">
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="invite-bound-email">{t('admin.invites.boundEmailLabel')}</Label>
               <Input
@@ -418,7 +513,7 @@ export function InvitesPage() {
 
       {/* One-Time Invite Code Reveal Dialog */}
       <Dialog open={Boolean(createdReveal)} onOpenChange={(open) => !open && setCreatedReveal(null)}>
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className="sm:max-w-lg max-h-[90dvh] overflow-y-auto overscroll-contain">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2">
               <KeyRound className="size-4 text-primary" aria-hidden="true" />

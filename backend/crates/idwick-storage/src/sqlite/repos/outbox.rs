@@ -112,7 +112,7 @@ impl OutboxRepo for SqliteUnitOfWork {
             r#"
             UPDATE outbox_events
             SET status = 'delivered', delivered_at = ?2, last_error = NULL
-            WHERE id = ?1
+            WHERE id = ?1 AND status = 'processing'
             "#,
         )
         .bind(id.as_uuid().to_string())
@@ -143,7 +143,7 @@ impl OutboxRepo for SqliteUnitOfWork {
             r#"
             UPDATE outbox_events
             SET status = ?2, attempts = ?3, next_attempt_at = ?4, last_error = ?5
-            WHERE id = ?1
+            WHERE id = ?1 AND status = 'processing'
             "#,
         )
         .bind(id.as_uuid().to_string())
@@ -167,7 +167,7 @@ impl OutboxRepo for SqliteUnitOfWork {
             r#"
             UPDATE outbox_events
             SET status = 'pending', attempts = 0, next_attempt_at = ?2, last_error = NULL, delivered_at = NULL
-            WHERE id = ?1 AND status IN ('dead_letter', 'pending', 'processing')
+            WHERE id = ?1 AND status IN ('dead_letter', 'pending')
             RETURNING
                 id, topic, payload, status, attempts, max_attempts,
                 next_attempt_at, last_error, created_at, delivered_at

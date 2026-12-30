@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { Bell, ShieldAlert, ShieldCheck } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { toast } from '@/components/ui/toast'
@@ -15,6 +16,7 @@ import {
 } from '@/components/layout/ProfileShell'
 import { ProtectedRoute } from '@/components/layout/ProtectedRoute'
 import { FadeIn } from '@/components/motion/MotionPrimitives'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { AccountOverviewSection } from '@/features/profile/AccountOverviewSection'
 import { ConnectedAccountsSection } from '@/features/profile/ConnectedAccountsSection'
 import { PasswordSection } from '@/features/profile/PasswordSection'
@@ -204,16 +206,16 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
   }
 
   const currentHeader = headerMeta[activeSection]
+  const showSupportTab = Boolean(
+    config.impersonation_mode && config.impersonation_mode !== 'disabled' && !profile.impersonation,
+  )
 
   return (
     <ProfileShell profile={profile} sectionCounts={sectionCounts}>
       <FadeIn key={activeSection} className="flex flex-col gap-6 min-w-0">
         <PageHeader title={currentHeader.title} subtitle={currentHeader.subtitle} />
 
-        {activeSection !== 'security' &&
-        config.impersonation_mode &&
-        config.impersonation_mode !== 'disabled' &&
-        !profile.impersonation ? (
+        {activeSection !== 'security' && showSupportTab ? (
           <Suspense fallback={null}>
             <SupportAccessSection alertsOnly isImpersonated={false} />
           </Suspense>
@@ -235,20 +237,53 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
               passkeysCount={passkeysQuery.data?.length ?? 0}
             />
           ) : activeSection === 'security' ? (
-            <div className="flex flex-col gap-6">
-              {passkeysEnabled ? (
-                <PasskeysSection
-                  passkeys={passkeysQuery.data}
-                  isLoading={passkeysQuery.isLoading}
-                  error={passkeysQuery.error ? normalizeApiError(passkeysQuery.error) : null}
-                  linkedIdentitiesCount={profile.identities.length}
-                />
+            <Tabs defaultValue="auth" className="min-w-0 gap-5">
+              <TabsList variant="line" className="w-full justify-start">
+                <TabsTrigger value="auth" className="flex-none px-3 py-2">
+                  <ShieldCheck aria-hidden="true" />
+                  <span>{t('profile.sections.security')}</span>
+                </TabsTrigger>
+                <TabsTrigger value="alerts" className="flex-none px-3 py-2">
+                  <Bell aria-hidden="true" />
+                  <span>{t('profile.alerts.title')}</span>
+                </TabsTrigger>
+                {showSupportTab ? (
+                  <TabsTrigger value="support" className="flex-none px-3 py-2">
+                    <ShieldAlert aria-hidden="true" />
+                    <span>{t('impersonation.profile.supportCodeTitle')}</span>
+                  </TabsTrigger>
+                ) : null}
+              </TabsList>
+
+              <TabsContent value="auth" className="flex flex-col gap-6 min-w-0">
+                <Suspense fallback={<PageSkeleton />}>
+                  <MfaSection />
+                  {passkeysEnabled ? (
+                    <PasskeysSection
+                      passkeys={passkeysQuery.data}
+                      isLoading={passkeysQuery.isLoading}
+                      error={passkeysQuery.error ? normalizeApiError(passkeysQuery.error) : null}
+                      linkedIdentitiesCount={profile.identities.length}
+                    />
+                  ) : null}
+                  {config.password_enabled ? <PasswordSection profile={profile} /> : null}
+                </Suspense>
+              </TabsContent>
+
+              <TabsContent value="alerts" className="min-w-0">
+                <Suspense fallback={<PageSkeleton />}>
+                  <AlertPreferencesSection isImpersonated={Boolean(profile.impersonation)} />
+                </Suspense>
+              </TabsContent>
+
+              {showSupportTab ? (
+                <TabsContent value="support" className="min-w-0">
+                  <Suspense fallback={<PageSkeleton />}>
+                    <SupportAccessSection isImpersonated={Boolean(profile.impersonation)} />
+                  </Suspense>
+                </TabsContent>
               ) : null}
-              <MfaSection />
-              {config.password_enabled ? <PasswordSection profile={profile} /> : null}
-              <AlertPreferencesSection isImpersonated={Boolean(profile.impersonation)} />
-              <SupportAccessSection isImpersonated={Boolean(profile.impersonation)} />
-            </div>
+            </Tabs>
           ) : activeSection === 'activity' ? (
             <SecurityActivitySection />
           ) : activeSection === 'privacy' ? (
