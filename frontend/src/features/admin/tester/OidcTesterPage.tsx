@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router'
 import { normalizeApiError, type NormalizedApiError } from '@/api/client'
 import { listClients } from '@/api/generated'
+import { PageHeader } from '@/components/layout/PagePrimitives'
 import { CopyButton, FadeIn } from '@/components/motion/MotionPrimitives'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { Button } from '@/components/ui/button'
@@ -305,15 +306,11 @@ export function OidcTesterPage() {
   }
 
   return (
-    <FadeIn className="flex flex-col gap-5">
-      <div>
-        <h1 className="text-2xl font-semibold tracking-tight text-balance">
-          {t('admin.tester.title')}
-        </h1>
-        <p className="mt-1 text-sm text-muted-foreground text-pretty">
-          {t('admin.tester.subtitle')}
-        </p>
-      </div>
+    <FadeIn className="flex flex-col gap-5 min-w-0">
+      <PageHeader
+        title={t('admin.tester.title')}
+        subtitle={t('admin.tester.subtitle')}
+      />
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2 items-start">
         {/* Left: Interactive PKCE S256 Tester */}

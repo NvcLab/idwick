@@ -188,7 +188,7 @@ export function ClientPresetDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="sm:max-w-2xl max-h-[90dvh] overflow-y-auto">
+      <DialogContent className="sm:max-w-2xl max-h-[90dvh] overflow-y-auto overscroll-contain">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Sparkles className="size-4 text-primary" aria-hidden="true" />
@@ -210,7 +210,7 @@ export function ClientPresetDialog({
         />
 
         {!selectedPreset ? (
-          <div className="flex flex-col gap-4">
+          <div className="flex flex-col gap-4 min-w-0">
             <div className="relative">
               <Search
                 className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 size-4 text-muted-foreground"
@@ -289,7 +289,7 @@ export function ClientPresetDialog({
             )}
           </div>
         ) : (
-          <form className="flex flex-col gap-4" onSubmit={handleSubmit}>
+          <form className="flex flex-col gap-4 min-w-0" onSubmit={handleSubmit}>
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-muted/25 px-3.5 py-2.5">
               <div className="flex items-center gap-2">
                 <PresetCategoryIcon category={selectedPreset.category} />

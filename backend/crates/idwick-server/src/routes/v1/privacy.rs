@@ -14,7 +14,7 @@ use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use idwick_core::CoreError;
 use idwick_core::domain::{
-    AccountDeletionMode, AuditLogEntry, CREDENTIAL_KIND_PASSWORD, DEFAULT_OUTBOX_MAX_ATTEMPTS,
+    AccountDeletionMode, AuditLogEntry, CREDENTIAL_KIND_PASSWORD,
     OUTBOX_TOPIC_EMAIL_ACCOUNT_DELETION_SCHEDULED, OutboxEvent, OutboxStatus, UserAccountStatus,
     UserAlertPreferences, UserRole, parse_user_agent, sanitize_user_agent,
 };
@@ -52,6 +52,8 @@ pub const DATA_EXPORT_SCHEMA_VERSION: &str = "1.0";
 const DATA_EXPORT_RATE_LIMIT_MAX: u64 = 3;
 /// Rolling rate-limit window for personal data exports (1 hour).
 const DATA_EXPORT_RATE_LIMIT_WINDOW_SECS: u64 = 3600;
+/// Maximum number of sessions returned by storage and included in the data export.
+const DATA_EXPORT_SESSIONS_LIMIT: u32 = 500;
 /// Maximum number of sanitized personal activity entries included in the data export.
 const DATA_EXPORT_ACTIVITY_LIMIT: u32 = 500;
 /// Maximum number of known devices included in the data export.
@@ -170,6 +172,25 @@ pub struct ExportedAlertPreferencesDto {
     pub updated_at: OffsetDateTime,
 }
 
+/// Export cap and truncation metadata inside `PersonalDataExportResponse`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct ExportLimitsSummaryDto {
+    #[serde(default)]
+    pub max_sessions: u32,
+    #[serde(default)]
+    pub max_activity_entries: u32,
+    #[serde(default)]
+    pub max_known_devices: u32,
+    #[serde(default)]
+    pub sessions_truncated: bool,
+    #[serde(default)]
+    pub activity_truncated: bool,
+    #[serde(default)]
+    pub known_devices_truncated: bool,
+    #[serde(default)]
+    pub truncated: bool,
+}
+
 /// Strictly allowlisted GDPR personal data export payload (`GET /api/v1/profile/export`).
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PersonalDataExportResponse {
@@ -185,6 +206,9 @@ pub struct PersonalDataExportResponse {
     pub known_devices: Vec<ExportedKnownDeviceDto>,
     pub alert_preferences: ExportedAlertPreferencesDto,
     pub activity: Vec<ProfileActivityEntryDto>,
+    #[serde(default)]
+    #[schema(inline)]
+    pub export_limits: ExportLimitsSummaryDto,
 }
 
 /// Request body for `POST /api/v1/profile/delete`.
@@ -581,6 +605,20 @@ pub async fn export_profile_data(
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
 
+    let sessions_truncated = sessions.len() >= DATA_EXPORT_SESSIONS_LIMIT as usize;
+    let known_devices_truncated = known_devices.len() >= DATA_EXPORT_KNOWN_DEVICES_LIMIT as usize;
+    let activity_truncated = activity_page.total > activity_page.items.len() as u64
+        || activity_page.items.len() >= DATA_EXPORT_ACTIVITY_LIMIT as usize;
+    let export_limits = ExportLimitsSummaryDto {
+        max_sessions: DATA_EXPORT_SESSIONS_LIMIT,
+        max_activity_entries: DATA_EXPORT_ACTIVITY_LIMIT,
+        max_known_devices: DATA_EXPORT_KNOWN_DEVICES_LIMIT,
+        sessions_truncated,
+        activity_truncated,
+        known_devices_truncated,
+        truncated: sessions_truncated || activity_truncated || known_devices_truncated,
+    };
+
     let payload = PersonalDataExportResponse {
         exported_at: now,
         schema_version: DATA_EXPORT_SCHEMA_VERSION.to_owned(),
@@ -682,6 +720,7 @@ pub async fn export_profile_data(
                 ProfileActivityEntryDto::from(entry).with_location(location)
             })
             .collect(),
+        export_limits,
     };
 
     let body = serde_json::to_string_pretty(&payload)
@@ -908,6 +947,12 @@ pub async fn delete_account(
                 && email_caps.verification_enabled
                 && let Some(ref target_email) = updated.email
             {
+                let max_attempts = state
+                    .runtime_config
+                    .load()
+                    .outbound
+                    .outbox_max_attempts
+                    .max(1);
                 tx.enqueue_outbox_event(&OutboxEvent {
                     id: OutboxEventId::new_at(now),
                     topic: OUTBOX_TOPIC_EMAIL_ACCOUNT_DELETION_SCHEDULED.to_owned(),
@@ -918,7 +963,7 @@ pub async fn delete_account(
                     }),
                     status: OutboxStatus::Pending,
                     attempts: 0,
-                    max_attempts: DEFAULT_OUTBOX_MAX_ATTEMPTS,
+                    max_attempts,
                     next_attempt_at: now,
                     last_error: None,
                     created_at: now,

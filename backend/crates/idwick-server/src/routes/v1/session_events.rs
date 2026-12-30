@@ -45,33 +45,33 @@ impl Stream for GuardedSseStream {
 /// Checks persistent storage to determine whether `(user_id, session_id)` has already been
 /// invalidated (used both immediately after subscribing to close the race window and upon
 /// `broadcast::RecvError::Lagged`).
+///
+/// Propagates storage errors as `Err` so callers treat transient database failures as
+/// inconclusive instead of emitting false `session_revoked` kickouts.
 async fn check_session_invalidation_in_storage(
     state: &AppState,
     user_id: UserId,
     session_id: SessionId,
-) -> Option<SessionInvalidationReason> {
+) -> Result<Option<SessionInvalidationReason>, idwick_core::CoreError> {
     let now = state.clock.now();
-    let Ok(mut tx) = state.storage.begin().await else {
-        // Transient DB error during lag check: keep stream alive rather than falsely kicking user.
-        return None;
-    };
-    let session = tx.find_session_by_id(session_id).await.ok().flatten();
-    let user = tx.find_user_by_id(user_id).await.ok().flatten();
+    let mut tx = state.storage.begin().await?;
+    let session = tx.find_session_by_id(session_id).await?;
+    let user = tx.find_user_by_id(user_id).await?;
     let _ = tx.commit().await;
 
-    if let Some(ref user) = user {
-        match user.effective_status(now) {
-            UserAccountStatus::Active | UserAccountStatus::PendingDeletion => {}
-            UserAccountStatus::Suspended => return Some(SessionInvalidationReason::Suspended),
-            UserAccountStatus::Banned => return Some(SessionInvalidationReason::Banned),
-        }
-    } else {
-        return Some(SessionInvalidationReason::Revoked);
+    let Some(user) = user else {
+        return Ok(Some(SessionInvalidationReason::Revoked));
+    };
+
+    match user.effective_status(now) {
+        UserAccountStatus::Active | UserAccountStatus::PendingDeletion => {}
+        UserAccountStatus::Suspended => return Ok(Some(SessionInvalidationReason::Suspended)),
+        UserAccountStatus::Banned => return Ok(Some(SessionInvalidationReason::Banned)),
     }
 
     match session {
-        Some(s) if s.revoked_at.is_none() && s.expires_at > now => None,
-        _ => Some(SessionInvalidationReason::Revoked),
+        Some(s) if s.revoked_at.is_none() && s.expires_at > now => Ok(None),
+        _ => Ok(Some(SessionInvalidationReason::Revoked)),
     }
 }
 
@@ -136,12 +136,24 @@ pub async fn stream_session_events(
     let task_state = state.clone();
 
     tokio::spawn(async move {
-        // Close the race window if revocation landed right before `subscribe()`.
-        if let Some(reason) =
-            check_session_invalidation_in_storage(&task_state, user_id, session_id).await
-        {
-            let _ = tx.send(Ok(build_revoked_event(reason))).await;
+        if *shutdown_rx.borrow() {
             return;
+        }
+
+        // Close the race window if revocation landed right before `subscribe()`.
+        match check_session_invalidation_in_storage(&task_state, user_id, session_id).await {
+            Ok(Some(reason)) => {
+                let _ = tx.send(Ok(build_revoked_event(reason))).await;
+                return;
+            }
+            Ok(None) => {}
+            Err(err) => {
+                tracing::warn!(
+                    error = %err,
+                    session_id = %session_id,
+                    "transient storage error during initial SSE session verification; keeping stream open"
+                );
+            }
         }
 
         let ready_payload = json!({ "session_id": session_id.as_uuid() }).to_string();
@@ -177,15 +189,25 @@ pub async fn stream_session_events(
                                 session_id = %session_id,
                                 "SSE receiver lagged; re-verifying session state in storage"
                             );
-                            if let Some(reason) = check_session_invalidation_in_storage(
+                            match check_session_invalidation_in_storage(
                                 &task_state,
                                 user_id,
                                 session_id,
                             )
                             .await
                             {
-                                let _ = tx.send(Ok(build_revoked_event(reason))).await;
-                                break;
+                                Ok(Some(reason)) => {
+                                    let _ = tx.send(Ok(build_revoked_event(reason))).await;
+                                    break;
+                                }
+                                Ok(None) => {}
+                                Err(err) => {
+                                    tracing::warn!(
+                                        error = %err,
+                                        session_id = %session_id,
+                                        "transient storage error during lagged SSE session verification; keeping stream open"
+                                    );
+                                }
                             }
                         }
                         Err(RecvError::Closed) => {

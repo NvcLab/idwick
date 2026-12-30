@@ -53,12 +53,12 @@ function SheetContent({
         data-slot="sheet-content"
         data-side={side}
         className={cn(
-          "fixed z-50 flex flex-col gap-4 bg-popover bg-clip-padding text-sm text-popover-foreground shadow-lg transition duration-200 ease-in-out max-w-full overflow-x-hidden data-ending-style:opacity-0 data-starting-style:opacity-0",
+          "fixed z-50 flex flex-col gap-4 bg-popover bg-clip-padding text-sm text-popover-foreground shadow-lg transition duration-200 ease-in-out max-w-full overflow-x-hidden overscroll-contain pb-[env(safe-area-inset-bottom)] data-ending-style:opacity-0 data-starting-style:opacity-0",
           (side === "left" || side === "right") && "inset-y-0 h-full w-full sm:max-w-sm",
           side === "left" &&
-            "left-0 border-r data-ending-style:translate-x-[-2.5rem] data-starting-style:translate-x-[-2.5rem]",
+            "left-0 border-e data-ending-style:translate-x-[-2.5rem] data-starting-style:translate-x-[-2.5rem]",
           side === "right" &&
-            "right-0 border-l data-ending-style:translate-x-[2.5rem] data-starting-style:translate-x-[2.5rem]",
+            "right-0 border-s data-ending-style:translate-x-[2.5rem] data-starting-style:translate-x-[2.5rem]",
           side === "top" &&
             "inset-x-0 top-0 h-auto border-b data-ending-style:translate-y-[-2.5rem] data-starting-style:translate-y-[-2.5rem]",
           side === "bottom" &&

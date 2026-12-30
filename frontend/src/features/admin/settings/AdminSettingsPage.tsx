@@ -10,6 +10,7 @@ import {
   type AdminGovernanceSettingsResponse,
 } from '@/api/generated'
 import { PageSkeleton } from '@/components/feedback/PageSkeleton'
+import { PageHeader } from '@/components/layout/PagePrimitives'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import {
   AlertDialog,
@@ -969,24 +970,24 @@ export function AdminSettingsPage() {
   const current = settingsQuery.data
 
   return (
-    <div className="flex flex-col gap-6 max-w-3xl">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">{t('admin.settings.title')}</h1>
-          <p className="mt-1 text-sm text-muted-foreground">{t('admin.settings.subtitle')}</p>
-        </div>
-        {current ? (
-          <Badge
-            variant={current.source === 'database' ? 'default' : 'secondary'}
-            className="font-mono text-xs"
-          >
-            {t('admin.settings.sourceLabel')}:{' '}
-            {current.source === 'database'
-              ? t('admin.settings.sourceDatabase')
-              : t('admin.settings.sourceConfig')}
-          </Badge>
-        ) : null}
-      </div>
+    <div className="flex flex-col gap-6 max-w-3xl min-w-0">
+      <PageHeader
+        title={t('admin.settings.title')}
+        subtitle={t('admin.settings.subtitle')}
+        badge={
+          current ? (
+            <Badge
+              variant={current.source === 'database' ? 'default' : 'secondary'}
+              className="font-mono text-xs"
+            >
+              {t('admin.settings.sourceLabel')}:{' '}
+              {current.source === 'database'
+                ? t('admin.settings.sourceDatabase')
+                : t('admin.settings.sourceConfig')}
+            </Badge>
+          ) : null
+        }
+      />
 
       <ProblemAlert
         error={
@@ -994,8 +995,8 @@ export function AdminSettingsPage() {
         }
       />
 
-      <Tabs defaultValue="registration">
-        <TabsList>
+      <Tabs defaultValue="registration" className="min-w-0">
+        <TabsList className="w-full max-w-full overflow-x-auto no-scrollbar justify-start">
           <TabsTrigger value="registration">
             <Shield className="size-3.5" aria-hidden="true" />
             {t('admin.settings.tabs.registration')}

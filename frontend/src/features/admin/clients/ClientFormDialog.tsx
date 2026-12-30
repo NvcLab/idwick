@@ -189,7 +189,7 @@ export function ClientFormDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg max-h-[90dvh] overflow-y-auto">
+      <DialogContent className="sm:max-w-lg max-h-[90dvh] overflow-y-auto overscroll-contain">
         <DialogHeader>
           <DialogTitle>
             {editingClient ? t('admin.clients.editTitle') : t('admin.clients.createTitle')}
@@ -201,7 +201,7 @@ export function ClientFormDialog({
 
         <ProblemAlert error={error} />
 
-        <form className="flex flex-col gap-4" onSubmit={form.handleSubmit(onSubmit)}>
+        <form className="flex flex-col gap-4 min-w-0" onSubmit={form.handleSubmit(onSubmit)}>
           {/* Auth0-style Visual Application Type Picker (Create only) */}
           {!editingClient ? (
             <div className="flex flex-col gap-1.5">
@@ -280,8 +280,8 @@ export function ClientFormDialog({
             </div>
           ) : null}
 
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div className="flex flex-col gap-1.5">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 min-w-0">
+            <div className="flex flex-col gap-1.5 min-w-0">
               <Label htmlFor="client_id">{t('admin.clients.clientId')}</Label>
               <Input
                 id="client_id"
@@ -464,8 +464,8 @@ export function ClientFormDialog({
             </Label>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="flex flex-col gap-1.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 min-w-0">
+            <div className="flex flex-col gap-1.5 min-w-0">
               <Label htmlFor="default_max_age_secs">
                 {t('admin.clients.defaultMaxAgeSecs')}
               </Label>

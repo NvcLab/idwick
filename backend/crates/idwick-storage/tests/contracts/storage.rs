@@ -2420,4 +2420,248 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
         assert!(tx.delete_user(kek_user.id).await.unwrap());
         tx.commit().await.unwrap();
     }
+
+    // 18. Outbox claim fencing & manual retry restrictions (#03 & #09).
+    {
+        let fence_now = now + Duration::hours(12);
+        let ev_id = idwick_core::ids::OutboxEventId::new_at(fence_now);
+        let ev = idwick_core::domain::OutboxEvent {
+            id: ev_id,
+            topic: "webhook.fencing.test".into(),
+            payload: json!({"ok": true}),
+            status: idwick_core::domain::OutboxStatus::Pending,
+            attempts: 0,
+            max_attempts: 3,
+            next_attempt_at: fence_now,
+            last_error: None,
+            created_at: fence_now,
+            delivered_at: None,
+        };
+        let mut tx = storage.begin().await.unwrap();
+        tx.enqueue_outbox_event(&ev).await.unwrap();
+        // Calling mark_outbox_delivered or mark_outbox_failed before claiming (status='pending')
+        // must be rejected by claim fencing.
+        assert!(
+            !tx.mark_outbox_delivered(ev_id, fence_now + Duration::seconds(1))
+                .await
+                .unwrap()
+        );
+        assert!(
+            !tx.mark_outbox_failed(
+                ev_id,
+                1,
+                fence_now + Duration::seconds(10),
+                false,
+                "unclaimed",
+            )
+            .await
+            .unwrap()
+        );
+        let claimed = tx
+            .claim_due_outbox_events(fence_now + Duration::seconds(1), 50)
+            .await
+            .unwrap();
+        assert!(claimed.iter().any(|e| e.id == ev_id));
+
+        // Manual retry MUST be refused while status = 'processing'.
+        assert!(
+            tx.retry_outbox_event(ev_id, fence_now + Duration::seconds(2))
+                .await
+                .unwrap()
+                .is_none(),
+            "manual retry must refuse processing outbox events"
+        );
+
+        // First worker delivers it cleanly.
+        assert!(
+            tx.mark_outbox_delivered(ev_id, fence_now + Duration::seconds(3))
+                .await
+                .unwrap()
+        );
+        // Late worker after lease expiry CANNOT overwrite 'delivered' back to 'pending' or 'dead_letter'.
+        assert!(
+            !tx.mark_outbox_failed(
+                ev_id,
+                1,
+                fence_now + Duration::seconds(30),
+                false,
+                "late worker timeout",
+            )
+            .await
+            .unwrap(),
+            "late worker must not overwrite delivered outbox row back to pending"
+        );
+        assert!(
+            !tx.mark_outbox_delivered(ev_id, fence_now + Duration::seconds(4))
+                .await
+                .unwrap(),
+            "duplicate mark_outbox_delivered on delivered row must return false"
+        );
+        let final_ev = tx.find_outbox_event(ev_id).await.unwrap().unwrap();
+        assert_eq!(
+            final_ev.status,
+            idwick_core::domain::OutboxStatus::Delivered
+        );
+        assert_eq!(final_ev.last_error, None);
+
+        // Dead-lettered event CAN be manually retried.
+        let dl_id = idwick_core::ids::OutboxEventId::new_at(fence_now + Duration::seconds(5));
+        tx.enqueue_outbox_event(&idwick_core::domain::OutboxEvent {
+            id: dl_id,
+            topic: "webhook.dl.test".into(),
+            payload: json!({"dl": true}),
+            status: idwick_core::domain::OutboxStatus::Pending,
+            attempts: 0,
+            max_attempts: 1,
+            next_attempt_at: fence_now + Duration::seconds(5),
+            last_error: None,
+            created_at: fence_now + Duration::seconds(5),
+            delivered_at: None,
+        })
+        .await
+        .unwrap();
+        let claimed_dl = tx
+            .claim_due_outbox_events(fence_now + Duration::seconds(6), 50)
+            .await
+            .unwrap();
+        assert!(claimed_dl.iter().any(|e| e.id == dl_id));
+        assert!(
+            tx.mark_outbox_failed(
+                dl_id,
+                1,
+                fence_now + Duration::seconds(60),
+                true,
+                "permanent failure",
+            )
+            .await
+            .unwrap()
+        );
+        let retried = tx
+            .retry_outbox_event(dl_id, fence_now + Duration::seconds(7))
+            .await
+            .unwrap()
+            .expect("dead_letter event must be retryable");
+        assert_eq!(retried.status, idwick_core::domain::OutboxStatus::Pending);
+        assert_eq!(retried.attempts, 0);
+        tx.commit().await.unwrap();
+    }
+
+    // 19. Active sessions remain visible behind >500 newer revoked rows (#08).
+    {
+        let sess_now = now + Duration::hours(13);
+        let mut tx = storage.begin().await.unwrap();
+        let heavy_user = tx
+            .create_user(&sample_user(sess_now, &format!("heavy-sess-{suffix}")))
+            .await
+            .unwrap();
+
+        let old_active_id = SessionId::new_at(sess_now);
+        tx.create_session(&Session {
+            id: old_active_id,
+            user_id: heavy_user.id,
+            session_hash: SecretString::from(format!("active-hash-{suffix}")),
+            user_agent: Some("test-agent".into()),
+            ip_address: Some("198.51.100.10".into()),
+            amr: vec!["pwd".into()],
+            auth_time: sess_now,
+            acr: idwick_core::domain::AuthAssuranceLevel::Aal1
+                .as_str()
+                .to_owned(),
+            step_up_at: None,
+            impersonated_by: None,
+            impersonation_reason: None,
+            last_seen_at: sess_now,
+            expires_at: sess_now + Duration::days(7),
+            revoked_at: None,
+            created_at: sess_now,
+        })
+        .await
+        .unwrap();
+
+        for i in 1..=505i64 {
+            let ts = sess_now + Duration::seconds(i);
+            tx.create_session(&Session {
+                id: SessionId::new_at(ts),
+                user_id: heavy_user.id,
+                session_hash: SecretString::from(format!("revoked-hash-{suffix}-{i}")),
+                user_agent: None,
+                ip_address: None,
+                amr: vec!["pwd".into()],
+                auth_time: ts,
+                acr: idwick_core::domain::AuthAssuranceLevel::Aal1
+                    .as_str()
+                    .to_owned(),
+                step_up_at: None,
+                impersonated_by: None,
+                impersonation_reason: None,
+                last_seen_at: ts,
+                expires_at: ts + Duration::days(7),
+                revoked_at: Some(ts),
+                created_at: ts,
+            })
+            .await
+            .unwrap();
+        }
+
+        let active = tx
+            .list_active_sessions_for_user(heavy_user.id, sess_now + Duration::minutes(10))
+            .await
+            .unwrap();
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].id, old_active_id);
+
+        assert!(tx.delete_user(heavy_user.id).await.unwrap());
+        tx.commit().await.unwrap();
+    }
+
+    // 20. Unicode case-insensitive user search with accurate total and pagination (#16).
+    {
+        let uni_now = now + Duration::hours(14);
+        let mut tx = storage.begin().await.unwrap();
+        let names = ["Ирина", "ирина", "ИРИНА", "Алексей"];
+        let mut created_ids = Vec::new();
+        for (idx, display) in names.iter().enumerate() {
+            let ts = uni_now + Duration::seconds(idx as i64);
+            let mut u = sample_user(ts, &format!("uni-{idx}-{suffix}"));
+            u.display_name = Some((*display).to_owned());
+            let created = tx.create_user(&u).await.unwrap();
+            created_ids.push(created.id);
+        }
+
+        let page1 = tx
+            .list_users(&idwick_core::ports::UserListFilter {
+                query: Some("Ирина".into()),
+                role: None,
+                status: None,
+                now: None,
+                limit: 2,
+                offset: 0,
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            page1.total, 3,
+            "Unicode search must match Ирина, ирина, ИРИНА"
+        );
+        assert_eq!(page1.items.len(), 2);
+
+        let page2 = tx
+            .list_users(&idwick_core::ports::UserListFilter {
+                query: Some("Ирина".into()),
+                role: None,
+                status: None,
+                now: None,
+                limit: 2,
+                offset: 2,
+            })
+            .await
+            .unwrap();
+        assert_eq!(page2.total, 3);
+        assert_eq!(page2.items.len(), 1);
+
+        for uid in created_ids {
+            assert!(tx.delete_user(uid).await.unwrap());
+        }
+        tx.commit().await.unwrap();
+    }
 }

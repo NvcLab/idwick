@@ -31,8 +31,14 @@ helm install idwick oci://ghcr.io/nvclab/charts/idwick \
 
 When using `secret.existingSecret`, the Secret must contain:
 - `MASTER_ENCRYPTION_KEY` (required — 64 hex chars or 32-byte base64)
-- `DATABASE_URL` (optional — overrides `config.databaseUrl`)
-- `VALKEY_URL` (optional — overrides `config.valkeyUrl`)
+- `DATABASE_URL` (automatically referenced via `secretKeyRef` when `config.databaseUrl` is empty, or left at the default SQLite URL while `persistence.enabled=false` or `replicaCount > 1`)
+- `VALKEY_URL` (optional — referenced via `secretKeyRef` when `config.valkeyUrl` is empty)
+
+> **Multi-replica guard:** Setting `replicaCount > 1` with an embedded `sqlite:` `DATABASE_URL` fails at template render time. Use an external PostgreSQL 16+ database for multi-replica deployments.
+
+## Prometheus Metrics
+
+Set `config.metricsEnabled=true` (and optionally `config.metricsPort`, default `9090`) to expose internal Prometheus metrics via `METRICS_ENABLED="true"`, `METRICS_HOST="0.0.0.0"`, and `METRICS_PORT`.
 
 ## Security Defaults
 

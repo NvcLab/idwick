@@ -1,5 +1,5 @@
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
@@ -955,6 +955,23 @@ impl SessionRepo for MemoryUnitOfWork {
             .cloned()
             .collect();
         items.sort_by_key(|a| std::cmp::Reverse((a.created_at, a.id)));
+        Ok(items)
+    }
+
+    async fn list_active_sessions_for_user(
+        &mut self,
+        user_id: UserId,
+        now: OffsetDateTime,
+    ) -> Result<Vec<Session>, CoreError> {
+        let mut items: Vec<Session> = self
+            .staging
+            .sessions
+            .values()
+            .filter(|s| s.user_id == user_id && s.revoked_at.is_none() && s.expires_at > now)
+            .cloned()
+            .collect();
+        items.sort_by_key(|a| std::cmp::Reverse((a.created_at, a.id)));
+        items.truncate(500);
         Ok(items)
     }
 
@@ -2169,7 +2186,9 @@ impl OutboxRepo for MemoryUnitOfWork {
         id: OutboxEventId,
         delivered_at: OffsetDateTime,
     ) -> Result<bool, CoreError> {
-        if let Some(ev) = self.staging.outbox_events.get_mut(&id) {
+        if let Some(ev) = self.staging.outbox_events.get_mut(&id)
+            && ev.status == OutboxStatus::Processing
+        {
             ev.status = OutboxStatus::Delivered;
             ev.delivered_at = Some(delivered_at);
             ev.last_error = None;
@@ -2186,7 +2205,9 @@ impl OutboxRepo for MemoryUnitOfWork {
         dead_letter: bool,
         last_error: &str,
     ) -> Result<bool, CoreError> {
-        if let Some(ev) = self.staging.outbox_events.get_mut(&id) {
+        if let Some(ev) = self.staging.outbox_events.get_mut(&id)
+            && ev.status == OutboxStatus::Processing
+        {
             ev.status = if dead_letter {
                 OutboxStatus::DeadLetter
             } else {
@@ -2206,10 +2227,7 @@ impl OutboxRepo for MemoryUnitOfWork {
         now: OffsetDateTime,
     ) -> Result<Option<OutboxEvent>, CoreError> {
         if let Some(ev) = self.staging.outbox_events.get_mut(&id)
-            && matches!(
-                ev.status,
-                OutboxStatus::DeadLetter | OutboxStatus::Pending | OutboxStatus::Processing
-            )
+            && matches!(ev.status, OutboxStatus::DeadLetter | OutboxStatus::Pending)
         {
             ev.status = OutboxStatus::Pending;
             ev.attempts = 0;
@@ -2539,6 +2557,9 @@ struct RateLimitHit {
 }
 
 const MAX_MEMORY_RATE_LIMIT_KEYS: usize = 65_536;
+const MEMORY_CACHE_SWEEP_INTERVAL: u64 = 128;
+const MEMORY_CACHE_LARGE_SWEEP_INTERVAL: u64 = 16;
+const MEMORY_CACHE_SWEEP_THRESHOLD: usize = 4_096;
 
 /// In-memory `CacheStore` adapter with `Clock`-driven TTL expiration for deterministic unit tests.
 #[derive(Clone)]
@@ -2547,6 +2568,7 @@ pub struct MemoryCache {
     rate_limits: Arc<RwLock<HashMap<String, VecDeque<RateLimitHit>>>>,
     clock: Arc<dyn Clock>,
     healthy: Arc<AtomicBool>,
+    writes_since_sweep: Arc<AtomicU64>,
 }
 
 impl Default for MemoryCache {
@@ -2568,11 +2590,27 @@ impl MemoryCache {
             rate_limits: Arc::new(RwLock::new(HashMap::new())),
             clock,
             healthy: Arc::new(AtomicBool::new(true)),
+            writes_since_sweep: Arc::new(AtomicU64::new(0)),
         }
     }
 
     pub fn set_healthy(&self, healthy: bool) {
         self.healthy.store(healthy, Ordering::SeqCst);
+    }
+
+    fn maybe_sweep_expired(&self, guard: &mut HashMap<String, CacheEntry>, now: OffsetDateTime) {
+        let count = self
+            .writes_since_sweep
+            .fetch_add(1, Ordering::Relaxed)
+            .wrapping_add(1);
+        let interval = if guard.len() > MEMORY_CACHE_SWEEP_THRESHOLD {
+            MEMORY_CACHE_LARGE_SWEEP_INTERVAL
+        } else {
+            MEMORY_CACHE_SWEEP_INTERVAL
+        };
+        if count.is_multiple_of(interval) {
+            guard.retain(|_, entry| entry.expires_at > now);
+        }
     }
 }
 
@@ -2616,7 +2654,6 @@ impl CacheStore for MemoryCache {
             .entries
             .write()
             .map_err(|_| CoreError::Cache("cache lock poisoned".into()))?;
-        guard.retain(|_, entry| entry.expires_at > now);
         guard.insert(
             key.to_owned(),
             CacheEntry {
@@ -2624,6 +2661,7 @@ impl CacheStore for MemoryCache {
                 expires_at,
             },
         );
+        self.maybe_sweep_expired(&mut guard, now);
         Ok(())
     }
 
@@ -2646,8 +2684,9 @@ impl CacheStore for MemoryCache {
             .entries
             .write()
             .map_err(|_| CoreError::Cache("cache lock poisoned".into()))?;
-        guard.retain(|_, entry| entry.expires_at > now);
-        if guard.contains_key(key) {
+        if let Some(existing) = guard.get(key)
+            && existing.expires_at > now
+        {
             return Ok(false);
         }
         guard.insert(
@@ -2657,6 +2696,7 @@ impl CacheStore for MemoryCache {
                 expires_at,
             },
         );
+        self.maybe_sweep_expired(&mut guard, now);
         Ok(true)
     }
 
@@ -2685,15 +2725,22 @@ impl CacheStore for MemoryCache {
             .entries
             .write()
             .map_err(|_| CoreError::Cache("cache lock poisoned".into()))?;
-        guard.retain(|_, entry| entry.expires_at > now);
-        match guard.get_mut(key) {
-            Some(entry) if entry.value == expected => {
+        let swapped = match guard.get_mut(key) {
+            Some(entry) if entry.expires_at > now && entry.value == expected => {
                 entry.value = new_value.to_owned();
                 entry.expires_at = expires_at;
-                Ok(true)
+                true
             }
-            _ => Ok(false),
+            Some(entry) if entry.expires_at <= now => {
+                guard.remove(key);
+                false
+            }
+            _ => false,
+        };
+        if swapped {
+            self.maybe_sweep_expired(&mut guard, now);
         }
+        Ok(swapped)
     }
 
     async fn get_del(&self, key: &str) -> Result<Option<String>, CoreError> {

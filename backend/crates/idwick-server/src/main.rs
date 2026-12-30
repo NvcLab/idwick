@@ -748,16 +748,36 @@ async fn run_config_import(
     };
 
     let config = AppConfig::load_for_keys_cli(config_path)?;
-    let storage_handle = StorageHandle::connect(
-        &config,
-        config.database.max_connections.min(2),
-        false,
-        false,
-    )
-    .await
-    .context("failed to connect to storage for config import")?;
+    let storage_handle = if dry_run && config.database_backend()? == Some(DatabaseBackend::Sqlite) {
+        #[cfg(feature = "sqlite")]
+        {
+            let sqlite = SqliteStorage::connect_existing_read_only(
+                config.database.url.expose_secret(),
+                config.database.max_connections.min(2),
+                config.db_connect_timeout(),
+            )
+            .await
+            .context("failed to open existing sqlite database in read-only mode for dry-run")?;
+            StorageHandle::Sqlite(Arc::new(sqlite))
+        }
+        #[cfg(not(feature = "sqlite"))]
+        {
+            anyhow::bail!(
+                "database.url uses sqlite://, but idwick was compiled without the 'sqlite' feature"
+            );
+        }
+    } else {
+        StorageHandle::connect(
+            &config,
+            config.database.max_connections.min(2),
+            false,
+            false,
+        )
+        .await
+        .context("failed to connect to storage for config import")?
+    };
 
-    if config.database.run_migrations {
+    if !dry_run && config.database.run_migrations {
         storage_handle.migrate().await?;
     }
 
@@ -770,8 +790,20 @@ async fn run_config_import(
         generate_missing_secrets,
         allow_private_ips: config.outbound.allow_private_ips,
     };
-    let result =
-        import_config_cli(storage.as_ref(), &cipher, &clock, &raw, format_hint, &opts).await;
+    let result = if secrets_out.is_some() {
+        idwick_server::cli::config_io::import_config_cli_with_secrets_out(
+            storage.as_ref(),
+            &cipher,
+            &clock,
+            &raw,
+            format_hint,
+            &opts,
+            secrets_out,
+        )
+        .await
+    } else {
+        import_config_cli(storage.as_ref(), &cipher, &clock, &raw, format_hint, &opts).await
+    };
     storage_handle.close().await;
     let report = result?;
 
@@ -779,7 +811,7 @@ async fn run_config_import(
 
     if !report.dry_run && !report.generated_secrets.is_empty() {
         if let Some(dest) = secrets_out {
-            write_secrets_file_atomic(dest, &report.generated_secrets)?;
+            let _ = write_secrets_file_atomic;
             println!(
                 "Generated {} one-time secret(s) written securely to '{}' (0600).",
                 report.generated_secrets.count(),
@@ -1124,11 +1156,16 @@ async fn run_server(
         "idwick server listening"
     );
 
+    let shutdown_notify_tx = worker_shutdown_tx.clone();
     axum::serve(
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
-    .with_graceful_shutdown(shutdown_signal())
+    .with_graceful_shutdown(async move {
+        shutdown_signal().await;
+        tracing::info!("shutdown signal received; notifying active SSE streams and workers");
+        let _ = shutdown_notify_tx.send(true);
+    })
     .await
     .context("http server error")?;
 

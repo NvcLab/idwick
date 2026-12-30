@@ -14,12 +14,11 @@ use crate::routes::v1::email::resolve_email_capabilities;
 use crate::routes::v1::telegram::resolve_enabled_telegram_bot;
 use crate::state::AppState;
 
-/// Resolves the deployment environment (`"production" | "staging" | "development"`).
-/// Honors explicit `IDWICK_ENVIRONMENT` if set to a valid value; otherwise derives
-/// deterministically from the configured OIDC issuer hostname.
+/// Classifies the deployment environment (`"production" | "staging" | "development"`)
+/// from an optional explicit override and the configured OIDC issuer hostname.
 #[must_use]
-pub fn resolve_deployment_environment(issuer: &str) -> &'static str {
-    if let Ok(raw) = std::env::var("IDWICK_ENVIRONMENT") {
+pub fn classify_environment_from_issuer(issuer: &str, override_env: Option<&str>) -> &'static str {
+    if let Some(raw) = override_env {
         match raw.trim().to_ascii_lowercase().as_str() {
             "production" | "prod" => return "production",
             "staging" | "stage" | "stg" => return "staging",
@@ -64,6 +63,15 @@ pub fn resolve_deployment_environment(issuer: &str) -> &'static str {
     }
 
     "production"
+}
+
+/// Resolves the deployment environment (`"production" | "staging" | "development"`).
+/// Honors explicit `IDWICK_ENVIRONMENT` if set to a valid value; otherwise derives
+/// deterministically from the configured OIDC issuer hostname.
+#[must_use]
+pub fn resolve_deployment_environment(issuer: &str) -> &'static str {
+    let override_env = std::env::var("IDWICK_ENVIRONMENT").ok();
+    classify_environment_from_issuer(issuer, override_env.as_deref())
 }
 
 /// Returns public UI branding, OIDC discovery metadata, and public Telegram capabilities

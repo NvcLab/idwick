@@ -1896,6 +1896,22 @@ export interface PendingImpersonationRequestDto {
 }
 
 /**
+ * Export cap and truncation metadata inside `PersonalDataExportResponse`.
+ */
+export type PersonalDataExportResponseExportLimits = {
+  activity_truncated?: boolean;
+  known_devices_truncated?: boolean;
+  /** @minimum 0 */
+  max_activity_entries?: number;
+  /** @minimum 0 */
+  max_known_devices?: number;
+  /** @minimum 0 */
+  max_sessions?: number;
+  sessions_truncated?: boolean;
+  truncated?: boolean;
+};
+
+/**
  * Strictly allowlisted GDPR personal data export payload (`GET /api/v1/profile/export`).
  */
 export interface PersonalDataExportResponse {
@@ -1903,6 +1919,8 @@ export interface PersonalDataExportResponse {
   alert_preferences: ExportedAlertPreferencesDto;
   client_roles: ExportedClientRoleDto[];
   credentials_summary: ExportedCredentialSummaryDto[];
+  /** Export cap and truncation metadata inside `PersonalDataExportResponse`. */
+  export_limits?: PersonalDataExportResponseExportLimits;
   exported_at: string;
   identities: ExportedIdentityDto[];
   known_devices: ExportedKnownDeviceDto[];
@@ -4733,10 +4751,15 @@ export type retryOutboxEventResponse404 = {
   status: 404
 }
 
+export type retryOutboxEventResponse409 = {
+  data: ApiProblem
+  status: 409
+}
+
 export type retryOutboxEventResponseSuccess = (retryOutboxEventResponse200) & {
   headers: Headers;
 };
-export type retryOutboxEventResponseError = (retryOutboxEventResponse400 | retryOutboxEventResponse401 | retryOutboxEventResponse403 | retryOutboxEventResponse404) & {
+export type retryOutboxEventResponseError = (retryOutboxEventResponse400 | retryOutboxEventResponse401 | retryOutboxEventResponse403 | retryOutboxEventResponse404 | retryOutboxEventResponse409) & {
   headers: Headers;
 };
 

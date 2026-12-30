@@ -233,6 +233,11 @@ pub trait SessionRepo: Send {
         session_hash: &str,
     ) -> Result<Option<Session>, CoreError>;
     async fn list_sessions_for_user(&mut self, user_id: UserId) -> Result<Vec<Session>, CoreError>;
+    async fn list_active_sessions_for_user(
+        &mut self,
+        user_id: UserId,
+        now: OffsetDateTime,
+    ) -> Result<Vec<Session>, CoreError>;
     async fn list_active_impersonation_sessions_for_user(
         &mut self,
         user_id: UserId,
@@ -508,11 +513,17 @@ pub trait OutboxRepo: Send {
         now: OffsetDateTime,
         limit: u32,
     ) -> Result<Vec<OutboxEvent>, CoreError>;
+    /// Marks an outbox event as delivered only if it is currently `processing` (claim-fenced).
+    /// Returns `Ok(true)` if the row was updated, or `Ok(false)` if the lease was already lost
+    /// or the row was no longer in `processing`.
     async fn mark_outbox_delivered(
         &mut self,
         id: OutboxEventId,
         delivered_at: OffsetDateTime,
     ) -> Result<bool, CoreError>;
+    /// Records a failed delivery attempt (scheduling retry or dead-lettering) only if the row
+    /// is currently `processing` (claim-fenced). Returns `Ok(false)` if the lease was already lost
+    /// (for example, another worker reclaimed and delivered it).
     async fn mark_outbox_failed(
         &mut self,
         id: OutboxEventId,
@@ -521,7 +532,8 @@ pub trait OutboxRepo: Send {
         dead_letter: bool,
         last_error: &str,
     ) -> Result<bool, CoreError>;
-    /// Resets a failed/dead-letter outbox event back to `pending` for immediate retry.
+    /// Resets a `pending` or `dead_letter` outbox event back to `pending` for immediate retry.
+    /// Refuses to reset rows that are `delivered` or currently `processing`.
     async fn retry_outbox_event(
         &mut self,
         id: OutboxEventId,

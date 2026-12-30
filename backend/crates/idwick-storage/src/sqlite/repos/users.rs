@@ -240,18 +240,88 @@ impl UserRepo for SqliteUnitOfWork {
     }
 
     async fn list_users(&mut self, filter: &UserListFilter) -> Result<Paginated<User>, CoreError> {
-        let search_pattern = filter
+        let trimmed_query = filter
             .query
             .as_deref()
             .map(str::trim)
-            .filter(|q| !q.is_empty())
-            .map(escape_like_pattern_lower);
+            .filter(|q| !q.is_empty());
         let role_str = filter.role.map(|r| r.as_str());
         let status_str = filter.status.map(|s| s.as_str());
         let now_us = to_db_ts_opt(filter.now)?;
         let limit = i64::from(filter.limit.min(500));
         let offset = i64::try_from(filter.offset)
             .map_err(|_| CoreError::InvalidInput("offset out of range".into()))?;
+
+        // SQLite's built-in `LOWER()` only folds ASCII A-Z. When the search query contains
+        // non-ASCII Unicode characters (e.g. Cyrillic `Ирина`), filter role/status in SQL and
+        // apply full Unicode case-folding in Rust so `Ирина` matches `Ирина`, `ирина`, and `ИРИНА`
+        // with accurate pagination and total counts.
+        if let Some(raw_query) = trimmed_query
+            && !raw_query.is_ascii()
+        {
+            let needle = raw_query.to_lowercase();
+            let rows = sqlx::query_as::<_, UserRow>(
+                r#"
+                SELECT
+                    id, username, display_name, avatar_url, email, email_verified_at,
+                    role, status, suspended_until, suspended_reason, suspended_reason_public,
+                    suspended_by, suspended_at, deletion_requested_at, scheduled_deletion_at,
+                    locale, zoneinfo, preferences, created_at, updated_at
+                FROM users
+                WHERE (?1 IS NULL OR role = ?1)
+                  AND (
+                        ?2 IS NULL
+                        OR (?3 IS NULL AND status = ?2)
+                        OR (
+                            ?3 IS NOT NULL
+                            AND (
+                                (?2 = 'active' AND (status = 'active' OR (status = 'suspended' AND suspended_until IS NOT NULL AND suspended_until <= ?3)))
+                                OR (?2 = 'suspended' AND status = 'suspended' AND (suspended_until IS NULL OR suspended_until > ?3))
+                                OR (?2 = 'banned' AND status = 'banned')
+                                OR (?2 = 'pending_deletion' AND status = 'pending_deletion')
+                            )
+                        )
+                      )
+                ORDER BY created_at DESC, id DESC
+                "#,
+            )
+            .bind(role_str)
+            .bind(status_str)
+            .bind(now_us)
+            .fetch_all(self.conn())
+            .await
+            .map_err(|err| map_sqlite_error(&err, "list_users_unicode"))?;
+
+            let matched: Vec<User> = rows
+                .into_iter()
+                .map(User::try_from)
+                .collect::<Result<Vec<_>, _>>()?
+                .into_iter()
+                .filter(|u| {
+                    u.username
+                        .as_deref()
+                        .is_some_and(|s| s.to_lowercase().contains(&needle))
+                        || u.email
+                            .as_deref()
+                            .is_some_and(|s| s.to_lowercase().contains(&needle))
+                        || u.display_name
+                            .as_deref()
+                            .is_some_and(|s| s.to_lowercase().contains(&needle))
+                })
+                .collect();
+
+            let total = u64::try_from(matched.len()).unwrap_or(u64::MAX);
+            let offset_usize = usize::try_from(offset).unwrap_or(usize::MAX);
+            let limit_usize = usize::try_from(limit).unwrap_or(0);
+            let items = matched
+                .into_iter()
+                .skip(offset_usize)
+                .take(limit_usize)
+                .collect();
+            return Ok(Paginated { items, total });
+        }
+
+        let search_pattern = trimmed_query.map(escape_like_pattern_lower);
 
         let total: i64 = sqlx::query_scalar(
             r#"

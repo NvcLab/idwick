@@ -9,9 +9,10 @@ use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use idwick_core::clock::Clock;
 use idwick_core::domain::{
-    AuditLogEntry, OUTBOX_TOPIC_AUDIT_EXPORT, OUTBOX_TOPIC_BACKCHANNEL_LOGOUT,
-    OUTBOX_TOPIC_EMAIL_ACCOUNT_DELETION_SCHEDULED, OUTBOX_TOPIC_EMAIL_INVITE,
-    OUTBOX_TOPIC_SECURITY_ALERT_NEW_LOGIN, OUTBOX_TOPIC_WEBHOOK, OutboxEvent, SigningAlgorithm,
+    AuditLogEntry, DEFAULT_OUTBOX_MAX_ATTEMPTS, OUTBOX_TOPIC_AUDIT_EXPORT,
+    OUTBOX_TOPIC_BACKCHANNEL_LOGOUT, OUTBOX_TOPIC_EMAIL_ACCOUNT_DELETION_SCHEDULED,
+    OUTBOX_TOPIC_EMAIL_INVITE, OUTBOX_TOPIC_SECURITY_ALERT_NEW_LOGIN, OUTBOX_TOPIC_WEBHOOK,
+    OutboxEvent, SigningAlgorithm,
 };
 use idwick_core::ids::{ClientId, UserId, WebhookEndpointId};
 use idwick_core::ports::{EmailMessage, EmailSender, Storage};
@@ -266,7 +267,12 @@ impl OutboxDispatcher {
             }
             Err(err_msg) => {
                 let next_attempts = event.attempts.saturating_add(1);
-                let dead_letter = next_attempts >= event.max_attempts.max(1);
+                let effective_max_attempts = if event.max_attempts == DEFAULT_OUTBOX_MAX_ATTEMPTS {
+                    runtime.outbound.outbox_max_attempts.max(1)
+                } else {
+                    event.max_attempts.max(1)
+                };
+                let dead_letter = next_attempts >= effective_max_attempts;
                 let delay =
                     compute_backoff_delay(&runtime.outbound, event.id.as_uuid(), next_attempts);
                 let next_attempt_at = finish_now + delay;
@@ -609,7 +615,10 @@ impl OutboxDispatcher {
                 .to_owned(),
         );
 
-        let sender = self.resolve_email_sender(runtime).await?;
+        let sender = self
+            .resolve_email_sender(runtime)
+            .await?
+            .ok_or_else(|| "email delivery is disabled or not configured".to_owned())?;
 
         let invite_url = format!(
             "{}?invite={}",
@@ -655,7 +664,10 @@ impl OutboxDispatcher {
                 "malformed account deletion scheduled email outbox payload".to_owned()
             })?;
 
-        let sender = self.resolve_email_sender(runtime).await?;
+        let sender = self
+            .resolve_email_sender(runtime)
+            .await?
+            .ok_or_else(|| "email delivery is disabled or not configured".to_owned())?;
         let cancel_url = runtime.oidc.endpoint("/profile");
         let scheduled_display = time::format_description::parse_borrowed::<2>(
             "[year]-[month]-[day] [hour]:[minute] UTC",
@@ -775,7 +787,7 @@ impl OutboxDispatcher {
             && let Some(ref target_email) = user.email
         {
             match self.resolve_email_sender(runtime).await {
-                Ok(sender) => {
+                Ok(Some(sender)) => {
                     let rendered = render_new_login_alert(
                         locale,
                         &runtime.branding.name,
@@ -798,12 +810,14 @@ impl OutboxDispatcher {
                         errors.push(format!("email alert delivery failed: {err}"));
                     }
                 }
-                Err(reason) => {
+                Ok(None) => {
                     tracing::debug!(
                         user_id = %user_id,
-                        reason = %reason,
-                        "skipping email security alert because email delivery is not configured"
+                        "skipping email security alert because email delivery is disabled or not configured"
                     );
+                }
+                Err(err) => {
+                    errors.push(format!("failed to resolve email sender: {err}"));
                 }
             }
         }
@@ -969,7 +983,7 @@ impl OutboxDispatcher {
     async fn resolve_email_sender(
         &self,
         runtime: &RuntimeConfig,
-    ) -> Result<Arc<dyn EmailSender>, String> {
+    ) -> Result<Option<Arc<dyn EmailSender>>, String> {
         let db_cfg = {
             let mut tx = self
                 .storage
@@ -988,7 +1002,7 @@ impl OutboxDispatcher {
 
         if let Some(cfg) = db_cfg {
             if !cfg.enabled {
-                return Err("email delivery is disabled in admin SMTP settings".to_owned());
+                return Ok(None);
             }
             #[cfg(not(feature = "email-smtp"))]
             {
@@ -1022,14 +1036,14 @@ impl OutboxDispatcher {
                 };
                 let sender = SmtpEmailSender::new(&smtp_cfg)
                     .map_err(|err| format!("invalid SMTP configuration: {err}"))?;
-                return Ok(Arc::new(sender));
+                return Ok(Some(Arc::new(sender)));
             }
         }
 
         match runtime.email.provider {
-            EmailProviderKind::None => Err("email delivery is not configured".to_owned()),
+            EmailProviderKind::None => Ok(None),
             EmailProviderKind::Smtp | EmailProviderKind::DevLog => {
-                Ok(Arc::clone(&runtime.email.sender))
+                Ok(Some(Arc::clone(&runtime.email.sender)))
             }
         }
     }

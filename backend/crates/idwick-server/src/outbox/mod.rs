@@ -32,6 +32,19 @@ pub async fn enqueue_webhook_event(
     data: Value,
     now: OffsetDateTime,
 ) -> Result<usize, CoreError> {
+    enqueue_webhook_event_with_max_attempts(tx, event_type, data, DEFAULT_OUTBOX_MAX_ATTEMPTS, now)
+        .await
+}
+
+/// Enqueues signed webhook delivery events inside the active `UnitOfWork` SQL transaction using
+/// an explicit `max_attempts` budget (from `runtime.outbound.outbox_max_attempts`).
+pub async fn enqueue_webhook_event_with_max_attempts(
+    tx: &mut dyn UnitOfWork,
+    event_type: &str,
+    data: Value,
+    max_attempts: u32,
+    now: OffsetDateTime,
+) -> Result<usize, CoreError> {
     let endpoints = tx.list_enabled_webhooks_for_event(event_type).await?;
     if endpoints.is_empty() {
         return Ok(0);
@@ -40,6 +53,7 @@ pub async fn enqueue_webhook_event(
     let occurred_at = now
         .format(&time::format_description::well_known::Rfc3339)
         .unwrap_or_default();
+    let max_attempts = max_attempts.max(1);
 
     for endpoint in &endpoints {
         tx.enqueue_outbox_event(&OutboxEvent {
@@ -53,7 +67,7 @@ pub async fn enqueue_webhook_event(
             }),
             status: OutboxStatus::Pending,
             attempts: 0,
-            max_attempts: DEFAULT_OUTBOX_MAX_ATTEMPTS,
+            max_attempts,
             next_attempt_at: now,
             last_error: None,
             created_at: now,
@@ -75,6 +89,25 @@ pub async fn enqueue_audit_export_if_enabled(
     entry: &AuditLogEntry,
     now: OffsetDateTime,
 ) -> Result<(), CoreError> {
+    enqueue_audit_export_with_max_attempts(
+        tx,
+        audit_export,
+        entry,
+        DEFAULT_OUTBOX_MAX_ATTEMPTS,
+        now,
+    )
+    .await
+}
+
+/// Enqueues an `audit.export` outbox event inside `tx` using an explicit `max_attempts` budget
+/// (from `runtime.outbound.outbox_max_attempts`).
+pub async fn enqueue_audit_export_with_max_attempts(
+    tx: &mut dyn UnitOfWork,
+    audit_export: &AuditExportConfig,
+    entry: &AuditLogEntry,
+    max_attempts: u32,
+    now: OffsetDateTime,
+) -> Result<(), CoreError> {
     if !audit_export.enabled {
         return Ok(());
     }
@@ -89,7 +122,7 @@ pub async fn enqueue_audit_export_if_enabled(
         payload,
         status: OutboxStatus::Pending,
         attempts: 0,
-        max_attempts: DEFAULT_OUTBOX_MAX_ATTEMPTS,
+        max_attempts: max_attempts.max(1),
         next_attempt_at: now,
         last_error: None,
         created_at: now,

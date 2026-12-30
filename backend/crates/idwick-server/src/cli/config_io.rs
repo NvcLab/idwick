@@ -14,7 +14,7 @@
 //! - `--secrets-out` writes generated secrets atomically with `0o600` permissions on Unix.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 use idwick_core::ExposeSecret;
@@ -168,6 +168,11 @@ pub struct ExportedEmailSmtpConfig {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ExportedWebhookEndpoint {
+    /// Stable webhook endpoint UUID for deterministic round-trip matching (especially when
+    /// multiple endpoints share a destination URL). Optional in hand-written configs: when
+    /// omitted, matching falls back to a unique existing endpoint with the same URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<WebhookEndpointId>,
     pub url: String,
     pub events: Vec<String>,
     #[serde(default = "default_true")]
@@ -353,6 +358,7 @@ impl From<&StoredEmailSmtpConfig> for ExportedEmailSmtpConfig {
 impl From<&WebhookEndpoint> for ExportedWebhookEndpoint {
     fn from(w: &WebhookEndpoint) -> Self {
         Self {
+            id: Some(w.id),
             url: w.url.clone(),
             events: w.events.clone(),
             enabled: w.enabled,
@@ -457,7 +463,24 @@ pub async fn import_config_cli(
     format_hint: Option<ConfigExportFormat>,
     opts: &ConfigImportOptions,
 ) -> anyhow::Result<ConfigImportReport> {
-    import_config_cli_with_env(
+    import_config_cli_with_secrets_out(storage, cipher, clock, raw_config, format_hint, opts, None)
+        .await
+}
+
+/// Imports declarative configuration using process environment variables for `*_env` secret pointers
+/// and, when `secrets_out` is provided and new secrets are generated, stages and fsyncs the
+/// protected temporary secrets file BEFORE committing the database transaction, then atomically
+/// renames it into place after commit.
+pub async fn import_config_cli_with_secrets_out(
+    storage: &dyn Storage,
+    cipher: &dyn KeyCipher,
+    clock: &dyn Clock,
+    raw_config: &str,
+    format_hint: Option<ConfigExportFormat>,
+    opts: &ConfigImportOptions,
+    secrets_out: Option<&Path>,
+) -> anyhow::Result<ConfigImportReport> {
+    import_config_cli_with_env_and_secrets_out(
         storage,
         cipher,
         clock,
@@ -465,6 +488,7 @@ pub async fn import_config_cli(
         format_hint,
         opts,
         |var_name| std::env::var(var_name).ok(),
+        secrets_out,
     )
     .await
 }
@@ -487,6 +511,7 @@ struct ValidatedClientSpec {
 }
 
 struct ValidatedWebhookSpec {
+    id: Option<WebhookEndpointId>,
     url: String,
     events: Vec<String>,
     enabled: bool,
@@ -869,15 +894,22 @@ fn validate_webhooks(
     webhooks: &[ExportedWebhookEndpoint],
     allow_private_ips: bool,
 ) -> anyhow::Result<Vec<ValidatedWebhookSpec>> {
-    let mut seen_urls = BTreeSet::new();
+    let mut seen_ids = BTreeSet::new();
+    let mut seen_unidentified_urls = BTreeSet::new();
     let mut validated = Vec::with_capacity(webhooks.len());
 
     for raw in webhooks {
         let parsed_url = validate_outbound_url(&raw.url, allow_private_ips)
             .map_err(|err| anyhow::anyhow!("webhook '{}': {err}", raw.url))?;
         let canonical_url = parsed_url.to_string();
-        if !seen_urls.insert(canonical_url.clone()) {
-            anyhow::bail!("duplicate webhook_endpoints url '{canonical_url}' in config");
+        if let Some(id) = raw.id {
+            if !seen_ids.insert(id) {
+                anyhow::bail!("duplicate webhook_endpoints id '{id}' in config");
+            }
+        } else if !seen_unidentified_urls.insert(canonical_url.clone()) {
+            anyhow::bail!(
+                "duplicate webhook_endpoints url '{canonical_url}' without explicit 'id' in config"
+            );
         }
         let events = validate_webhook_events(&raw.events)
             .map_err(|err| anyhow::anyhow!("webhook '{canonical_url}': {err}"))?;
@@ -887,6 +919,7 @@ fn validate_webhooks(
             .map(|v| validate_env_var_name(v, &format!("webhook '{canonical_url}'")))
             .transpose()?;
         validated.push(ValidatedWebhookSpec {
+            id: raw.id,
             url: canonical_url,
             events,
             enabled: raw.enabled,
@@ -957,6 +990,35 @@ pub async fn import_config_cli_with_env<F>(
 where
     F: Fn(&str) -> Option<String>,
 {
+    import_config_cli_with_env_and_secrets_out(
+        storage,
+        cipher,
+        clock,
+        raw_config,
+        format_hint,
+        opts,
+        env_lookup,
+        None,
+    )
+    .await
+}
+
+/// Imports declarative configuration with both a custom environment lookup function and an
+/// optional `--secrets-out` destination staged before DB commit.
+#[allow(clippy::too_many_arguments)]
+pub async fn import_config_cli_with_env_and_secrets_out<F>(
+    storage: &dyn Storage,
+    cipher: &dyn KeyCipher,
+    clock: &dyn Clock,
+    raw_config: &str,
+    format_hint: Option<ConfigExportFormat>,
+    opts: &ConfigImportOptions,
+    env_lookup: F,
+    secrets_out: Option<&Path>,
+) -> anyhow::Result<ConfigImportReport>
+where
+    F: Fn(&str) -> Option<String>,
+{
     // Phase 1: Parse and validate EVERYTHING before touching the database.
     let parsed = parse_declarative_config(raw_config, format_hint)?;
     let validated_clients = validate_clients(&parsed.oauth_clients, opts.allow_private_ips)?;
@@ -981,40 +1043,43 @@ where
         None => None,
     };
 
-    // Phase 2: Snapshot existing DB state (read-only) to compute exact diff and enforce
-    // fail-closed secret policy before opening the write transaction.
-    let (existing_clients, existing_governance, existing_smtp, existing_webhooks) =
-        {
-            let mut tx = storage
-                .begin()
-                .await
-                .map_err(|err| anyhow::anyhow!("failed to start config import read tx: {err}"))?;
-            let clients = tx
-                .list_oauth_clients()
-                .await
-                .map_err(|err| anyhow::anyhow!("failed to load existing oauth_clients: {err}"))?;
-            let gov = tx.get_governance_settings().await.map_err(|err| {
-                anyhow::anyhow!("failed to load existing governance_settings: {err}")
-            })?;
-            let smtp = tx.get_email_smtp_config().await.map_err(|err| {
-                anyhow::anyhow!("failed to load existing email_smtp_config: {err}")
-            })?;
-            let webhooks = tx.list_webhook_endpoints().await.map_err(|err| {
-                anyhow::anyhow!("failed to load existing webhook_endpoints: {err}")
-            })?;
-            tx.commit()
-                .await
-                .map_err(|err| anyhow::anyhow!("failed to finish config import read tx: {err}"))?;
-            (clients, gov, smtp, webhooks)
-        };
+    // Phase 2 & 3: Plan and apply inside a SINGLE database transaction so concurrent edits
+    // cannot produce stale audit counts or silently skip vanished records.
+    let mut tx = storage
+        .begin()
+        .await
+        .map_err(|err| anyhow::anyhow!("failed to start config import transaction: {err}"))?;
+
+    let existing_clients = tx
+        .list_oauth_clients()
+        .await
+        .map_err(|err| anyhow::anyhow!("failed to load existing oauth_clients: {err}"))?;
+    let existing_governance = tx
+        .get_governance_settings()
+        .await
+        .map_err(|err| anyhow::anyhow!("failed to load existing governance_settings: {err}"))?;
+    let existing_smtp = tx
+        .get_email_smtp_config()
+        .await
+        .map_err(|err| anyhow::anyhow!("failed to load existing email_smtp_config: {err}"))?;
+    let existing_webhooks = tx
+        .list_webhook_endpoints()
+        .await
+        .map_err(|err| anyhow::anyhow!("failed to load existing webhook_endpoints: {err}"))?;
 
     let existing_clients_map: BTreeMap<String, OAuthClient> = existing_clients
         .into_iter()
         .map(|c| (c.client_id.as_str().to_owned(), c))
         .collect();
-    let existing_webhooks_map: BTreeMap<String, WebhookEndpoint> = existing_webhooks
-        .into_iter()
-        .map(|w| (w.url.clone(), w))
+    let existing_webhooks_by_id: BTreeMap<WebhookEndpointId, WebhookEndpoint> =
+        existing_webhooks.into_iter().map(|w| (w.id, w)).collect();
+
+    // Reserve existing webhook IDs claimed by explicit `id` entries so fallback URL matching
+    // never collides with an explicitly addressed endpoint.
+    let mut claimed_existing_webhook_ids: BTreeSet<WebhookEndpointId> = validated_webhooks
+        .iter()
+        .filter_map(|spec| spec.id)
+        .filter(|id| existing_webhooks_by_id.contains_key(id))
         .collect();
 
     // Validate secret policy for every client and webhook before mutating anything.
@@ -1098,44 +1163,86 @@ where
         }
     }
 
+    struct PlannedWebhook<'a> {
+        spec: &'a ValidatedWebhookSpec,
+        matched_id: Option<WebhookEndpointId>,
+        diff_key: String,
+        action: ResourceDiffAction,
+    }
+
     let mut webhook_env_secrets: BTreeMap<String, SecretString> = BTreeMap::new();
     let mut webhook_diffs: Vec<ResourceDiffItem> = Vec::new();
-    let mut desired_webhook_urls: BTreeSet<String> = BTreeSet::new();
+    let mut planned_webhooks: Vec<PlannedWebhook<'_>> =
+        Vec::with_capacity(validated_webhooks.len());
 
     for spec in &validated_webhooks {
-        desired_webhook_urls.insert(spec.url.clone());
+        let (diff_key, matched_existing) = if let Some(id) = spec.id {
+            (id.to_string(), existing_webhooks_by_id.get(&id))
+        } else {
+            let candidates: Vec<&WebhookEndpoint> = existing_webhooks_by_id
+                .values()
+                .filter(|w| w.url == spec.url && !claimed_existing_webhook_ids.contains(&w.id))
+                .collect();
+            match candidates.as_slice() {
+                [] => (spec.url.clone(), None),
+                [only] => {
+                    claimed_existing_webhook_ids.insert(only.id);
+                    (spec.url.clone(), Some(*only))
+                }
+                _ => {
+                    anyhow::bail!(
+                        "multiple existing webhook_endpoints share url '{}'; specify explicit 'id' to disambiguate",
+                        spec.url
+                    );
+                }
+            }
+        };
 
-        match existing_webhooks_map.get(&spec.url) {
+        match matched_existing {
             Some(existing) => {
-                let action = if existing.events == spec.events && existing.enabled == spec.enabled {
+                let action = if existing.url == spec.url
+                    && existing.events == spec.events
+                    && existing.enabled == spec.enabled
+                {
                     ResourceDiffAction::Unchanged
                 } else {
                     ResourceDiffAction::Update
                 };
                 webhook_diffs.push(ResourceDiffItem {
-                    id: spec.url.clone(),
+                    id: diff_key.clone(),
                     action,
                     secret_generated: false,
+                });
+                planned_webhooks.push(PlannedWebhook {
+                    spec,
+                    matched_id: Some(existing.id),
+                    diff_key,
+                    action,
                 });
             }
             None => {
                 let mut will_generate = false;
                 if let Some(ref var_name) = spec.signing_secret_env {
                     let secret =
-                        read_env_secret(&env_lookup, var_name, &format!("webhook '{}'", spec.url))?;
-                    webhook_env_secrets.insert(spec.url.clone(), secret);
+                        read_env_secret(&env_lookup, var_name, &format!("webhook '{diff_key}'"))?;
+                    webhook_env_secrets.insert(diff_key.clone(), secret);
                 } else if opts.generate_missing_secrets {
                     will_generate = true;
                 } else {
                     anyhow::bail!(
-                        "new webhook endpoint '{}' has no signing_secret_env configured; set signing_secret_env or pass --generate-missing-secrets",
-                        spec.url
+                        "new webhook endpoint '{diff_key}' has no signing_secret_env configured; set signing_secret_env or pass --generate-missing-secrets"
                     );
                 }
                 webhook_diffs.push(ResourceDiffItem {
-                    id: spec.url.clone(),
+                    id: diff_key.clone(),
                     action: ResourceDiffAction::Create,
                     secret_generated: will_generate,
+                });
+                planned_webhooks.push(PlannedWebhook {
+                    spec,
+                    matched_id: None,
+                    diff_key,
+                    action: ResourceDiffAction::Create,
                 });
             }
         }
@@ -1143,11 +1250,11 @@ where
 
     let mut prune_webhook_ids: Vec<WebhookEndpointId> = Vec::new();
     if opts.prune {
-        for (url, ep) in &existing_webhooks_map {
-            if !desired_webhook_urls.contains(url) {
-                prune_webhook_ids.push(ep.id);
+        for (id, ep) in &existing_webhooks_by_id {
+            if !claimed_existing_webhook_ids.contains(id) {
+                prune_webhook_ids.push(*id);
                 webhook_diffs.push(ResourceDiffItem {
-                    id: url.clone(),
+                    id: ep.id.to_string(),
                     action: ResourceDiffAction::Prune,
                     secret_generated: false,
                 });
@@ -1171,8 +1278,9 @@ where
         Some(_) => ResourceDiffAction::Update,
     });
 
-    // Dry-run stops here: zero DB writes, zero secret generation.
+    // Dry-run stops here: rollback read-only transaction, zero DB writes, zero secret generation.
     if opts.dry_run {
+        let _ = tx.rollback().await;
         return Ok(ConfigImportReport {
             dry_run: true,
             prune: opts.prune,
@@ -1184,14 +1292,9 @@ where
         });
     }
 
-    // Phase 3: Prepare all secrets & domain entities, then apply atomically in a single UnitOfWork.
+    // Apply all planned mutations inside the SAME transaction.
     let now = clock.now();
     let mut generated_secrets = GeneratedSecretsOutput::default();
-
-    let mut tx = storage
-        .begin()
-        .await
-        .map_err(|err| anyhow::anyhow!("failed to begin atomic config import tx: {err}"))?;
 
     for spec in &validated_clients {
         let cid = spec.client_id.as_str();
@@ -1355,27 +1458,36 @@ where
             .map_err(|err| anyhow::anyhow!("failed to upsert email_smtp_config: {err}"))?;
     }
 
-    for spec in &validated_webhooks {
-        if let Some(prev) = existing_webhooks_map.get(&spec.url) {
-            if prev.events == spec.events && prev.enabled == spec.enabled {
+    for planned in &planned_webhooks {
+        let spec = planned.spec;
+        if let Some(existing_id) = planned.matched_id {
+            if planned.action == ResourceDiffAction::Unchanged {
                 continue;
             }
             let Some(mut locked) = tx
-                .find_webhook_endpoint_for_update(prev.id)
+                .find_webhook_endpoint_for_update(existing_id)
                 .await
-                .map_err(|err| anyhow::anyhow!("failed to reload webhook '{}': {err}", spec.url))?
+                .map_err(|err| {
+                    anyhow::anyhow!("failed to reload webhook '{}': {err}", planned.diff_key)
+                })?
             else {
-                continue;
+                anyhow::bail!(
+                    "webhook endpoint '{}' vanished concurrently during import",
+                    planned.diff_key
+                );
             };
             // Strictly preserve existing signing_secret_encrypted & kek_version untouched.
+            locked.url = spec.url.clone();
             locked.events = spec.events.clone();
             locked.enabled = spec.enabled;
             locked.updated_at = now;
-            tx.update_webhook_endpoint(&locked)
-                .await
-                .map_err(|err| anyhow::anyhow!("failed to update webhook '{}': {err}", spec.url))?;
+            tx.update_webhook_endpoint(&locked).await.map_err(|err| {
+                anyhow::anyhow!("failed to update webhook '{}': {err}", planned.diff_key)
+            })?;
         } else {
-            let signing_secret = if let Some(env_secret) = webhook_env_secrets.get(&spec.url) {
+            let signing_secret = if let Some(env_secret) =
+                webhook_env_secrets.get(&planned.diff_key)
+            {
                 env_secret.clone()
             } else {
                 let raw = generate_opaque_token(32)
@@ -1383,18 +1495,21 @@ where
                 let prefixed = SecretString::from(format!("whsec_{}", raw.expose_secret()));
                 generated_secrets
                     .webhook_endpoints
-                    .insert(spec.url.clone(), prefixed.clone());
+                    .insert(planned.diff_key.clone(), prefixed.clone());
                 prefixed
             };
 
             let (kek_version, signing_secret_encrypted) = cipher
                 .encrypt(signing_secret.expose_secret().as_bytes())
                 .map_err(|err| {
-                    anyhow::anyhow!("failed to encrypt webhook secret for '{}': {err}", spec.url)
+                    anyhow::anyhow!(
+                        "failed to encrypt webhook secret for '{}': {err}",
+                        planned.diff_key
+                    )
                 })?;
 
             let endpoint = WebhookEndpoint {
-                id: WebhookEndpointId::new_at(now),
+                id: spec.id.unwrap_or_else(|| WebhookEndpointId::new_at(now)),
                 url: spec.url.clone(),
                 events: spec.events.clone(),
                 signing_secret_encrypted,
@@ -1403,9 +1518,9 @@ where
                 created_at: now,
                 updated_at: now,
             };
-            tx.create_webhook_endpoint(&endpoint)
-                .await
-                .map_err(|err| anyhow::anyhow!("failed to create webhook '{}': {err}", spec.url))?;
+            tx.create_webhook_endpoint(&endpoint).await.map_err(|err| {
+                anyhow::anyhow!("failed to create webhook '{}': {err}", planned.diff_key)
+            })?;
         }
     }
 
@@ -1452,9 +1567,25 @@ where
     .await
     .map_err(|err| anyhow::anyhow!("failed to record config.imported audit log: {err}"))?;
 
+    // Stage and fsync the protected temporary secrets file BEFORE committing the DB transaction
+    // so a filesystem/permission failure aborts the transaction cleanly instead of losing one-time
+    // generated secrets.
+    let staged_secrets = if !generated_secrets.is_empty() {
+        match secrets_out {
+            Some(dest) => Some(stage_secrets_file(dest, &generated_secrets)?),
+            None => None,
+        }
+    } else {
+        None
+    };
+
     tx.commit()
         .await
         .map_err(|err| anyhow::anyhow!("failed to commit atomic config import tx: {err}"))?;
+
+    if let Some(staged) = staged_secrets {
+        staged.commit_rename()?;
+    }
 
     Ok(ConfigImportReport {
         dry_run: false,
@@ -1467,11 +1598,59 @@ where
     })
 }
 
-/// Atomically writes generated secrets to `path` with `0o600` file permissions on Unix.
-pub fn write_secrets_file_atomic(
+struct StagedSecretsFile {
+    tmp_path: PathBuf,
+    dest_path: PathBuf,
+    armed: bool,
+}
+
+impl Drop for StagedSecretsFile {
+    fn drop(&mut self) {
+        if self.armed {
+            let _ = std::fs::remove_file(&self.tmp_path);
+        }
+    }
+}
+
+impl StagedSecretsFile {
+    fn commit_rename(mut self) -> anyhow::Result<()> {
+        // Once the DB transaction has committed, never delete the temporary file if rename fails:
+        // preserve it so the operator can recover the one-time generated secrets.
+        self.armed = false;
+        if let Err(err) = std::fs::rename(&self.tmp_path, &self.dest_path) {
+            tracing::error!(
+                tmp_path = %self.tmp_path.display(),
+                dest_path = %self.dest_path.display(),
+                error = %err,
+                "config import committed, but atomic rename of generated secrets file failed; recover one-time secrets from temporary file"
+            );
+            return Err(anyhow::anyhow!(
+                "config import committed, but failed to move generated secrets file into place at '{}' ({err}); one-time secrets are safely preserved at '{}'",
+                self.dest_path.display(),
+                self.tmp_path.display()
+            ));
+        }
+
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&self.dest_path, std::fs::Permissions::from_mode(0o600))
+                .with_context(|| {
+                    format!(
+                        "failed to enforce 0600 permissions on '{}'",
+                        self.dest_path.display()
+                    )
+                })?;
+        }
+
+        Ok(())
+    }
+}
+
+fn stage_secrets_file(
     path: &Path,
     secrets: &GeneratedSecretsOutput,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<StagedSecretsFile> {
     let payload = secrets.to_pretty_json()?;
     let parent = path
         .parent()
@@ -1527,29 +1706,27 @@ pub fn write_secrets_file_atomic(
             })?;
         drop(file);
 
-        std::fs::rename(&tmp_path, path).with_context(|| {
-            format!(
-                "failed to move secrets file into place at '{}'",
-                path.display()
-            )
-        })?;
-
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).with_context(
-                || format!("failed to enforce 0600 permissions on '{}'", path.display()),
-            )?;
-        }
-
         Ok(())
     })();
 
-    if write_res.is_err() {
+    if let Err(err) = write_res {
         let _ = std::fs::remove_file(&tmp_path);
+        return Err(err);
     }
 
-    write_res
+    Ok(StagedSecretsFile {
+        tmp_path,
+        dest_path: path.to_path_buf(),
+        armed: true,
+    })
+}
+
+/// Atomically writes generated secrets to `path` with `0o600` file permissions on Unix.
+pub fn write_secrets_file_atomic(
+    path: &Path,
+    secrets: &GeneratedSecretsOutput,
+) -> anyhow::Result<()> {
+    stage_secrets_file(path, secrets)?.commit_rename()
 }
 
 /// Formats a human-readable diff report for `idwick config import` (zero secret material).
@@ -1610,4 +1787,149 @@ pub fn format_import_report(report: &ConfigImportReport) -> String {
     }
 
     lines.join("\n")
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used)]
+mod tests {
+    use idwick_core::clock::FakeClock;
+    use idwick_crypto::AesGcmCipher;
+    use idwick_storage::MemoryStorage;
+    use time::OffsetDateTime;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn duplicate_url_webhooks_round_trip_with_stable_ids() {
+        let now = OffsetDateTime::UNIX_EPOCH + time::Duration::seconds(1_700_000_000);
+        let clock = FakeClock::new(now);
+        let storage = MemoryStorage::new();
+        let cipher = AesGcmCipher::from_single_key(
+            1,
+            &SecretString::from(
+                "4242424242424242424242424242424242424242424242424242424242424242".to_owned(),
+            ),
+        )
+        .unwrap();
+
+        let shared_url = "https://hooks.example.com/shared";
+        let wh1_id = WebhookEndpointId::new_at(now);
+        let wh2_id = WebhookEndpointId::new_at(now + time::Duration::seconds(1));
+
+        {
+            let mut tx = storage.begin().await.unwrap();
+            let (kv1, ct1) = cipher.encrypt(b"whsec_one").unwrap();
+            let (kv2, ct2) = cipher.encrypt(b"whsec_two").unwrap();
+            tx.create_webhook_endpoint(&WebhookEndpoint {
+                id: wh1_id,
+                url: shared_url.to_owned(),
+                events: vec!["user.created".to_owned()],
+                signing_secret_encrypted: ct1,
+                kek_version: kv1,
+                enabled: true,
+                created_at: now,
+                updated_at: now,
+            })
+            .await
+            .unwrap();
+            tx.create_webhook_endpoint(&WebhookEndpoint {
+                id: wh2_id,
+                url: shared_url.to_owned(),
+                events: vec!["user.deleted".to_owned()],
+                signing_secret_encrypted: ct2,
+                kek_version: kv2,
+                enabled: false,
+                created_at: now,
+                updated_at: now,
+            })
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        }
+
+        let exported = export_config_cli(&storage).await.unwrap();
+        assert_eq!(exported.webhook_endpoints.len(), 2);
+        assert!(exported.webhook_endpoints.iter().all(|w| w.id.is_some()));
+
+        let yaml = serialize_config(&exported, ConfigExportFormat::Yaml).unwrap();
+        let report = import_config_cli_with_env(
+            &storage,
+            &cipher,
+            &clock,
+            &yaml,
+            Some(ConfigExportFormat::Yaml),
+            &ConfigImportOptions::default(),
+            |_| None,
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(report.webhook_endpoints.len(), 2);
+        assert!(
+            report
+                .webhook_endpoints
+                .iter()
+                .all(|d| d.action == ResourceDiffAction::Unchanged),
+            "round-tripping two webhooks with the same URL and distinct IDs must be unchanged"
+        );
+    }
+
+    #[tokio::test]
+    async fn secrets_out_staging_failure_aborts_db_commit() {
+        let now = OffsetDateTime::UNIX_EPOCH + time::Duration::seconds(1_700_000_000);
+        let clock = FakeClock::new(now);
+        let storage = MemoryStorage::new();
+        let cipher = AesGcmCipher::from_single_key(
+            1,
+            &SecretString::from(
+                "2424242424242424242424242424242424242424242424242424242424242424".to_owned(),
+            ),
+        )
+        .unwrap();
+
+        let doc = r#"
+schema_version: 1
+oauth_clients:
+  - client_id: atomic-secret-client
+    name: Atomic Secret Client
+    is_public: false
+    redirect_uris:
+      - https://atomic.example.com/cb
+    allowed_scopes:
+      - openid
+    allowed_grants:
+      - authorization_code
+"#;
+        let bad_secrets_out = std::env::temp_dir()
+            .join(format!("idwick-nonexistent-dir-{}", Uuid::now_v7()))
+            .join("secrets.json");
+
+        let err = import_config_cli_with_env_and_secrets_out(
+            &storage,
+            &cipher,
+            &clock,
+            doc,
+            Some(ConfigExportFormat::Yaml),
+            &ConfigImportOptions {
+                dry_run: false,
+                prune: false,
+                generate_missing_secrets: true,
+                allow_private_ips: false,
+            },
+            |_| None,
+            Some(&bad_secrets_out),
+        )
+        .await
+        .expect_err("staging failure for --secrets-out must abort before DB commit");
+        assert!(err.to_string().contains("does not exist"));
+
+        // Verify the DB transaction was NOT committed.
+        let mut tx = storage.begin().await.unwrap();
+        let clients = tx.list_oauth_clients().await.unwrap();
+        assert!(
+            clients.is_empty(),
+            "DB transaction must roll back when --secrets-out staging fails"
+        );
+        tx.commit().await.unwrap();
+    }
 }

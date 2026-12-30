@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   KeyRound,
+  MoreHorizontal,
   Pencil,
   Plus,
   RefreshCw,
@@ -30,6 +31,7 @@ import {
 } from '@/api/generated'
 import { ConfirmDialog } from '@/components/feedback/ConfirmDialog'
 import { EmptyState } from '@/components/feedback/EmptyState'
+import { PageHeader } from '@/components/layout/PagePrimitives'
 import { FadeIn } from '@/components/motion/MotionPrimitives'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { SecretRevealField } from '@/components/security/SecretRevealField'
@@ -44,6 +46,13 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -283,30 +292,37 @@ export function WebhooksPage() {
   const outboxCounts = outboxQuery.data?.counts
 
   return (
-    <FadeIn className="flex flex-col gap-6">
-      <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">{t('admin.webhooks.title')}</h1>
-          <p className="text-sm text-muted-foreground">{t('admin.webhooks.subtitle')}</p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              void webhooksQuery.refetch()
-              void outboxQuery.refetch()
-            }}
-          >
-            <RefreshCw className="me-2 h-4 w-4" />
-            {t('common.refresh')}
-          </Button>
-          <Button size="sm" onClick={openCreate}>
-            <Plus className="me-2 h-4 w-4" />
-            {t('admin.webhooks.createButton')}
-          </Button>
-        </div>
-      </div>
+    <FadeIn className="flex flex-col gap-5 min-w-0">
+      <PageHeader
+        title={t('admin.webhooks.title')}
+        subtitle={t('admin.webhooks.subtitle')}
+        actions={
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                void webhooksQuery.refetch()
+                void outboxQuery.refetch()
+              }}
+              disabled={webhooksQuery.isFetching || outboxQuery.isFetching}
+            >
+              <RefreshCw
+                className={`size-3.5 ${
+                  webhooksQuery.isFetching || outboxQuery.isFetching ? 'animate-spin' : ''
+                }`}
+                aria-hidden="true"
+              />
+              {t('common.refresh')}
+            </Button>
+            <Button type="button" size="sm" onClick={openCreate}>
+              <Plus className="size-4" aria-hidden="true" />
+              {t('admin.webhooks.createButton')}
+            </Button>
+          </>
+        }
+      />
 
       {pageError && <ProblemAlert error={pageError} />}
 
@@ -343,100 +359,184 @@ export function WebhooksPage() {
                   }
                 />
               ) : (
-                <div className="overflow-x-auto">
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>{t('admin.webhooks.colUrl')}</TableHead>
-                        <TableHead>{t('admin.webhooks.colEvents')}</TableHead>
-                        <TableHead>{t('admin.webhooks.colStatus')}</TableHead>
-                        <TableHead>{t('admin.webhooks.colUpdated')}</TableHead>
-                        <TableHead className="text-end">{t('common.actions')}</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {webhooks.map((ep) => (
-                        <TableRow key={ep.id}>
-                          <TableCell
+                <>
+                  <div className="hidden md:block overflow-x-auto">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>{t('admin.webhooks.colUrl')}</TableHead>
+                          <TableHead>{t('admin.webhooks.colEvents')}</TableHead>
+                          <TableHead>{t('admin.webhooks.colStatus')}</TableHead>
+                          <TableHead>{t('admin.webhooks.colUpdated')}</TableHead>
+                          <TableHead className="text-end">
+                            <span className="sr-only">{t('common.actions')}</span>
+                          </TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {webhooks.map((ep) => (
+                          <TableRow key={ep.id}>
+                            <TableCell
+                              dir="ltr"
+                              translate="no"
+                              className="font-mono text-xs break-all max-w-xs"
+                            >
+                              {ep.url}
+                            </TableCell>
+                            <TableCell>
+                              <div className="flex flex-wrap gap-1">
+                                {ep.events.map((ev) => (
+                                  <Badge
+                                    key={ev}
+                                    variant="secondary"
+                                    dir="ltr"
+                                    translate="no"
+                                    className="font-mono text-xs"
+                                  >
+                                    {ev}
+                                  </Badge>
+                                ))}
+                              </div>
+                            </TableCell>
+                            <TableCell>
+                              <Badge variant={ep.enabled ? 'default' : 'outline'}>
+                                {ep.enabled ? t('common.enabled') : t('common.disabled')}
+                              </Badge>
+                            </TableCell>
+                            <TableCell className="text-xs text-muted-foreground whitespace-nowrap tabular-nums">
+                              {formatDateTime(ep.updated_at, locale)}
+                            </TableCell>
+                            <TableCell className="text-end">
+                              <div className="flex justify-end">
+                                <DropdownMenu>
+                                  <DropdownMenuTrigger
+                                    render={
+                                      <Button
+                                        type="button"
+                                        variant="ghost"
+                                        size="icon-sm"
+                                        aria-label={t('common.actions')}
+                                      />
+                                    }
+                                  >
+                                    <MoreHorizontal className="size-4" aria-hidden="true" />
+                                  </DropdownMenuTrigger>
+                                  <DropdownMenuContent align="end">
+                                    <DropdownMenuItem
+                                      disabled={!ep.enabled || testMutation.isPending}
+                                      onClick={() => testMutation.mutate(ep.id)}
+                                    >
+                                      <Send className="size-4" aria-hidden="true" />
+                                      {t('admin.webhooks.testButton')}
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem onClick={() => setRotateTarget(ep)}>
+                                      <KeyRound className="size-4" aria-hidden="true" />
+                                      {t('admin.webhooks.rotateSecretButton')}
+                                    </DropdownMenuItem>
+                                    <DropdownMenuItem onClick={() => openEdit(ep)}>
+                                      <Pencil className="size-4" aria-hidden="true" />
+                                      {t('common.edit')}
+                                    </DropdownMenuItem>
+                                    <DropdownMenuSeparator />
+                                    <DropdownMenuItem
+                                      variant="destructive"
+                                      onClick={() => setDeleteTarget(ep)}
+                                    >
+                                      <Trash2 className="size-4" aria-hidden="true" />
+                                      {t('common.delete')}
+                                    </DropdownMenuItem>
+                                  </DropdownMenuContent>
+                                </DropdownMenu>
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+
+                  <div className="flex flex-col gap-3 md:hidden">
+                    {webhooks.map((ep) => (
+                      <div
+                        key={ep.id}
+                        className="flex flex-col gap-2.5 rounded-xl border bg-background/50 p-3.5 min-w-0"
+                      >
+                        <div className="flex items-start justify-between gap-2 min-w-0">
+                          <code
                             dir="ltr"
                             translate="no"
-                            className="font-mono text-xs break-all max-w-xs"
+                            className="font-mono text-xs break-all min-w-0 flex-1"
                           >
                             {ep.url}
-                          </TableCell>
-                          <TableCell>
-                            <div className="flex flex-wrap gap-1">
-                              {ep.events.map((ev) => (
-                                <Badge
-                                  key={ev}
-                                  variant="secondary"
-                                  dir="ltr"
-                                  translate="no"
-                                  className="font-mono text-xs"
-                                >
-                                  {ev}
-                                </Badge>
-                              ))}
-                            </div>
-                          </TableCell>
-                          <TableCell>
-                            <Badge variant={ep.enabled ? 'default' : 'outline'}>
-                              {ep.enabled ? t('common.enabled') : t('common.disabled')}
-                            </Badge>
-                          </TableCell>
-                          <TableCell className="text-xs text-muted-foreground whitespace-nowrap tabular-nums">
-                            {formatDateTime(ep.updated_at, locale)}
-                          </TableCell>
-                          <TableCell className="text-end">
-                            <div className="flex justify-end gap-1">
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon"
-                                title={t('admin.webhooks.testButton')}
-                                aria-label={t('admin.webhooks.testButton')}
+                          </code>
+                          <DropdownMenu>
+                            <DropdownMenuTrigger
+                              render={
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  aria-label={t('common.actions')}
+                                  className="shrink-0"
+                                />
+                              }
+                            >
+                              <MoreHorizontal className="size-4" aria-hidden="true" />
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                              <DropdownMenuItem
                                 disabled={!ep.enabled || testMutation.isPending}
                                 onClick={() => testMutation.mutate(ep.id)}
                               >
-                                <Send className="h-4 w-4" aria-hidden="true" />
-                              </Button>
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon"
-                                title={t('admin.webhooks.rotateSecretButton')}
-                                aria-label={t('admin.webhooks.rotateSecretButton')}
-                                onClick={() => setRotateTarget(ep)}
-                              >
-                                <KeyRound className="h-4 w-4" aria-hidden="true" />
-                              </Button>
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon"
-                                title={t('common.edit')}
-                                aria-label={t('common.edit')}
-                                onClick={() => openEdit(ep)}
-                              >
-                                <Pencil className="h-4 w-4" aria-hidden="true" />
-                              </Button>
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon"
-                                title={t('common.delete')}
-                                aria-label={t('common.delete')}
+                                <Send className="size-4" aria-hidden="true" />
+                                {t('admin.webhooks.testButton')}
+                              </DropdownMenuItem>
+                              <DropdownMenuItem onClick={() => setRotateTarget(ep)}>
+                                <KeyRound className="size-4" aria-hidden="true" />
+                                {t('admin.webhooks.rotateSecretButton')}
+                              </DropdownMenuItem>
+                              <DropdownMenuItem onClick={() => openEdit(ep)}>
+                                <Pencil className="size-4" aria-hidden="true" />
+                                {t('common.edit')}
+                              </DropdownMenuItem>
+                              <DropdownMenuSeparator />
+                              <DropdownMenuItem
+                                variant="destructive"
                                 onClick={() => setDeleteTarget(ep)}
                               >
-                                <Trash2 className="h-4 w-4 text-destructive" aria-hidden="true" />
-                              </Button>
-                            </div>
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
-                </div>
+                                <Trash2 className="size-4" aria-hidden="true" />
+                                {t('common.delete')}
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        </div>
+
+                        <div className="flex flex-wrap gap-1">
+                          {ep.events.map((ev) => (
+                            <Badge
+                              key={ev}
+                              variant="secondary"
+                              dir="ltr"
+                              translate="no"
+                              className="font-mono text-[10px]"
+                            >
+                              {ev}
+                            </Badge>
+                          ))}
+                        </div>
+
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border/60">
+                          <Badge variant={ep.enabled ? 'default' : 'outline'} className="text-[11px]">
+                            {ep.enabled ? t('common.enabled') : t('common.disabled')}
+                          </Badge>
+                          <span className="text-[11px] text-muted-foreground tabular-nums">
+                            {formatDateTime(ep.updated_at, locale)}
+                          </span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </>
               )}
             </CardContent>
           </Card>
@@ -475,8 +575,8 @@ export function WebhooksPage() {
           )}
 
           <Card>
-            <CardHeader className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-              <div>
+            <CardHeader className="grid grid-cols-1 sm:flex sm:flex-wrap items-stretch sm:items-center justify-between gap-2">
+              <div className="min-w-0">
                 <CardTitle>{t('admin.webhooks.outboxCardTitle')}</CardTitle>
                 <CardDescription>{t('admin.webhooks.outboxCardSubtitle')}</CardDescription>
               </div>
@@ -484,10 +584,20 @@ export function WebhooksPage() {
                 value={outboxStatusFilter}
                 onValueChange={(val) => setOutboxStatusFilter(val ?? 'all')}
               >
-                <SelectTrigger className="w-44">
-                  <SelectValue />
+                <SelectTrigger className="w-full sm:w-44" aria-label={t('admin.webhooks.colStatus')}>
+                  <SelectValue>
+                    {outboxStatusFilter === 'all'
+                      ? t('admin.webhooks.filterAll')
+                      : outboxStatusFilter === 'pending'
+                        ? t('admin.webhooks.statusPending')
+                        : outboxStatusFilter === 'processing'
+                          ? t('admin.webhooks.statusProcessing')
+                          : outboxStatusFilter === 'delivered'
+                            ? t('admin.webhooks.statusDelivered')
+                            : t('admin.webhooks.statusDeadLetter')}
+                  </SelectValue>
                 </SelectTrigger>
-                <SelectContent>
+                <SelectContent align="end" alignItemWithTrigger={false}>
                   <SelectItem value="all">{t('admin.webhooks.filterAll')}</SelectItem>
                   <SelectItem value="pending">{t('admin.webhooks.statusPending')}</SelectItem>
                   <SelectItem value="processing">{t('admin.webhooks.statusProcessing')}</SelectItem>
@@ -559,7 +669,7 @@ export function WebhooksPage() {
 
       {/* Create / Edit Webhook Dialog */}
       <Dialog open={formOpen} onOpenChange={setFormOpen}>
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className="sm:max-w-lg max-h-[90dvh] overflow-y-auto overscroll-contain">
           <DialogHeader>
             <DialogTitle>
               {editing ? t('admin.webhooks.editTitle') : t('admin.webhooks.createTitle')}
@@ -569,8 +679,8 @@ export function WebhooksPage() {
 
           {formError && <ProblemAlert error={formError} />}
 
-          <div className="flex flex-col gap-4 py-2">
-            <div className="flex flex-col gap-1.5">
+          <div className="flex flex-col gap-4 py-2 min-w-0">
+            <div className="flex flex-col gap-1.5 min-w-0">
               <Label htmlFor="webhook_url">{t('admin.webhooks.colUrl')}</Label>
               <Input
                 id="webhook_url"
@@ -584,9 +694,9 @@ export function WebhooksPage() {
               />
             </div>
 
-            <div className="flex flex-col gap-2">
+            <div className="flex flex-col gap-2 min-w-0">
               <Label>{t('admin.webhooks.colEvents')}</Label>
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 {supportedEvents.map((ev) => (
                   <label
                     key={ev}
@@ -651,7 +761,7 @@ export function WebhooksPage() {
           if (!open) setRevealedSecret(null)
         }}
       >
-        <DialogContent className="sm:max-w-lg">
+        <DialogContent className="sm:max-w-lg max-h-[90dvh] overflow-y-auto overscroll-contain">
           <DialogHeader>
             <DialogTitle>{t('admin.webhooks.secretDialogTitle')}</DialogTitle>
             <DialogDescription>{t('admin.webhooks.secretDialogDescription')}</DialogDescription>

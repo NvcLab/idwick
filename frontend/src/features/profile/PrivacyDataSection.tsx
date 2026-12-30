@@ -1,7 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import {
-  AlertTriangle,
   CheckCircle2,
   Clock,
   Download,
@@ -24,6 +23,7 @@ import {
   exportProfileData,
   type PersonalDataExportResponse,
 } from '@/api/generated'
+import { DangerZoneCard } from '@/components/layout/PagePrimitives'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { StepUpDialog } from '@/components/security/StepUpDialog'
 import { Badge } from '@/components/ui/badge'
@@ -38,7 +38,6 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Separator } from '@/components/ui/separator'
 import { toast } from '@/components/ui/toast'
 import { clearSessionQueries, PROFILE_QUERY_KEY, useLogout } from '@/hooks/useProfile'
 import { useSessionGuard } from '@/hooks/useSessionGuard'
@@ -155,7 +154,7 @@ export function PrivacyDataSection({ profile }: PrivacyDataSectionProps) {
   }
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-6 min-w-0">
       <ProblemAlert error={error} />
 
       {isImpersonated ? (
@@ -165,9 +164,9 @@ export function PrivacyDataSection({ profile }: PrivacyDataSectionProps) {
       ) : null}
 
       {/* Personal Data Export Card */}
-      <section className="rounded-xl border bg-card p-5 sm:p-6 flex flex-col gap-4">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex flex-col gap-1">
+      <section className="rounded-xl border bg-card p-5 sm:p-6 flex flex-col gap-4 min-w-0">
+        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 min-w-0">
+          <div className="flex flex-col gap-1 min-w-0">
             <h2 className="text-base font-semibold tracking-tight">
               {t('profile.privacy.exportTitle')}
             </h2>
@@ -176,7 +175,7 @@ export function PrivacyDataSection({ profile }: PrivacyDataSectionProps) {
             </p>
           </div>
           {!dataExportEnabled ? (
-            <Badge variant="secondary" className="text-xs">
+            <Badge variant="secondary" className="text-xs w-fit shrink-0">
               {t('profile.privacy.disabledBadge')}
             </Badge>
           ) : null}
@@ -188,6 +187,7 @@ export function PrivacyDataSection({ profile }: PrivacyDataSectionProps) {
           <Button
             type="button"
             variant="outline"
+            className="w-full sm:w-auto"
             disabled={!dataExportEnabled || isImpersonated || exportMutation.isPending}
             onClick={() => exportMutation.mutate()}
           >
@@ -203,36 +203,25 @@ export function PrivacyDataSection({ profile }: PrivacyDataSectionProps) {
 
       {/* Danger Zone — Delete Account */}
       {deletionMode !== 'disabled' ? (
-        <section className="rounded-xl border border-destructive/40 bg-destructive/5 p-5 sm:p-6 flex flex-col gap-4">
-          <div className="flex items-start gap-3">
-            <div className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-lg border border-destructive/30 bg-destructive/10 text-destructive">
-              <AlertTriangle className="size-4" aria-hidden="true" />
-            </div>
-            <div className="flex flex-col gap-1 min-w-0">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-base font-semibold tracking-tight text-destructive">
-                  {t('profile.privacy.dangerZoneTitle')}
-                </h2>
-                <Badge variant="destructive" className="text-[11px]">
-                  {deletionMode === 'immediate'
-                    ? t('profile.privacy.modeBadgeImmediate')
-                    : t('profile.privacy.modeBadgeGracePeriod', { days: graceDays })}
-                </Badge>
-              </div>
-              <p className="text-sm text-muted-foreground text-pretty">
-                {deletionMode === 'immediate'
-                  ? t('profile.privacy.deleteDescImmediate')
-                  : t('profile.privacy.deleteDescGracePeriod', { days: graceDays })}
-              </p>
-            </div>
-          </div>
+        <DangerZoneCard
+          title={t('profile.privacy.dangerZoneTitle')}
+          description={
+            deletionMode === 'immediate'
+              ? t('profile.privacy.deleteDescImmediate')
+              : t('profile.privacy.deleteDescGracePeriod', { days: graceDays })
+          }
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 min-w-0">
+            <Badge variant="destructive" className="w-fit text-[11px]">
+              {deletionMode === 'immediate'
+                ? t('profile.privacy.modeBadgeImmediate')
+                : t('profile.privacy.modeBadgeGracePeriod', { days: graceDays })}
+            </Badge>
 
-          <Separator className="bg-destructive/20" />
-
-          <div>
             <Button
               type="button"
               variant="destructive"
+              className="w-full sm:w-auto shrink-0"
               disabled={isImpersonated || deleteMutation.isPending}
               onClick={() => {
                 setConfirmInput('')
@@ -243,7 +232,7 @@ export function PrivacyDataSection({ profile }: PrivacyDataSectionProps) {
               {t('profile.privacy.deleteButton')}
             </Button>
           </div>
-        </section>
+        </DangerZoneCard>
       ) : null}
 
       <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>

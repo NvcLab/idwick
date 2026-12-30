@@ -1,3 +1,14 @@
+{{- $defaultSqliteUrl := "sqlite:///data/idwick.db" -}}
+{{- $useExistingSecretDb := and .Values.secret.existingSecret (or (not .Values.config.databaseUrl) (and (eq .Values.config.databaseUrl $defaultSqliteUrl) (or (not .Values.persistence.enabled) (gt (int .Values.replicaCount) 1)))) -}}
+{{- $effectiveDbUrl := "" -}}
+{{- if .Values.secret.databaseUrl -}}
+  {{- $effectiveDbUrl = .Values.secret.databaseUrl -}}
+{{- else if not $useExistingSecretDb -}}
+  {{- $effectiveDbUrl = .Values.config.databaseUrl -}}
+{{- end -}}
+{{- if and (gt (int .Values.replicaCount) 1) (hasPrefix "sqlite:" $effectiveDbUrl) -}}
+  {{- fail "replicaCount > 1 is not supported with an embedded SQLite DATABASE_URL; configure an external PostgreSQL DATABASE_URL via secret.existingSecret, secret.databaseUrl, or config.databaseUrl" -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -45,7 +56,7 @@ spec:
               protocol: TCP
             {{- if .Values.config.metricsEnabled }}
             - name: metrics
-              containerPort: 9090
+              containerPort: {{ .Values.config.metricsPort | default 9090 }}
               protocol: TCP
             {{- end }}
           env:
@@ -58,8 +69,10 @@ spec:
             {{- if .Values.config.metricsEnabled }}
             - name: METRICS_ENABLED
               value: "true"
-            - name: METRICS_LISTEN_ADDR
-              value: "0.0.0.0:9090"
+            - name: METRICS_HOST
+              value: "0.0.0.0"
+            - name: METRICS_PORT
+              value: {{ .Values.config.metricsPort | default 9090 | quote }}
             {{- end }}
             {{- if .Values.config.geoipMmdbPath }}
             - name: GEOIP_MMDB_PATH
@@ -78,7 +91,7 @@ spec:
                 secretKeyRef:
                   name: {{ include "idwick.secretName" . }}
                   key: DATABASE_URL
-            {{- else if and .Values.secret.existingSecret (not .Values.config.databaseUrl) }}
+            {{- else if $useExistingSecretDb }}
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:

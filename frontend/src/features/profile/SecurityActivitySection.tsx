@@ -48,10 +48,10 @@ function ActivityRow({
   const { t } = useTranslation()
 
   return (
-    <div className="flex flex-col gap-2 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between">
+    <div className="flex flex-col gap-2 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between min-w-0">
       <div className="flex flex-col gap-1.5 min-w-0">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-sm font-medium text-foreground">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <span className="text-sm font-medium text-foreground break-words">
             {formatEventLabel(t, entry.event_type)}
           </span>
           <AuditEventBadge eventType={entry.event_type} />
@@ -153,10 +153,10 @@ export function SecurityActivitySection() {
   const rangeEnd = offset + items.length
 
   return (
-    <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="flex flex-col gap-4 min-w-0">
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 min-w-0">
         <div
-          className="flex flex-wrap items-center gap-1.5"
+          className="flex flex-wrap items-center gap-1.5 min-w-0"
           role="group"
           aria-label={t('profile.activity.filterLabel')}
         >
@@ -177,6 +177,7 @@ export function SecurityActivitySection() {
           type="button"
           size="sm"
           variant="outline"
+          className="w-full sm:w-auto shrink-0"
           onClick={() => void activityQuery.refetch()}
           disabled={activityQuery.isFetching}
         >
@@ -192,7 +193,7 @@ export function SecurityActivitySection() {
         error={activityQuery.error ? normalizeApiError(activityQuery.error) : null}
       />
 
-      <div className="rounded-xl border bg-card overflow-hidden">
+      <div className="rounded-xl border bg-card overflow-hidden min-w-0">
         {activityQuery.isLoading ? (
           <div className="divide-y">
             {Array.from({ length: 5 }).map((_, idx) => (
@@ -223,7 +224,7 @@ export function SecurityActivitySection() {
       </div>
 
       {total > 0 ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs text-muted-foreground min-w-0">
           <span className="tabular-nums">
             {t('profile.activity.showingRange', {
               start: rangeStart,
@@ -231,11 +232,12 @@ export function SecurityActivitySection() {
               total,
             })}
           </span>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 w-full sm:w-auto">
             <Button
               type="button"
               size="sm"
               variant="outline"
+              className="flex-1 sm:flex-none"
               disabled={!hasPrev || activityQuery.isFetching}
               onClick={() => setPage((p) => Math.max(0, p - 1))}
             >
@@ -246,6 +248,7 @@ export function SecurityActivitySection() {
               type="button"
               size="sm"
               variant="outline"
+              className="flex-1 sm:flex-none"
               disabled={!hasNext || activityQuery.isFetching}
               onClick={() => setPage((p) => p + 1)}
             >

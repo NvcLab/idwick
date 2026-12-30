@@ -139,12 +139,17 @@ function SessionGuardBridge() {
 function RoleHomeRedirect() {
   return (
     <ProtectedRoute>
-      {(profile) => (
-        <Navigate
-          to={profile.role === 'admin' && !profile.impersonation ? '/admin' : '/profile'}
-          replace
-        />
-      )}
+      {(profile) => {
+        if (profile.status === 'pending_deletion') {
+          return <Navigate to="/profile" replace />
+        }
+        return (
+          <Navigate
+            to={profile.role === 'admin' && !profile.impersonation ? '/admin' : '/profile'}
+            replace
+          />
+        )
+      }}
     </ProtectedRoute>
   )
 }

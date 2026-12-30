@@ -98,7 +98,7 @@ export function TelegramBotFormDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-md max-h-[90dvh] overflow-y-auto overscroll-contain">
         <DialogHeader>
           <DialogTitle>
             {editingBot ? t('admin.telegramBots.editTitle') : t('admin.telegramBots.createTitle')}
@@ -111,29 +111,31 @@ export function TelegramBotFormDialog({
         <ProblemAlert error={error} />
 
         <form className="flex flex-col gap-4 min-w-0" onSubmit={handleSubmit}>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="tg_bot_id">{t('admin.telegramBots.botId')}</Label>
-            <Input
-              id="tg_bot_id"
-              disabled={Boolean(editingBot)}
-              placeholder="main-bot"
-              className="font-mono h-10 sm:h-9"
-              aria-invalid={Boolean(form.formState.errors.bot_id)}
-              {...form.register('bot_id')}
-            />
-            {fieldError('bot_id')}
-          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 min-w-0">
+            <div className="flex flex-col gap-1.5 min-w-0">
+              <Label htmlFor="tg_bot_id">{t('admin.telegramBots.botId')}</Label>
+              <Input
+                id="tg_bot_id"
+                disabled={Boolean(editingBot)}
+                placeholder="main-bot"
+                className="font-mono h-10 sm:h-9"
+                aria-invalid={Boolean(form.formState.errors.bot_id)}
+                {...form.register('bot_id')}
+              />
+              {fieldError('bot_id')}
+            </div>
 
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="tg_bot_username">{t('admin.telegramBots.username')}</Label>
-            <Input
-              id="tg_bot_username"
-              placeholder="my_idwick_bot"
-              className="font-mono h-10 sm:h-9"
-              aria-invalid={Boolean(form.formState.errors.bot_username)}
-              {...form.register('bot_username')}
-            />
-            {fieldError('bot_username')}
+            <div className="flex flex-col gap-1.5 min-w-0">
+              <Label htmlFor="tg_bot_username">{t('admin.telegramBots.username')}</Label>
+              <Input
+                id="tg_bot_username"
+                placeholder="my_idwick_bot"
+                className="font-mono h-10 sm:h-9"
+                aria-invalid={Boolean(form.formState.errors.bot_username)}
+                {...form.register('bot_username')}
+              />
+              {fieldError('bot_username')}
+            </div>
           </div>
 
           <div className="flex flex-col gap-1.5">

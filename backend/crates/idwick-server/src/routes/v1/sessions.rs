@@ -49,8 +49,8 @@ pub async fn list_sessions(
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
 
-    let all_sessions = tx
-        .list_sessions_for_user(auth.user.id)
+    let active_sessions = tx
+        .list_active_sessions_for_user(auth.user.id, now)
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
 
@@ -58,9 +58,8 @@ pub async fn list_sessions(
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
 
-    let active_sessions = all_sessions
+    let active_sessions = active_sessions
         .into_iter()
-        .filter(|s| s.revoked_at.is_none() && s.expires_at > now)
         .map(|s| {
             let is_current = s.id == auth.session.id;
             let location = crate::geoip::lookup_ip_label(

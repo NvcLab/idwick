@@ -230,6 +230,7 @@ export function MfaSection() {
       setRegenVerifyInput('')
       setRegenDialogOpen(false)
       void queryClient.invalidateQueries({ queryKey: MFA_STATUS_QUERY_KEY })
+      void queryClient.invalidateQueries({ queryKey: ['account-workspace-summary'] })
       toast.success(t('profile.mfa.backupRegeneratedToast'))
       setOneTimeBackupCodes(data.backup_codes)
     },
