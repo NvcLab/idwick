@@ -78,6 +78,19 @@
       "registrationPolicy": "Регистрация",
       "stepUpPolicy": "Step-Up MFA",
       "impersonationPolicy": "Имперсонация",
+      "modes": {
+        "registration": {
+          "open": "Открыта",
+          "invite_only": "По приглашениям",
+          "closed": "Закрыта"
+        },
+        "impersonation": {
+          "disabled": "Отключена",
+          "admin_request": "По запросу",
+          "user_code": "По коду поддержки",
+          "admin_only": "Прямой доступ"
+        }
+      },
       "accountPostureTitle": "Защищённость аккаунта",
       "accountPostureDesc": "Оценка на основе подтверждённых факторов входа и активных сессий.",
       "scoreLabel": "Индекс защиты",
@@ -980,6 +993,7 @@
       "chartTitle": "Распределение событий",
       "chartSubtitle": "Последние записи аудита по категориям",
       "chartOther": "Прочее",
+      "chartEventsLabel": "События",
       "contextColumn": "Контекст",
       "inspectEvent": "Подробности события",
       "emptyFiltered": "Нет недавних событий по выбранному фильтру."

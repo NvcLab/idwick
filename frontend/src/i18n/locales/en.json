@@ -78,6 +78,19 @@
       "registrationPolicy": "Registration",
       "stepUpPolicy": "Step-Up MFA",
       "impersonationPolicy": "Impersonation",
+      "modes": {
+        "registration": {
+          "open": "Open",
+          "invite_only": "Invite only",
+          "closed": "Closed"
+        },
+        "impersonation": {
+          "disabled": "Disabled",
+          "admin_request": "Approval required",
+          "user_code": "Support code",
+          "admin_only": "Admin direct"
+        }
+      },
       "accountPostureTitle": "Account security posture",
       "accountPostureDesc": "Real-time score based on your verified factors and active sessions.",
       "scoreLabel": "Security score",
@@ -980,6 +993,7 @@
       "chartTitle": "Event distribution",
       "chartSubtitle": "Recent audit events by domain",
       "chartOther": "Other",
+      "chartEventsLabel": "Events",
       "contextColumn": "Context",
       "inspectEvent": "Inspect event",
       "emptyFiltered": "No recent events match this filter."
