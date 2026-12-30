@@ -1,6 +1,8 @@
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   KeyRound,
   Link2,
@@ -62,6 +64,7 @@ function getScoreBadge(score: number): {
 export function AccountOverviewSection({ profile }: { profile: ProfileResponse }) {
   const { t, i18n } = useTranslation()
   const locale = i18n.resolvedLanguage
+  const [manualExpanded, setManualExpanded] = useState<boolean | null>(null)
 
   const summaryQuery = useQuery<WorkspaceSummaryResponse>({
     queryKey: ['account-workspace-summary', profile.id, locale],
@@ -77,110 +80,137 @@ export function AccountOverviewSection({ profile }: { profile: ProfileResponse }
   const account = summaryQuery.data?.account ?? null
   const scoreInfo = getScoreBadge(account?.security_score ?? 0)
   const summaryError = summaryQuery.error ? normalizeApiError(summaryQuery.error) : null
+  const isPerfectScore = Boolean(
+    account && account.security_score >= 100 && account.recommendations.length === 0,
+  )
+  const postureExpanded = manualExpanded ?? !isPerfectScore
 
   return (
     <div className="flex flex-col gap-5 min-w-0">
       <ProblemAlert error={summaryError} />
 
-      {/* Account Security Posture Summary */}
-      <section className="rounded-xl border border-border bg-card p-5 flex flex-col gap-4 min-w-0">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h2 className="text-sm font-semibold text-foreground">
-              {t('workspace.overview.accountPostureTitle')}
-            </h2>
-            <p className="text-xs text-muted-foreground mt-0.5">
-              {t('workspace.overview.accountPostureDesc')}
-            </p>
-          </div>
-          {account ? (
-            <Badge variant={scoreInfo.badgeVariant} className="tabular-nums">
-              {account.security_score}/100 · {t(scoreInfo.labelKey)}
-            </Badge>
-          ) : (
-            <Skeleton className="h-6 w-24" />
-          )}
-        </div>
-
-        <div
-          role="progressbar"
-          aria-label={t('workspace.overview.scoreLabel')}
-          aria-valuenow={account?.security_score ?? 0}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          className="h-2 w-full rounded-full bg-muted overflow-hidden"
+      {/* Account Security Posture Summary (always collapsible, auto-collapsed at 100/100) */}
+      <section className="rounded-xl border border-border bg-card overflow-hidden min-w-0 shadow-[0_1px_2px_rgba(12,15,22,0.03)] dark:shadow-none">
+        <button
+          type="button"
+          aria-expanded={postureExpanded}
+          onClick={() => setManualExpanded(!postureExpanded)}
+          className="flex w-full items-center justify-between gap-3 px-4 py-3.5 text-start transition-colors hover:bg-muted/35 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring cursor-pointer"
         >
-          <div
-            className={cn('h-full rounded-full transition-all duration-300', scoreInfo.barClass)}
-            style={{ width: `${account?.security_score ?? 0}%` }}
-          />
-        </div>
-
-        {summaryQuery.isLoading ? (
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            {Array.from({ length: 4 }).map((_, idx) => (
-              <Skeleton key={idx} className="h-16 rounded-lg" />
-            ))}
+          <div className="flex items-start gap-2.5 min-w-0">
+            <ShieldCheck className="size-4 text-primary shrink-0 mt-0.5" aria-hidden="true" />
+            <div className="min-w-0">
+              <h2 className="text-sm font-semibold text-foreground">
+                {t('workspace.overview.accountPostureTitle')}
+              </h2>
+              {postureExpanded ? (
+                <p className="text-xs text-muted-foreground mt-0.5">
+                  {t('workspace.overview.accountPostureDesc')}
+                </p>
+              ) : null}
+            </div>
           </div>
-        ) : account ? (
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <Link
-              to="/profile/security"
-              className="rounded-lg border border-border bg-muted/30 p-3 hover:bg-muted/60 transition-colors"
-            >
-              <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                <ShieldCheck className="size-3.5 shrink-0" aria-hidden="true" />
-                <span className="truncate">
-                  {account.mfa_enabled
-                    ? t('workspace.overview.mfaEnabled')
-                    : t('workspace.overview.mfaDisabled')}
-                </span>
-              </div>
-              <p className="mt-1.5 text-xs font-medium text-foreground">
-                {account.email_verified
-                  ? t('workspace.overview.emailVerified')
-                  : t('workspace.overview.emailUnverified')}
-              </p>
-            </Link>
+          <div className="flex items-center gap-2 shrink-0">
+            {account ? (
+              <Badge variant={scoreInfo.badgeVariant} className="tabular-nums">
+                {account.security_score}/100 · {t(scoreInfo.labelKey)}
+              </Badge>
+            ) : (
+              <Skeleton className="h-6 w-24" />
+            )}
+            <ChevronDown
+              className={cn(
+                'size-4 text-muted-foreground transition-transform duration-150',
+                postureExpanded && 'rotate-180',
+              )}
+              aria-hidden="true"
+            />
+          </div>
+        </button>
 
-            <Link
-              to="/profile/security"
-              className="rounded-lg border border-border bg-muted/30 p-3 hover:bg-muted/60 transition-colors"
+        {postureExpanded ? (
+          <div className="border-t border-border px-4 py-4 flex flex-col gap-4">
+            <div
+              role="progressbar"
+              aria-label={t('workspace.overview.scoreLabel')}
+              aria-valuenow={account?.security_score ?? 0}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              className="h-2 w-full rounded-full bg-muted overflow-hidden"
             >
-              <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                <KeyRound className="size-3.5 shrink-0" aria-hidden="true" />
-                <span className="truncate">{t('workspace.overview.passkeysCount')}</span>
-              </div>
-              <p className="mt-1.5 text-lg font-semibold tabular-nums text-foreground">
-                {account.passkeys_count}
-              </p>
-            </Link>
+              <div
+                className={cn('h-full rounded-full transition-all duration-300', scoreInfo.barClass)}
+                style={{ width: `${account?.security_score ?? 0}%` }}
+              />
+            </div>
 
-            <Link
-              to="/profile/sessions"
-              className="rounded-lg border border-border bg-muted/30 p-3 hover:bg-muted/60 transition-colors"
-            >
-              <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                <MonitorSmartphone className="size-3.5 shrink-0" aria-hidden="true" />
-                <span className="truncate">{t('workspace.overview.activeSessions')}</span>
+            {summaryQuery.isLoading ? (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                {Array.from({ length: 4 }).map((_, idx) => (
+                  <Skeleton key={idx} className="h-16 rounded-lg" />
+                ))}
               </div>
-              <p className="mt-1.5 text-lg font-semibold tabular-nums text-foreground">
-                {account.active_sessions_count}
-              </p>
-            </Link>
+            ) : account ? (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <Link
+                  to="/profile/security"
+                  className="rounded-lg border border-border bg-muted/30 p-3 hover:bg-muted/60 transition-colors"
+                >
+                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <ShieldCheck className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span className="truncate">
+                      {account.mfa_enabled
+                        ? t('workspace.overview.mfaEnabled')
+                        : t('workspace.overview.mfaDisabled')}
+                    </span>
+                  </div>
+                  <p className="mt-1.5 text-xs font-medium text-foreground">
+                    {account.email_verified
+                      ? t('workspace.overview.emailVerified')
+                      : t('workspace.overview.emailUnverified')}
+                  </p>
+                </Link>
 
-            <Link
-              to="/profile/connections"
-              className="rounded-lg border border-border bg-muted/30 p-3 hover:bg-muted/60 transition-colors"
-            >
-              <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                <Link2 className="size-3.5 shrink-0" aria-hidden="true" />
-                <span className="truncate">{t('workspace.overview.connectedAccounts')}</span>
+                <Link
+                  to="/profile/security"
+                  className="rounded-lg border border-border bg-muted/30 p-3 hover:bg-muted/60 transition-colors"
+                >
+                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <KeyRound className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span className="truncate">{t('workspace.overview.passkeysCount')}</span>
+                  </div>
+                  <p className="mt-1.5 text-lg font-semibold tabular-nums text-foreground">
+                    {account.passkeys_count}
+                  </p>
+                </Link>
+
+                <Link
+                  to="/profile/sessions"
+                  className="rounded-lg border border-border bg-muted/30 p-3 hover:bg-muted/60 transition-colors"
+                >
+                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <MonitorSmartphone className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span className="truncate">{t('workspace.overview.activeSessions')}</span>
+                  </div>
+                  <p className="mt-1.5 text-lg font-semibold tabular-nums text-foreground">
+                    {account.active_sessions_count}
+                  </p>
+                </Link>
+
+                <Link
+                  to="/profile/connections"
+                  className="rounded-lg border border-border bg-muted/30 p-3 hover:bg-muted/60 transition-colors"
+                >
+                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                    <Link2 className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span className="truncate">{t('workspace.overview.connectedAccounts')}</span>
+                  </div>
+                  <p className="mt-1.5 text-lg font-semibold tabular-nums text-foreground">
+                    {account.connected_identities_count}
+                  </p>
+                </Link>
               </div>
-              <p className="mt-1.5 text-lg font-semibold tabular-nums text-foreground">
-                {account.connected_identities_count}
-              </p>
-            </Link>
+            ) : null}
           </div>
         ) : null}
       </section>

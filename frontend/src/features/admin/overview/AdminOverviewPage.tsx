@@ -162,29 +162,33 @@ export function AdminOverviewPage() {
         headerActions={
           platform ? (
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-              <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2 py-0.5">
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/45 px-2.5 py-1 leading-4 whitespace-nowrap">
                 <span>{t('workspace.overview.registrationPolicy')}:</span>
-                <code dir="ltr" translate="no" className="font-mono text-foreground">
-                  {platform.registration_mode}
-                </code>
+                <span className="font-medium text-foreground">
+                  {t(`workspace.overview.modes.registration.${platform.registration_mode}`, {
+                    defaultValue: platform.registration_mode,
+                  })}
+                </span>
               </span>
-              <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2 py-0.5">
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/45 px-2.5 py-1 leading-4 whitespace-nowrap">
                 <span>{t('workspace.overview.stepUpPolicy')}:</span>
                 <span
                   className={
                     platform.step_up_enabled
                       ? 'text-success font-medium'
-                      : 'text-muted-foreground'
+                      : 'text-muted-foreground font-medium'
                   }
                 >
                   {platform.step_up_enabled ? t('common.enabled') : t('common.disabled')}
                 </span>
               </span>
-              <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/40 px-2 py-0.5">
+              <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted/45 px-2.5 py-1 leading-4 whitespace-nowrap">
                 <span>{t('workspace.overview.impersonationPolicy')}:</span>
-                <code dir="ltr" translate="no" className="font-mono text-foreground">
-                  {platform.impersonation_mode}
-                </code>
+                <span className="font-medium text-foreground">
+                  {t(`workspace.overview.modes.impersonation.${platform.impersonation_mode}`, {
+                    defaultValue: platform.impersonation_mode,
+                  })}
+                </span>
               </span>
             </div>
           ) : null

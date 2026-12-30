@@ -85,8 +85,21 @@ export function AdminAuditChart({ entries }: AdminAuditChartProps) {
                 fontSize: '12px',
                 color: 'var(--popover-foreground)',
               }}
+              labelStyle={{
+                color: 'var(--muted-foreground)',
+                fontWeight: 500,
+                marginBottom: '2px',
+              }}
+              itemStyle={{
+                color: 'var(--popover-foreground)',
+              }}
             />
-            <Bar dataKey="count" radius={[5, 5, 0, 0]} maxBarSize={36}>
+            <Bar
+              dataKey="count"
+              name={t('admin.overview.chartEventsLabel')}
+              radius={[5, 5, 0, 0]}
+              maxBarSize={36}
+            >
               {data.map((datum) => (
                 <Cell key={datum.id} fill={datum.color} />
               ))}
