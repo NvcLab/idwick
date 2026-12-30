@@ -977,6 +977,9 @@
       "filterAuth": "Вход",
       "filterClients": "Клиенты",
       "filterSessions": "Сессии",
+      "chartTitle": "Распределение событий",
+      "chartSubtitle": "Последние записи аудита по категориям",
+      "chartOther": "Прочее",
       "contextColumn": "Контекст",
       "inspectEvent": "Подробности события",
       "emptyFiltered": "Нет недавних событий по выбранному фильтру."

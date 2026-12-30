@@ -977,6 +977,9 @@
       "filterAuth": "Auth",
       "filterClients": "Clients",
       "filterSessions": "Sessions",
+      "chartTitle": "Event distribution",
+      "chartSubtitle": "Recent audit events by domain",
+      "chartOther": "Other",
       "contextColumn": "Context",
       "inspectEvent": "Inspect event",
       "emptyFiltered": "No recent events match this filter."
