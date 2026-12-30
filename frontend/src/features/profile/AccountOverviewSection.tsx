@@ -24,6 +24,7 @@ import { ProblemAlert } from '@/components/ProblemAlert'
 import { Badge } from '@/components/ui/badge'
 import { buttonVariants } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
+import { useBranding } from '@/lib/branding-context'
 import { formatDateTime, formatRelativeTime } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
@@ -63,6 +64,7 @@ function getScoreBadge(score: number): {
 
 export function AccountOverviewSection({ profile }: { profile: ProfileResponse }) {
   const { t, i18n } = useTranslation()
+  const { config } = useBranding()
   const locale = i18n.resolvedLanguage
   const [manualExpanded, setManualExpanded] = useState<boolean | null>(null)
 
@@ -151,7 +153,12 @@ export function AccountOverviewSection({ profile }: { profile: ProfileResponse }
                 ))}
               </div>
             ) : account ? (
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div
+                className={cn(
+                  'grid grid-cols-2 gap-3',
+                  config.passkeys_enabled ? 'sm:grid-cols-4' : 'sm:grid-cols-3',
+                )}
+              >
                 <Link
                   to="/profile/security"
                   className="rounded-lg border border-border bg-muted/30 p-3 hover:bg-muted/60 transition-colors"
@@ -171,18 +178,20 @@ export function AccountOverviewSection({ profile }: { profile: ProfileResponse }
                   </p>
                 </Link>
 
-                <Link
-                  to="/profile/security"
-                  className="rounded-lg border border-border bg-muted/30 p-3 hover:bg-muted/60 transition-colors"
-                >
-                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <KeyRound className="size-3.5 shrink-0" aria-hidden="true" />
-                    <span className="truncate">{t('workspace.overview.passkeysCount')}</span>
-                  </div>
-                  <p className="mt-1.5 text-lg font-semibold tabular-nums text-foreground">
-                    {account.passkeys_count}
-                  </p>
-                </Link>
+                {config.passkeys_enabled ? (
+                  <Link
+                    to="/profile/security"
+                    className="rounded-lg border border-border bg-muted/30 p-3 hover:bg-muted/60 transition-colors"
+                  >
+                    <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                      <KeyRound className="size-3.5 shrink-0" aria-hidden="true" />
+                      <span className="truncate">{t('workspace.overview.passkeysCount')}</span>
+                    </div>
+                    <p className="mt-1.5 text-lg font-semibold tabular-nums text-foreground">
+                      {account.passkeys_count}
+                    </p>
+                  </Link>
+                ) : null}
 
                 <Link
                   to="/profile/sessions"

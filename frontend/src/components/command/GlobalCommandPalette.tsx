@@ -20,6 +20,7 @@ import {
 } from '@/components/ui/command'
 import { useClipboard } from '@/hooks/useClipboard'
 import { useBranding } from '@/lib/branding-context'
+import { resolveRuntimeEnvironment } from '@/lib/environment'
 
 interface GlobalCommandPaletteProps {
   profile: ProfileResponse
@@ -56,6 +57,7 @@ export function GlobalCommandPalette({
   const inputRef = useRef<HTMLInputElement>(null)
   const isAdmin = profile.role === 'admin' && !profile.impersonation
   const inAdminScope = scope === 'admin' && isAdmin
+  const isDev = resolveRuntimeEnvironment(config.environment, config.issuer) === 'development'
 
   const clientsQuery = useQuery({
     queryKey: ['admin-clients'],
@@ -80,7 +82,9 @@ export function GlobalCommandPalette({
   const issuerBase = config.issuer.replace(/\/$/, '')
 
   const groups = useMemo<PaletteGroup[]>(() => {
-    const primaryNav = inAdminScope ? ADMIN_CONSOLE_NAV_ITEMS : ACCOUNT_NAV_ITEMS
+    const primaryNav = (inAdminScope ? ADMIN_CONSOLE_NAV_ITEMS : ACCOUNT_NAV_ITEMS).filter(
+      (item) => !item.devOnly || isDev,
+    )
     const navItems: PaletteItem[] = primaryNav.map((item) => {
       const Icon = item.icon
       const label = t(item.labelKey)
@@ -215,6 +219,7 @@ export function GlobalCommandPalette({
   }, [
     inAdminScope,
     isAdmin,
+    isDev,
     clientsQuery.data,
     clipboard,
     config,

@@ -3,6 +3,8 @@ import { Navigate, Route, Routes } from 'react-router'
 import { PageSkeleton } from '@/components/feedback/PageSkeleton'
 import { AdminShell } from '@/components/layout/AdminShell'
 import { ProtectedRoute } from '@/components/layout/ProtectedRoute'
+import { useBranding } from '@/lib/branding-context'
+import { resolveRuntimeEnvironment } from '@/lib/environment'
 
 const AdminOverviewPage = lazy(() =>
   import('@/features/admin/overview/AdminOverviewPage').then((m) => ({
@@ -42,6 +44,9 @@ const OidcTesterPage = lazy(() =>
 )
 
 export function AdminRoutes() {
+  const { config } = useBranding()
+  const isDev = resolveRuntimeEnvironment(config.environment, config.issuer) === 'development'
+
   return (
     <ProtectedRoute requireAdmin>
       {(profile) => (
@@ -57,7 +62,10 @@ export function AdminRoutes() {
               <Route path="telegram-bots" element={<TelegramBotsPage />} />
               <Route path="email" element={<EmailSmtpPage />} />
               <Route path="webhooks" element={<WebhooksPage />} />
-              <Route path="tester" element={<OidcTesterPage />} />
+              <Route
+                path="tester"
+                element={isDev ? <OidcTesterPage /> : <Navigate to="/admin" replace />}
+              />
               <Route path="*" element={<Navigate to="/admin" replace />} />
             </Routes>
           </Suspense>

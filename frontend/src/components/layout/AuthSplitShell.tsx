@@ -38,7 +38,7 @@ export function AuthSplitShell({
       <aside className="hidden lg:flex lg:col-span-5 flex-col justify-between border-e border-border bg-sidebar p-8 xl:p-10 min-w-0">
         <div className="flex items-center justify-between gap-3">
           <BrandMark size="sm" />
-          <EnvironmentBadge />
+          <EnvironmentBadge hideInProduction />
         </div>
 
         <div className="max-w-md space-y-6">
@@ -80,7 +80,7 @@ export function AuthSplitShell({
         <header className="flex h-14 items-center justify-between gap-2 border-b border-border lg:border-b-0 bg-card lg:bg-transparent px-4 sm:px-6 shrink-0">
           <div className="flex items-center gap-2.5 min-w-0 lg:hidden">
             <BrandMark size="sm" />
-            <EnvironmentBadge className="hidden xs:inline-flex sm:inline-flex" />
+            <EnvironmentBadge hideInProduction className="hidden xs:inline-flex sm:inline-flex" />
           </div>
           <div className="hidden lg:block" />
           <ThemeLangMenu />
