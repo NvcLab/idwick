@@ -867,6 +867,10 @@ impl OAuthClientRepo for MemoryUnitOfWork {
         Ok(items)
     }
 
+    async fn count_oauth_clients(&mut self) -> Result<u64, CoreError> {
+        Ok(self.staging.oauth_clients.len() as u64)
+    }
+
     async fn delete_oauth_client(&mut self, client_id: &ClientId) -> Result<bool, CoreError> {
         let existed = self.staging.oauth_clients.remove(client_id).is_some();
         if existed {
@@ -1483,6 +1487,10 @@ impl TelegramBotRepo for MemoryUnitOfWork {
         let mut items: Vec<TelegramBot> = self.staging.telegram_bots.values().cloned().collect();
         items.sort_by(|a, b| (a.created_at, &a.bot_id).cmp(&(b.created_at, &b.bot_id)));
         Ok(items)
+    }
+
+    async fn count_telegram_bots(&mut self) -> Result<u64, CoreError> {
+        Ok(self.staging.telegram_bots.len() as u64)
     }
 
     async fn delete_telegram_bot(&mut self, bot_id: &TelegramBotId) -> Result<bool, CoreError> {
@@ -2339,6 +2347,10 @@ impl WebhookEndpointRepo for MemoryUnitOfWork {
             self.staging.webhook_endpoints.values().cloned().collect();
         items.sort_by_key(|e| std::cmp::Reverse((e.created_at, e.id)));
         Ok(items)
+    }
+
+    async fn count_webhook_endpoints(&mut self) -> Result<u64, CoreError> {
+        Ok(self.staging.webhook_endpoints.len() as u64)
     }
 
     async fn list_enabled_webhooks_for_event(
