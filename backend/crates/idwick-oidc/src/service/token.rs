@@ -73,12 +73,14 @@ impl OidcService {
         }
         if record.redirect_uri != req.redirect_uri {
             return Err(OidcError::InvalidGrant(
-                "redirect_uri does not match authorization request".into(),
+                "redirect_uri does not match authorization request; hint: send the exact same redirect_uri to POST /oauth/token that was used in the initial authorization request"
+                    .into(),
             ));
         }
         if !verify_pkce_s256(req.code_verifier.expose_secret(), &record.code_challenge) {
             return Err(OidcError::InvalidGrant(
-                "PKCE code_verifier verification failed".into(),
+                "PKCE code_verifier verification failed; hint: send the original unhashed code_verifier whose SHA-256 base64url digest matches the code_challenge from /oauth/authorize"
+                    .into(),
             ));
         }
 
@@ -89,12 +91,14 @@ impl OidcService {
             (Some(auth_res), Some(tok_res)) if auth_res == tok_res => Some(auth_res.clone()),
             (Some(_), Some(_)) => {
                 return Err(OidcError::InvalidTarget(
-                    "resource parameter does not match the authorized resource".into(),
+                    "resource parameter does not match the authorized resource; hint: omit resource or send the exact same resource URI authorized in /oauth/authorize or /oauth/par"
+                        .into(),
                 ));
             }
             (None, Some(_)) => {
                 return Err(OidcError::InvalidTarget(
-                    "resource parameter was not requested during authorization".into(),
+                    "resource parameter was not requested during authorization; hint: include the resource parameter in the initial /oauth/authorize or /oauth/par request"
+                        .into(),
                 ));
             }
             (Some(auth_res), None) => Some(auth_res.clone()),
@@ -317,7 +321,7 @@ impl OidcService {
         for scope in &effective_scopes {
             if !client.allowed_scopes.iter().any(|allowed| allowed == scope) {
                 return Err(OidcError::InvalidScope(format!(
-                    "scope '{scope}' is no longer allowed for this client"
+                    "scope '{scope}' is no longer allowed for this client; hint: request only scopes currently granted to this OAuth client or re-authorize with updated scopes"
                 )));
             }
         }
@@ -329,12 +333,14 @@ impl OidcService {
             (Some(rt_res), Some(tok_res)) if rt_res == tok_res => Some(rt_res.clone()),
             (Some(_), Some(_)) => {
                 return Err(OidcError::InvalidTarget(
-                    "resource parameter does not match the refresh token resource".into(),
+                    "resource parameter does not match the refresh token resource; hint: omit resource or send the exact same resource URI bound to the original grant"
+                        .into(),
                 ));
             }
             (None, Some(_)) => {
                 return Err(OidcError::InvalidTarget(
-                    "resource parameter was not bound to the original grant".into(),
+                    "resource parameter was not bound to the original grant; hint: re-authorize with the desired RFC 8707 resource indicator"
+                        .into(),
                 ));
             }
             (Some(rt_res), None) => {

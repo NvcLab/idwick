@@ -421,3 +421,34 @@ pub struct UiConfigResponse {
 fn default_ui_environment() -> String {
     "production".to_owned()
 }
+
+/// Public runtime capabilities and active feature flags returned by `GET /api/v1/meta/capabilities`.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct CapabilitiesResponse {
+    /// Whether RFC 9126 Pushed Authorization Requests (`POST /oauth/par`) are enabled.
+    pub par_enabled: bool,
+    /// Whether PAR is globally required for all authorization requests.
+    pub require_pushed_authorization_requests: bool,
+    /// Whether user Personal Access Tokens (PATs) are enabled.
+    pub pat_enabled: bool,
+    /// Whether non-expiring Personal Access Tokens are permitted.
+    pub pat_allow_non_expiring: bool,
+    /// Maximum allowed Personal Access Token lifetime in days.
+    pub pat_max_ttl_days: u32,
+    /// Available API/PAT scopes (built-in scopes plus configured custom scopes).
+    pub available_scopes: Vec<String>,
+    /// Active MCP Dynamic Client Registration mode: `"disabled" | "initial_access_token" | "open"`.
+    pub mcp_dcr_mode: String,
+    /// Whether RFC 9728 Protected Resource Metadata (`/.well-known/oauth-protected-resource`) is enabled.
+    pub mcp_protected_resource_metadata_enabled: bool,
+    /// Whether offline GeoIP enrichment is loaded and active.
+    pub geoip_enabled: bool,
+    /// Whether WebAuthn / Passkey authentication is enabled.
+    pub passkeys_enabled: bool,
+    /// Whether TOTP (authenticator app) 2FA is enabled.
+    pub totp_enabled: bool,
+    /// Whether email verification is enabled and backed by an active email sender.
+    pub email_verification_enabled: bool,
+    /// Effective registration governance mode: `"open" | "invite_only" | "closed"`.
+    pub registration_mode: String,
+}

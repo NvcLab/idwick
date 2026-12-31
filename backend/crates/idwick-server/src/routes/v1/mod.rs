@@ -16,6 +16,7 @@ pub mod dto;
 pub mod email;
 pub mod forward;
 pub mod impersonation;
+pub mod meta;
 pub mod mfa;
 pub mod password;
 pub mod pat;
@@ -49,15 +50,16 @@ use crate::routes::jwks::if_none_match_matches;
 use crate::state::AppState;
 
 /// Cache policy for strictly public, non-user-specific bootstrap endpoints
-/// (`GET /api/v1/ui/config` and `GET /api/v1/auth/providers`).
+/// (`GET /api/v1/ui/config`, `GET /api/v1/meta/capabilities`, and `GET /api/v1/auth/providers`).
 pub(crate) const PUBLIC_BOOTSTRAP_CACHE_CONTROL: &str =
     "public, max-age=60, stale-while-revalidate=300";
 
 /// Serializes a public, secret-free JSON payload with a deterministic SHA-256 strong `ETag`,
 /// conditional `If-None-Match` (`304 Not Modified`) handling, and `PUBLIC_BOOTSTRAP_CACHE_CONTROL`.
 ///
-/// SECURITY: Must ONLY be used by public, non-user-specific endpoints (`/api/v1/ui/config`
-/// and `/api/v1/auth/providers`). Never use for authenticated or user-specific responses.
+/// SECURITY: Must ONLY be used by public, non-user-specific endpoints (`/api/v1/ui/config`,
+/// `/api/v1/meta/capabilities`, and `/api/v1/auth/providers`). Never use for authenticated or
+/// user-specific responses.
 pub(crate) fn cached_public_json_response<T: Serialize>(
     request_headers: &HeaderMap,
     payload: &T,
@@ -182,6 +184,7 @@ async fn v1_guard_middleware(State(state): State<AppState>, req: Request, next: 
 pub fn router(state: AppState) -> Router<AppState> {
     let public_bootstrap = Router::new()
         .route("/api/v1/ui/config", get(ui_config::get_ui_config))
+        .route("/api/v1/meta/capabilities", get(meta::get_capabilities))
         .route("/api/v1/auth/providers", get(auth::list_providers))
         .layer(middleware::from_fn_with_state(
             state.clone(),

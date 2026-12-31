@@ -362,6 +362,51 @@ class AuditLogsListResponse(BaseModel):
     total: conint(ge=0)
 
 
+class CapabilitiesResponse(BaseModel):
+    available_scopes: list[str] = Field(
+        ..., description="Available API/PAT scopes (built-in scopes plus configured custom scopes)."
+    )
+    email_verification_enabled: bool = Field(
+        ...,
+        description="Whether email verification is enabled and backed by an active email sender.",
+    )
+    geoip_enabled: bool = Field(
+        ..., description="Whether offline GeoIP enrichment is loaded and active."
+    )
+    mcp_dcr_mode: str = Field(
+        ...,
+        description='Active MCP Dynamic Client Registration mode: `"disabled" | "initial_access_token" | "open"`.',
+    )
+    mcp_protected_resource_metadata_enabled: bool = Field(
+        ...,
+        description="Whether RFC 9728 Protected Resource Metadata (`/.well-known/oauth-protected-resource`) is enabled.",
+    )
+    par_enabled: bool = Field(
+        ...,
+        description="Whether RFC 9126 Pushed Authorization Requests (`POST /oauth/par`) are enabled.",
+    )
+    passkeys_enabled: bool = Field(
+        ..., description="Whether WebAuthn / Passkey authentication is enabled."
+    )
+    pat_allow_non_expiring: bool = Field(
+        ..., description="Whether non-expiring Personal Access Tokens are permitted."
+    )
+    pat_enabled: bool = Field(
+        ..., description="Whether user Personal Access Tokens (PATs) are enabled."
+    )
+    pat_max_ttl_days: conint(ge=0) = Field(
+        ..., description="Maximum allowed Personal Access Token lifetime in days."
+    )
+    registration_mode: str = Field(
+        ...,
+        description='Effective registration governance mode: `"open" | "invite_only" | "closed"`.',
+    )
+    require_pushed_authorization_requests: bool = Field(
+        ..., description="Whether PAR is globally required for all authorization requests."
+    )
+    totp_enabled: bool = Field(..., description="Whether TOTP (authenticator app) 2FA is enabled.")
+
+
 class ClaimTargetDto(StrEnum):
     id_token = "id_token"
     access_token = "access_token"

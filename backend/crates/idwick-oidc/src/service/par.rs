@@ -59,18 +59,22 @@ impl OidcService {
             ));
         }
 
-        let code_challenge = req
-            .code_challenge
-            .as_deref()
-            .ok_or_else(|| OidcError::InvalidRequest("PKCE code_challenge is required".into()))?;
+        let code_challenge = req.code_challenge.as_deref().ok_or_else(|| {
+            OidcError::InvalidRequest(
+                "PKCE code_challenge is required; hint: generate a 43-128 character code_verifier and send code_challenge=BASE64URL(SHA256(code_verifier)) with code_challenge_method=S256"
+                    .into(),
+            )
+        })?;
         if req.code_challenge_method.as_deref() != Some("S256") {
             return Err(OidcError::InvalidRequest(
-                "PKCE code_challenge_method must be S256".into(),
+                "PKCE code_challenge_method must be S256; hint: plain PKCE is not supported — compute code_challenge=BASE64URL(SHA256(code_verifier)) and set code_challenge_method=S256"
+                    .into(),
             ));
         }
         if !is_valid_pkce_s256_challenge(code_challenge) {
             return Err(OidcError::InvalidRequest(
-                "PKCE code_challenge is malformed".into(),
+                "PKCE code_challenge is malformed; hint: send a 43-character unpadded base64url-encoded SHA-256 digest of your code_verifier"
+                    .into(),
             ));
         }
 

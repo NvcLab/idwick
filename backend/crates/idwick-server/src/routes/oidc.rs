@@ -98,7 +98,8 @@ fn map_oidc_error(err: &OidcError) -> Response {
         | OidcError::ExpiredToken(_) => StatusCode::BAD_REQUEST,
     };
 
-    let mut response = oauth2_error_response(status, err.error_code(), err.error_description());
+    let detail = crate::http::problem::format_oidc_error_detail(err);
+    let mut response = oauth2_error_response(status, err.error_code(), &detail);
     if matches!(err, OidcError::InvalidToken(_)) {
         response.headers_mut().insert(
             WWW_AUTHENTICATE,
