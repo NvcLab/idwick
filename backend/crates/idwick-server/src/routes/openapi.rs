@@ -7,7 +7,7 @@ use utoipa::{Modify, OpenApi};
 use crate::http::problem::ApiProblem;
 use crate::routes::internal;
 use crate::routes::v1::{
-    admin, admin_dcr, admin_email, admin_governance, admin_invites, admin_moderation,
+    admin, admin_dcr, admin_email, admin_governance, admin_invites, admin_mcp, admin_moderation,
     admin_presets, admin_roles, admin_telegram, admin_webhooks, alerts, auth, consent, device, dto,
     email, forward, impersonation, meta, mfa, password, pat, privacy, profile, session_events,
     sessions, step_up, telegram, ui_config, webauthn, workspace,
@@ -153,6 +153,12 @@ impl Modify for SecurityAddon {
         admin_dcr::list_dcr_tokens,
         admin_dcr::create_dcr_token,
         admin_dcr::revoke_dcr_token,
+        admin_mcp::list_mcp_servers,
+        admin_mcp::get_mcp_server,
+        admin_mcp::create_mcp_server,
+        admin_mcp::update_mcp_server,
+        admin_mcp::delete_mcp_server,
+        admin_mcp::test_mcp_server,
         admin_invites::list_admin_invites,
         admin_invites::create_admin_invite,
         admin_invites::revoke_admin_invite,
@@ -404,6 +410,12 @@ impl Modify for SecurityAddon {
             admin_dcr::CreateAdminDcrTokenRequest,
             admin_dcr::CreateAdminDcrTokenResponse,
             admin_dcr::RevokeAdminDcrTokenResponse,
+            admin_mcp::AdminMcpServerDto,
+            admin_mcp::AdminMcpServersListResponse,
+            admin_mcp::CreateAdminMcpServerRequest,
+            admin_mcp::UpdateAdminMcpServerRequest,
+            admin_mcp::DeleteAdminMcpServerResponse,
+            admin_mcp::TestAdminMcpServerResponse,
         )
     ),
     tags(

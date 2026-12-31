@@ -42,10 +42,11 @@ pub use registration::{
 pub use security::{
     AntiAbuseProviderKind, AntiAbuseRuntimeConfig, AntiAbuseServerConfig, AuditExportConfig,
     AuditExportSink, AuditExportSyslogConfig, AuditExportWebhookConfig, ImpersonationMode,
-    ImpersonationRuntimeConfig, ImpersonationServerConfig, McpRuntimeConfig, McpServerConfig,
-    OutboundConfig, PatRuntimeConfig, PatServerConfig, PrivacyRuntimeConfig, PrivacyServerConfig,
-    SecurityAlertsRuntimeConfig, SecurityAlertsServerConfig, SecurityRuntimeConfig,
-    SecurityServerConfig, SyslogTransport, validate_anti_abuse_config, validate_mcp_config,
+    ImpersonationRuntimeConfig, ImpersonationServerConfig, McpGatewayRuntimeConfig,
+    McpGatewayServerConfig, McpRuntimeConfig, McpServerConfig, OutboundConfig, PatRuntimeConfig,
+    PatServerConfig, PrivacyRuntimeConfig, PrivacyServerConfig, SecurityAlertsRuntimeConfig,
+    SecurityAlertsServerConfig, SecurityRuntimeConfig, SecurityServerConfig, SyslogTransport,
+    validate_anti_abuse_config, validate_mcp_config, validate_mcp_gateway_config,
     validate_pat_config, validate_privacy_config, validate_security_alerts_config,
     validate_security_config,
 };
@@ -107,6 +108,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub mcp: McpServerConfig,
     #[serde(default)]
+    pub mcp_gateway: McpGatewayServerConfig,
+    #[serde(default)]
     pub outbound: OutboundConfig,
     #[serde(default)]
     pub audit_export: AuditExportConfig,
@@ -145,6 +148,7 @@ pub struct RuntimeConfig {
     pub privacy: PrivacyRuntimeConfig,
     pub pat: PatRuntimeConfig,
     pub mcp: McpRuntimeConfig,
+    pub mcp_gateway: McpGatewayRuntimeConfig,
     pub outbound: OutboundConfig,
     pub audit_export: AuditExportConfig,
 }
@@ -187,6 +191,7 @@ impl RuntimeConfig {
             privacy: PrivacyRuntimeConfig::default(),
             pat: PatRuntimeConfig::default(),
             mcp: McpRuntimeConfig::default(),
+            mcp_gateway: McpGatewayRuntimeConfig::default(),
             outbound: OutboundConfig::default(),
             audit_export: AuditExportConfig::default(),
         })

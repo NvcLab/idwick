@@ -9,7 +9,7 @@ use idwick_core::clock::{Clock, SystemClock};
 use idwick_core::domain::{
     AuditLogEntry, AuthAssuranceLevel, ClientRoleAssignment, DcrInitialAccessToken,
     MAX_INVITE_NOTE_LEN, MAX_INVITE_PREFIX_LEN, MAX_OUTBOX_ERROR_LEN, MIN_INVITE_PREFIX_LEN,
-    OAuthClient, OidcClientSession, OutboxEvent, OutboxStatus, OutboxStatusCounts,
+    McpServer, OAuthClient, OidcClientSession, OutboxEvent, OutboxStatus, OutboxStatusCounts,
     PersonalAccessToken, RefreshToken, RegistrationInvite, RegistrationInviteRedemption,
     RetentionCleanupReport, Session, SigningKey, SigningKeyStatus, StoredEmailSmtpConfig,
     StoredGovernanceSettings, TelegramBot, User, UserAccountStatus, UserAlertPreferences,
@@ -17,24 +17,25 @@ use idwick_core::domain::{
     WebhookEndpoint, normalize_and_validate_pat_custom_scopes, validate_client_role,
     validate_custom_claims_config, validate_dcr_idle_ttl_days, validate_dcr_max_active_clients,
     validate_dcr_rate_limit_per_hour, validate_dcr_token_name, validate_default_acr_values,
-    validate_default_max_age_secs, validate_known_device_fields, validate_pat_max_active_per_user,
+    validate_default_max_age_secs, validate_known_device_fields, validate_mcp_server_name,
+    validate_mcp_server_slug, validate_mcp_server_timeout_secs, validate_pat_max_active_per_user,
     validate_pat_max_ttl_days, validate_pat_name, validate_privacy_deletion_grace_period_days,
     validate_security_alerts_cooldown_secs, validate_security_alerts_revoke_link_ttl_secs,
     validate_sensitive_action_max_age_secs, validate_suspended_reason, validate_user_preferences,
 };
 use idwick_core::ids::{
     AuditLogId, ClientId, ClientSessionId, CredentialId, DcrInitialAccessTokenId, IdentityId,
-    InviteId, InviteRedemptionId, KeyId, KnownDeviceId, MfaBackupCodeId, OutboxEventId,
-    PersonalAccessTokenId, RefreshTokenId, SessionId, TelegramBotId, TokenFamilyId, UserId,
-    WebhookEndpointId,
+    InviteId, InviteRedemptionId, KeyId, KnownDeviceId, McpServerId, MfaBackupCodeId,
+    OutboxEventId, PersonalAccessTokenId, RefreshTokenId, SessionId, TelegramBotId, TokenFamilyId,
+    UserId, WebhookEndpointId,
 };
 use idwick_core::ports::{
     AlertPreferencesRepo, AuditLogFilter, AuditLogRepo, CacheStore, CredentialRepo,
     DcrInitialAccessTokenRepo, EmailSmtpConfigRepo, GovernanceSettingsRepo, IdentityRepo,
-    InviteListFilter, InviteRepo, KnownDeviceRepo, MfaRepo, OAuthClientRepo, OidcClientSessionRepo,
-    OutboxListFilter, OutboxRepo, Paginated, PersonalAccessTokenRepo, RateLimitOutcome,
-    RefreshTokenRepo, SessionRepo, SigningKeyRepo, Storage, TelegramBotRepo, UnitOfWork,
-    UserClientRoleRepo, UserListFilter, UserRepo, WebhookEndpointRepo,
+    InviteListFilter, InviteRepo, KnownDeviceRepo, McpServerRepo, MfaRepo, OAuthClientRepo,
+    OidcClientSessionRepo, OutboxListFilter, OutboxRepo, Paginated, PersonalAccessTokenRepo,
+    RateLimitOutcome, RefreshTokenRepo, SessionRepo, SigningKeyRepo, Storage, TelegramBotRepo,
+    UnitOfWork, UserClientRoleRepo, UserListFilter, UserRepo, WebhookEndpointRepo,
 };
 use idwick_core::secrets::ExposeSecret;
 use std::str::FromStr;
@@ -60,6 +61,7 @@ struct MemoryDb {
     alert_preferences: HashMap<UserId, UserAlertPreferences>,
     personal_access_tokens: HashMap<PersonalAccessTokenId, PersonalAccessToken>,
     dcr_initial_access_tokens: HashMap<DcrInitialAccessTokenId, DcrInitialAccessToken>,
+    mcp_servers: HashMap<McpServerId, McpServer>,
     mfa_settings: HashMap<UserId, UserMfaSettings>,
     mfa_backup_codes: HashMap<MfaBackupCodeId, UserMfaBackupCode>,
     user_client_roles: HashMap<(UserId, ClientId, String), ClientRoleAssignment>,
@@ -1703,6 +1705,96 @@ impl DcrInitialAccessTokenRepo for MemoryUnitOfWork {
         }
         token.revoked_at = Some(revoked_at);
         Ok(true)
+    }
+}
+
+#[async_trait]
+impl McpServerRepo for MemoryUnitOfWork {
+    async fn create_mcp_server(&mut self, server: &McpServer) -> Result<(), CoreError> {
+        validate_mcp_server_slug(&server.slug)?;
+        validate_mcp_server_name(&server.name)?;
+        validate_mcp_server_timeout_secs(server.timeout_secs)?;
+        if server.encrypted_credentials.is_some() != server.kek_version.is_some()
+            || server.kek_version.is_some_and(|v| v <= 0)
+        {
+            return Err(CoreError::InvalidInput(
+                "encrypted_credentials and positive kek_version must be set together".into(),
+            ));
+        }
+        if self.staging.mcp_servers.contains_key(&server.id) {
+            return Err(CoreError::Conflict(
+                "mcp_gateway_servers_pkey violated".into(),
+            ));
+        }
+        if self
+            .staging
+            .mcp_servers
+            .values()
+            .any(|s| s.slug == server.slug)
+        {
+            return Err(CoreError::Conflict(
+                "mcp_gateway_servers_slug_key violated".into(),
+            ));
+        }
+        self.staging.mcp_servers.insert(server.id, server.clone());
+        Ok(())
+    }
+
+    async fn find_mcp_server_by_id(
+        &mut self,
+        id: McpServerId,
+    ) -> Result<Option<McpServer>, CoreError> {
+        Ok(self.staging.mcp_servers.get(&id).cloned())
+    }
+
+    async fn find_mcp_server_by_slug(
+        &mut self,
+        slug: &str,
+    ) -> Result<Option<McpServer>, CoreError> {
+        Ok(self
+            .staging
+            .mcp_servers
+            .values()
+            .find(|s| s.slug == slug)
+            .cloned())
+    }
+
+    async fn list_mcp_servers(&mut self) -> Result<Vec<McpServer>, CoreError> {
+        let mut items: Vec<McpServer> = self.staging.mcp_servers.values().cloned().collect();
+        items.sort_by(|a, b| a.slug.cmp(&b.slug).then_with(|| a.id.cmp(&b.id)));
+        Ok(items)
+    }
+
+    async fn update_mcp_server(&mut self, server: &McpServer) -> Result<bool, CoreError> {
+        validate_mcp_server_slug(&server.slug)?;
+        validate_mcp_server_name(&server.name)?;
+        validate_mcp_server_timeout_secs(server.timeout_secs)?;
+        if server.encrypted_credentials.is_some() != server.kek_version.is_some()
+            || server.kek_version.is_some_and(|v| v <= 0)
+        {
+            return Err(CoreError::InvalidInput(
+                "encrypted_credentials and positive kek_version must be set together".into(),
+            ));
+        }
+        if !self.staging.mcp_servers.contains_key(&server.id) {
+            return Ok(false);
+        }
+        if self
+            .staging
+            .mcp_servers
+            .values()
+            .any(|s| s.id != server.id && s.slug == server.slug)
+        {
+            return Err(CoreError::Conflict(
+                "mcp_gateway_servers_slug_key violated".into(),
+            ));
+        }
+        self.staging.mcp_servers.insert(server.id, server.clone());
+        Ok(true)
+    }
+
+    async fn delete_mcp_server(&mut self, id: McpServerId) -> Result<bool, CoreError> {
+        Ok(self.staging.mcp_servers.remove(&id).is_some())
     }
 }
 

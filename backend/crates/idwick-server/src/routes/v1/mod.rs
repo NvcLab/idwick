@@ -3,6 +3,7 @@ pub mod admin_dcr;
 pub mod admin_email;
 pub mod admin_governance;
 pub mod admin_invites;
+pub mod admin_mcp;
 pub mod admin_moderation;
 pub mod admin_presets;
 pub mod admin_roles;
@@ -448,6 +449,20 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(
             "/api/v1/admin/dcr/tokens/{token_id}",
             delete(admin_dcr::revoke_dcr_token),
+        )
+        .route(
+            "/api/v1/admin/mcp-servers",
+            get(admin_mcp::list_mcp_servers).post(admin_mcp::create_mcp_server),
+        )
+        .route(
+            "/api/v1/admin/mcp-servers/{id}",
+            get(admin_mcp::get_mcp_server)
+                .patch(admin_mcp::update_mcp_server)
+                .delete(admin_mcp::delete_mcp_server),
+        )
+        .route(
+            "/api/v1/admin/mcp-servers/{id}/test",
+            post(admin_mcp::test_mcp_server),
         )
         .route(
             "/api/v1/admin/telegram-bots",

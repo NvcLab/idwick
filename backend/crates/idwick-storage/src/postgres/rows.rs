@@ -3,16 +3,17 @@ use std::str::FromStr;
 use idwick_core::CoreError;
 use idwick_core::domain::{
     AccountDeletionMode, AuditLogEntry, ClientRoleAssignment, CustomClaimsConfig,
-    DcrInitialAccessToken, DcrMode, OAuthClient, OidcClientSession, OutboxEvent, OutboxStatus,
-    RefreshToken, RegistrationInvite, RegistrationInviteRedemption, RegistrationMode, Session,
-    SigningAlgorithm, SigningKey, SigningKeyStatus, SmtpTlsMode, StoredEmailSmtpConfig,
-    StoredGovernanceSettings, TelegramBot, User, UserAccountStatus, UserAlertPreferences,
-    UserCredential, UserIdentity, UserKnownDevice, UserMfaSettings, UserRole, WebhookEndpoint,
+    DcrInitialAccessToken, DcrMode, McpAuthType, McpServer, OAuthClient, OidcClientSession,
+    OutboxEvent, OutboxStatus, RefreshToken, RegistrationInvite, RegistrationInviteRedemption,
+    RegistrationMode, Session, SigningAlgorithm, SigningKey, SigningKeyStatus, SmtpTlsMode,
+    StoredEmailSmtpConfig, StoredGovernanceSettings, TelegramBot, User, UserAccountStatus,
+    UserAlertPreferences, UserCredential, UserIdentity, UserKnownDevice, UserMfaSettings, UserRole,
+    WebhookEndpoint,
 };
 use idwick_core::ids::{
     AuditLogId, ClientId, ClientSessionId, CredentialId, DcrInitialAccessTokenId, IdentityId,
-    InviteId, InviteRedemptionId, KeyId, KnownDeviceId, OutboxEventId, RefreshTokenId, SessionId,
-    TelegramBotId, TokenFamilyId, UserId, WebhookEndpointId,
+    InviteId, InviteRedemptionId, KeyId, KnownDeviceId, McpServerId, OutboxEventId, RefreshTokenId,
+    SessionId, TelegramBotId, TokenFamilyId, UserId, WebhookEndpointId,
 };
 use idwick_core::secrets::{SecretBox, SecretString};
 use serde_json::Value;
@@ -815,6 +816,50 @@ impl From<DcrInitialAccessTokenRow> for DcrInitialAccessToken {
             created_at: row.created_at,
             last_used_at: row.last_used_at,
         }
+    }
+}
+
+#[derive(FromRow)]
+pub(crate) struct McpServerRow {
+    pub id: Uuid,
+    pub slug: String,
+    pub name: String,
+    pub upstream_url: String,
+    pub auth_type: String,
+    pub kek_version: Option<i16>,
+    pub encrypted_credentials: Option<Vec<u8>>,
+    pub enabled: bool,
+    pub timeout_secs: i32,
+    pub allowed_roles: Vec<String>,
+    pub allowed_tools: Vec<String>,
+    pub denied_tools: Vec<String>,
+    pub created_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
+}
+
+impl TryFrom<McpServerRow> for McpServer {
+    type Error = CoreError;
+
+    fn try_from(row: McpServerRow) -> Result<Self, Self::Error> {
+        let auth_type = McpAuthType::from_str(&row.auth_type).map_err(|err| {
+            CoreError::Storage(format!("invalid mcp_gateway_servers.auth_type: {err}"))
+        })?;
+        Ok(Self {
+            id: McpServerId::from_uuid(row.id),
+            slug: row.slug,
+            name: row.name,
+            upstream_url: row.upstream_url,
+            auth_type,
+            kek_version: row.kek_version,
+            encrypted_credentials: row.encrypted_credentials,
+            enabled: row.enabled,
+            timeout_secs: row.timeout_secs,
+            allowed_roles: row.allowed_roles,
+            allowed_tools: row.allowed_tools,
+            denied_tools: row.denied_tools,
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+        })
     }
 }
 

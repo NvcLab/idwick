@@ -7,17 +7,18 @@ use time::OffsetDateTime;
 
 use crate::CoreError;
 use crate::domain::{
-    AuditLogEntry, ClientRoleAssignment, DcrInitialAccessToken, InviteStatus, OAuthClient,
-    OidcClientSession, OutboxEvent, OutboxStatus, OutboxStatusCounts, PersonalAccessToken,
-    RefreshToken, RegistrationInvite, RegistrationInviteRedemption, RetentionCleanupReport,
-    Session, SigningKey, SigningKeyStatus, StoredEmailSmtpConfig, StoredGovernanceSettings,
-    TelegramBot, User, UserAccountStatus, UserAlertPreferences, UserCredential, UserIdentity,
-    UserKnownDevice, UserMfaBackupCode, UserMfaSettings, UserRole, WebhookEndpoint,
+    AuditLogEntry, ClientRoleAssignment, DcrInitialAccessToken, InviteStatus, McpServer,
+    OAuthClient, OidcClientSession, OutboxEvent, OutboxStatus, OutboxStatusCounts,
+    PersonalAccessToken, RefreshToken, RegistrationInvite, RegistrationInviteRedemption,
+    RetentionCleanupReport, Session, SigningKey, SigningKeyStatus, StoredEmailSmtpConfig,
+    StoredGovernanceSettings, TelegramBot, User, UserAccountStatus, UserAlertPreferences,
+    UserCredential, UserIdentity, UserKnownDevice, UserMfaBackupCode, UserMfaSettings, UserRole,
+    WebhookEndpoint,
 };
 use crate::ids::{
     ClientId, ClientSessionId, CredentialId, DcrInitialAccessTokenId, IdentityId, InviteId, KeyId,
-    OutboxEventId, PersonalAccessTokenId, RefreshTokenId, SessionId, TelegramBotId, TokenFamilyId,
-    UserId, WebhookEndpointId,
+    McpServerId, OutboxEventId, PersonalAccessTokenId, RefreshTokenId, SessionId, TelegramBotId,
+    TokenFamilyId, UserId, WebhookEndpointId,
 };
 use crate::secrets::{SecretBox, SecretString};
 
@@ -768,6 +769,21 @@ pub trait DcrInitialAccessTokenRepo: Send {
     ) -> Result<bool, CoreError>;
 }
 
+/// Repository for Unified MCP Gateway upstream server registrations (`mcp_gateway_servers`).
+#[async_trait]
+pub trait McpServerRepo: Send {
+    async fn create_mcp_server(&mut self, server: &McpServer) -> Result<(), CoreError>;
+    async fn find_mcp_server_by_id(
+        &mut self,
+        id: McpServerId,
+    ) -> Result<Option<McpServer>, CoreError>;
+    async fn find_mcp_server_by_slug(&mut self, slug: &str)
+    -> Result<Option<McpServer>, CoreError>;
+    async fn list_mcp_servers(&mut self) -> Result<Vec<McpServer>, CoreError>;
+    async fn update_mcp_server(&mut self, server: &McpServer) -> Result<bool, CoreError>;
+    async fn delete_mcp_server(&mut self, id: McpServerId) -> Result<bool, CoreError>;
+}
+
 /// Transactional unit of work ensuring multi-table mutations commit atomically.
 #[async_trait]
 pub trait UnitOfWork:
@@ -787,6 +803,7 @@ pub trait UnitOfWork:
     + AlertPreferencesRepo
     + PersonalAccessTokenRepo
     + DcrInitialAccessTokenRepo
+    + McpServerRepo
     + MfaRepo
     + UserClientRoleRepo
     + OidcClientSessionRepo

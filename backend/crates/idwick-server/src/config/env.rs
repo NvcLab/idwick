@@ -863,6 +863,26 @@ impl AppConfig {
             let parsed = parse_bool_env("MCP_PROTECTED_RESOURCE_METADATA_ENABLED", &v)?;
             figment = figment.merge(("mcp.protected_resource_metadata_enabled", parsed));
         }
+        if let Some(v) = non_empty_env("MCP_GATEWAY_ENABLED") {
+            let parsed = parse_bool_env("MCP_GATEWAY_ENABLED", &v)?;
+            figment = figment.merge(("mcp_gateway.enabled", parsed));
+        }
+        if let Some(v) = non_empty_env("MCP_GATEWAY_ALLOW_PRIVATE_UPSTREAMS") {
+            let parsed = parse_bool_env("MCP_GATEWAY_ALLOW_PRIVATE_UPSTREAMS", &v)?;
+            figment = figment.merge(("mcp_gateway.allow_private_upstreams", parsed));
+        }
+        if let Some(v) = non_empty_env("MCP_GATEWAY_DEFAULT_TIMEOUT_SECS") {
+            let parsed = v.parse::<u32>().with_context(|| {
+                format!("invalid MCP_GATEWAY_DEFAULT_TIMEOUT_SECS value: '{v}'")
+            })?;
+            figment = figment.merge(("mcp_gateway.default_timeout_secs", parsed));
+        }
+        if let Some(v) = non_empty_env("MCP_GATEWAY_MAX_RESPONSE_BYTES") {
+            let parsed = v
+                .parse::<usize>()
+                .with_context(|| format!("invalid MCP_GATEWAY_MAX_RESPONSE_BYTES value: '{v}'"))?;
+            figment = figment.merge(("mcp_gateway.max_response_bytes", parsed));
+        }
 
         let mut config: Self = figment
             .extract()

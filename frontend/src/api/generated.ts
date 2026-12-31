@@ -437,6 +437,31 @@ export interface AdminInviteListResponse {
 }
 
 /**
+ * Sanitized representation of a registered upstream MCP server (never exposes secrets).
+ */
+export interface AdminMcpServerDto {
+  allowed_roles: string[];
+  allowed_tools: string[];
+  /** Upstream auth mode: `"none" | "bearer_static" | "header_static" | "oauth_delegated"`. */
+  auth_type: string;
+  created_at: string;
+  denied_tools: string[];
+  enabled: boolean;
+  /** Whether encrypted credentials are stored in the AES-256-GCM vault. */
+  has_credentials: boolean;
+  id: string;
+  name: string;
+  slug: string;
+  timeout_secs: number;
+  updated_at: string;
+  upstream_url: string;
+}
+
+export interface AdminMcpServersListResponse {
+  items: AdminMcpServerDto[];
+}
+
+/**
  * Outbox status counts summary.
  */
 export interface AdminOutboxCountsDto {
@@ -909,6 +934,8 @@ export interface CapabilitiesResponse {
   geoip_enabled: boolean;
   /** Active MCP Dynamic Client Registration mode: `"disabled" | "initial_access_token" | "open"`. */
   mcp_dcr_mode: string;
+  /** Whether the optional Unified MCP Gateway (`POST /mcp`) is enabled. */
+  mcp_gateway_enabled: boolean;
   /** Whether RFC 9728 Protected Resource Metadata (`/.well-known/oauth-protected-resource`) is enabled. */
   mcp_protected_resource_metadata_enabled: boolean;
   /** Whether RFC 9126 Pushed Authorization Requests (`POST /oauth/par`) are enabled. */
@@ -1069,6 +1096,42 @@ export interface CreateAdminInviteResponse {
   invite_url: string;
 }
 
+export interface CreateAdminMcpServerRequest {
+  /** @nullable */
+  allowed_roles?: string[] | null;
+  /** @nullable */
+  allowed_tools?: string[] | null;
+  /**
+     * `"none" | "bearer_static" | "header_static" | "oauth_delegated"` (default `"none"`).
+     * @nullable
+     */
+  auth_type?: string | null;
+  /**
+     * Static Bearer token when `auth_type = "bearer_static"` (encrypted at rest; never returned).
+     * @nullable
+     */
+  bearer_token?: string | null;
+  /** @nullable */
+  denied_tools?: string[] | null;
+  /** @nullable */
+  enabled?: boolean | null;
+  /**
+     * Custom HTTP header name when `auth_type = "header_static"`.
+     * @nullable
+     */
+  header_name?: string | null;
+  /**
+     * Custom HTTP header value when `auth_type = "header_static"` (encrypted at rest; never returned).
+     * @nullable
+     */
+  header_value?: string | null;
+  name: string;
+  slug: string;
+  /** @nullable */
+  timeout_secs?: number | null;
+  upstream_url: string;
+}
+
 /**
  * Request body for `POST /api/v1/admin/telegram-bots`.
  */
@@ -1181,6 +1244,10 @@ export interface DeleteAdminClientResponse {
  * Response body for `DELETE /api/v1/admin/email/smtp`.
  */
 export interface DeleteAdminEmailSmtpResponse {
+  deleted: boolean;
+}
+
+export interface DeleteAdminMcpServerResponse {
   deleted: boolean;
 }
 
@@ -2736,6 +2803,16 @@ export interface TestAdminEmailSmtpResponse {
   to: string;
 }
 
+export interface TestAdminMcpServerResponse {
+  /** @nullable */
+  error?: string | null;
+  /** @minimum 0 */
+  latency_ms: number;
+  ok: boolean;
+  /** @minimum 0 */
+  tool_count: number;
+}
+
 /**
  * Response for `POST /api/v1/admin/webhooks/{id}/test`.
  */
@@ -2826,6 +2903,34 @@ export interface UpdateAdminClientRequest {
   require_pushed_authorization_requests?: boolean | null;
   /** @nullable */
   signing_algorithm?: string | null;
+}
+
+export interface UpdateAdminMcpServerRequest {
+  /** @nullable */
+  allowed_roles?: string[] | null;
+  /** @nullable */
+  allowed_tools?: string[] | null;
+  /** @nullable */
+  auth_type?: string | null;
+  /** @nullable */
+  bearer_token?: string | null;
+  clear_credentials?: boolean;
+  /** @nullable */
+  denied_tools?: string[] | null;
+  /** @nullable */
+  enabled?: boolean | null;
+  /** @nullable */
+  header_name?: string | null;
+  /** @nullable */
+  header_value?: string | null;
+  /** @nullable */
+  name?: string | null;
+  /** @nullable */
+  slug?: string | null;
+  /** @nullable */
+  timeout_secs?: number | null;
+  /** @nullable */
+  upstream_url?: string | null;
 }
 
 /**
@@ -5131,6 +5236,281 @@ export const revokeAdminInvite = async (id: string, options?: Parameters<typeof 
   {
     ...options,
     method: 'DELETE'
+
+
+  }
+);}
+
+
+
+export type listMcpServersResponse200 = {
+  data: AdminMcpServersListResponse
+  status: 200
+}
+
+export type listMcpServersResponse401 = {
+  data: ApiProblem
+  status: 401
+}
+
+export type listMcpServersResponse403 = {
+  data: ApiProblem
+  status: 403
+}
+
+export type listMcpServersResponseSuccess = (listMcpServersResponse200) & {
+  headers: Headers;
+};
+export type listMcpServersResponseError = (listMcpServersResponse401 | listMcpServersResponse403) & {
+  headers: Headers;
+};
+
+export type listMcpServersResponse = (listMcpServersResponseSuccess | listMcpServersResponseError)
+
+export const getListMcpServersUrl = () => {
+
+
+
+
+  return `/api/v1/admin/mcp-servers`
+}
+
+/**
+ * @summary Lists all registered Unified MCP Gateway upstream servers (admin only).
+ */
+export const listMcpServers = async ( options?: Parameters<typeof customFetch>[1]): Promise<listMcpServersResponse> => {
+
+  return customFetch<listMcpServersResponse>(getListMcpServersUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+export type createMcpServerResponse201 = {
+  data: AdminMcpServerDto
+  status: 201
+}
+
+export type createMcpServerResponse400 = {
+  data: ApiProblem
+  status: 400
+}
+
+export type createMcpServerResponse409 = {
+  data: ApiProblem
+  status: 409
+}
+
+export type createMcpServerResponseSuccess = (createMcpServerResponse201) & {
+  headers: Headers;
+};
+export type createMcpServerResponseError = (createMcpServerResponse400 | createMcpServerResponse409) & {
+  headers: Headers;
+};
+
+export type createMcpServerResponse = (createMcpServerResponseSuccess | createMcpServerResponseError)
+
+export const getCreateMcpServerUrl = () => {
+
+
+
+
+  return `/api/v1/admin/mcp-servers`
+}
+
+/**
+ * @summary Registers a new Unified MCP Gateway upstream server (admin only).
+ */
+export const createMcpServer = async (createAdminMcpServerRequest: CreateAdminMcpServerRequest, options?: Parameters<typeof customFetch>[1]): Promise<createMcpServerResponse> => {
+
+  return customFetch<createMcpServerResponse>(getCreateMcpServerUrl(),
+  {
+    ...options,
+    ...jsonRequestOptions('POST', createAdminMcpServerRequest, options?.headers)
+  }
+);}
+
+
+
+export type getMcpServerResponse200 = {
+  data: AdminMcpServerDto
+  status: 200
+}
+
+export type getMcpServerResponse404 = {
+  data: ApiProblem
+  status: 404
+}
+
+export type getMcpServerResponseSuccess = (getMcpServerResponse200) & {
+  headers: Headers;
+};
+export type getMcpServerResponseError = (getMcpServerResponse404) & {
+  headers: Headers;
+};
+
+export type getMcpServerResponse = (getMcpServerResponseSuccess | getMcpServerResponseError)
+
+export const getGetMcpServerUrl = (id: string,) => {
+
+
+
+
+  return `/api/v1/admin/mcp-servers/${id}`
+}
+
+/**
+ * @summary Fetches a single Unified MCP Gateway upstream server by ID (admin only).
+ */
+export const getMcpServer = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<getMcpServerResponse> => {
+
+  return customFetch<getMcpServerResponse>(getGetMcpServerUrl(id),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+export type deleteMcpServerResponse200 = {
+  data: DeleteAdminMcpServerResponse
+  status: 200
+}
+
+export type deleteMcpServerResponse404 = {
+  data: ApiProblem
+  status: 404
+}
+
+export type deleteMcpServerResponseSuccess = (deleteMcpServerResponse200) & {
+  headers: Headers;
+};
+export type deleteMcpServerResponseError = (deleteMcpServerResponse404) & {
+  headers: Headers;
+};
+
+export type deleteMcpServerResponse = (deleteMcpServerResponseSuccess | deleteMcpServerResponseError)
+
+export const getDeleteMcpServerUrl = (id: string,) => {
+
+
+
+
+  return `/api/v1/admin/mcp-servers/${id}`
+}
+
+/**
+ * @summary Deletes a registered Unified MCP Gateway upstream server (admin only).
+ */
+export const deleteMcpServer = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<deleteMcpServerResponse> => {
+
+  return customFetch<deleteMcpServerResponse>(getDeleteMcpServerUrl(id),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+export type updateMcpServerResponse200 = {
+  data: AdminMcpServerDto
+  status: 200
+}
+
+export type updateMcpServerResponse400 = {
+  data: ApiProblem
+  status: 400
+}
+
+export type updateMcpServerResponse404 = {
+  data: ApiProblem
+  status: 404
+}
+
+export type updateMcpServerResponse409 = {
+  data: ApiProblem
+  status: 409
+}
+
+export type updateMcpServerResponseSuccess = (updateMcpServerResponse200) & {
+  headers: Headers;
+};
+export type updateMcpServerResponseError = (updateMcpServerResponse400 | updateMcpServerResponse404 | updateMcpServerResponse409) & {
+  headers: Headers;
+};
+
+export type updateMcpServerResponse = (updateMcpServerResponseSuccess | updateMcpServerResponseError)
+
+export const getUpdateMcpServerUrl = (id: string,) => {
+
+
+
+
+  return `/api/v1/admin/mcp-servers/${id}`
+}
+
+/**
+ * @summary Updates an existing Unified MCP Gateway upstream server (admin only).
+ */
+export const updateMcpServer = async (id: string,
+    updateAdminMcpServerRequest: UpdateAdminMcpServerRequest, options?: Parameters<typeof customFetch>[1]): Promise<updateMcpServerResponse> => {
+
+  return customFetch<updateMcpServerResponse>(getUpdateMcpServerUrl(id),
+  {
+    ...options,
+    ...jsonRequestOptions('PATCH', updateAdminMcpServerRequest, options?.headers)
+  }
+);}
+
+
+
+export type testMcpServerResponse200 = {
+  data: TestAdminMcpServerResponse
+  status: 200
+}
+
+export type testMcpServerResponse404 = {
+  data: ApiProblem
+  status: 404
+}
+
+export type testMcpServerResponseSuccess = (testMcpServerResponse200) & {
+  headers: Headers;
+};
+export type testMcpServerResponseError = (testMcpServerResponse404) & {
+  headers: Headers;
+};
+
+export type testMcpServerResponse = (testMcpServerResponseSuccess | testMcpServerResponseError)
+
+export const getTestMcpServerUrl = (id: string,) => {
+
+
+
+
+  return `/api/v1/admin/mcp-servers/${id}/test`
+}
+
+/**
+ * @summary Tests upstream connectivity and `tools/list` count for a registered MCP server (admin only).
+ */
+export const testMcpServer = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<testMcpServerResponse> => {
+
+  return customFetch<testMcpServerResponse>(getTestMcpServerUrl(id),
+  {
+    ...options,
+    method: 'POST'
 
 
   }
