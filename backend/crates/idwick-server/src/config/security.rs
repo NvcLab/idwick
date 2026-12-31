@@ -367,6 +367,10 @@ pub struct McpGatewayServerConfig {
     pub default_timeout_secs: u32,
     #[serde(default = "default_mcp_gateway_max_response_bytes")]
     pub max_response_bytes: usize,
+    #[serde(default = "default_mcp_gateway_tool_rate_limit_per_minute")]
+    pub tool_rate_limit_per_minute: u32,
+    #[serde(default = "default_mcp_gateway_user_rate_limit_per_minute")]
+    pub user_rate_limit_per_minute: u32,
 }
 
 impl Default for McpGatewayServerConfig {
@@ -376,6 +380,8 @@ impl Default for McpGatewayServerConfig {
             allow_private_upstreams: false,
             default_timeout_secs: default_mcp_gateway_timeout_secs(),
             max_response_bytes: default_mcp_gateway_max_response_bytes(),
+            tool_rate_limit_per_minute: default_mcp_gateway_tool_rate_limit_per_minute(),
+            user_rate_limit_per_minute: default_mcp_gateway_user_rate_limit_per_minute(),
         }
     }
 }
@@ -387,6 +393,8 @@ pub struct McpGatewayRuntimeConfig {
     pub allow_private_upstreams: bool,
     pub default_timeout_secs: u32,
     pub max_response_bytes: usize,
+    pub tool_rate_limit_per_minute: u32,
+    pub user_rate_limit_per_minute: u32,
 }
 
 impl Default for McpGatewayRuntimeConfig {
@@ -396,6 +404,8 @@ impl Default for McpGatewayRuntimeConfig {
             allow_private_upstreams: false,
             default_timeout_secs: default_mcp_gateway_timeout_secs(),
             max_response_bytes: default_mcp_gateway_max_response_bytes(),
+            tool_rate_limit_per_minute: default_mcp_gateway_tool_rate_limit_per_minute(),
+            user_rate_limit_per_minute: default_mcp_gateway_user_rate_limit_per_minute(),
         }
     }
 }
@@ -418,12 +428,34 @@ pub fn validate_mcp_gateway_config(
         );
     }
 
+    let max_rl = idwick_core::domain::MAX_MCP_GATEWAY_RATE_LIMIT_PER_MINUTE;
+    if cfg.tool_rate_limit_per_minute == 0 || cfg.tool_rate_limit_per_minute > max_rl {
+        anyhow::bail!(
+            "invalid mcp_gateway.tool_rate_limit_per_minute: must be between 1 and {max_rl}"
+        );
+    }
+    if cfg.user_rate_limit_per_minute == 0 || cfg.user_rate_limit_per_minute > max_rl {
+        anyhow::bail!(
+            "invalid mcp_gateway.user_rate_limit_per_minute: must be between 1 and {max_rl}"
+        );
+    }
+
     Ok(McpGatewayRuntimeConfig {
         enabled: cfg.enabled,
         allow_private_upstreams: cfg.allow_private_upstreams,
         default_timeout_secs: cfg.default_timeout_secs,
         max_response_bytes: cfg.max_response_bytes,
+        tool_rate_limit_per_minute: cfg.tool_rate_limit_per_minute,
+        user_rate_limit_per_minute: cfg.user_rate_limit_per_minute,
     })
+}
+
+fn default_mcp_gateway_tool_rate_limit_per_minute() -> u32 {
+    idwick_core::domain::DEFAULT_MCP_GATEWAY_TOOL_RATE_LIMIT_PER_MINUTE
+}
+
+fn default_mcp_gateway_user_rate_limit_per_minute() -> u32 {
+    idwick_core::domain::DEFAULT_MCP_GATEWAY_USER_RATE_LIMIT_PER_MINUTE
 }
 
 fn default_outbound_connect_timeout_secs() -> u64 {

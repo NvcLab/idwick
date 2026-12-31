@@ -3,17 +3,18 @@ use std::str::FromStr;
 use idwick_core::CoreError;
 use idwick_core::domain::{
     AccountDeletionMode, AuditLogEntry, ClientRoleAssignment, CustomClaimsConfig,
-    DcrInitialAccessToken, DcrMode, McpAuthType, McpServer, OAuthClient, OidcClientSession,
-    OutboxEvent, OutboxStatus, RefreshToken, RegistrationInvite, RegistrationInviteRedemption,
-    RegistrationMode, Session, SigningAlgorithm, SigningKey, SigningKeyStatus, SmtpTlsMode,
-    StoredEmailSmtpConfig, StoredGovernanceSettings, TelegramBot, User, UserAccountStatus,
-    UserAlertPreferences, UserCredential, UserIdentity, UserKnownDevice, UserMfaSettings, UserRole,
-    WebhookEndpoint,
+    DcrInitialAccessToken, DcrMode, McpAccessBundle, McpAuthType, McpServer, OAuthClient,
+    OidcClientSession, OutboxEvent, OutboxStatus, RefreshToken, RegistrationInvite,
+    RegistrationInviteRedemption, RegistrationMode, Session, SigningAlgorithm, SigningKey,
+    SigningKeyStatus, SmtpTlsMode, StoredEmailSmtpConfig, StoredGovernanceSettings, TelegramBot,
+    User, UserAccountStatus, UserAlertPreferences, UserCredential, UserIdentity, UserKnownDevice,
+    UserMcpConnection, UserMfaSettings, UserRole, WebhookEndpoint,
 };
 use idwick_core::ids::{
     AuditLogId, ClientId, ClientSessionId, CredentialId, DcrInitialAccessTokenId, IdentityId,
-    InviteId, InviteRedemptionId, KeyId, KnownDeviceId, McpServerId, OutboxEventId, RefreshTokenId,
-    SessionId, TelegramBotId, TokenFamilyId, UserId, WebhookEndpointId,
+    InviteId, InviteRedemptionId, KeyId, KnownDeviceId, McpAccessBundleId, McpServerId,
+    OutboxEventId, RefreshTokenId, SessionId, TelegramBotId, TokenFamilyId, UserId,
+    UserMcpConnectionId, WebhookEndpointId,
 };
 use idwick_core::secrets::{SecretBox, SecretString};
 use serde_json::Value;
@@ -860,6 +861,80 @@ impl TryFrom<McpServerRow> for McpServer {
             created_at: row.created_at,
             updated_at: row.updated_at,
         })
+    }
+}
+
+#[derive(FromRow)]
+pub(crate) struct McpAccessBundleRow {
+    pub id: Uuid,
+    pub slug: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub enabled: bool,
+    pub server_ids: Vec<Uuid>,
+    pub allowed_roles: Vec<String>,
+    pub allowed_user_ids: Vec<Uuid>,
+    pub allow_tools: Vec<String>,
+    pub deny_tools: Vec<String>,
+    pub step_up_tools: Vec<String>,
+    pub created_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
+}
+
+impl From<McpAccessBundleRow> for McpAccessBundle {
+    fn from(row: McpAccessBundleRow) -> Self {
+        Self {
+            id: McpAccessBundleId::from_uuid(row.id),
+            slug: row.slug,
+            name: row.name,
+            description: row.description,
+            enabled: row.enabled,
+            server_ids: row
+                .server_ids
+                .into_iter()
+                .map(McpServerId::from_uuid)
+                .collect(),
+            allowed_roles: row.allowed_roles,
+            allowed_user_ids: row
+                .allowed_user_ids
+                .into_iter()
+                .map(UserId::from_uuid)
+                .collect(),
+            allow_tools: row.allow_tools,
+            deny_tools: row.deny_tools,
+            step_up_tools: row.step_up_tools,
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+        }
+    }
+}
+
+#[derive(FromRow)]
+pub(crate) struct UserMcpConnectionRow {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub mcp_server_id: Uuid,
+    pub kek_version: i16,
+    pub encrypted_credentials: Vec<u8>,
+    pub external_account_label: Option<String>,
+    pub expires_at: Option<OffsetDateTime>,
+    pub created_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
+}
+
+impl From<UserMcpConnectionRow> for UserMcpConnection {
+    fn from(row: UserMcpConnectionRow) -> Self {
+        Self {
+            id: UserMcpConnectionId::from_uuid(row.id),
+            user_id: UserId::from_uuid(row.user_id),
+            mcp_server_id: McpServerId::from_uuid(row.mcp_server_id),
+            kek_version: row.kek_version,
+            encrypted_credentials: row.encrypted_credentials,
+            external_account_label: row.external_account_label,
+            expires_at: row.expires_at,
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+        }
     }
 }
 

@@ -10,7 +10,7 @@
 use axum::Json;
 use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
-use axum::http::header::{AUTHORIZATION, CACHE_CONTROL, PRAGMA, WWW_AUTHENTICATE};
+use axum::http::header::{AUTHORIZATION, CACHE_CONTROL, PRAGMA, RETRY_AFTER, WWW_AUTHENTICATE};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use idwick_core::domain::{AuditLogEntry, PAT_LAST_USED_THROTTLE_SECS, PAT_TOKEN_PREFIX};
@@ -19,7 +19,8 @@ use idwick_core::secrets::{ExposeSecret, SecretString};
 use idwick_crypto::{constant_time_eq, sha256_hex};
 use idwick_mcp_gateway::{
     DEFAULT_TOOLS_CACHE_TTL_SECS, JSONRPC_PARSE_ERROR, JsonRpcRequest, JsonRpcResponse,
-    McpCallerContext, McpGatewayConfig, McpGatewayService,
+    McpCallerContext, McpGatewayConfig, McpGatewayService, McpToolCallStatus,
+    McpUpstreamErrorReason,
 };
 use idwick_oidc::tokens::verify_access_token;
 use serde_json::{Value, json};
@@ -28,6 +29,7 @@ use uuid::Uuid;
 use crate::http::extract_ip_and_ua;
 use crate::http::problem::ApiProblem;
 use crate::http::rate_limit::RateLimitBucket;
+use crate::observability::metrics::{McpToolCallStatusLabel, McpUpstreamErrorReasonLabel};
 use crate::routes::oidc::OptionalPeerIp;
 use crate::state::AppState;
 
@@ -129,6 +131,7 @@ async fn authenticate_mcp_caller(
             user_id: user.id,
             role: user.role.as_str().to_owned(),
             scopes: stored.scopes,
+            acr: None,
             raw_bearer_token: None,
         });
     }
@@ -177,6 +180,7 @@ async fn authenticate_mcp_caller(
         user_id: user.id,
         role: user.role.as_str().to_owned(),
         scopes,
+        acr: claims.acr,
         raw_bearer_token: Some(SecretString::from(token.to_owned())),
     })
 }
@@ -246,17 +250,46 @@ pub async fn handle_mcp(
         default_timeout_secs: runtime.mcp_gateway.default_timeout_secs,
         max_response_bytes: runtime.mcp_gateway.max_response_bytes,
         tools_cache_ttl_secs: DEFAULT_TOOLS_CACHE_TTL_SECS,
+        tool_rate_limit_per_minute: runtime.mcp_gateway.tool_rate_limit_per_minute,
+        user_rate_limit_per_minute: runtime.mcp_gateway.user_rate_limit_per_minute,
     };
     let gateway = McpGatewayService::new(
         state.storage.clone(),
         state.cache.clone(),
         state.key_manager.cipher_arc(),
+        state.clock.clone(),
         gw_config,
     );
 
     let result = gateway.handle_request(&caller, rpc_req).await;
 
     if let Some(audit) = result.tool_call_audit {
+        let status_label = match audit.status {
+            McpToolCallStatus::Ok => McpToolCallStatusLabel::Ok,
+            McpToolCallStatus::Denied => McpToolCallStatusLabel::Denied,
+            McpToolCallStatus::RateLimited => McpToolCallStatusLabel::RateLimited,
+            McpToolCallStatus::StepUpRequired => McpToolCallStatusLabel::StepUpRequired,
+            McpToolCallStatus::UpstreamError => McpToolCallStatusLabel::UpstreamError,
+        };
+        state.metrics.record_mcp_tool_call(status_label);
+
+        if let Some(reason) = audit.upstream_error_reason {
+            let reason_label = match reason {
+                McpUpstreamErrorReason::Timeout => McpUpstreamErrorReasonLabel::Timeout,
+                McpUpstreamErrorReason::Transport => McpUpstreamErrorReasonLabel::Transport,
+                McpUpstreamErrorReason::SsrfBlocked => McpUpstreamErrorReasonLabel::SsrfBlocked,
+                McpUpstreamErrorReason::ResponseTooLarge => {
+                    McpUpstreamErrorReasonLabel::ResponseTooLarge
+                }
+                McpUpstreamErrorReason::InvalidResponse => {
+                    McpUpstreamErrorReasonLabel::InvalidResponse
+                }
+                McpUpstreamErrorReason::RpcError => McpUpstreamErrorReasonLabel::RpcError,
+                McpUpstreamErrorReason::Credentials => McpUpstreamErrorReasonLabel::Credentials,
+            };
+            state.metrics.record_mcp_upstream_error(reason_label);
+        }
+
         let now = state.clock.now();
         if let Ok(mut tx) = state.storage.begin().await {
             let _ = tx
@@ -281,7 +314,16 @@ pub async fn handle_mcp(
 
     match result.response {
         Some(rpc_resp) => {
-            let mut response = (StatusCode::OK, Json(rpc_resp)).into_response();
+            let status_code = result
+                .http_status
+                .and_then(|code| StatusCode::from_u16(code).ok())
+                .unwrap_or(StatusCode::OK);
+            let mut response = (status_code, Json(rpc_resp)).into_response();
+            if let Some(retry_after) = result.retry_after_secs
+                && let Ok(val) = HeaderValue::from_str(&retry_after.to_string())
+            {
+                response.headers_mut().insert(RETRY_AFTER, val);
+            }
             response
                 .headers_mut()
                 .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));

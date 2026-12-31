@@ -883,6 +883,18 @@ impl AppConfig {
                 .with_context(|| format!("invalid MCP_GATEWAY_MAX_RESPONSE_BYTES value: '{v}'"))?;
             figment = figment.merge(("mcp_gateway.max_response_bytes", parsed));
         }
+        if let Some(v) = non_empty_env("MCP_GATEWAY_TOOL_RATE_LIMIT_PER_MINUTE") {
+            let parsed = v.parse::<u32>().with_context(|| {
+                format!("invalid MCP_GATEWAY_TOOL_RATE_LIMIT_PER_MINUTE value: '{v}'")
+            })?;
+            figment = figment.merge(("mcp_gateway.tool_rate_limit_per_minute", parsed));
+        }
+        if let Some(v) = non_empty_env("MCP_GATEWAY_USER_RATE_LIMIT_PER_MINUTE") {
+            let parsed = v.parse::<u32>().with_context(|| {
+                format!("invalid MCP_GATEWAY_USER_RATE_LIMIT_PER_MINUTE value: '{v}'")
+            })?;
+            figment = figment.merge(("mcp_gateway.user_rate_limit_per_minute", parsed));
+        }
 
         let mut config: Self = figment
             .extract()

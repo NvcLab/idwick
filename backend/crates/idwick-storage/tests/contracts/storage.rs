@@ -3117,4 +3117,185 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
         assert!(tx.delete_mcp_server(srv_b.id).await.unwrap());
         tx.commit().await.unwrap();
     }
+
+    // ------------------------------------------------------------------
+    // Unified MCP Access Bundles (`McpAccessBundleRepo`) &
+    // Per-User Delegated OAuth Connections (`UserMcpConnectionRepo`)
+    // ------------------------------------------------------------------
+    {
+        use idwick_core::domain::{McpAccessBundle, McpAuthType, McpServer, UserMcpConnection};
+        use idwick_core::ids::{McpAccessBundleId, McpServerId, UserMcpConnectionId};
+
+        let gw_now = OffsetDateTime::from_unix_timestamp(1_770_100_000).unwrap();
+        let srv_slug = format!("oauth_srv_{}", &suffix[..8.min(suffix.len())]).to_ascii_lowercase();
+        let bundle_slug_a =
+            format!("bnd_a_{}", &suffix[..8.min(suffix.len())]).to_ascii_lowercase();
+        let bundle_slug_b =
+            format!("bnd_b_{}", &suffix[..8.min(suffix.len())]).to_ascii_lowercase();
+
+        let srv = McpServer {
+            id: McpServerId::new_at(gw_now),
+            slug: srv_slug,
+            name: "Delegated GitHub MCP".to_owned(),
+            upstream_url: "https://github-mcp.example.com/mcp".to_owned(),
+            auth_type: McpAuthType::OauthDelegated,
+            kek_version: None,
+            encrypted_credentials: None,
+            enabled: true,
+            timeout_secs: 30,
+            allowed_roles: vec![],
+            allowed_tools: vec![],
+            denied_tools: vec![],
+            created_at: gw_now,
+            updated_at: gw_now,
+        };
+
+        let bundle_a = McpAccessBundle {
+            id: McpAccessBundleId::new_at(gw_now),
+            slug: bundle_slug_a.clone(),
+            name: "Engineering Read-Only".to_owned(),
+            description: Some("Read-only tools for engineers".to_owned()),
+            enabled: true,
+            server_ids: vec![srv.id],
+            allowed_roles: vec!["user".to_owned()],
+            allowed_user_ids: vec![user.id],
+            allow_tools: vec!["read_*".to_owned()],
+            deny_tools: vec!["delete_*".to_owned()],
+            step_up_tools: vec!["deploy_*".to_owned()],
+            created_at: gw_now,
+            updated_at: gw_now,
+        };
+        let bundle_b = McpAccessBundle {
+            id: McpAccessBundleId::new_at(gw_now + Duration::seconds(1)),
+            slug: bundle_slug_b.clone(),
+            name: "Disabled Bundle".to_owned(),
+            description: None,
+            enabled: false,
+            server_ids: vec![],
+            allowed_roles: vec![],
+            allowed_user_ids: vec![],
+            allow_tools: vec![],
+            deny_tools: vec![],
+            step_up_tools: vec![],
+            created_at: gw_now + Duration::seconds(1),
+            updated_at: gw_now + Duration::seconds(1),
+        };
+
+        let mut tx = storage.begin().await.unwrap();
+        tx.create_mcp_server(&srv).await.unwrap();
+        tx.create_mcp_access_bundle(&bundle_a).await.unwrap();
+        tx.create_mcp_access_bundle(&bundle_b).await.unwrap();
+        tx.commit().await.unwrap();
+
+        // Duplicate bundle slug must return Conflict in its own transaction + rollback.
+        let mut dup_bundle = bundle_b.clone();
+        dup_bundle.id = McpAccessBundleId::new_at(gw_now + Duration::seconds(2));
+        dup_bundle.slug = bundle_slug_a.clone();
+        let mut tx_dup = storage.begin().await.unwrap();
+        assert!(matches!(
+            tx_dup.create_mcp_access_bundle(&dup_bundle).await,
+            Err(CoreError::Conflict(_))
+        ));
+        tx_dup.rollback().await.unwrap();
+
+        let mut tx = storage.begin().await.unwrap();
+        assert_eq!(
+            tx.find_mcp_access_bundle_by_id(bundle_a.id)
+                .await
+                .unwrap()
+                .unwrap(),
+            bundle_a
+        );
+        assert_eq!(
+            tx.find_mcp_access_bundle_by_slug(&bundle_slug_b)
+                .await
+                .unwrap()
+                .unwrap(),
+            bundle_b
+        );
+        let all_bundles = tx.list_mcp_access_bundles().await.unwrap();
+        assert!(all_bundles.iter().any(|b| b.id == bundle_a.id));
+        assert!(all_bundles.iter().any(|b| b.id == bundle_b.id));
+
+        let mut updated_bundle = bundle_a.clone();
+        updated_bundle.name = "Engineering Updated".to_owned();
+        updated_bundle.step_up_tools = vec!["deploy_*".to_owned(), "admin_*".to_owned()];
+        updated_bundle.updated_at = gw_now + Duration::seconds(5);
+        assert!(tx.update_mcp_access_bundle(&updated_bundle).await.unwrap());
+        assert_eq!(
+            tx.find_mcp_access_bundle_by_id(bundle_a.id)
+                .await
+                .unwrap()
+                .unwrap(),
+            updated_bundle
+        );
+
+        // Per-user delegated OAuth connection CRUD + upsert semantics.
+        let conn = UserMcpConnection {
+            id: UserMcpConnectionId::new_at(gw_now),
+            user_id: user.id,
+            mcp_server_id: srv.id,
+            kek_version: 1,
+            encrypted_credentials: vec![10, 20, 30, 40],
+            external_account_label: Some("alice@github".to_owned()),
+            expires_at: Some(gw_now + Duration::hours(1)),
+            created_at: gw_now,
+            updated_at: gw_now,
+        };
+        tx.upsert_user_mcp_connection(&conn).await.unwrap();
+        assert_eq!(
+            tx.find_user_mcp_connection(user.id, srv.id)
+                .await
+                .unwrap()
+                .unwrap(),
+            conn
+        );
+
+        let mut refreshed_conn = conn.clone();
+        refreshed_conn.id = UserMcpConnectionId::new_at(gw_now + Duration::seconds(3));
+        refreshed_conn.encrypted_credentials = vec![50, 60, 70, 80];
+        refreshed_conn.external_account_label = Some("alice-work@github".to_owned());
+        refreshed_conn.updated_at = gw_now + Duration::seconds(3);
+        tx.upsert_user_mcp_connection(&refreshed_conn)
+            .await
+            .unwrap();
+        let after_upsert = tx
+            .find_user_mcp_connection(user.id, srv.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(after_upsert.id, conn.id);
+        assert_eq!(after_upsert.encrypted_credentials, vec![50, 60, 70, 80]);
+        assert_eq!(
+            after_upsert.external_account_label.as_deref(),
+            Some("alice-work@github")
+        );
+
+        let user_conns = tx.list_user_mcp_connections(user.id).await.unwrap();
+        assert_eq!(user_conns.len(), 1);
+        assert_eq!(user_conns[0].mcp_server_id, srv.id);
+
+        assert!(
+            tx.delete_user_mcp_connection(user.id, srv.id)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !tx.delete_user_mcp_connection(user.id, srv.id)
+                .await
+                .unwrap()
+        );
+        assert!(
+            tx.find_user_mcp_connection(user.id, srv.id)
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        assert!(tx.delete_mcp_access_bundle(bundle_a.id).await.unwrap());
+        assert!(!tx.delete_mcp_access_bundle(bundle_a.id).await.unwrap());
+        assert!(tx.delete_mcp_access_bundle(bundle_b.id).await.unwrap());
+        assert!(tx.delete_mcp_server(srv.id).await.unwrap());
+        tx.commit().await.unwrap();
+    }
 }

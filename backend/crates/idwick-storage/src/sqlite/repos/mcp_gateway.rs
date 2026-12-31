@@ -1,11 +1,14 @@
 use async_trait::async_trait;
 use idwick_core::CoreError;
-use idwick_core::domain::McpServer;
-use idwick_core::ids::McpServerId;
-use idwick_core::ports::McpServerRepo;
+use idwick_core::domain::{McpAccessBundle, McpServer, UserMcpConnection};
+use idwick_core::ids::{McpAccessBundleId, McpServerId, UserId};
+use idwick_core::ports::{McpAccessBundleRepo, McpServerRepo, UserMcpConnectionRepo};
 
 use crate::sqlite::SqliteUnitOfWork;
-use crate::sqlite::rows::{McpServerRow, encode_json, map_sqlite_error, to_db_ts};
+use crate::sqlite::rows::{
+    McpAccessBundleRow, McpServerRow, UserMcpConnectionRow, encode_json, map_sqlite_error,
+    to_db_ts, to_db_ts_opt,
+};
 
 #[async_trait]
 impl McpServerRepo for SqliteUnitOfWork {
@@ -150,6 +153,280 @@ impl McpServerRepo for SqliteUnitOfWork {
         .execute(self.conn())
         .await
         .map_err(|err| map_sqlite_error(&err, "delete_mcp_server"))?;
+
+        Ok(res.rows_affected() > 0)
+    }
+}
+
+#[async_trait]
+impl McpAccessBundleRepo for SqliteUnitOfWork {
+    async fn create_mcp_access_bundle(
+        &mut self,
+        bundle: &McpAccessBundle,
+    ) -> Result<(), CoreError> {
+        let server_ids: Vec<String> = bundle
+            .server_ids
+            .iter()
+            .map(|id| id.as_uuid().to_string())
+            .collect();
+        let allowed_user_ids: Vec<String> = bundle
+            .allowed_user_ids
+            .iter()
+            .map(|id| id.as_uuid().to_string())
+            .collect();
+
+        sqlx::query(
+            r#"
+            INSERT INTO mcp_access_bundles (
+                id, slug, name, description, enabled, server_ids, allowed_roles,
+                allowed_user_ids, allow_tools, deny_tools, step_up_tools,
+                created_at, updated_at
+            )
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+            "#,
+        )
+        .bind(bundle.id.as_uuid().to_string())
+        .bind(&bundle.slug)
+        .bind(&bundle.name)
+        .bind(&bundle.description)
+        .bind(i64::from(bundle.enabled))
+        .bind(encode_json(&server_ids)?)
+        .bind(encode_json(&bundle.allowed_roles)?)
+        .bind(encode_json(&allowed_user_ids)?)
+        .bind(encode_json(&bundle.allow_tools)?)
+        .bind(encode_json(&bundle.deny_tools)?)
+        .bind(encode_json(&bundle.step_up_tools)?)
+        .bind(to_db_ts(bundle.created_at)?)
+        .bind(to_db_ts(bundle.updated_at)?)
+        .execute(self.conn())
+        .await
+        .map_err(|err| map_sqlite_error(&err, "create_mcp_access_bundle"))?;
+
+        Ok(())
+    }
+
+    async fn find_mcp_access_bundle_by_id(
+        &mut self,
+        id: McpAccessBundleId,
+    ) -> Result<Option<McpAccessBundle>, CoreError> {
+        let row = sqlx::query_as::<_, McpAccessBundleRow>(
+            r#"
+            SELECT id, slug, name, description, enabled, server_ids, allowed_roles,
+                   allowed_user_ids, allow_tools, deny_tools, step_up_tools,
+                   created_at, updated_at
+            FROM mcp_access_bundles
+            WHERE id = ?1
+            "#,
+        )
+        .bind(id.as_uuid().to_string())
+        .fetch_optional(self.conn())
+        .await
+        .map_err(|err| map_sqlite_error(&err, "find_mcp_access_bundle_by_id"))?;
+
+        row.map(McpAccessBundle::try_from).transpose()
+    }
+
+    async fn find_mcp_access_bundle_by_slug(
+        &mut self,
+        slug: &str,
+    ) -> Result<Option<McpAccessBundle>, CoreError> {
+        let row = sqlx::query_as::<_, McpAccessBundleRow>(
+            r#"
+            SELECT id, slug, name, description, enabled, server_ids, allowed_roles,
+                   allowed_user_ids, allow_tools, deny_tools, step_up_tools,
+                   created_at, updated_at
+            FROM mcp_access_bundles
+            WHERE slug = ?1
+            "#,
+        )
+        .bind(slug)
+        .fetch_optional(self.conn())
+        .await
+        .map_err(|err| map_sqlite_error(&err, "find_mcp_access_bundle_by_slug"))?;
+
+        row.map(McpAccessBundle::try_from).transpose()
+    }
+
+    async fn list_mcp_access_bundles(&mut self) -> Result<Vec<McpAccessBundle>, CoreError> {
+        let rows = sqlx::query_as::<_, McpAccessBundleRow>(
+            r#"
+            SELECT id, slug, name, description, enabled, server_ids, allowed_roles,
+                   allowed_user_ids, allow_tools, deny_tools, step_up_tools,
+                   created_at, updated_at
+            FROM mcp_access_bundles
+            ORDER BY slug ASC, id ASC
+            "#,
+        )
+        .fetch_all(self.conn())
+        .await
+        .map_err(|err| map_sqlite_error(&err, "list_mcp_access_bundles"))?;
+
+        rows.into_iter().map(McpAccessBundle::try_from).collect()
+    }
+
+    async fn update_mcp_access_bundle(
+        &mut self,
+        bundle: &McpAccessBundle,
+    ) -> Result<bool, CoreError> {
+        let server_ids: Vec<String> = bundle
+            .server_ids
+            .iter()
+            .map(|id| id.as_uuid().to_string())
+            .collect();
+        let allowed_user_ids: Vec<String> = bundle
+            .allowed_user_ids
+            .iter()
+            .map(|id| id.as_uuid().to_string())
+            .collect();
+
+        let res = sqlx::query(
+            r#"
+            UPDATE mcp_access_bundles
+            SET slug = ?2,
+                name = ?3,
+                description = ?4,
+                enabled = ?5,
+                server_ids = ?6,
+                allowed_roles = ?7,
+                allowed_user_ids = ?8,
+                allow_tools = ?9,
+                deny_tools = ?10,
+                step_up_tools = ?11,
+                updated_at = ?12
+            WHERE id = ?1
+            "#,
+        )
+        .bind(bundle.id.as_uuid().to_string())
+        .bind(&bundle.slug)
+        .bind(&bundle.name)
+        .bind(&bundle.description)
+        .bind(i64::from(bundle.enabled))
+        .bind(encode_json(&server_ids)?)
+        .bind(encode_json(&bundle.allowed_roles)?)
+        .bind(encode_json(&allowed_user_ids)?)
+        .bind(encode_json(&bundle.allow_tools)?)
+        .bind(encode_json(&bundle.deny_tools)?)
+        .bind(encode_json(&bundle.step_up_tools)?)
+        .bind(to_db_ts(bundle.updated_at)?)
+        .execute(self.conn())
+        .await
+        .map_err(|err| map_sqlite_error(&err, "update_mcp_access_bundle"))?;
+
+        Ok(res.rows_affected() > 0)
+    }
+
+    async fn delete_mcp_access_bundle(&mut self, id: McpAccessBundleId) -> Result<bool, CoreError> {
+        let res = sqlx::query(
+            r#"
+            DELETE FROM mcp_access_bundles
+            WHERE id = ?1
+            "#,
+        )
+        .bind(id.as_uuid().to_string())
+        .execute(self.conn())
+        .await
+        .map_err(|err| map_sqlite_error(&err, "delete_mcp_access_bundle"))?;
+
+        Ok(res.rows_affected() > 0)
+    }
+}
+
+#[async_trait]
+impl UserMcpConnectionRepo for SqliteUnitOfWork {
+    async fn upsert_user_mcp_connection(
+        &mut self,
+        conn: &UserMcpConnection,
+    ) -> Result<(), CoreError> {
+        sqlx::query(
+            r#"
+            INSERT INTO user_mcp_connections (
+                id, user_id, mcp_server_id, kek_version, encrypted_credentials,
+                external_account_label, expires_at, created_at, updated_at
+            )
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+            ON CONFLICT (user_id, mcp_server_id) DO UPDATE
+            SET kek_version = excluded.kek_version,
+                encrypted_credentials = excluded.encrypted_credentials,
+                external_account_label = excluded.external_account_label,
+                expires_at = excluded.expires_at,
+                updated_at = excluded.updated_at
+            "#,
+        )
+        .bind(conn.id.as_uuid().to_string())
+        .bind(conn.user_id.as_uuid().to_string())
+        .bind(conn.mcp_server_id.as_uuid().to_string())
+        .bind(i64::from(conn.kek_version))
+        .bind(&conn.encrypted_credentials)
+        .bind(&conn.external_account_label)
+        .bind(to_db_ts_opt(conn.expires_at)?)
+        .bind(to_db_ts(conn.created_at)?)
+        .bind(to_db_ts(conn.updated_at)?)
+        .execute(self.conn())
+        .await
+        .map_err(|err| map_sqlite_error(&err, "upsert_user_mcp_connection"))?;
+
+        Ok(())
+    }
+
+    async fn find_user_mcp_connection(
+        &mut self,
+        user_id: UserId,
+        mcp_server_id: McpServerId,
+    ) -> Result<Option<UserMcpConnection>, CoreError> {
+        let row = sqlx::query_as::<_, UserMcpConnectionRow>(
+            r#"
+            SELECT id, user_id, mcp_server_id, kek_version, encrypted_credentials,
+                   external_account_label, expires_at, created_at, updated_at
+            FROM user_mcp_connections
+            WHERE user_id = ?1 AND mcp_server_id = ?2
+            "#,
+        )
+        .bind(user_id.as_uuid().to_string())
+        .bind(mcp_server_id.as_uuid().to_string())
+        .fetch_optional(self.conn())
+        .await
+        .map_err(|err| map_sqlite_error(&err, "find_user_mcp_connection"))?;
+
+        row.map(UserMcpConnection::try_from).transpose()
+    }
+
+    async fn list_user_mcp_connections(
+        &mut self,
+        user_id: UserId,
+    ) -> Result<Vec<UserMcpConnection>, CoreError> {
+        let rows = sqlx::query_as::<_, UserMcpConnectionRow>(
+            r#"
+            SELECT id, user_id, mcp_server_id, kek_version, encrypted_credentials,
+                   external_account_label, expires_at, created_at, updated_at
+            FROM user_mcp_connections
+            WHERE user_id = ?1
+            ORDER BY created_at ASC, id ASC
+            "#,
+        )
+        .bind(user_id.as_uuid().to_string())
+        .fetch_all(self.conn())
+        .await
+        .map_err(|err| map_sqlite_error(&err, "list_user_mcp_connections"))?;
+
+        rows.into_iter().map(UserMcpConnection::try_from).collect()
+    }
+
+    async fn delete_user_mcp_connection(
+        &mut self,
+        user_id: UserId,
+        mcp_server_id: McpServerId,
+    ) -> Result<bool, CoreError> {
+        let res = sqlx::query(
+            r#"
+            DELETE FROM user_mcp_connections
+            WHERE user_id = ?1 AND mcp_server_id = ?2
+            "#,
+        )
+        .bind(user_id.as_uuid().to_string())
+        .bind(mcp_server_id.as_uuid().to_string())
+        .execute(self.conn())
+        .await
+        .map_err(|err| map_sqlite_error(&err, "delete_user_mcp_connection"))?;
 
         Ok(res.rows_affected() > 0)
     }

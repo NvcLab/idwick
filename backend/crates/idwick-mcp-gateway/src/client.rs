@@ -3,11 +3,28 @@ use std::time::Duration;
 use idwick_core::domain::McpServer;
 use idwick_core::secrets::{ExposeSecret, SecretString};
 use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderName, HeaderValue};
+use serde::Deserialize;
 use serde_json::{Value, json};
 
 use crate::error::McpGatewayError;
 use crate::protocol::{JSONRPC_VERSION, JsonRpcResponse};
 use crate::ssrf::{build_pinned_client, resolve_and_validate_upstream_url};
+
+/// Refreshed OAuth 2.0 token response returned by an upstream token endpoint.
+pub struct RefreshedOAuthToken {
+    pub access_token: SecretString,
+    pub refresh_token: Option<SecretString>,
+    pub expires_in: Option<i64>,
+}
+
+#[derive(Deserialize)]
+struct OAuthTokenResponse {
+    access_token: String,
+    #[serde(default)]
+    refresh_token: Option<String>,
+    #[serde(default)]
+    expires_in: Option<i64>,
+}
 
 /// Streamable HTTP JSON-RPC 2.0 client for calling registered upstream MCP servers.
 #[derive(Debug, Clone)]
@@ -139,6 +156,90 @@ impl UpstreamMcpClient {
         }
 
         Ok(rpc_response.result.unwrap_or_else(|| json!({})))
+    }
+
+    /// Refreshes a per-user delegated OAuth 2.0 access token via `grant_type=refresh_token`
+    /// with full SSRF validation + DNS pinning and bounded response size.
+    pub async fn refresh_oauth_token(
+        &self,
+        token_url: &str,
+        refresh_token: &SecretString,
+        client_id: Option<&str>,
+        client_secret: Option<&SecretString>,
+    ) -> Result<RefreshedOAuthToken, McpGatewayError> {
+        let (parsed_url, addrs) =
+            resolve_and_validate_upstream_url(token_url, self.allow_private_upstreams).await?;
+        let host = parsed_url
+            .host_str()
+            .ok_or_else(|| McpGatewayError::InvalidUrl("token_url has no host".into()))?;
+
+        let timeout_secs = u64::from(self.default_timeout_secs.max(1));
+        let client = build_pinned_client(host, &addrs, Duration::from_secs(timeout_secs))?;
+
+        let mut form: Vec<(&str, String)> = vec![
+            ("grant_type", "refresh_token".to_owned()),
+            ("refresh_token", refresh_token.expose_secret().to_owned()),
+        ];
+        if let Some(cid) = client_id.filter(|s| !s.is_empty()) {
+            form.push(("client_id", cid.to_owned()));
+        }
+        if let Some(csec) = client_secret {
+            form.push(("client_secret", csec.expose_secret().to_owned()));
+        }
+
+        let mut response = client
+            .post(parsed_url)
+            .header(ACCEPT, HeaderValue::from_static("application/json"))
+            .form(&form)
+            .send()
+            .await
+            .map_err(|err| {
+                if err.is_timeout() {
+                    McpGatewayError::UpstreamTimeout(timeout_secs)
+                } else {
+                    McpGatewayError::UpstreamTransport(format!(
+                        "OAuth token refresh request failed: {}",
+                        err.without_url()
+                    ))
+                }
+            })?;
+
+        let status = response.status();
+        if !status.is_success() {
+            return Err(McpGatewayError::Credentials(format!(
+                "OAuth token refresh endpoint returned HTTP {}",
+                status.as_u16()
+            )));
+        }
+
+        let mut body = Vec::new();
+        while let Some(chunk) = response.chunk().await.map_err(|err| {
+            if err.is_timeout() {
+                McpGatewayError::UpstreamTimeout(timeout_secs)
+            } else {
+                McpGatewayError::UpstreamTransport("failed reading OAuth refresh response".into())
+            }
+        })? {
+            if body.len().saturating_add(chunk.len()) > self.max_response_bytes {
+                return Err(McpGatewayError::ResponseTooLarge(self.max_response_bytes));
+            }
+            body.extend_from_slice(&chunk);
+        }
+
+        let parsed: OAuthTokenResponse = serde_json::from_slice(&body).map_err(|_| {
+            McpGatewayError::Credentials("malformed OAuth token refresh response".into())
+        })?;
+        if parsed.access_token.is_empty() {
+            return Err(McpGatewayError::Credentials(
+                "OAuth token refresh returned empty access_token".into(),
+            ));
+        }
+
+        Ok(RefreshedOAuthToken {
+            access_token: SecretString::from(parsed.access_token),
+            refresh_token: parsed.refresh_token.map(SecretString::from),
+            expires_in: parsed.expires_in,
+        })
     }
 }
 
