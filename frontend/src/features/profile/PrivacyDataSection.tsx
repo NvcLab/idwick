@@ -28,6 +28,7 @@ import { ProblemAlert } from '@/components/ProblemAlert'
 import { StepUpDialog } from '@/components/security/StepUpDialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { FieldHelp } from '@/components/ui/field-help'
 import {
   Dialog,
   DialogContent,
@@ -167,8 +168,12 @@ export function PrivacyDataSection({ profile }: PrivacyDataSectionProps) {
       <section className="rounded-xl border bg-card p-5 sm:p-6 flex flex-col gap-4 min-w-0">
         <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 min-w-0">
           <div className="flex flex-col gap-1 min-w-0">
-            <h2 className="text-base font-semibold tracking-tight">
-              {t('profile.privacy.exportTitle')}
+            <h2 className="flex items-center gap-2 text-base font-semibold tracking-tight">
+              <span>{t('profile.privacy.exportTitle')}</span>
+              <FieldHelp
+                label={t('profile.help.gdprExportLabel')}
+                content={t('profile.help.gdprExport')}
+              />
             </h2>
             <p className="text-sm text-muted-foreground text-pretty">
               {t('profile.privacy.exportDesc')}

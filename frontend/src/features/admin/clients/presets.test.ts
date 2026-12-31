@@ -117,7 +117,7 @@ describe('buildClientFormValuesFromRenderedPreset & filterPresets', () => {
       values.redirect_uris,
       'https://photos.example.com/auth/login\napp.immich:///oauth-callback',
     )
-    assert.equal(values.allowed_scopes, 'openid profile email')
+    assert.deepEqual(values.allowed_scopes, ['openid', 'profile', 'email'])
   })
 
   it('filters presets across name, id, category, and description', () => {

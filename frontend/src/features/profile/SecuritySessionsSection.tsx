@@ -26,6 +26,7 @@ import { CopyButton } from '@/components/motion/MotionPrimitives'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { FieldHelp } from '@/components/ui/field-help'
 import { Separator } from '@/components/ui/separator'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -426,7 +427,13 @@ export function SecuritySessionsSection() {
       <div className="rounded-xl border bg-card overflow-hidden min-w-0">
         <div className="p-4 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="min-w-0">
-            <h2 className="text-base font-semibold tracking-tight">{t('profile.sessionsTitle')}</h2>
+            <h2 className="flex items-center gap-2 text-base font-semibold tracking-tight">
+              <span>{t('profile.sessionsTitle')}</span>
+              <FieldHelp
+                label={t('profile.help.activeSessionsLabel')}
+                content={t('profile.help.activeSessions')}
+              />
+            </h2>
             <p className="mt-1 text-xs text-muted-foreground text-pretty">
               {t('profile.sessionsDesc')}
             </p>

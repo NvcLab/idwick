@@ -12,7 +12,7 @@ export interface PresetFormInitialValues {
   signing_algorithm: SigningAlgorithm
   redirect_uris: string
   post_logout_redirect_uris: string
-  allowed_scopes: string
+  allowed_scopes: string[]
   backchannel_logout_uri: string
   backchannel_logout_session_required: boolean
   require_pushed_authorization_requests: boolean
@@ -186,7 +186,9 @@ export function buildClientFormValuesFromRenderedPreset(
     signing_algorithm: normalizeSigningAlgorithm(rendered.signing_algorithm),
     redirect_uris: rendered.redirect_uris.join('\n'),
     post_logout_redirect_uris: rendered.post_logout_redirect_uris.join('\n'),
-    allowed_scopes: rendered.allowed_scopes.join(' '),
+    allowed_scopes: Array.from(
+      new Set(rendered.allowed_scopes.map((s) => s.trim()).filter(Boolean)),
+    ),
     backchannel_logout_uri: '',
     backchannel_logout_session_required: false,
     require_pushed_authorization_requests: false,
