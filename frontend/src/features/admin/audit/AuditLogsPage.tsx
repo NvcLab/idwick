@@ -1,12 +1,12 @@
 import { useCallback, useMemo, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { AnimatePresence } from 'motion/react'
 import * as m from 'motion/react-m'
-import { Activity, ChevronRight, Filter, RefreshCw, UserSearch, X } from 'lucide-react'
+import { Activity, ChevronRight, Filter, RefreshCw, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useSearchParams } from 'react-router'
 import { normalizeApiError, type AuditLogEntryDto } from '@/api/client'
-import { listAuditLogs } from '@/api/generated'
+import { listAuditLogs, listUsers } from '@/api/generated'
 import { DataTable, type DataTableColumnDef } from '@/components/data-table/DataTable'
 import { DataTablePagination } from '@/components/data-table/DataTablePagination'
 import { AuditEventBadge } from '@/components/feedback/AuditEventBadge'
@@ -16,9 +16,26 @@ import { FadeIn } from '@/components/motion/MotionPrimitives'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
+import {
+  Combobox,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxGroup,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxLabel,
+  ComboboxList,
+  ComboboxSeparator,
+} from '@/components/ui/combobox'
+import { FieldHelp } from '@/components/ui/field-help'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { AuditEventDialog } from '@/features/admin/audit/AuditEventDialog'
+import {
+  filterAuditEventCategories,
+  formatUserOptionLabel,
+  isKnownAuditEvent,
+  isUuidLike,
+} from '@/features/admin/audit/audit-filter-utils'
 import { formatDateTime, formatRelativeTime } from '@/lib/format'
 
 const PAGE_LIMIT = 25
@@ -34,11 +51,42 @@ export function AuditLogsPage() {
   // Track user draft edits separately from URL params to avoid sync-in-effect cascades
   const [draftEventType, setDraftEventType] = useState<string | null>(null)
   const [draftUserId, setDraftUserId] = useState<string | null>(null)
+  const [userComboboxOpen, setUserComboboxOpen] = useState(false)
   const [offset, setOffset] = useState(0)
   const [selectedEvent, setSelectedEvent] = useState<AuditLogEntryDto | null>(null)
 
   const eventTypeInput = draftEventType ?? urlEventType
   const userIdInput = draftUserId ?? urlUserId
+
+  const userSearchQuery = userIdInput.trim()
+  const usersQuery = useQuery({
+    queryKey: ['admin-audit-user-search', userSearchQuery],
+    enabled: userComboboxOpen || Boolean(userSearchQuery && !isUuidLike(userSearchQuery)),
+    placeholderData: keepPreviousData,
+    staleTime: 30_000,
+    queryFn: async ({ signal }) => {
+      const res = await listUsers(
+        {
+          q: userSearchQuery && !isUuidLike(userSearchQuery) ? userSearchQuery : undefined,
+          limit: 10,
+          offset: 0,
+        },
+        { signal },
+      )
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
+      }
+      return res.data.users
+    },
+  })
+
+  const filteredEventGroups = useMemo(
+    () => filterAuditEventCategories(eventTypeInput, t),
+    [eventTypeInput, t],
+  )
+  const showCustomEventOption =
+    Boolean(eventTypeInput.trim()) && !isKnownAuditEvent(eventTypeInput)
+  const matchedUsers = usersQuery.data ?? []
 
   const applyFilters = useCallback(
     (nextEventType: string, nextUserId: string) => {
@@ -207,6 +255,13 @@ export function AuditLogsPage() {
 
       {/* Interactive Filter Card */}
       <div className="rounded-xl border bg-card p-3.5 flex flex-col gap-3 min-w-0">
+        <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+          <span>{t('admin.audit.filtersTitle')}</span>
+          <FieldHelp
+            label={t('admin.audit.eventFilterHelpLabel')}
+            content={t('admin.audit.eventFilterHelp')}
+          />
+        </div>
         <form
           className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-stretch sm:items-center"
           onSubmit={(event) => {
@@ -214,50 +269,141 @@ export function AuditLogsPage() {
             applyFilters(eventTypeInput, userIdInput)
           }}
         >
-          <div className="relative lg:col-span-5 min-w-0">
-            <Filter
-              className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground"
-              aria-hidden="true"
-            />
-            <Input
-              value={eventTypeInput}
-              onChange={(e) => setDraftEventType(e.target.value)}
-              placeholder={t('admin.audit.eventFilterPlaceholder')}
-              className="ps-8 pe-7 h-10 sm:h-9 font-mono text-xs"
-            />
-            {eventTypeInput ? (
-              <button
-                type="button"
-                aria-label={t('common.clear')}
-                onClick={() => applyFilters('', urlUserId)}
-                className="absolute end-2 top-1/2 -translate-y-1/2 rounded-sm p-0.5 text-muted-foreground hover:text-foreground"
-              >
-                <X className="size-3.5" aria-hidden="true" />
-              </button>
-            ) : null}
+          <div className="lg:col-span-5 min-w-0">
+            <Combobox
+              value={eventTypeInput || null}
+              inputValue={eventTypeInput}
+              filter={null}
+              onInputValueChange={(next) => setDraftEventType(next)}
+              onValueChange={(next) => {
+                if (typeof next === 'string') {
+                  applyFilters(next, userIdInput)
+                } else if (next === null) {
+                  applyFilters('', urlUserId)
+                }
+              }}
+            >
+              <ComboboxInput
+                placeholder={t('admin.audit.eventFilterPlaceholder')}
+                showClear={Boolean(eventTypeInput)}
+                className="w-full h-10 sm:h-9 font-mono text-xs"
+              />
+              <ComboboxContent>
+                <ComboboxList>
+                  {filteredEventGroups.map((group, idx) => (
+                    <div key={group.id}>
+                      {idx > 0 ? <ComboboxSeparator /> : null}
+                      <ComboboxGroup>
+                        <ComboboxLabel>{t(group.labelKey)}</ComboboxLabel>
+                        {group.events.map((ev) => (
+                          <ComboboxItem key={ev.value} value={ev.value}>
+                            <div className="flex flex-col min-w-0">
+                              <span className="text-xs font-medium truncate">
+                                {t(ev.labelKey)}
+                              </span>
+                              <span
+                                dir="ltr"
+                                translate="no"
+                                className="font-mono text-[11px] text-muted-foreground truncate"
+                              >
+                                {ev.value}
+                              </span>
+                            </div>
+                          </ComboboxItem>
+                        ))}
+                      </ComboboxGroup>
+                    </div>
+                  ))}
+                  {showCustomEventOption ? (
+                    <>
+                      {filteredEventGroups.length > 0 ? <ComboboxSeparator /> : null}
+                      <ComboboxGroup>
+                        <ComboboxLabel>{t('admin.audit.customEventGroup')}</ComboboxLabel>
+                        <ComboboxItem value={eventTypeInput.trim()}>
+                          <span className="text-xs">
+                            {t('admin.audit.useCustomEvent', { value: eventTypeInput.trim() })}
+                          </span>
+                        </ComboboxItem>
+                      </ComboboxGroup>
+                    </>
+                  ) : null}
+                  {filteredEventGroups.length === 0 && !showCustomEventOption ? (
+                    <ComboboxEmpty>{t('admin.audit.noMatchingEvents')}</ComboboxEmpty>
+                  ) : null}
+                </ComboboxList>
+              </ComboboxContent>
+            </Combobox>
           </div>
 
-          <div className="relative lg:col-span-4 min-w-0">
-            <UserSearch
-              className="pointer-events-none absolute start-3 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground"
-              aria-hidden="true"
-            />
-            <Input
-              value={userIdInput}
-              onChange={(e) => setDraftUserId(e.target.value)}
-              placeholder={t('admin.audit.userFilterPlaceholder')}
-              className="ps-8 pe-7 h-10 sm:h-9 font-mono text-xs"
-            />
-            {userIdInput ? (
-              <button
-                type="button"
-                aria-label={t('common.clear')}
-                onClick={() => applyFilters(urlEventType, '')}
-                className="absolute end-2 top-1/2 -translate-y-1/2 rounded-sm p-0.5 text-muted-foreground hover:text-foreground"
-              >
-                <X className="size-3.5" aria-hidden="true" />
-              </button>
-            ) : null}
+          <div className="lg:col-span-4 min-w-0">
+            <Combobox
+              value={userIdInput || null}
+              inputValue={userIdInput}
+              filter={null}
+              onOpenChange={setUserComboboxOpen}
+              onInputValueChange={(next) => setDraftUserId(next)}
+              onValueChange={(next) => {
+                if (typeof next === 'string') {
+                  applyFilters(eventTypeInput, next)
+                } else if (next === null) {
+                  applyFilters(urlEventType, '')
+                }
+              }}
+            >
+              <ComboboxInput
+                placeholder={t('admin.audit.userFilterPlaceholder')}
+                showClear={Boolean(userIdInput)}
+                className="w-full h-10 sm:h-9 font-mono text-xs"
+              />
+              <ComboboxContent>
+                <ComboboxList>
+                  {matchedUsers.length > 0 ? (
+                    <ComboboxGroup>
+                      <ComboboxLabel>{t('admin.audit.matchingUsers')}</ComboboxLabel>
+                      {matchedUsers.map((user) => {
+                        const formatted = formatUserOptionLabel(user)
+                        return (
+                          <ComboboxItem key={user.id} value={user.id}>
+                            <div className="flex flex-col min-w-0">
+                              <span className="text-xs font-medium truncate">
+                                {formatted.primary}
+                              </span>
+                              <span
+                                dir="ltr"
+                                translate="no"
+                                className="font-mono text-[11px] text-muted-foreground truncate"
+                              >
+                                {formatted.secondary}
+                              </span>
+                            </div>
+                          </ComboboxItem>
+                        )
+                      })}
+                    </ComboboxGroup>
+                  ) : null}
+                  {userSearchQuery && isUuidLike(userSearchQuery) ? (
+                    <>
+                      {matchedUsers.length > 0 ? <ComboboxSeparator /> : null}
+                      <ComboboxGroup>
+                        <ComboboxLabel>{t('admin.audit.directUuidGroup')}</ComboboxLabel>
+                        <ComboboxItem value={userSearchQuery}>
+                          <span className="font-mono text-xs truncate" dir="ltr" translate="no">
+                            {userSearchQuery}
+                          </span>
+                        </ComboboxItem>
+                      </ComboboxGroup>
+                    </>
+                  ) : null}
+                  {matchedUsers.length === 0 && !isUuidLike(userSearchQuery) ? (
+                    <ComboboxEmpty>
+                      {usersQuery.isFetching
+                        ? t('common.loading')
+                        : t('admin.audit.noMatchingUsers')}
+                    </ComboboxEmpty>
+                  ) : null}
+                </ComboboxList>
+              </ComboboxContent>
+            </Combobox>
           </div>
 
           <div className="flex items-center gap-2 sm:col-span-2 lg:col-span-3 lg:justify-end">

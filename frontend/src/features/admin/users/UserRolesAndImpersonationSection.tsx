@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Copy, Plus, ShieldAlert, UserCheck, X } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
@@ -18,6 +18,15 @@ import {
 } from '@/api/generated'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import {
+  Combobox,
+  ComboboxContent,
+  ComboboxEmpty,
+  ComboboxInput,
+  ComboboxItem,
+  ComboboxList,
+} from '@/components/ui/combobox'
+import { FieldHelp } from '@/components/ui/field-help'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -28,6 +37,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Separator } from '@/components/ui/separator'
+import { buildRoleSuggestions } from '@/features/admin/users/role-utils'
 import { clearSessionQueries } from '@/hooks/useProfile'
 import { useBranding } from '@/lib/branding-context'
 
@@ -207,7 +217,16 @@ export function UserRolesAndImpersonationSection({
   })
 
   const clients = clientsQuery.data ?? []
-  const roles = rolesQuery.data ?? []
+  const roles = useMemo(() => rolesQuery.data ?? [], [rolesQuery.data])
+
+  const roleSuggestions = useMemo(
+    () => buildRoleSuggestions(roles, selectedClientId, roleName),
+    [roles, selectedClientId, roleName],
+  )
+  const trimmedRoleName = roleName.trim()
+  const hasExactRoleSuggestion = roleSuggestions.some(
+    (s) => s.value.toLowerCase() === trimmedRoleName.toLowerCase(),
+  )
 
   return (
     <div className="flex flex-col gap-5">
@@ -216,9 +235,15 @@ export function UserRolesAndImpersonationSection({
       {/* Per-client RBAC roles */}
       <div className="flex flex-col gap-3">
         <div className="flex items-center justify-between">
-          <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-            {t('admin.users.clientRolesTitle')}
-          </h3>
+          <div className="flex items-center gap-1.5">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              {t('admin.users.clientRolesTitle')}
+            </h3>
+            <FieldHelp
+              label={t('admin.users.clientRolesHelpLabel')}
+              content={t('admin.users.clientRolesHelp')}
+            />
+          </div>
           <Badge variant="outline" className="text-[11px]">
             {roles.length}
           </Badge>
@@ -266,12 +291,52 @@ export function UserRolesAndImpersonationSection({
               ))}
             </SelectContent>
           </Select>
-          <Input
-            value={roleName}
-            onChange={(e) => setRoleName(e.target.value)}
-            placeholder={t('admin.users.roleNamePlaceholder')}
-            className="h-8 text-xs font-mono"
-          />
+          <Combobox
+            value={roleName || null}
+            inputValue={roleName}
+            filter={null}
+            onInputValueChange={(next) => setRoleName(next)}
+            onValueChange={(next) => {
+              if (typeof next === 'string') setRoleName(next)
+              else if (next === null) setRoleName('')
+            }}
+          >
+            <ComboboxInput
+              placeholder={t('admin.users.roleNamePlaceholder')}
+              showClear={Boolean(roleName)}
+              className="w-full h-8 text-xs font-mono"
+            />
+            <ComboboxContent>
+              <ComboboxList>
+                {roleSuggestions.map((suggestion) => (
+                  <ComboboxItem key={suggestion.value} value={suggestion.value}>
+                    <div className="flex items-center justify-between gap-2 w-full min-w-0">
+                      <span dir="ltr" translate="no" className="font-mono text-xs truncate">
+                        {suggestion.value}
+                      </span>
+                      <span className="text-[10px] text-muted-foreground shrink-0">
+                        {suggestion.source === 'client'
+                          ? t('admin.users.roleSourceClient')
+                          : suggestion.source === 'common'
+                            ? t('admin.users.roleSourceCommon')
+                            : t('admin.users.roleSourceOther')}
+                      </span>
+                    </div>
+                  </ComboboxItem>
+                ))}
+                {trimmedRoleName && !hasExactRoleSuggestion ? (
+                  <ComboboxItem value={trimmedRoleName}>
+                    <span className="text-xs">
+                      {t('admin.users.createCustomRole', { role: trimmedRoleName })}
+                    </span>
+                  </ComboboxItem>
+                ) : null}
+                {roleSuggestions.length === 0 && !trimmedRoleName ? (
+                  <ComboboxEmpty>{t('admin.users.noRoleSuggestions')}</ComboboxEmpty>
+                ) : null}
+              </ComboboxList>
+            </ComboboxContent>
+          </Combobox>
           <Button
             type="button"
             size="sm"
@@ -296,6 +361,10 @@ export function UserRolesAndImpersonationSection({
               <h3 className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                 {t('impersonation.admin.title')}
               </h3>
+              <FieldHelp
+                label={t('impersonation.admin.helpLabel')}
+                content={t('impersonation.admin.help')}
+              />
               <Badge variant="outline" className="text-[10px] font-mono">
                 {impMode}
               </Badge>

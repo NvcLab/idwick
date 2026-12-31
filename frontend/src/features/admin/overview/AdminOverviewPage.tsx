@@ -2,13 +2,16 @@ import { useMemo, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import {
   Activity,
+  AlertTriangle,
   AppWindow,
   BarChart3,
   Bot,
+  CheckCircle2,
   ChevronRight,
   Eye,
   KeyRound,
   Settings,
+  ShieldCheck,
   Ticket,
   Users,
   Webhook,
@@ -20,16 +23,23 @@ import {
   type AuditLogEntryDto,
   type WorkspaceSummaryResponse,
 } from '@/api/client'
-import { getWorkspaceSummary } from '@/api/generated'
+import {
+  getAdminEmailSmtp,
+  getAdminGovernanceSettings,
+  getWorkspaceSummary,
+} from '@/api/generated'
 import { AuditEventBadge } from '@/components/feedback/AuditEventBadge'
 import { EmptyState } from '@/components/feedback/EmptyState'
 import { MetricTile, PageHeader, SectionCard } from '@/components/layout/PagePrimitives'
 import { CopyButton, FadeIn } from '@/components/motion/MotionPrimitives'
 import { ProblemAlert } from '@/components/ProblemAlert'
+import { Badge } from '@/components/ui/badge'
 import { buttonVariants } from '@/components/ui/button'
+import { FieldHelp } from '@/components/ui/field-help'
 import { Skeleton } from '@/components/ui/skeleton'
 import { AuditEventDialog } from '@/features/admin/audit/AuditEventDialog'
 import { AdminAuditChart } from '@/features/admin/overview/AdminAuditChart'
+import { evaluateProductionReadiness } from '@/features/admin/overview/readiness-utils'
 import { useClipboard } from '@/hooks/useClipboard'
 import { useBranding } from '@/lib/branding-context'
 import { formatDateTime, formatRelativeTime } from '@/lib/format'
@@ -72,8 +82,51 @@ export function AdminOverviewPage() {
     },
   })
 
+  const smtpQuery = useQuery({
+    queryKey: ['admin-email-smtp'],
+    staleTime: 60_000,
+    queryFn: async ({ signal }) => {
+      const res = await getAdminEmailSmtp({ signal })
+      if (res.status !== 200) return null
+      return res.data
+    },
+  })
+
+  const governanceQuery = useQuery({
+    queryKey: ['admin-governance-settings'],
+    staleTime: 60_000,
+    queryFn: async ({ signal }) => {
+      const res = await getAdminGovernanceSettings({ signal })
+      if (res.status !== 200) return null
+      return res.data
+    },
+  })
+
   const platform = summaryQuery.data?.platform ?? null
   const summaryError = summaryQuery.error ? normalizeApiError(summaryQuery.error) : null
+
+  const readiness = useMemo(
+    () =>
+      evaluateProductionReadiness({
+        issuer: config.issuer,
+        smtpEnabled: smtpQuery.data?.enabled ?? null,
+        passkeysEnabled: config.passkeys_enabled,
+        stepUpEnabled: platform?.step_up_enabled ?? false,
+        securityAlertsEnabled: governanceQuery.data?.security_alerts_enabled ?? null,
+        antiAbuseProvider: config.anti_abuse?.provider ?? 'none',
+        impersonationMode: platform?.impersonation_mode ?? config.impersonation_mode ?? 'disabled',
+      }),
+    [
+      config.issuer,
+      config.passkeys_enabled,
+      config.anti_abuse?.provider,
+      config.impersonation_mode,
+      smtpQuery.data?.enabled,
+      platform?.step_up_enabled,
+      platform?.impersonation_mode,
+      governanceQuery.data?.security_alerts_enabled,
+    ],
+  )
 
   const filteredEntries = useMemo(
     () =>
@@ -222,6 +275,72 @@ export function AdminOverviewPage() {
               />
             </div>
           ))}
+        </div>
+      </SectionCard>
+
+      {/* Production Readiness Checklist */}
+      <SectionCard
+        title={t('admin.overview.readiness.title')}
+        description={t('admin.overview.readiness.subtitle')}
+        icon={ShieldCheck}
+        headerActions={
+          <Badge
+            variant={readiness.passedCount === readiness.totalCount ? 'default' : 'secondary'}
+            className="font-mono text-xs tabular-nums"
+          >
+            {readiness.passedCount}/{readiness.totalCount}
+          </Badge>
+        }
+      >
+        <div className="divide-y divide-border/70">
+          {readiness.checks.map((check) => {
+            const passed = check.status === 'pass'
+            return (
+              <div
+                key={check.id}
+                className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 min-w-0"
+              >
+                <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                  {passed ? (
+                    <CheckCircle2
+                      className="size-4 shrink-0 text-success mt-0.5"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <AlertTriangle
+                      className="size-4 shrink-0 text-amber-500 mt-0.5"
+                      aria-hidden="true"
+                    />
+                  )}
+                  <div className="flex flex-col gap-0.5 min-w-0">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="text-xs font-medium text-foreground">
+                        {t(check.titleKey)}
+                      </span>
+                      <FieldHelp
+                        label={t(check.titleKey)}
+                        content={t(check.helpKey)}
+                      />
+                    </div>
+                    <p className="text-xs text-muted-foreground">{t(check.statusKey)}</p>
+                  </div>
+                </div>
+                {!passed ? (
+                  <Link
+                    to={check.actionTo}
+                    className={buttonVariants({ size: 'sm', variant: 'outline' })}
+                  >
+                    {t(check.actionLabelKey)}
+                    <ChevronRight className="size-3.5 rtl:rotate-180" aria-hidden="true" />
+                  </Link>
+                ) : (
+                  <Badge variant="outline" className="text-[11px] text-success border-success/30">
+                    {t('admin.overview.readiness.readyBadge')}
+                  </Badge>
+                )}
+              </div>
+            )
+          })}
         </div>
       </SectionCard>
 

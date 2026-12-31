@@ -973,7 +973,18 @@
       "testTitle": "Отправить тестовое письмо",
       "testHint": "Проверьте подключение к SMTP с текущими активными настройками.",
       "sendTest": "Отправить тест",
-      "testSent": "Тестовое письмо отправлено на {{email}}."
+      "testSent": "Тестовое письмо отправлено на {{email}}.",
+      "presetsLabel": "Быстрые пресеты провайдеров",
+      "presets": {
+        "resend": "Resend",
+        "postmark": "Postmark",
+        "awsSes": "AWS SES",
+        "mailgun": "Mailgun",
+        "googleWorkspace": "Google Workspace",
+        "custom": "Свой сервер"
+      },
+      "tlsHelpLabel": "О режимах TLS для SMTP",
+      "tlsHelp": "STARTTLS (порт 587) повышает соединение до TLS и рекомендуется для большинства провайдеров. SMTPS (порт 465) использует TLS с первого пакета. Режим без TLS подходит только для локального Mailpit."
     },
     "overview": {
       "manageClients": "Клиенты OIDC",
@@ -996,7 +1007,45 @@
       "chartEventsLabel": "События",
       "contextColumn": "Контекст",
       "inspectEvent": "Подробности события",
-      "emptyFiltered": "Нет недавних событий по выбранному фильтру."
+      "emptyFiltered": "Нет недавних событий по выбранному фильтру.",
+      "readiness": {
+        "title": "Чек-лист готовности к продакшену",
+        "subtitle": "Текущее состояние безопасности и конфигурации на основе активных настроек.",
+        "configure": "Настроить",
+        "readyBadge": "Готово",
+        "checks": {
+          "httpsIssuer": {
+            "title": "HTTPS Issuer и гигиена ключей",
+            "pass": "Issuer URL использует HTTPS для OIDC discovery и подписи токенов.",
+            "warn": "Issuer URL не использует HTTPS. В продакшене включите TLS для защиты кук, токенов и ключей KEK.",
+            "help": "OIDC требует HTTPS issuer в продакшене, чтобы Secure-куки, PKCE-колбэки и ключевой материал JWKS/KEK не передавались по незашифрованному HTTP."
+          },
+          "smtp": {
+            "title": "Исходящий SMTP настроен",
+            "pass": "Отправка SMTP включена для Magic Link, OTP и уведомлений безопасности.",
+            "warn": "Отправка SMTP отключена. Настройте релей для кодов подтверждения и оповещений о входе.",
+            "help": "Необходим для подтверждения почты, беспарольного входа (Magic Link / Email OTP) и уведомлений о входе с новых устройств."
+          },
+          "mfaPasskeys": {
+            "title": "MFA и Passkeys активны",
+            "pass": "Включены Passkeys или повторное подтверждение (step-up) для критичных действий.",
+            "warn": "Passkeys и step-up отключены. Включите усиленные факторы аутентификации.",
+            "help": "WebAuthn Passkeys и step-up аутентификация защищают чувствительные операции — изменение настроек безопасности и управление токенами."
+          },
+          "geoipAlerts": {
+            "title": "Уведомления о входе и GeoIP",
+            "pass": "Оповещения о входе с новых устройств и IP-адресов включены.",
+            "warn": "Оповещения о входе отключены. Включите их в настройках управления для контроля аномалий.",
+            "help": "Уведомляет пользователей о входе с незнакомого устройства или IP (с определением города и страны через GeoIP при подключённой базе GeoLite2)."
+          },
+          "adminPosture": {
+            "title": "Безопасность админки и анти-абьюз",
+            "pass": "Активны step-up, защита от злоупотреблений и безопасный режим имперсонации.",
+            "warn": "Проверьте step-up, анти-абьюз провайдер и политику имперсонации перед публикацией.",
+            "help": "Объединяет step-up аутентификацию, защиту от ботов (PoW/Turnstile) и запрет прямой имперсонации без согласия для публичных инсталляций."
+          }
+        }
+      }
     },
     "clients": {
       "title": "OIDC-клиенты",
@@ -1200,9 +1249,16 @@
       },
       "passkeyCount": "Passkeys: {{count}}",
       "clientRolesTitle": "Роли RBAC по клиентам",
+      "clientRolesHelpLabel": "О ролях RBAC по клиентам",
+      "clientRolesHelp": "Назначает роли для конкретного приложения в OIDC-токенах (например admin, editor, viewer), не меняя глобальную роль администратора idwick.",
       "noClientRoles": "Роли по клиентам ещё не назначены.",
       "selectClientPlaceholder": "Выберите клиента…",
-      "roleNamePlaceholder": "напр. billing_admin",
+      "roleNamePlaceholder": "Выберите или введите роль…",
+      "roleSourceClient": "назначена",
+      "roleSourceCommon": "базовая",
+      "roleSourceOther": "другой клиент",
+      "createCustomRole": "Создать роль «{{role}}»",
+      "noRoleSuggestions": "Введите название роли для выдачи.",
       "grantRoleButton": "Выдать",
       "revokeClientRole": "Отозвать роль",
       "clientRoleGranted": "Роль клиента назначена.",
@@ -1224,8 +1280,61 @@
       "ipColumn": "IP-адрес",
       "userAgent": "User Agent",
       "metadata": "Метаданные события",
-      "eventFilterPlaceholder": "Тип события (напр. login.success)",
-      "userFilterPlaceholder": "ID пользователя (UUID)",
+      "filtersTitle": "Фильтр событий аудита",
+      "eventFilterHelpLabel": "О типах событий аудита",
+      "eventFilterHelp": "Типы событий используют формат domain.action (например auth.login.succeeded или oidc.token_issued). Выберите событие из сгруппированного списка или введите произвольный код.",
+      "eventFilterPlaceholder": "Поиск или выбор типа события…",
+      "userFilterPlaceholder": "Поиск пользователя или UUID…",
+      "customEventGroup": "Произвольный фильтр",
+      "useCustomEvent": "Фильтровать по «{{value}}»",
+      "noMatchingEvents": "Подходящие типы событий не найдены.",
+      "matchingUsers": "Найденные пользователи",
+      "directUuidGroup": "Прямой UUID пользователя",
+      "noMatchingUsers": "Пользователи не найдены. Вставьте полный UUID для прямого поиска.",
+      "categories": {
+        "authSessions": "Вход и сессии",
+        "tokensOidc": "Токены и OIDC",
+        "adminActions": "Действия администратора",
+        "security": "Безопасность"
+      },
+      "eventCatalog": {
+        "authLoginSucceeded": "Успешный вход",
+        "userCreated": "Пользователь создан",
+        "userEmailVerified": "Email подтверждён",
+        "identityLinked": "Провайдер привязан",
+        "sessionRevoked": "Сессия отозвана",
+        "sessionRevokedByAlert": "Сессия отозвана из уведомления",
+        "oidcLogout": "Выход OIDC",
+        "oidcTokenIssued": "Выдан токен OIDC",
+        "oidcTokenRefreshed": "Обновлён токен OIDC",
+        "oidcTokenRevoked": "Отозван токен OIDC",
+        "oidcClientCredentialsIssued": "Выдан токен Client Credentials",
+        "oidcDeviceCodeRequested": "Запрошен Device Code",
+        "oidcRefreshTokenReused": "Повторное использование Refresh-токена",
+        "adminClientCreated": "Клиент создан",
+        "adminClientUpdated": "Клиент обновлён",
+        "adminClientSecretRotated": "Секрет клиента обновлён",
+        "adminClientDeleted": "Клиент удалён",
+        "adminUserRoleUpdated": "Изменена глобальная роль пользователя",
+        "adminUserClientRoleGranted": "Выдана роль клиента",
+        "adminUserClientRoleRevoked": "Отозвана роль клиента",
+        "adminUserSessionsRevoked": "Отозваны сессии пользователя",
+        "adminEmailSmtpUpdated": "Обновлены настройки SMTP",
+        "adminWebhookCreated": "Вебхук создан",
+        "governanceSettingsUpdated": "Обновлены настройки управления",
+        "inviteCreated": "Инвайт создан",
+        "impersonationStarted": "Имперсонация запущена",
+        "authStepUpSucceeded": "Успешное подтверждение step-up",
+        "authStepUpFailed": "Ошибка подтверждения step-up",
+        "passkeyRegistered": "Passkey зарегистрирован",
+        "passkeyDeleted": "Passkey удалён",
+        "mfaTotpEnabled": "TOTP MFA включён",
+        "mfaTotpDisabled": "TOTP MFA отключён",
+        "mfaVerifyFailed": "Ошибка проверки MFA",
+        "mfaChallengeLocked": "Попытка MFA заблокирована",
+        "keysSigningKeyRotated": "Ключ подписи обновлён",
+        "keysKekRotated": "Ключ KEK обновлён"
+      },
       "empty": "По текущему фильтру записей не найдено.",
       "events": {
         "passkey.registered": "Passkey зарегистрирован",
@@ -1331,7 +1440,30 @@
       "rotatedToast": "Секрет подписи обновлён.",
       "deletedToast": "Вебхук удалён.",
       "testEnqueuedToast": "Тестовая доставка поставлена в очередь.",
-      "outboxRetriedToast": "Событие поставлено в очередь на повторную отправку."
+      "outboxRetriedToast": "Событие поставлено в очередь на повторную отправку.",
+      "outboxHelpLabel": "О транзакционной очереди Outbox",
+      "outboxHelp": "События сохраняются атомарно вместе с изменениями в БД и доставляются асинхронно с экспоненциальной задержкой, чтобы временные сбои сети не приводили к потере вебхуков.",
+      "deadLetterHelpLabel": "О статусе Dead Letter",
+      "deadLetterHelp": "Доставки, исчерпавшие все попытки повтора, попадают в Dead Letter. Исправьте принимающий эндпоинт и нажмите «Повторить».",
+      "hmacHintTitle": "Как проверять подпись HMAC-SHA256",
+      "hmacHintBody": "Каждый запрос содержит заголовок X-Idwick-Signature с меткой времени и hex-подписью HMAC-SHA256 от строки «<timestamp>.<raw_body>» с вашим секретом. Сравнивайте подпись функцией постоянного времени.",
+      "hmacSecretHelpLabel": "О секрете подписи HMAC",
+      "eventGroups": {
+        "users": "Пользователи и жизненный цикл",
+        "sessionsSecurity": "Сессии и безопасность",
+        "clientsRoles": "Клиенты и роли",
+        "other": "Прочие события"
+      },
+      "eventDescriptions": {
+        "userCreated": "Срабатывает при регистрации или создании нового аккаунта.",
+        "userUpdated": "Срабатывает при изменении профиля или статуса пользователя.",
+        "userDeleted": "Срабатывает при безвозвратном удалении аккаунта.",
+        "loginSucceeded": "Срабатывает после успешной аутентификации пользователя.",
+        "sessionRevoked": "Срабатывает при выходе или отзыве активной сессии.",
+        "mfaChanged": "Срабатывает при изменении TOTP, Passkeys или настроек MFA.",
+        "clientUpdated": "Срабатывает при изменении конфигурации OIDC-клиента.",
+        "roleChanged": "Срабатывает при выдаче или отзыве глобальных и клиентских ролей RBAC."
+      }
     }
   },
   "impersonation": {
@@ -1345,6 +1477,8 @@
     },
     "admin": {
       "title": "Имперсонация пользователя",
+      "helpLabel": "Об имперсонации администратором",
+      "help": "Позволяет администратору временно войти от имени пользователя для диагностики обращений. Сессия ограничена по времени, требует указания причины и фиксируется в журнале аудита.",
       "shareCodeHint": "Передайте этот 6-значный код пользователю для подтверждения в /profile:",
       "statusLabel": "Статус",
       "startSessionButton": "Начать имперсонацию",
