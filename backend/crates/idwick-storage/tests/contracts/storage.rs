@@ -3076,16 +3076,21 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
         let mut tx = storage.begin().await.unwrap();
         tx.create_mcp_server(&srv_a).await.unwrap();
         tx.create_mcp_server(&srv_b).await.unwrap();
+        tx.commit().await.unwrap();
 
-        // Duplicate slug must return Conflict.
+        // Duplicate slug must return Conflict (run in its own transaction so PostgreSQL
+        // does not leave the outer transaction in aborted 25P02 state).
         let mut dup = srv_b.clone();
         dup.id = McpServerId::new_at(gw_now + Duration::seconds(2));
         dup.slug = slug_a.clone();
+        let mut tx_dup = storage.begin().await.unwrap();
         assert!(matches!(
-            tx.create_mcp_server(&dup).await,
+            tx_dup.create_mcp_server(&dup).await,
             Err(CoreError::Conflict(_))
         ));
+        tx_dup.rollback().await.unwrap();
 
+        let mut tx = storage.begin().await.unwrap();
         let fetched_id = tx.find_mcp_server_by_id(srv_a.id).await.unwrap().unwrap();
         assert_eq!(fetched_id, srv_a);
         let fetched_slug = tx.find_mcp_server_by_slug(&slug_b).await.unwrap().unwrap();
