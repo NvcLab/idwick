@@ -3,6 +3,7 @@ import {
   IdwickTokenError,
   InsufficientScopeError,
 } from './errors.js'
+import { stripTrailingSlashes } from './http.js'
 import { JwksCache, type FetchLike } from './jwks.js'
 import { verifyAccessToken, type AccessTokenClaims } from './jwt.js'
 import {
@@ -130,7 +131,7 @@ export async function verifyBearerRequest(
     }
     const introspectionEndpoint =
       options.patIntrospection.introspectionEndpoint ??
-      `${options.issuer.replace(/\/+$/, '')}/oauth/introspect`
+      `${stripTrailingSlashes(options.issuer)}/oauth/introspect`
 
     const result = await introspectToken(
       {
