@@ -1039,7 +1039,18 @@
       "testTitle": "Send Test Email",
       "testHint": "Verify outbound SMTP connectivity using the active configuration.",
       "sendTest": "Send Test",
-      "testSent": "Test email delivered to {{email}}."
+      "testSent": "Test email delivered to {{email}}.",
+      "presetsLabel": "Quick provider presets",
+      "presets": {
+        "resend": "Resend",
+        "postmark": "Postmark",
+        "awsSes": "AWS SES",
+        "mailgun": "Mailgun",
+        "googleWorkspace": "Google Workspace",
+        "custom": "Custom"
+      },
+      "tlsHelpLabel": "About SMTP TLS modes",
+      "tlsHelp": "STARTTLS (port 587) upgrades a connection to TLS and is recommended for most relays. SMTPS (port 465) uses implicit TLS from the first packet. Use None only for local dev relays like Mailpit."
     },
     "overview": {
       "manageClients": "Manage Clients",
@@ -1062,7 +1073,45 @@
       "chartEventsLabel": "Events",
       "contextColumn": "Context",
       "inspectEvent": "Inspect event",
-      "emptyFiltered": "No recent events match this filter."
+      "emptyFiltered": "No recent events match this filter.",
+      "readiness": {
+        "title": "Production Readiness Checklist",
+        "subtitle": "Live security and deployment posture derived from active configuration.",
+        "configure": "Configure",
+        "readyBadge": "Ready",
+        "checks": {
+          "httpsIssuer": {
+            "title": "HTTPS Issuer & Signing Hygiene",
+            "pass": "Issuer URL uses HTTPS for OIDC discovery and token signing.",
+            "warn": "Issuer URL is not HTTPS. Use TLS in production to protect cookies, tokens, and KEK-encrypted keys.",
+            "help": "OIDC requires an HTTPS issuer in production so session cookies (Secure), PKCE callbacks, and JWKS/KEK key material are never exposed over plaintext HTTP."
+          },
+          "smtp": {
+            "title": "Outbound SMTP Configured",
+            "pass": "SMTP delivery is enabled for magic links, OTP, and security alerts.",
+            "warn": "SMTP delivery is disabled. Configure a relay to send verification codes and login alerts.",
+            "help": "Required for email verification, passwordless Magic Link / Email OTP sign-in, and new-device login security alerts."
+          },
+          "mfaPasskeys": {
+            "title": "MFA & Passkeys Active",
+            "pass": "Passkeys or step-up verification is active for sensitive account actions.",
+            "warn": "Neither Passkeys nor step-up verification is active. Enable stronger authentication factors.",
+            "help": "WebAuthn Passkeys and step-up re-authentication protect high-risk operations like security settings changes and token management."
+          },
+          "geoipAlerts": {
+            "title": "Login Security Alerts & GeoIP",
+            "pass": "New-device and new-IP login security alerts are enabled.",
+            "warn": "Login security alerts are disabled. Enable alerts in Governance Settings for anomaly notifications.",
+            "help": "Notifies users when a sign-in occurs from an unrecognized device or IP (enriched with GeoIP city/country when a GeoLite2 database is mounted)."
+          },
+          "adminPosture": {
+            "title": "Admin & Anti-Abuse Posture",
+            "pass": "Step-up auth, anti-abuse protection, and safe impersonation controls are active.",
+            "warn": "Review step-up auth, anti-abuse provider, and impersonation policy before exposing publicly.",
+            "help": "Combines step-up authentication, anti-abuse challenges (PoW/Turnstile), and non-direct impersonation governance to harden public deployments."
+          }
+        }
+      }
     },
     "clients": {
       "title": "OIDC Clients",
@@ -1267,9 +1316,16 @@
       },
       "passkeyCount": "{{count}} passkeys",
       "clientRolesTitle": "Per-Client RBAC Roles",
+      "clientRolesHelpLabel": "About per-client RBAC roles",
+      "clientRolesHelp": "Grants application-specific roles emitted in the client's OIDC tokens (e.g. admin, editor, viewer) without changing the user's global idwick admin status.",
       "noClientRoles": "No per-client roles assigned yet.",
       "selectClientPlaceholder": "Select client…",
-      "roleNamePlaceholder": "e.g. billing_admin",
+      "roleNamePlaceholder": "Select or type role…",
+      "roleSourceClient": "assigned",
+      "roleSourceCommon": "common",
+      "roleSourceOther": "other client",
+      "createCustomRole": "Use custom role \"{{role}}\"",
+      "noRoleSuggestions": "Type a role name to grant.",
       "grantRoleButton": "Grant",
       "revokeClientRole": "Revoke role",
       "clientRoleGranted": "Client role granted.",
@@ -1298,8 +1354,61 @@
       "ipColumn": "IP Address",
       "userAgent": "User Agent",
       "metadata": "Event Metadata",
-      "eventFilterPlaceholder": "Event type (e.g. login.success)",
-      "userFilterPlaceholder": "User ID (UUID)",
+      "filtersTitle": "Filter Audit Events",
+      "eventFilterHelpLabel": "About audit event types",
+      "eventFilterHelp": "Audit event types follow a dot-separated domain.action naming convention (for example auth.login.succeeded or oidc.token_issued). Select a known event from the grouped list or type any custom event key.",
+      "eventFilterPlaceholder": "Search or select event type…",
+      "userFilterPlaceholder": "Search user or paste UUID…",
+      "customEventGroup": "Custom filter",
+      "useCustomEvent": "Filter by \"{{value}}\"",
+      "noMatchingEvents": "No matching event types.",
+      "matchingUsers": "Matching users",
+      "directUuidGroup": "Direct User UUID",
+      "noMatchingUsers": "No users found. Paste a full UUID to filter directly.",
+      "categories": {
+        "authSessions": "Auth & Sessions",
+        "tokensOidc": "Tokens & OIDC",
+        "adminActions": "Admin Actions",
+        "security": "Security"
+      },
+      "eventCatalog": {
+        "authLoginSucceeded": "Login succeeded",
+        "userCreated": "User created",
+        "userEmailVerified": "Email verified",
+        "identityLinked": "Identity linked",
+        "sessionRevoked": "Session revoked",
+        "sessionRevokedByAlert": "Session revoked via alert",
+        "oidcLogout": "OIDC logout",
+        "oidcTokenIssued": "OIDC token issued",
+        "oidcTokenRefreshed": "OIDC token refreshed",
+        "oidcTokenRevoked": "OIDC token revoked",
+        "oidcClientCredentialsIssued": "Client credentials issued",
+        "oidcDeviceCodeRequested": "Device code requested",
+        "oidcRefreshTokenReused": "Refresh token reuse detected",
+        "adminClientCreated": "Client created",
+        "adminClientUpdated": "Client updated",
+        "adminClientSecretRotated": "Client secret rotated",
+        "adminClientDeleted": "Client deleted",
+        "adminUserRoleUpdated": "Global user role updated",
+        "adminUserClientRoleGranted": "Client role granted",
+        "adminUserClientRoleRevoked": "Client role revoked",
+        "adminUserSessionsRevoked": "User sessions revoked",
+        "adminEmailSmtpUpdated": "SMTP settings updated",
+        "adminWebhookCreated": "Webhook created",
+        "governanceSettingsUpdated": "Governance settings updated",
+        "inviteCreated": "Invite created",
+        "impersonationStarted": "Impersonation started",
+        "authStepUpSucceeded": "Step-up auth succeeded",
+        "authStepUpFailed": "Step-up auth failed",
+        "passkeyRegistered": "Passkey registered",
+        "passkeyDeleted": "Passkey deleted",
+        "mfaTotpEnabled": "TOTP MFA enabled",
+        "mfaTotpDisabled": "TOTP MFA disabled",
+        "mfaVerifyFailed": "MFA verification failed",
+        "mfaChallengeLocked": "MFA challenge locked",
+        "keysSigningKeyRotated": "Signing key rotated",
+        "keysKekRotated": "KEK rotated"
+      },
       "empty": "No audit log entries match the current filter.",
       "events": {
         "passkey.registered": "Passkey registered",
@@ -1405,7 +1514,30 @@
       "rotatedToast": "Webhook signing secret rotated.",
       "deletedToast": "Webhook endpoint deleted.",
       "testEnqueuedToast": "Test webhook delivery enqueued.",
-      "outboxRetriedToast": "Outbox event queued for immediate retry."
+      "outboxRetriedToast": "Outbox event queued for immediate retry.",
+      "outboxHelpLabel": "About the Transactional Outbox",
+      "outboxHelp": "Events are persisted atomically alongside database writes and delivered asynchronously with exponential backoff so transient network failures never drop webhooks.",
+      "deadLetterHelpLabel": "About Dead Letter events",
+      "deadLetterHelp": "Deliveries that exhaust all retry attempts move to Dead Letter status. Fix the destination endpoint and click Retry to re-enqueue them.",
+      "hmacHintTitle": "How to verify HMAC-SHA256 signatures",
+      "hmacHintBody": "Each request includes X-Idwick-Signature with a timestamp and hex HMAC-SHA256 digest computed over \"<timestamp>.<raw_body>\" using your endpoint's signing secret. Compare using a constant-time equality check.",
+      "hmacSecretHelpLabel": "About HMAC signing secrets",
+      "eventGroups": {
+        "users": "Users & Lifecycle",
+        "sessionsSecurity": "Sessions & Security",
+        "clientsRoles": "Clients & Roles",
+        "other": "Other Events"
+      },
+      "eventDescriptions": {
+        "userCreated": "Fired when a new user account registers or is provisioned.",
+        "userUpdated": "Fired when a user's profile attributes or status change.",
+        "userDeleted": "Fired when a user account is permanently deleted.",
+        "loginSucceeded": "Fired after a user completes authentication.",
+        "sessionRevoked": "Fired when an active session is signed out or revoked.",
+        "mfaChanged": "Fired when TOTP, passkeys, or MFA preferences are modified.",
+        "clientUpdated": "Fired when an OIDC client configuration is updated.",
+        "roleChanged": "Fired when global or per-client RBAC roles are granted or revoked."
+      }
     }
   },
   "impersonation": {
@@ -1419,6 +1551,8 @@
     },
     "admin": {
       "title": "Admin Impersonation",
+      "helpLabel": "About admin impersonation",
+      "help": "Allows an administrator to temporarily act as a user for support troubleshooting. Every impersonation session is time-limited, requires an audit reason, and is recorded in the audit log.",
       "shareCodeHint": "Share this 6-digit verification code with the user so they can approve in /profile:",
       "statusLabel": "Status",
       "startSessionButton": "Start Impersonation",

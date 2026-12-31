@@ -15,6 +15,7 @@ import { PageHeader } from '@/components/layout/PagePrimitives'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { FieldHelp } from '@/components/ui/field-help'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -26,6 +27,12 @@ import {
 } from '@/components/ui/select'
 import { Separator } from '@/components/ui/separator'
 import { Switch } from '@/components/ui/switch'
+import {
+  SMTP_PROVIDER_PRESETS,
+  detectSmtpPresetId,
+  getSmtpPreset,
+  type SmtpPresetId,
+} from '@/features/admin/email/smtp-presets'
 
 const ADMIN_EMAIL_SMTP_QUERY_KEY = ['admin-email-smtp'] as const
 
@@ -106,6 +113,26 @@ function EmailSmtpForm({
     saveMutation.mutate()
   }
 
+  const activePresetId = detectSmtpPresetId(host, port, tlsMode)
+
+  const handleSelectPreset = (presetId: SmtpPresetId) => {
+    const preset = getSmtpPreset(presetId)
+    if (presetId === 'custom') {
+      if (activePresetId !== 'custom') {
+        setHost('')
+      }
+      setPort(String(preset.port))
+      setTlsMode(preset.tlsMode)
+      return
+    }
+    setHost(preset.host)
+    setPort(String(preset.port))
+    setTlsMode(preset.tlsMode)
+    if (preset.defaultUsername && !username.trim()) {
+      setUsername(preset.defaultUsername)
+    }
+  }
+
   return (
     <form onSubmit={handleSave} className="rounded-xl border bg-card p-5 sm:p-6 flex flex-col gap-5">
         <div className="flex items-center justify-between gap-4">
@@ -119,6 +146,27 @@ function EmailSmtpForm({
         </div>
 
         <Separator />
+
+        <div className="flex flex-col gap-2">
+          <Label className="text-xs text-muted-foreground">{t('admin.email.presetsLabel')}</Label>
+          <div className="flex flex-wrap gap-1.5">
+            {SMTP_PROVIDER_PRESETS.map((preset) => {
+              const isSelected = activePresetId === preset.id
+              return (
+                <Button
+                  key={preset.id}
+                  type="button"
+                  size="sm"
+                  variant={isSelected ? 'default' : 'outline'}
+                  className="h-7 px-2.5 text-xs"
+                  onClick={() => handleSelectPreset(preset.id)}
+                >
+                  {t(preset.labelKey)}
+                </Button>
+              )
+            })}
+          </div>
+        </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div className="sm:col-span-2 flex flex-col gap-1.5">
@@ -147,7 +195,13 @@ function EmailSmtpForm({
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="smtp-tls">{t('admin.email.tlsMode')}</Label>
+            <div className="flex items-center gap-1.5">
+              <Label htmlFor="smtp-tls">{t('admin.email.tlsMode')}</Label>
+              <FieldHelp
+                label={t('admin.email.tlsHelpLabel')}
+                content={t('admin.email.tlsHelp')}
+              />
+            </div>
             <Select
               value={tlsMode}
               onValueChange={(v) => {

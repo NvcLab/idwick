@@ -1,6 +1,7 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
+  ChevronDown,
   KeyRound,
   MoreHorizontal,
   Pencil,
@@ -8,6 +9,7 @@ import {
   RefreshCw,
   RotateCcw,
   Send,
+  ShieldCheck,
   Trash2,
   Webhook,
 } from 'lucide-react'
@@ -38,6 +40,7 @@ import { SecretRevealField } from '@/components/security/SecretRevealField'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
 import {
   Dialog,
   DialogContent,
@@ -53,6 +56,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
+import { FieldHelp } from '@/components/ui/field-help'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -72,6 +76,10 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import {
+  WEBHOOK_EVENT_DESC_KEYS,
+  groupWebhookEvents,
+} from '@/features/admin/webhooks/webhook-utils'
 import { formatDateTime } from '@/lib/format'
 
 const DEFAULT_SUPPORTED_EVENTS = [
@@ -148,6 +156,8 @@ export function WebhooksPage() {
   })
 
   const supportedEvents = webhooksQuery.data?.supported_events ?? DEFAULT_SUPPORTED_EVENTS
+  const groupedEvents = useMemo(() => groupWebhookEvents(supportedEvents), [supportedEvents])
+  const [hmacHintOpen, setHmacHintOpen] = useState(false)
 
   const createMutation = useMutation({
     mutationFn: async () => {
@@ -565,7 +575,15 @@ export function WebhooksPage() {
               </Card>
               <Card>
                 <CardContent className="pt-4">
-                  <p className="text-xs text-muted-foreground">{t('admin.webhooks.statusDeadLetter')}</p>
+                  <div className="flex items-center gap-1.5">
+                    <p className="text-xs text-muted-foreground">
+                      {t('admin.webhooks.statusDeadLetter')}
+                    </p>
+                    <FieldHelp
+                      label={t('admin.webhooks.deadLetterHelpLabel')}
+                      content={t('admin.webhooks.deadLetterHelp')}
+                    />
+                  </div>
                   <p className="text-2xl font-semibold tabular-nums text-destructive">
                     {outboxCounts.dead_letter}
                   </p>
@@ -577,7 +595,13 @@ export function WebhooksPage() {
           <Card>
             <CardHeader className="grid grid-cols-1 sm:flex sm:flex-wrap items-stretch sm:items-center justify-between gap-2">
               <div className="min-w-0">
-                <CardTitle>{t('admin.webhooks.outboxCardTitle')}</CardTitle>
+                <div className="flex items-center gap-1.5">
+                  <CardTitle>{t('admin.webhooks.outboxCardTitle')}</CardTitle>
+                  <FieldHelp
+                    label={t('admin.webhooks.outboxHelpLabel')}
+                    content={t('admin.webhooks.outboxHelp')}
+                  />
+                </div>
                 <CardDescription>{t('admin.webhooks.outboxCardSubtitle')}</CardDescription>
               </div>
               <Select
@@ -694,26 +718,81 @@ export function WebhooksPage() {
               />
             </div>
 
-            <div className="flex flex-col gap-2 min-w-0">
+            <div className="flex flex-col gap-3 min-w-0">
               <Label>{t('admin.webhooks.colEvents')}</Label>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {supportedEvents.map((ev) => (
-                  <label
-                    key={ev}
-                    className="flex cursor-pointer items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs font-mono hover:bg-muted/50"
-                  >
-                    <input
-                      type="checkbox"
-                      className="h-3.5 w-3.5 accent-primary"
-                      checked={selectedEvents.includes(ev)}
-                      onChange={() => toggleEvent(ev)}
-                    />
-                    <span dir="ltr" translate="no">
-                      {ev}
-                    </span>
-                  </label>
+              <div className="flex flex-col gap-3">
+                {groupedEvents.map((group) => (
+                  <div key={group.id} className="flex flex-col gap-1.5">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                      {t(group.labelKey)}
+                    </p>
+                    <div className="grid grid-cols-1 gap-1.5">
+                      {group.events.map((ev) => {
+                        const checked = selectedEvents.includes(ev)
+                        const descKey = WEBHOOK_EVENT_DESC_KEYS[ev]
+                        return (
+                          <label
+                            key={ev}
+                            className="flex cursor-pointer items-start gap-2.5 rounded-md border px-3 py-2 text-xs transition-colors hover:bg-muted/50"
+                          >
+                            <Checkbox
+                              checked={checked}
+                              onCheckedChange={() => toggleEvent(ev)}
+                              className="mt-0.5"
+                            />
+                            <div className="flex flex-col gap-0.5 min-w-0">
+                              <span
+                                dir="ltr"
+                                translate="no"
+                                className="font-mono text-xs font-medium text-foreground"
+                              >
+                                {ev}
+                              </span>
+                              {descKey ? (
+                                <span className="text-[11px] text-muted-foreground leading-snug">
+                                  {t(descKey)}
+                                </span>
+                              ) : null}
+                            </div>
+                          </label>
+                        )
+                      })}
+                    </div>
+                  </div>
                 ))}
               </div>
+            </div>
+
+            <div className="rounded-md border border-border/80 bg-muted/25">
+              <button
+                type="button"
+                aria-expanded={hmacHintOpen}
+                onClick={() => setHmacHintOpen((prev) => !prev)}
+                className="flex w-full items-center justify-between gap-2 px-3 py-2 text-start text-xs font-medium text-foreground hover:bg-muted/40 transition-colors cursor-pointer"
+              >
+                <span className="inline-flex items-center gap-1.5">
+                  <ShieldCheck className="size-3.5 text-primary shrink-0" aria-hidden="true" />
+                  <span>{t('admin.webhooks.hmacHintTitle')}</span>
+                </span>
+                <ChevronDown
+                  className={`size-3.5 text-muted-foreground transition-transform ${
+                    hmacHintOpen ? 'rotate-180' : ''
+                  }`}
+                  aria-hidden="true"
+                />
+              </button>
+              {hmacHintOpen ? (
+                <div className="border-t border-border/60 px-3 py-2.5 text-xs text-muted-foreground space-y-1.5">
+                  <p>{t('admin.webhooks.hmacHintBody')}</p>
+                  <code
+                    dir="ltr"
+                    translate="no"
+                    className="block rounded bg-muted px-2 py-1.5 font-mono text-[11px] text-foreground break-all"
+                  >
+                    X-Idwick-Signature: t=&lt;unix_ts&gt;,v1=HMAC_SHA256(secret, &quot;&lt;ts&gt;.&lt;raw_body&gt;&quot;)
+                  </code>
+                </div>
+              ) : null}
             </div>
 
             <div className="flex items-center justify-between rounded-md border p-3">
@@ -763,7 +842,13 @@ export function WebhooksPage() {
       >
         <DialogContent className="sm:max-w-lg max-h-[90dvh] overflow-y-auto overscroll-contain">
           <DialogHeader>
-            <DialogTitle>{t('admin.webhooks.secretDialogTitle')}</DialogTitle>
+            <div className="flex items-center gap-1.5">
+              <DialogTitle>{t('admin.webhooks.secretDialogTitle')}</DialogTitle>
+              <FieldHelp
+                label={t('admin.webhooks.hmacSecretHelpLabel')}
+                content={t('admin.webhooks.hmacHintBody')}
+              />
+            </div>
             <DialogDescription>{t('admin.webhooks.secretDialogDescription')}</DialogDescription>
           </DialogHeader>
           {revealedSecret ? (
