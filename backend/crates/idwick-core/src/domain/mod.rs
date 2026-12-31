@@ -1,6 +1,7 @@
 pub mod acr;
 pub mod alerts;
 pub mod governance;
+pub mod pat;
 pub mod user_agent;
 
 pub use acr::{
@@ -27,6 +28,16 @@ pub use governance::{
     RegistrationInviteRedemption, RegistrationMode, StoredGovernanceSettings, extract_email_domain,
     is_email_domain_allowed, normalize_allowed_email_domains, normalize_email_domain,
     normalize_invite_code, validate_invite_note, validate_privacy_deletion_grace_period_days,
+};
+pub use pat::{
+    BUILTIN_PAT_SCOPES, DEFAULT_PAT_ALLOW_NON_EXPIRING, DEFAULT_PAT_ENABLED,
+    DEFAULT_PAT_MAX_ACTIVE_PER_USER, DEFAULT_PAT_MAX_TTL_DAYS, MAX_PAT_CUSTOM_SCOPES,
+    MAX_PAT_MAX_ACTIVE_PER_USER, MAX_PAT_MAX_TTL_DAYS, MAX_PAT_NAME_LEN, MAX_PAT_SCOPE_LEN,
+    MAX_PAT_SCOPES_PER_TOKEN, MIN_PAT_MAX_ACTIVE_PER_USER, MIN_PAT_MAX_TTL_DAYS,
+    PAT_DISPLAY_PREFIX_LEN, PAT_LAST_USED_THROTTLE_SECS, PAT_TOKEN_PREFIX, PersonalAccessToken,
+    available_pat_scopes, format_pat_display_prefix, normalize_and_validate_pat_custom_scopes,
+    validate_pat_max_active_per_user, validate_pat_max_ttl_days, validate_pat_name,
+    validate_pat_scope_name, validate_requested_pat_scopes,
 };
 pub use user_agent::{
     DeviceType, MAX_USER_AGENT_LEN, ParsedUserAgent, parse_user_agent, sanitize_user_agent,
@@ -1057,6 +1068,7 @@ pub struct OAuthClient {
     pub default_max_age_secs: Option<u64>,
     pub default_acr_values: Vec<String>,
     pub require_pushed_authorization_requests: bool,
+    pub allow_pat_introspection: bool,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
 }
@@ -1312,6 +1324,7 @@ pub struct RetentionCleanupReport {
     pub expired_refresh_tokens: u64,
     pub expired_audit_logs: u64,
     pub expired_outbox_events: u64,
+    pub expired_personal_access_tokens: u64,
 }
 
 /// Maximum allowed byte length for an email address (RFC 5321).

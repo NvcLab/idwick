@@ -318,6 +318,21 @@ privacy:
   max_code_attempts: 5
   allow_admin_target: false
 
+# Scoped user Personal Access Tokens (PATs) defaults (may be overridden at runtime via /admin/settings).
+# Overridden by PAT_ENABLED, PAT_MAX_ACTIVE_PER_USER, PAT_MAX_TTL_DAYS, PAT_ALLOW_NON_EXPIRING, PAT_CUSTOM_SCOPES.
+pat:
+  # Allow users to create and introspect Personal Access Tokens (default: true).
+  enabled: true
+  # Maximum active (non-revoked, non-expired) PATs per user (1..=500, default: 50).
+  max_active_per_user: 50
+  # Maximum lifetime in days for expiring PATs (1..=3650, default: 365).
+  max_ttl_days: 365
+  # Whether users may create non-expiring PATs (default: false — expiration required).
+  allow_non_expiring: false
+  # Additional custom API scopes beyond built-in scopes (openid, profile, email, roles).
+  # Each scope must match ^[a-z0-9:._-]{1,64}$.
+  custom_scopes: []
+
 # Outbound HTTP SSRF protection & PostgreSQL Outbox dispatcher settings
 # (used for OIDC Back-Channel Logout, signed HMAC-SHA256 Webhooks, and Audit Export).
 outbound:

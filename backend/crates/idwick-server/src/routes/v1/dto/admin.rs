@@ -30,6 +30,7 @@ pub struct AdminClientDto {
     pub default_max_age_secs: Option<u64>,
     pub default_acr_values: Vec<String>,
     pub require_pushed_authorization_requests: bool,
+    pub allow_pat_introspection: bool,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339")]
@@ -57,6 +58,7 @@ impl From<&OAuthClient> for AdminClientDto {
             default_max_age_secs: client.default_max_age_secs,
             default_acr_values: client.default_acr_values.clone(),
             require_pushed_authorization_requests: client.require_pushed_authorization_requests,
+            allow_pat_introspection: client.allow_pat_introspection,
             created_at: client.created_at,
             updated_at: client.updated_at,
         }
@@ -99,6 +101,8 @@ pub struct CreateAdminClientRequest {
     pub default_acr_values: Vec<String>,
     #[serde(default)]
     pub require_pushed_authorization_requests: bool,
+    #[serde(default)]
+    pub allow_pat_introspection: bool,
 }
 
 /// Response body for `POST /api/v1/admin/clients` (plaintext `client_secret` returned ONCE).
@@ -134,6 +138,8 @@ pub struct UpdateAdminClientRequest {
     pub default_acr_values: Option<Vec<String>>,
     #[serde(default)]
     pub require_pushed_authorization_requests: Option<bool>,
+    #[serde(default)]
+    pub allow_pat_introspection: Option<bool>,
 }
 
 /// Response body for `POST /api/v1/admin/clients/{client_id}/rotate-secret`.

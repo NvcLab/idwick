@@ -1,7 +1,8 @@
-use idwick_core::domain::AuditLogEntry;
+use idwick_core::domain::{AuditLogEntry, PAT_LAST_USED_THROTTLE_SECS, PAT_TOKEN_PREFIX};
 use idwick_core::ids::{AuditLogId, ClientId, ClientSessionId, UserId};
+use idwick_core::ports::{AuthPolicyAction, AuthPolicyContext, AuthPolicyDecision};
 use idwick_core::secrets::ExposeSecret;
-use idwick_crypto::sha256_hex;
+use idwick_crypto::{constant_time_eq, sha256_hex};
 use serde_json::json;
 
 use crate::config::OidcConfig;
@@ -24,9 +25,49 @@ impl OidcService {
         let client = self.authenticate_client(client_auth).await?;
         let _hint = req.token_type_hint.as_deref();
         let now = self.clock.now();
-        let token_hash = sha256_hex(req.token.expose_secret());
+        let raw_token = req.token.expose_secret().trim();
+        let token_hash = sha256_hex(raw_token);
 
         let mut tx = self.storage.begin().await?;
+        if raw_token.starts_with(PAT_TOKEN_PREFIX) {
+            if !client.is_public
+                && client.allow_pat_introspection
+                && let Some(stored) = tx.find_pat_by_hash(&token_hash).await?
+                && constant_time_eq(
+                    stored.token_hash.expose_secret().as_bytes(),
+                    token_hash.as_bytes(),
+                )
+                && stored.revoked_at.is_none()
+                && tx.revoke_pat_by_id(stored.id, now).await?
+            {
+                tx.insert_audit_log(&AuditLogEntry {
+                    id: AuditLogId::new_at(now),
+                    user_id: Some(stored.user_id),
+                    event_type: "pat.revoked".into(),
+                    ip_address: ctx.ip_address.clone(),
+                    user_agent: ctx.user_agent.clone(),
+                    metadata: json!({
+                        "pat_id": stored.id.to_string(),
+                        "token_prefix": stored.token_prefix,
+                        "client_id": client.client_id.as_str(),
+                        "via": "oauth_revoke",
+                    }),
+                    created_at: now,
+                })
+                .await?;
+                tx.commit().await?;
+                tracing::info!(
+                    client_id = %client.client_id,
+                    pat_id = %stored.id,
+                    "revoked personal access token via /oauth/revoke"
+                );
+                return Ok(());
+            }
+            // RFC 7009 §2.2: invalid, unknown, or unauthorized tokens still return 200 OK.
+            tx.rollback().await?;
+            return Ok(());
+        }
+
         if let Some(stored) = tx.find_refresh_token_by_hash(&token_hash).await?
             && stored.client_id == client.client_id
         {
@@ -73,8 +114,22 @@ impl OidcService {
         caller: IntrospectCaller<'_>,
         req: IntrospectRequest,
     ) -> Result<IntrospectResponse, OidcError> {
-        let caller_client_id = match caller {
-            IntrospectCaller::InternalService => None,
+        self.introspect_token_with_context(config, caller, req, &RequestContext::default(), true)
+            .await
+    }
+
+    /// Handles `POST /oauth/introspect` per RFC 7662 with caller request context (for throttled
+    /// PAT `last_used_ip` tracking) and effective `pat_enabled` toggle.
+    pub async fn introspect_token_with_context(
+        &self,
+        config: &OidcConfig,
+        caller: IntrospectCaller<'_>,
+        req: IntrospectRequest,
+        ctx: &RequestContext,
+        pat_enabled: bool,
+    ) -> Result<IntrospectResponse, OidcError> {
+        let (caller_client_id, allow_pat_introspection) = match caller {
+            IntrospectCaller::InternalService => (None, true),
             IntrospectCaller::Client(client_auth) => {
                 let client = self.authenticate_client(client_auth).await?;
                 if client.is_public {
@@ -82,12 +137,25 @@ impl OidcService {
                         "public clients cannot use the introspection endpoint".into(),
                     ));
                 }
-                Some(client.client_id)
+                (Some(client.client_id), client.allow_pat_introspection)
             }
         };
 
         let raw_token = req.token.expose_secret().trim();
         if raw_token.is_empty() {
+            return Ok(IntrospectResponse::inactive());
+        }
+
+        if raw_token.starts_with(PAT_TOKEN_PREFIX) {
+            if !pat_enabled || !allow_pat_introspection {
+                return Ok(IntrospectResponse::inactive());
+            }
+            if let Some(resp) = self
+                .introspect_pat(config, raw_token, caller_client_id.as_ref(), ctx)
+                .await?
+            {
+                return Ok(resp);
+            }
             return Ok(IntrospectResponse::inactive());
         }
 
@@ -198,6 +266,8 @@ impl OidcService {
             iat: Some(claims.iat),
             nbf: claims.nbf,
             sub: Some(claims.sub),
+            username: None,
+            email: None,
             aud: Some(claims.aud),
             iss: Some(claims.iss),
             jti: Some(claims.jti),
@@ -249,7 +319,94 @@ impl OidcService {
             iat: Some(iat),
             nbf: Some(iat),
             sub: Some(stored.user_id.to_string()),
+            username: None,
+            email: None,
             aud: Some(stored.client_id.as_str().to_owned()),
+            iss: Some(config.issuer.clone()),
+            jti: Some(stored.id.to_string()),
+            acr: None,
+            act: None,
+        }))
+    }
+
+    async fn introspect_pat(
+        &self,
+        config: &OidcConfig,
+        raw_token: &str,
+        caller_client_id: Option<&ClientId>,
+        ctx: &RequestContext,
+    ) -> Result<Option<IntrospectResponse>, OidcError> {
+        let token_hash = sha256_hex(raw_token);
+        let now = self.clock.now();
+
+        let (stored, user) = {
+            let mut tx = self.storage.begin().await?;
+            let Some(stored) = tx.find_pat_by_hash(&token_hash).await? else {
+                tx.commit().await?;
+                return Ok(None);
+            };
+            if !constant_time_eq(
+                stored.token_hash.expose_secret().as_bytes(),
+                token_hash.as_bytes(),
+            ) || !stored.is_active(now)
+            {
+                tx.commit().await?;
+                return Ok(None);
+            }
+            let Some(user) = tx.find_user_by_id(stored.user_id).await? else {
+                tx.commit().await?;
+                return Ok(None);
+            };
+            tx.commit().await?;
+            if !user.is_active(now) {
+                return Ok(None);
+            }
+            (stored, user)
+        };
+
+        let policy_client_id = match caller_client_id {
+            Some(cid) => cid.clone(),
+            None => ClientId::new("internal-service")?,
+        };
+        let decision = self
+            .auth_policy
+            .evaluate(&AuthPolicyContext {
+                user_id: user.id,
+                client_id: policy_client_id,
+                scopes: stored.scopes.clone(),
+                action: AuthPolicyAction::TokenRefresh,
+                ip_address: ctx.ip_address.clone(),
+                user_agent: ctx.user_agent.clone(),
+            })
+            .await?;
+        if matches!(decision, AuthPolicyDecision::Deny { .. }) {
+            return Ok(None);
+        }
+
+        let should_touch = stored
+            .last_used_at
+            .is_none_or(|last| (now - last).whole_seconds() >= PAT_LAST_USED_THROTTLE_SECS);
+        if should_touch {
+            let mut tx = self.storage.begin().await?;
+            tx.touch_pat_last_used(stored.id, now, ctx.ip_address.as_deref())
+                .await?;
+            tx.commit().await?;
+        }
+
+        let scope = (!stored.scopes.is_empty()).then(|| stored.scopes.join(" "));
+        let iat = stored.created_at.unix_timestamp();
+        Ok(Some(IntrospectResponse {
+            active: true,
+            scope,
+            client_id: None,
+            token_type: Some("personal_access_token".to_owned()),
+            exp: stored.expires_at.map(|t| t.unix_timestamp()),
+            iat: Some(iat),
+            nbf: Some(iat),
+            sub: Some(stored.user_id.to_string()),
+            username: user.username,
+            email: user.email,
+            aud: None,
             iss: Some(config.issuer.clone()),
             jti: Some(stored.id.to_string()),
             acr: None,

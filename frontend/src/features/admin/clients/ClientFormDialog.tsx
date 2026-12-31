@@ -53,6 +53,7 @@ const clientFormSchema = z
     backchannel_logout_uri: z.string().optional(),
     backchannel_logout_session_required: z.boolean(),
     require_pushed_authorization_requests: z.boolean(),
+    allow_pat_introspection: z.boolean(),
     default_max_age_secs: z
       .string()
       .optional()
@@ -118,6 +119,7 @@ export function ClientFormDialog({
       backchannel_logout_uri: '',
       backchannel_logout_session_required: false,
       require_pushed_authorization_requests: false,
+      allow_pat_introspection: false,
       default_max_age_secs: '',
       default_acr_value: 'none',
     },
@@ -148,6 +150,9 @@ export function ClientFormDialog({
         backchannel_logout_uri: editingClient.backchannel_logout_uri ?? '',
         backchannel_logout_session_required: editingClient.backchannel_logout_session_required,
         require_pushed_authorization_requests: editingClient.require_pushed_authorization_requests,
+        allow_pat_introspection: editingClient.is_public
+          ? false
+          : editingClient.allow_pat_introspection,
         default_max_age_secs:
           editingClient.default_max_age_secs !== null &&
           editingClient.default_max_age_secs !== undefined
@@ -174,6 +179,7 @@ export function ClientFormDialog({
           initialValues?.backchannel_logout_session_required ?? false,
         require_pushed_authorization_requests:
           initialValues?.require_pushed_authorization_requests ?? false,
+        allow_pat_introspection: initialValues?.allow_pat_introspection ?? false,
         default_max_age_secs: initialValues?.default_max_age_secs ?? '',
         default_acr_value: initialValues?.default_acr_value ?? 'none',
       })
@@ -481,6 +487,22 @@ export function ClientFormDialog({
               className="text-xs font-normal"
             >
               {t('admin.clients.requirePushedAuthorizationRequests')}
+            </Label>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <input
+              id="allow_pat_introspection"
+              type="checkbox"
+              disabled={isPublic}
+              className="h-4 w-4 rounded border-input accent-primary disabled:opacity-50"
+              {...form.register('allow_pat_introspection')}
+            />
+            <Label
+              htmlFor="allow_pat_introspection"
+              className={cn('text-xs font-normal', isPublic && 'text-muted-foreground')}
+            >
+              {t('admin.clients.allowPatIntrospection')}
             </Label>
           </div>
 

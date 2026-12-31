@@ -154,6 +154,7 @@ export interface CustomClaimsConfigDto {
  * OAuth2/OIDC client representation returned by Admin API endpoints (never exposes secret hash).
  */
 export interface AdminClientDto {
+  allow_pat_introspection: boolean;
   allowed_grants: string[];
   allowed_scopes: string[];
   backchannel_logout_session_required: boolean;
@@ -294,6 +295,22 @@ export interface AdminGovernanceSettingsResponse {
   allow_existing_users_outside_domains: boolean;
   /** Normalized lowercase exact email domains permitted for open registration (empty = unrestricted). */
   allowed_email_domains: string[];
+  /** Whether users may create non-expiring PATs (default `false`). */
+  pat_allow_non_expiring: boolean;
+  /** Admin-configured custom API scopes beyond built-in scopes (`^[a-z0-9:._-]{1,64}$`). */
+  pat_custom_scopes: string[];
+  /** Whether user Personal Access Tokens (PATs) are globally enabled. */
+  pat_enabled: boolean;
+  /**
+     * Maximum number of active PATs per user (`1..=500`).
+     * @minimum 0
+     */
+  pat_max_active_per_user: number;
+  /**
+     * Maximum lifetime in days for expiring PATs (`1..=3650`).
+     * @minimum 0
+     */
+  pat_max_ttl_days: number;
   /** Self-service account deletion mode: `"disabled" | "grace_period" | "immediate"`. */
   privacy_account_deletion_mode: string;
   /** Whether GDPR personal data export (`GET /api/v1/profile/export`) is enabled. */
@@ -571,6 +588,38 @@ export interface AdminUserDetailResponse {
 }
 
 /**
+ * Non-secret Personal Access Token metadata returned by profile and admin APIs.
+ *
+ * Never contains `token_hash` or the plaintext token secret.
+ */
+export interface PersonalAccessTokenDto {
+  created_at: string;
+  /** @nullable */
+  expires_at?: string | null;
+  id: string;
+  /** @nullable */
+  last_used_at?: string | null;
+  /** @nullable */
+  last_used_ip?: string | null;
+  /** @nullable */
+  last_used_location?: string | null;
+  name: string;
+  /** @nullable */
+  revoked_at?: string | null;
+  scopes: string[];
+  /** Derived status: `"active" | "expired" | "revoked"`. */
+  status: string;
+  token_prefix: string;
+}
+
+/**
+ * Response body for `GET /api/v1/admin/users/{id}/tokens`.
+ */
+export interface AdminUserPersonalAccessTokensResponse {
+  tokens: PersonalAccessTokenDto[];
+}
+
+/**
  * Per-client role assignment returned by Admin RBAC endpoints.
  */
 export interface UserClientRoleDto {
@@ -837,6 +886,7 @@ export interface ConsentDecisionResponse {
  * Request body for `POST /api/v1/admin/clients`.
  */
 export interface CreateAdminClientRequest {
+  allow_pat_introspection?: boolean;
   /** @nullable */
   allowed_grants?: string[] | null;
   allowed_scopes?: string[];
@@ -952,6 +1002,30 @@ export interface CreateImpersonationRequestResponse {
   expires_at: string;
   request_id: string;
   verification_code: string;
+}
+
+/**
+ * Request body for `POST /api/v1/profile/tokens`.
+ */
+export interface CreatePersonalAccessTokenRequest {
+  /**
+     * Token lifetime in days (`1..=max_ttl_days`). Omit (`null`) only when
+     * `allow_non_expiring` is enabled by the server administrator.
+     * @minimum 0
+     * @nullable
+     */
+  expires_in_days?: number | null;
+  name: string;
+  scopes: string[];
+}
+
+/**
+ * Response body for `POST /api/v1/profile/tokens` (returns `plaintext_token` ONCE).
+ */
+export interface CreatePersonalAccessTokenResponse {
+  /** Full `idw_pat_<...>` secret returned ONCE upon creation and never stored in plaintext. */
+  plaintext_token: string;
+  token: PersonalAccessTokenDto;
 }
 
 /**
@@ -1237,6 +1311,26 @@ export interface ExportedMfaSummaryDto {
   /** @minimum 0 */
   backup_codes_remaining: number;
   totp_enabled: boolean;
+}
+
+/**
+ * Strictly allowlisted non-secret Personal Access Token metadata in GDPR export.
+ * Never includes `token_hash` or plaintext token values.
+ */
+export interface ExportedPersonalAccessTokenDto {
+  created_at: string;
+  /** @nullable */
+  expires_at?: string | null;
+  id: string;
+  /** @nullable */
+  last_used_at?: string | null;
+  /** @nullable */
+  last_used_ip?: string | null;
+  name: string;
+  /** @nullable */
+  revoked_at?: string | null;
+  scopes: string[];
+  token_prefix: string;
 }
 
 /**
@@ -1927,6 +2021,7 @@ export interface PersonalDataExportResponse {
   identities: ExportedIdentityDto[];
   known_devices: ExportedKnownDeviceDto[];
   mfa: ExportedMfaSummaryDto;
+  personal_access_tokens?: ExportedPersonalAccessTokenDto[];
   profile: ExportedProfileDto;
   schema_version: string;
   sessions: ExportedSessionDto[];
@@ -2038,6 +2133,20 @@ export interface ProfilePasswordResponse {
 }
 
 /**
+ * Response body for `GET /api/v1/profile/tokens`.
+ */
+export interface ProfilePersonalAccessTokensResponse {
+  allow_non_expiring: boolean;
+  available_scopes: string[];
+  enabled: boolean;
+  /** @minimum 0 */
+  max_active_per_user: number;
+  /** @minimum 0 */
+  max_ttl_days: number;
+  tokens: PersonalAccessTokenDto[];
+}
+
+/**
  * Public discovery metadata for an enabled authentication provider.
  */
 export interface ProviderInfoDto {
@@ -2128,11 +2237,28 @@ export interface RevokeAdminInviteResponse {
 }
 
 /**
+ * Response body for `POST /api/v1/profile/tokens/revoke-all`.
+ */
+export interface RevokeAllPersonalAccessTokensResponse {
+  /** @minimum 0 */
+  revoked_count: number;
+}
+
+/**
  * Response body for `DELETE /api/v1/sessions`.
  */
 export interface RevokeOtherSessionsResponse {
   /** @minimum 0 */
   revoked_count: number;
+}
+
+/**
+ * Response body for `DELETE /api/v1/profile/tokens/{id}` and
+ * `DELETE /api/v1/admin/users/{id}/tokens/{token_id}`.
+ */
+export interface RevokePersonalAccessTokenResponse {
+  id: string;
+  revoked: boolean;
 }
 
 /**
@@ -2545,6 +2671,8 @@ export interface UnlinkIdentityResponse {
  */
 export interface UpdateAdminClientRequest {
   /** @nullable */
+  allow_pat_introspection?: boolean | null;
+  /** @nullable */
   allowed_grants?: string[] | null;
   /** @nullable */
   allowed_scopes?: string[] | null;
@@ -2701,6 +2829,33 @@ export interface UpsertAdminGovernanceSettingsRequest {
   allow_existing_users_outside_domains?: boolean;
   /** Exact email domains permitted for open registration (empty = unrestricted). */
   allowed_email_domains?: string[];
+  /**
+     * Optional override allowing or disallowing non-expiring PATs.
+     * @nullable
+     */
+  pat_allow_non_expiring?: boolean | null;
+  /**
+     * Optional override for admin-configured custom PAT scopes (`^[a-z0-9:._-]{1,64}$`).
+     * @nullable
+     */
+  pat_custom_scopes?: string[] | null;
+  /**
+     * Optional override enabling or disabling Personal Access Tokens globally.
+     * @nullable
+     */
+  pat_enabled?: boolean | null;
+  /**
+     * Optional override for maximum active PATs per user (`1..=500`).
+     * @minimum 0
+     * @nullable
+     */
+  pat_max_active_per_user?: number | null;
+  /**
+     * Optional override for maximum PAT TTL in days (`1..=3650`).
+     * @minimum 0
+     * @nullable
+     */
+  pat_max_ttl_days?: number | null;
   /**
      * Optional override for self-service account deletion mode: `"disabled" | "grace_period" | "immediate"`.
      * When omitted, preserves the current effective value.
@@ -5820,6 +5975,124 @@ export const suspendUser = async (id: string,
   {
     ...options,
     ...jsonRequestOptions('POST', adminSuspendUserRequest, options?.headers)
+  }
+);}
+
+
+
+export type adminListUserTokensResponse200 = {
+  data: AdminUserPersonalAccessTokensResponse
+  status: 200
+}
+
+export type adminListUserTokensResponse400 = {
+  data: ApiProblem
+  status: 400
+}
+
+export type adminListUserTokensResponse401 = {
+  data: ApiProblem
+  status: 401
+}
+
+export type adminListUserTokensResponse403 = {
+  data: ApiProblem
+  status: 403
+}
+
+export type adminListUserTokensResponse404 = {
+  data: ApiProblem
+  status: 404
+}
+
+export type adminListUserTokensResponseSuccess = (adminListUserTokensResponse200) & {
+  headers: Headers;
+};
+export type adminListUserTokensResponseError = (adminListUserTokensResponse400 | adminListUserTokensResponse401 | adminListUserTokensResponse403 | adminListUserTokensResponse404) & {
+  headers: Headers;
+};
+
+export type adminListUserTokensResponse = (adminListUserTokensResponseSuccess | adminListUserTokensResponseError)
+
+export const getAdminListUserTokensUrl = (id: string,) => {
+
+
+
+
+  return `/api/v1/admin/users/${id}/tokens`
+}
+
+/**
+ * @summary Lists all Personal Access Tokens for a specific user (Admin RBAC).
+ */
+export const adminListUserTokens = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<adminListUserTokensResponse> => {
+
+  return customFetch<adminListUserTokensResponse>(getAdminListUserTokensUrl(id),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+export type adminRevokeUserTokenResponse200 = {
+  data: RevokePersonalAccessTokenResponse
+  status: 200
+}
+
+export type adminRevokeUserTokenResponse400 = {
+  data: ApiProblem
+  status: 400
+}
+
+export type adminRevokeUserTokenResponse401 = {
+  data: ApiProblem
+  status: 401
+}
+
+export type adminRevokeUserTokenResponse403 = {
+  data: ApiProblem
+  status: 403
+}
+
+export type adminRevokeUserTokenResponse404 = {
+  data: ApiProblem
+  status: 404
+}
+
+export type adminRevokeUserTokenResponseSuccess = (adminRevokeUserTokenResponse200) & {
+  headers: Headers;
+};
+export type adminRevokeUserTokenResponseError = (adminRevokeUserTokenResponse400 | adminRevokeUserTokenResponse401 | adminRevokeUserTokenResponse403 | adminRevokeUserTokenResponse404) & {
+  headers: Headers;
+};
+
+export type adminRevokeUserTokenResponse = (adminRevokeUserTokenResponseSuccess | adminRevokeUserTokenResponseError)
+
+export const getAdminRevokeUserTokenUrl = (id: string,
+    tokenId: string,) => {
+
+
+
+
+  return `/api/v1/admin/users/${id}/tokens/${tokenId}`
+}
+
+/**
+ * @summary Revokes a specific Personal Access Token belonging to a target user (Admin RBAC).
+ */
+export const adminRevokeUserToken = async (id: string,
+    tokenId: string, options?: Parameters<typeof customFetch>[1]): Promise<adminRevokeUserTokenResponse> => {
+
+  return customFetch<adminRevokeUserTokenResponse>(getAdminRevokeUserTokenUrl(id,tokenId),
+  {
+    ...options,
+    method: 'DELETE'
+
+
   }
 );}
 
@@ -10302,6 +10575,213 @@ export const deletePassword = async (profilePasswordDeleteRequest: ProfilePasswo
   {
     ...options,
     ...jsonRequestOptions('DELETE', profilePasswordDeleteRequest, options?.headers)
+  }
+);}
+
+
+
+export type listProfileTokensResponse200 = {
+  data: ProfilePersonalAccessTokensResponse
+  status: 200
+}
+
+export type listProfileTokensResponse401 = {
+  data: ApiProblem
+  status: 401
+}
+
+export type listProfileTokensResponseSuccess = (listProfileTokensResponse200) & {
+  headers: Headers;
+};
+export type listProfileTokensResponseError = (listProfileTokensResponse401) & {
+  headers: Headers;
+};
+
+export type listProfileTokensResponse = (listProfileTokensResponseSuccess | listProfileTokensResponseError)
+
+export const getListProfileTokensUrl = () => {
+
+
+
+
+  return `/api/v1/profile/tokens`
+}
+
+/**
+ * @summary Lists the authenticated user's Personal Access Tokens along with effective PAT policy and
+available scope catalog. Never returns `token_hash` or plaintext token secrets.
+ */
+export const listProfileTokens = async ( options?: Parameters<typeof customFetch>[1]): Promise<listProfileTokensResponse> => {
+
+  return customFetch<listProfileTokensResponse>(getListProfileTokensUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+export type createProfileTokenResponse201 = {
+  data: CreatePersonalAccessTokenResponse
+  status: 201
+}
+
+export type createProfileTokenResponse400 = {
+  data: ApiProblem
+  status: 400
+}
+
+export type createProfileTokenResponse401 = {
+  data: ApiProblem
+  status: 401
+}
+
+export type createProfileTokenResponse403 = {
+  data: ApiProblem
+  status: 403
+}
+
+export type createProfileTokenResponse409 = {
+  data: ApiProblem
+  status: 409
+}
+
+export type createProfileTokenResponseSuccess = (createProfileTokenResponse201) & {
+  headers: Headers;
+};
+export type createProfileTokenResponseError = (createProfileTokenResponse400 | createProfileTokenResponse401 | createProfileTokenResponse403 | createProfileTokenResponse409) & {
+  headers: Headers;
+};
+
+export type createProfileTokenResponse = (createProfileTokenResponseSuccess | createProfileTokenResponseError)
+
+export const getCreateProfileTokenUrl = () => {
+
+
+
+
+  return `/api/v1/profile/tokens`
+}
+
+/**
+ * @summary Creates a new scoped Personal Access Token for the authenticated user and returns the
+plaintext `idw_pat_<...>` secret ONCE.
+ */
+export const createProfileToken = async (createPersonalAccessTokenRequest: CreatePersonalAccessTokenRequest, options?: Parameters<typeof customFetch>[1]): Promise<createProfileTokenResponse> => {
+
+  return customFetch<createProfileTokenResponse>(getCreateProfileTokenUrl(),
+  {
+    ...options,
+    ...jsonRequestOptions('POST', createPersonalAccessTokenRequest, options?.headers)
+  }
+);}
+
+
+
+export type revokeAllProfileTokensResponse200 = {
+  data: RevokeAllPersonalAccessTokensResponse
+  status: 200
+}
+
+export type revokeAllProfileTokensResponse401 = {
+  data: ApiProblem
+  status: 401
+}
+
+export type revokeAllProfileTokensResponse403 = {
+  data: ApiProblem
+  status: 403
+}
+
+export type revokeAllProfileTokensResponseSuccess = (revokeAllProfileTokensResponse200) & {
+  headers: Headers;
+};
+export type revokeAllProfileTokensResponseError = (revokeAllProfileTokensResponse401 | revokeAllProfileTokensResponse403) & {
+  headers: Headers;
+};
+
+export type revokeAllProfileTokensResponse = (revokeAllProfileTokensResponseSuccess | revokeAllProfileTokensResponseError)
+
+export const getRevokeAllProfileTokensUrl = () => {
+
+
+
+
+  return `/api/v1/profile/tokens/revoke-all`
+}
+
+/**
+ * @summary Revokes all active Personal Access Tokens belonging to the authenticated user.
+ */
+export const revokeAllProfileTokens = async ( options?: Parameters<typeof customFetch>[1]): Promise<revokeAllProfileTokensResponse> => {
+
+  return customFetch<revokeAllProfileTokensResponse>(getRevokeAllProfileTokensUrl(),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+export type revokeProfileTokenResponse200 = {
+  data: RevokePersonalAccessTokenResponse
+  status: 200
+}
+
+export type revokeProfileTokenResponse400 = {
+  data: ApiProblem
+  status: 400
+}
+
+export type revokeProfileTokenResponse401 = {
+  data: ApiProblem
+  status: 401
+}
+
+export type revokeProfileTokenResponse403 = {
+  data: ApiProblem
+  status: 403
+}
+
+export type revokeProfileTokenResponse404 = {
+  data: ApiProblem
+  status: 404
+}
+
+export type revokeProfileTokenResponseSuccess = (revokeProfileTokenResponse200) & {
+  headers: Headers;
+};
+export type revokeProfileTokenResponseError = (revokeProfileTokenResponse400 | revokeProfileTokenResponse401 | revokeProfileTokenResponse403 | revokeProfileTokenResponse404) & {
+  headers: Headers;
+};
+
+export type revokeProfileTokenResponse = (revokeProfileTokenResponseSuccess | revokeProfileTokenResponseError)
+
+export const getRevokeProfileTokenUrl = (id: string,) => {
+
+
+
+
+  return `/api/v1/profile/tokens/${id}`
+}
+
+/**
+ * @summary Revokes a single Personal Access Token owned by the authenticated user.
+ */
+export const revokeProfileToken = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<revokeProfileTokenResponse> => {
+
+  return customFetch<revokeProfileTokenResponse>(getRevokeProfileTokenUrl(id),
+  {
+    ...options,
+    method: 'DELETE'
+
+
   }
 );}
 

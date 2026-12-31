@@ -149,6 +149,11 @@ pub struct StoredGovernanceSettings {
     pub privacy_data_export_enabled: bool,
     pub privacy_account_deletion_mode: AccountDeletionMode,
     pub privacy_deletion_grace_period_days: u32,
+    pub pat_enabled: bool,
+    pub pat_max_active_per_user: u32,
+    pub pat_max_ttl_days: u32,
+    pub pat_allow_non_expiring: bool,
+    pub pat_custom_scopes: Vec<String>,
     pub updated_at: OffsetDateTime,
 }
 

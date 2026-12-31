@@ -2,8 +2,10 @@ use async_trait::async_trait;
 use idwick_core::CoreError;
 use idwick_core::domain::{
     RegistrationInvite, RegistrationInviteRedemption, StoredGovernanceSettings,
-    validate_privacy_deletion_grace_period_days, validate_security_alerts_cooldown_secs,
-    validate_security_alerts_revoke_link_ttl_secs, validate_sensitive_action_max_age_secs,
+    normalize_and_validate_pat_custom_scopes, validate_pat_max_active_per_user,
+    validate_pat_max_ttl_days, validate_privacy_deletion_grace_period_days,
+    validate_security_alerts_cooldown_secs, validate_security_alerts_revoke_link_ttl_secs,
+    validate_sensitive_action_max_age_secs,
 };
 use idwick_core::ids::InviteId;
 use idwick_core::ports::{GovernanceSettingsRepo, InviteListFilter, InviteRepo, Paginated};
@@ -32,6 +34,11 @@ impl GovernanceSettingsRepo for PostgresUnitOfWork {
                 privacy_data_export_enabled,
                 privacy_account_deletion_mode,
                 privacy_deletion_grace_period_days,
+                pat_enabled,
+                pat_max_active_per_user,
+                pat_max_ttl_days,
+                pat_allow_non_expiring,
+                pat_custom_scopes,
                 updated_at
             FROM governance_settings
             WHERE id = 'default'
@@ -54,6 +61,10 @@ impl GovernanceSettingsRepo for PostgresUnitOfWork {
         )?;
         validate_security_alerts_cooldown_secs(settings.security_alerts_cooldown_secs)?;
         validate_privacy_deletion_grace_period_days(settings.privacy_deletion_grace_period_days)?;
+        validate_pat_max_active_per_user(settings.pat_max_active_per_user)?;
+        validate_pat_max_ttl_days(settings.pat_max_ttl_days)?;
+        let pat_custom_scopes =
+            normalize_and_validate_pat_custom_scopes(&settings.pat_custom_scopes)?;
 
         let sensitive_max_age_i32 =
             i32::try_from(settings.sensitive_action_max_age_secs).map_err(|_| {
@@ -71,6 +82,10 @@ impl GovernanceSettingsRepo for PostgresUnitOfWork {
             i32::try_from(settings.privacy_deletion_grace_period_days).map_err(|_| {
                 CoreError::InvalidInput("privacy_deletion_grace_period_days out of range".into())
             })?;
+        let pat_max_active_i32 = i32::try_from(settings.pat_max_active_per_user)
+            .map_err(|_| CoreError::InvalidInput("pat_max_active_per_user out of range".into()))?;
+        let pat_max_ttl_i32 = i32::try_from(settings.pat_max_ttl_days)
+            .map_err(|_| CoreError::InvalidInput("pat_max_ttl_days out of range".into()))?;
 
         let row = sqlx::query_as::<_, GovernanceSettingsRow>(
             r#"
@@ -86,9 +101,14 @@ impl GovernanceSettingsRepo for PostgresUnitOfWork {
                 privacy_data_export_enabled,
                 privacy_account_deletion_mode,
                 privacy_deletion_grace_period_days,
+                pat_enabled,
+                pat_max_active_per_user,
+                pat_max_ttl_days,
+                pat_allow_non_expiring,
+                pat_custom_scopes,
                 updated_at
             )
-            VALUES ('default', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            VALUES ('default', $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
             ON CONFLICT (id) DO UPDATE SET
                 registration_mode = EXCLUDED.registration_mode,
                 allowed_email_domains = EXCLUDED.allowed_email_domains,
@@ -100,6 +120,11 @@ impl GovernanceSettingsRepo for PostgresUnitOfWork {
                 privacy_data_export_enabled = EXCLUDED.privacy_data_export_enabled,
                 privacy_account_deletion_mode = EXCLUDED.privacy_account_deletion_mode,
                 privacy_deletion_grace_period_days = EXCLUDED.privacy_deletion_grace_period_days,
+                pat_enabled = EXCLUDED.pat_enabled,
+                pat_max_active_per_user = EXCLUDED.pat_max_active_per_user,
+                pat_max_ttl_days = EXCLUDED.pat_max_ttl_days,
+                pat_allow_non_expiring = EXCLUDED.pat_allow_non_expiring,
+                pat_custom_scopes = EXCLUDED.pat_custom_scopes,
                 updated_at = EXCLUDED.updated_at
             RETURNING
                 registration_mode,
@@ -112,6 +137,11 @@ impl GovernanceSettingsRepo for PostgresUnitOfWork {
                 privacy_data_export_enabled,
                 privacy_account_deletion_mode,
                 privacy_deletion_grace_period_days,
+                pat_enabled,
+                pat_max_active_per_user,
+                pat_max_ttl_days,
+                pat_allow_non_expiring,
+                pat_custom_scopes,
                 updated_at
             "#,
         )
@@ -125,6 +155,11 @@ impl GovernanceSettingsRepo for PostgresUnitOfWork {
         .bind(settings.privacy_data_export_enabled)
         .bind(settings.privacy_account_deletion_mode.as_str())
         .bind(grace_days_i32)
+        .bind(settings.pat_enabled)
+        .bind(pat_max_active_i32)
+        .bind(pat_max_ttl_i32)
+        .bind(settings.pat_allow_non_expiring)
+        .bind(&pat_custom_scopes)
         .bind(settings.updated_at)
         .fetch_one(self.conn())
         .await

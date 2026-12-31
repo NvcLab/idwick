@@ -19,9 +19,9 @@ INSERT INTO oauth_clients (
     allowed_grants, signing_algorithm, is_public, backchannel_logout_uri,
     backchannel_logout_session_required, custom_claims_config,
     default_max_age_secs, default_acr_values, require_pushed_authorization_requests,
-    created_at, updated_at
+    allow_pat_introspection, created_at, updated_at
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
 ON CONFLICT (client_id) DO UPDATE SET
     name = EXCLUDED.name,
     client_secret_hash = EXCLUDED.client_secret_hash,
@@ -37,13 +37,14 @@ ON CONFLICT (client_id) DO UPDATE SET
     default_max_age_secs = EXCLUDED.default_max_age_secs,
     default_acr_values = EXCLUDED.default_acr_values,
     require_pushed_authorization_requests = EXCLUDED.require_pushed_authorization_requests,
+    allow_pat_introspection = EXCLUDED.allow_pat_introspection,
     updated_at = EXCLUDED.updated_at
 RETURNING
     client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris, allowed_scopes,
     allowed_grants, signing_algorithm, is_public, backchannel_logout_uri,
     backchannel_logout_session_required, custom_claims_config,
     default_max_age_secs, default_acr_values, require_pushed_authorization_requests,
-    created_at, updated_at
+    allow_pat_introspection, created_at, updated_at
 "#;
 
 fn default_max_age_to_i32(secs: Option<u64>) -> Result<Option<i32>, CoreError> {
@@ -79,15 +80,15 @@ impl OAuthClientRepo for PostgresUnitOfWork {
                 allowed_scopes, allowed_grants, signing_algorithm, is_public,
                 backchannel_logout_uri, backchannel_logout_session_required, custom_claims_config,
                 default_max_age_secs, default_acr_values, require_pushed_authorization_requests,
-                created_at, updated_at
+                allow_pat_introspection, created_at, updated_at
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
             RETURNING
                 client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris,
                 allowed_scopes, allowed_grants, signing_algorithm, is_public,
                 backchannel_logout_uri, backchannel_logout_session_required, custom_claims_config,
                 default_max_age_secs, default_acr_values, require_pushed_authorization_requests,
-                created_at, updated_at
+                allow_pat_introspection, created_at, updated_at
             "#,
         )
         .bind(client.client_id.as_str())
@@ -105,6 +106,7 @@ impl OAuthClientRepo for PostgresUnitOfWork {
         .bind(default_max_age_i32)
         .bind(&client.default_acr_values)
         .bind(client.require_pushed_authorization_requests)
+        .bind(client.allow_pat_introspection)
         .bind(client.created_at)
         .bind(client.updated_at)
         .fetch_one(self.conn())
@@ -144,6 +146,7 @@ impl OAuthClientRepo for PostgresUnitOfWork {
             .bind(default_max_age_i32)
             .bind(&client.default_acr_values)
             .bind(client.require_pushed_authorization_requests)
+            .bind(client.allow_pat_introspection)
             .bind(client.created_at)
             .bind(client.updated_at)
             .fetch_one(self.conn())
@@ -185,14 +188,15 @@ impl OAuthClientRepo for PostgresUnitOfWork {
                 default_max_age_secs = $13,
                 default_acr_values = $14,
                 require_pushed_authorization_requests = $15,
-                updated_at = $16
+                allow_pat_introspection = $16,
+                updated_at = $17
             WHERE client_id = $1
             RETURNING
                 client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris,
                 allowed_scopes, allowed_grants, signing_algorithm, is_public,
                 backchannel_logout_uri, backchannel_logout_session_required, custom_claims_config,
                 default_max_age_secs, default_acr_values, require_pushed_authorization_requests,
-                created_at, updated_at
+                allow_pat_introspection, created_at, updated_at
             "#,
         )
         .bind(client.client_id.as_str())
@@ -210,6 +214,7 @@ impl OAuthClientRepo for PostgresUnitOfWork {
         .bind(default_max_age_i32)
         .bind(&client.default_acr_values)
         .bind(client.require_pushed_authorization_requests)
+        .bind(client.allow_pat_introspection)
         .bind(client.updated_at)
         .fetch_optional(self.conn())
         .await
@@ -230,7 +235,7 @@ impl OAuthClientRepo for PostgresUnitOfWork {
                 allowed_scopes, allowed_grants, signing_algorithm, is_public,
                 backchannel_logout_uri, backchannel_logout_session_required, custom_claims_config,
                 default_max_age_secs, default_acr_values, require_pushed_authorization_requests,
-                created_at, updated_at
+                allow_pat_introspection, created_at, updated_at
             FROM oauth_clients
             WHERE client_id = $1
             "#,
@@ -254,7 +259,7 @@ impl OAuthClientRepo for PostgresUnitOfWork {
                 allowed_scopes, allowed_grants, signing_algorithm, is_public,
                 backchannel_logout_uri, backchannel_logout_session_required, custom_claims_config,
                 default_max_age_secs, default_acr_values, require_pushed_authorization_requests,
-                created_at, updated_at
+                allow_pat_introspection, created_at, updated_at
             FROM oauth_clients
             WHERE client_id = $1
             FOR UPDATE
@@ -276,7 +281,7 @@ impl OAuthClientRepo for PostgresUnitOfWork {
                 allowed_scopes, allowed_grants, signing_algorithm, is_public,
                 backchannel_logout_uri, backchannel_logout_session_required, custom_claims_config,
                 default_max_age_secs, default_acr_values, require_pushed_authorization_requests,
-                created_at, updated_at
+                allow_pat_introspection, created_at, updated_at
             FROM oauth_clients
             ORDER BY client_id ASC
             "#,

@@ -184,6 +184,84 @@ pub fn validate_privacy_config(cfg: &PrivacyServerConfig) -> anyhow::Result<Priv
     })
 }
 
+fn default_pat_max_active_per_user() -> u32 {
+    idwick_core::domain::DEFAULT_PAT_MAX_ACTIVE_PER_USER
+}
+
+fn default_pat_max_ttl_days() -> u32 {
+    idwick_core::domain::DEFAULT_PAT_MAX_TTL_DAYS
+}
+
+/// Declarative YAML/env defaults for user Personal Access Tokens (`pat.*` / `PAT_*`).
+///
+/// May be overridden at runtime via PostgreSQL `governance_settings` (`/admin/settings`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PatServerConfig {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default = "default_pat_max_active_per_user")]
+    pub max_active_per_user: u32,
+    #[serde(default = "default_pat_max_ttl_days")]
+    pub max_ttl_days: u32,
+    #[serde(default)]
+    pub allow_non_expiring: bool,
+    #[serde(default)]
+    pub custom_scopes: Vec<String>,
+}
+
+impl Default for PatServerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: idwick_core::domain::DEFAULT_PAT_ENABLED,
+            max_active_per_user: default_pat_max_active_per_user(),
+            max_ttl_days: default_pat_max_ttl_days(),
+            allow_non_expiring: idwick_core::domain::DEFAULT_PAT_ALLOW_NON_EXPIRING,
+            custom_scopes: Vec::new(),
+        }
+    }
+}
+
+/// Validated hot-reloadable PAT policy defaults stored in `RuntimeConfig`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PatRuntimeConfig {
+    pub enabled: bool,
+    pub max_active_per_user: u32,
+    pub max_ttl_days: u32,
+    pub allow_non_expiring: bool,
+    pub custom_scopes: Vec<String>,
+}
+
+impl Default for PatRuntimeConfig {
+    fn default() -> Self {
+        Self {
+            enabled: idwick_core::domain::DEFAULT_PAT_ENABLED,
+            max_active_per_user: default_pat_max_active_per_user(),
+            max_ttl_days: default_pat_max_ttl_days(),
+            allow_non_expiring: idwick_core::domain::DEFAULT_PAT_ALLOW_NON_EXPIRING,
+            custom_scopes: Vec::new(),
+        }
+    }
+}
+
+/// Validates declarative `pat.*` configuration.
+pub fn validate_pat_config(cfg: &PatServerConfig) -> anyhow::Result<PatRuntimeConfig> {
+    let max_active_per_user =
+        idwick_core::domain::validate_pat_max_active_per_user(cfg.max_active_per_user)
+            .map_err(|err| anyhow::anyhow!("invalid pat.max_active_per_user: {err}"))?;
+    let max_ttl_days = idwick_core::domain::validate_pat_max_ttl_days(cfg.max_ttl_days)
+        .map_err(|err| anyhow::anyhow!("invalid pat.max_ttl_days: {err}"))?;
+    let custom_scopes =
+        idwick_core::domain::normalize_and_validate_pat_custom_scopes(&cfg.custom_scopes)
+            .map_err(|err| anyhow::anyhow!("invalid pat.custom_scopes: {err}"))?;
+    Ok(PatRuntimeConfig {
+        enabled: cfg.enabled,
+        max_active_per_user,
+        max_ttl_days,
+        allow_non_expiring: cfg.allow_non_expiring,
+        custom_scopes,
+    })
+}
+
 fn default_outbound_connect_timeout_secs() -> u64 {
     3
 }

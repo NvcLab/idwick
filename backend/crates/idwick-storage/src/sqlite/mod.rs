@@ -395,6 +395,7 @@ impl Storage for SqliteStorage {
                 .bind(default_max_age_i64)
                 .bind(encode_json(&client.default_acr_values)?)
                 .bind(client.require_pushed_authorization_requests)
+                .bind(client.allow_pat_introspection)
                 .bind(to_db_ts(client.created_at)?)
                 .bind(to_db_ts(client.updated_at)?)
                 .fetch_one(&mut *tx)
@@ -568,6 +569,32 @@ impl Storage for SqliteStorage {
             }
         }
 
+        let mut expired_personal_access_tokens = 0_u64;
+        for _ in 0..RETENTION_MAX_BATCHES_PER_PASS {
+            let deleted = sqlx::query(
+                r#"
+                DELETE FROM personal_access_tokens
+                WHERE id IN (
+                    SELECT id FROM personal_access_tokens
+                    WHERE (revoked_at IS NOT NULL AND revoked_at < ?1)
+                       OR (expires_at IS NOT NULL AND expires_at < ?1)
+                    ORDER BY created_at ASC
+                    LIMIT ?2
+                )
+                "#,
+            )
+            .bind(audit_cutoff_us)
+            .bind(RETENTION_DELETE_BATCH_SIZE)
+            .execute(&self.writer_pool)
+            .await
+            .map_err(|err| map_sqlite_error(&err, "cleanup expired personal_access_tokens"))?
+            .rows_affected();
+            expired_personal_access_tokens = expired_personal_access_tokens.saturating_add(deleted);
+            if deleted < batch_limit {
+                break;
+            }
+        }
+
         sqlx::query(
             r#"
             UPDATE users
@@ -594,6 +621,7 @@ impl Storage for SqliteStorage {
             expired_refresh_tokens,
             expired_audit_logs,
             expired_outbox_events,
+            expired_personal_access_tokens,
         })
     }
 

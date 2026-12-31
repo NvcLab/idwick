@@ -324,6 +324,7 @@ impl Storage for PostgresStorage {
                 .bind(default_max_age_i32)
                 .bind(&client.default_acr_values)
                 .bind(client.require_pushed_authorization_requests)
+                .bind(client.allow_pat_introspection)
                 .bind(client.created_at)
                 .bind(client.updated_at)
                 .fetch_one(&mut *tx)
@@ -513,6 +514,35 @@ impl Storage for PostgresStorage {
             }
         }
 
+        let mut expired_personal_access_tokens = 0_u64;
+        for _ in 0..RETENTION_MAX_BATCHES_PER_PASS {
+            let deleted = sqlx::query(
+                r#"
+                DELETE FROM personal_access_tokens
+                WHERE ctid = ANY (
+                    ARRAY(
+                        SELECT ctid FROM personal_access_tokens
+                        WHERE (revoked_at IS NOT NULL AND revoked_at < $1)
+                           OR (expires_at IS NOT NULL AND expires_at < $1)
+                        ORDER BY created_at
+                        LIMIT $2
+                        FOR UPDATE SKIP LOCKED
+                    )
+                )
+                "#,
+            )
+            .bind(audit_cutoff)
+            .bind(RETENTION_DELETE_BATCH_SIZE)
+            .execute(&self.pool)
+            .await
+            .map_err(|err| map_sqlx_error(&err, "cleanup expired personal_access_tokens"))?
+            .rows_affected();
+            expired_personal_access_tokens = expired_personal_access_tokens.saturating_add(deleted);
+            if deleted < batch_limit {
+                break;
+            }
+        }
+
         // Periodically reset expired temporary suspensions back to active.
         sqlx::query(
             r#"
@@ -540,6 +570,7 @@ impl Storage for PostgresStorage {
             expired_refresh_tokens,
             expired_audit_logs,
             expired_outbox_events,
+            expired_personal_access_tokens,
         })
     }
 

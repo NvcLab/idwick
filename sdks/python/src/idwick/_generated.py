@@ -65,6 +65,22 @@ class AdminGovernanceSettingsResponse(BaseModel):
         ...,
         description="Normalized lowercase exact email domains permitted for open registration (empty = unrestricted).",
     )
+    pat_allow_non_expiring: bool = Field(
+        ..., description="Whether users may create non-expiring PATs (default `false`)."
+    )
+    pat_custom_scopes: list[str] = Field(
+        ...,
+        description="Admin-configured custom API scopes beyond built-in scopes (`^[a-z0-9:._-]{1,64}$`).",
+    )
+    pat_enabled: bool = Field(
+        ..., description="Whether user Personal Access Tokens (PATs) are globally enabled."
+    )
+    pat_max_active_per_user: conint(ge=0) = Field(
+        ..., description="Maximum number of active PATs per user (`1..=500`)."
+    )
+    pat_max_ttl_days: conint(ge=0) = Field(
+        ..., description="Maximum lifetime in days for expiring PATs (`1..=3650`)."
+    )
     privacy_account_deletion_mode: str = Field(
         ...,
         description='Self-service account deletion mode: `"disabled" | "grace_period" | "immediate"`.',
@@ -399,6 +415,15 @@ class CreateImpersonationRequestResponse(BaseModel):
     verification_code: str
 
 
+class CreatePersonalAccessTokenRequest(BaseModel):
+    expires_in_days: conint(ge=0) | None = Field(
+        None,
+        description="Token lifetime in days (`1..=max_ttl_days`). Omit (`null`) only when\n`allow_non_expiring` is enabled by the server administrator.",
+    )
+    name: str
+    scopes: list[str]
+
+
 class Type(StrEnum):
     username = "username"
 
@@ -640,6 +665,18 @@ class ExportedKnownDeviceDto(BaseModel):
 class ExportedMfaSummaryDto(BaseModel):
     backup_codes_remaining: conint(ge=0)
     totp_enabled: bool
+
+
+class ExportedPersonalAccessTokenDto(BaseModel):
+    created_at: AwareDatetime
+    expires_at: AwareDatetime | None = None
+    id: UUID
+    last_used_at: AwareDatetime | None = None
+    last_used_ip: str | None = None
+    name: str
+    revoked_at: AwareDatetime | None = None
+    scopes: list[str]
+    token_prefix: str
 
 
 class ExportedProfileDto(BaseModel):
@@ -1001,6 +1038,20 @@ class PendingImpersonationRequestDto(BaseModel):
     request_id: str
 
 
+class PersonalAccessTokenDto(BaseModel):
+    created_at: AwareDatetime
+    expires_at: AwareDatetime | None = None
+    id: UUID
+    last_used_at: AwareDatetime | None = None
+    last_used_ip: str | None = None
+    last_used_location: str | None = None
+    name: str
+    revoked_at: AwareDatetime | None = None
+    scopes: list[str]
+    status: str = Field(..., description='Derived status: `"active" | "expired" | "revoked"`.')
+    token_prefix: str
+
+
 class ExportLimits(BaseModel):
     activity_truncated: bool | None = None
     known_devices_truncated: bool | None = None
@@ -1097,6 +1148,15 @@ class ProfilePasswordResponse(BaseModel):
     revoked_other_sessions: conint(ge=0)
 
 
+class ProfilePersonalAccessTokensResponse(BaseModel):
+    allow_non_expiring: bool
+    available_scopes: list[str]
+    enabled: bool
+    max_active_per_user: conint(ge=0)
+    max_ttl_days: conint(ge=0)
+    tokens: list[PersonalAccessTokenDto]
+
+
 class ProfileResponse(BaseModel):
     avatar_url: str | None = None
     created_at: AwareDatetime
@@ -1166,8 +1226,17 @@ class RevokeAdminInviteResponse(BaseModel):
     invite: AdminInviteDto
 
 
+class RevokeAllPersonalAccessTokensResponse(BaseModel):
+    revoked_count: conint(ge=0)
+
+
 class RevokeOtherSessionsResponse(BaseModel):
     revoked_count: conint(ge=0)
+
+
+class RevokePersonalAccessTokenResponse(BaseModel):
+    id: UUID
+    revoked: bool
 
 
 class RevokeSessionByTokenRequest(BaseModel):
@@ -1522,6 +1591,22 @@ class UpsertAdminGovernanceSettingsRequest(BaseModel):
         None,
         description="Exact email domains permitted for open registration (empty = unrestricted).",
     )
+    pat_allow_non_expiring: bool | None = Field(
+        None, description="Optional override allowing or disallowing non-expiring PATs."
+    )
+    pat_custom_scopes: list[str] | None = Field(
+        None,
+        description="Optional override for admin-configured custom PAT scopes (`^[a-z0-9:._-]{1,64}$`).",
+    )
+    pat_enabled: bool | None = Field(
+        None, description="Optional override enabling or disabling Personal Access Tokens globally."
+    )
+    pat_max_active_per_user: conint(ge=0) | None = Field(
+        None, description="Optional override for maximum active PATs per user (`1..=500`)."
+    )
+    pat_max_ttl_days: conint(ge=0) | None = Field(
+        None, description="Optional override for maximum PAT TTL in days (`1..=3650`)."
+    )
     privacy_account_deletion_mode: str | None = Field(
         None,
         description='Optional override for self-service account deletion mode: `"disabled" | "grace_period" | "immediate"`.\nWhen omitted, preserves the current effective value.',
@@ -1654,6 +1739,10 @@ class AdminUserDetailResponse(BaseModel):
     user: ProfileResponse
 
 
+class AdminUserPersonalAccessTokensResponse(BaseModel):
+    tokens: list[PersonalAccessTokenDto]
+
+
 class AdminUserRolesResponse(BaseModel):
     roles: list[UserClientRoleDto]
     user_id: UUID
@@ -1667,6 +1756,14 @@ class AuthCallbackResponse(BaseModel):
     mfa_required: bool | None = None
     session_id: UUID | None = None
     user: ProfileResponse | None = None
+
+
+class CreatePersonalAccessTokenResponse(BaseModel):
+    plaintext_token: str = Field(
+        ...,
+        description="Full `idw_pat_<...>` secret returned ONCE upon creation and never stored in plaintext.",
+    )
+    token: PersonalAccessTokenDto
 
 
 class CustomClaimMappingDto(BaseModel):
@@ -1758,6 +1855,7 @@ class PersonalDataExportResponse(BaseModel):
     identities: list[ExportedIdentityDto]
     known_devices: list[ExportedKnownDeviceDto]
     mfa: ExportedMfaSummaryDto
+    personal_access_tokens: list[ExportedPersonalAccessTokenDto] | None = None
     profile: ExportedProfileDto
     schema_version: str
     sessions: list[ExportedSessionDto]
@@ -1797,6 +1895,7 @@ class StepUpVerifyRequest(BaseModel):
 
 
 class UpdateAdminClientRequest(BaseModel):
+    allow_pat_introspection: bool | None = None
     allowed_grants: list[str] | None = None
     allowed_scopes: list[str] | None = None
     backchannel_logout_session_required: bool | None = None
@@ -1821,6 +1920,7 @@ class WorkspaceSummaryResponse(BaseModel):
 
 
 class AdminClientDto(BaseModel):
+    allow_pat_introspection: bool
     allowed_grants: list[str]
     allowed_scopes: list[str]
     backchannel_logout_session_required: bool
@@ -1845,6 +1945,7 @@ class AdminClientsListResponse(BaseModel):
 
 
 class CreateAdminClientRequest(BaseModel):
+    allow_pat_introspection: bool | None = None
     allowed_grants: list[str] | None = None
     allowed_scopes: list[str] | None = None
     backchannel_logout_session_required: bool | None = None

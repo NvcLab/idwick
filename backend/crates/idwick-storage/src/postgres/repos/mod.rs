@@ -3,6 +3,7 @@ mod governance;
 mod oidc;
 mod ops;
 mod outbox;
+mod pat;
 mod sessions;
 mod users;
 

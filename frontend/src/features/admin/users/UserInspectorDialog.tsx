@@ -23,6 +23,7 @@ import { EmptyState } from '@/components/feedback/EmptyState'
 import { CopyButton } from '@/components/motion/MotionPrimitives'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { UserModerationSection } from '@/features/admin/users/UserModerationSection'
+import { UserPersonalAccessTokensSection } from '@/features/admin/users/UserPersonalAccessTokensSection'
 import { UserRolesAndImpersonationSection } from '@/features/admin/users/UserRolesAndImpersonationSection'
 import { Avatar, AvatarFallback, AvatarImage } from '@/components/ui/avatar'
 import { Badge } from '@/components/ui/badge'
@@ -416,6 +417,11 @@ export function UserInspectorDialog({ userId, onClose }: UserInspectorDialogProp
                   userId={detail.user.id}
                   onError={setActionError}
                   onImpersonationStarted={onClose}
+                />
+
+                <UserPersonalAccessTokensSection
+                  userId={detail.user.id}
+                  onError={setActionError}
                 />
               </>
             ) : null}

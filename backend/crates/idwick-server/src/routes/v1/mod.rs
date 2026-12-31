@@ -17,6 +17,7 @@ pub mod forward;
 pub mod impersonation;
 pub mod mfa;
 pub mod password;
+pub mod pat;
 pub mod privacy;
 pub mod profile;
 pub mod session_events;
@@ -495,6 +496,26 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(
             "/api/v1/admin/users/{id}/deletion/execute",
             post(privacy::admin_execute_user_deletion),
+        )
+        .route(
+            "/api/v1/profile/tokens",
+            get(pat::list_profile_tokens).post(pat::create_profile_token),
+        )
+        .route(
+            "/api/v1/profile/tokens/revoke-all",
+            post(pat::revoke_all_profile_tokens),
+        )
+        .route(
+            "/api/v1/profile/tokens/{id}",
+            delete(pat::revoke_profile_token),
+        )
+        .route(
+            "/api/v1/admin/users/{id}/tokens",
+            get(pat::admin_list_user_tokens),
+        )
+        .route(
+            "/api/v1/admin/users/{id}/tokens/{token_id}",
+            delete(pat::admin_revoke_user_token),
         )
         .route(
             "/api/v1/admin/users/{id}/roles",

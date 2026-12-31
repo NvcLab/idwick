@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bell, ShieldAlert, ShieldCheck } from 'lucide-react'
+import { Bell, KeyRound, ShieldAlert, ShieldCheck } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { toast } from '@/components/ui/toast'
@@ -54,6 +54,11 @@ const SupportAccessSection = lazy(() =>
 const PrivacyDataSection = lazy(() =>
   import('@/features/profile/PrivacyDataSection').then((m) => ({
     default: m.PrivacyDataSection,
+  })),
+)
+const PersonalAccessTokensSection = lazy(() =>
+  import('@/features/profile/PersonalAccessTokensSection').then((m) => ({
+    default: m.PersonalAccessTokensSection,
   })),
 )
 
@@ -140,7 +145,7 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
       targetPath = SECTION_PATH.connections
     } else if (tab === 'accounts' || tab === 'connections') {
       targetPath = SECTION_PATH.connections
-    } else if (tab === 'security' || tab === 'passkeys') {
+    } else if (tab === 'security' || tab === 'passkeys' || tab === 'tokens') {
       targetPath = SECTION_PATH.security
     } else if (tab === 'sessions') {
       targetPath = SECTION_PATH.sessions
@@ -243,6 +248,10 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
                   <ShieldCheck aria-hidden="true" />
                   <span>{t('profile.sections.security')}</span>
                 </TabsTrigger>
+                <TabsTrigger value="tokens" className="flex-none px-3 py-2">
+                  <KeyRound aria-hidden="true" />
+                  <span>{t('profile.tokens.tabLabel')}</span>
+                </TabsTrigger>
                 <TabsTrigger value="alerts" className="flex-none px-3 py-2">
                   <Bell aria-hidden="true" />
                   <span>{t('profile.alerts.title')}</span>
@@ -267,6 +276,12 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
                     />
                   ) : null}
                   {config.password_enabled ? <PasswordSection profile={profile} /> : null}
+                </Suspense>
+              </TabsContent>
+
+              <TabsContent value="tokens" className="min-w-0">
+                <Suspense fallback={<PageSkeleton />}>
+                  <PersonalAccessTokensSection isImpersonated={Boolean(profile.impersonation)} />
                 </Suspense>
               </TabsContent>
 

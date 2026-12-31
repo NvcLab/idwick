@@ -123,6 +123,11 @@ define_uuid_v7_id!(
     KnownDeviceId
 );
 
+define_uuid_v7_id!(
+    /// Strongly typed personal access token identifier backed by UUIDv7.
+    PersonalAccessTokenId
+);
+
 /// Maximum allowed byte length of a `ClientId`.
 pub const MAX_CLIENT_ID_LEN: usize = 256;
 

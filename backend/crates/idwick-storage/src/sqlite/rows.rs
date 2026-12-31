@@ -256,6 +256,7 @@ pub(crate) struct OAuthClientRow {
     pub default_max_age_secs: Option<i64>,
     pub default_acr_values: String,
     pub require_pushed_authorization_requests: bool,
+    pub allow_pat_introspection: bool,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -293,6 +294,7 @@ impl TryFrom<OAuthClientRow> for OAuthClient {
             default_max_age_secs,
             default_acr_values: decode_json(&row.default_acr_values)?,
             require_pushed_authorization_requests: row.require_pushed_authorization_requests,
+            allow_pat_introspection: row.allow_pat_introspection,
             created_at: from_db_ts(row.created_at)?,
             updated_at: from_db_ts(row.updated_at)?,
         })
@@ -755,6 +757,11 @@ pub(crate) struct GovernanceSettingsRow {
     pub privacy_data_export_enabled: bool,
     pub privacy_account_deletion_mode: String,
     pub privacy_deletion_grace_period_days: i64,
+    pub pat_enabled: bool,
+    pub pat_max_active_per_user: i64,
+    pub pat_max_ttl_days: i64,
+    pub pat_allow_non_expiring: bool,
+    pub pat_custom_scopes: String,
     pub updated_at: i64,
 }
 
@@ -786,6 +793,12 @@ impl TryFrom<GovernanceSettingsRow> for StoredGovernanceSettings {
                     "governance_settings.privacy_deletion_grace_period_days is negative".into(),
                 )
             })?;
+        let pat_max_active_per_user = u32::try_from(row.pat_max_active_per_user).map_err(|_| {
+            CoreError::Storage("governance_settings.pat_max_active_per_user is negative".into())
+        })?;
+        let pat_max_ttl_days = u32::try_from(row.pat_max_ttl_days).map_err(|_| {
+            CoreError::Storage("governance_settings.pat_max_ttl_days is negative".into())
+        })?;
         Ok(Self {
             registration_mode: RegistrationMode::from_str(&row.registration_mode)?,
             allowed_email_domains: decode_json(&row.allowed_email_domains)?,
@@ -799,7 +812,47 @@ impl TryFrom<GovernanceSettingsRow> for StoredGovernanceSettings {
                 &row.privacy_account_deletion_mode,
             )?,
             privacy_deletion_grace_period_days,
+            pat_enabled: row.pat_enabled,
+            pat_max_active_per_user,
+            pat_max_ttl_days,
+            pat_allow_non_expiring: row.pat_allow_non_expiring,
+            pat_custom_scopes: decode_json(&row.pat_custom_scopes)?,
             updated_at: from_db_ts(row.updated_at)?,
+        })
+    }
+}
+
+#[derive(FromRow)]
+pub(crate) struct PersonalAccessTokenRow {
+    pub id: String,
+    pub user_id: String,
+    pub name: String,
+    pub token_prefix: String,
+    pub token_hash: String,
+    pub scopes: String,
+    pub expires_at: Option<i64>,
+    pub last_used_at: Option<i64>,
+    pub last_used_ip: Option<String>,
+    pub created_at: i64,
+    pub revoked_at: Option<i64>,
+}
+
+impl TryFrom<PersonalAccessTokenRow> for idwick_core::domain::PersonalAccessToken {
+    type Error = CoreError;
+
+    fn try_from(row: PersonalAccessTokenRow) -> Result<Self, Self::Error> {
+        Ok(Self {
+            id: idwick_core::ids::PersonalAccessTokenId::from_uuid(parse_uuid(&row.id)?),
+            user_id: UserId::from_uuid(parse_uuid(&row.user_id)?),
+            name: row.name,
+            token_prefix: row.token_prefix,
+            token_hash: SecretString::from(row.token_hash),
+            scopes: decode_json(&row.scopes)?,
+            expires_at: from_db_ts_opt(row.expires_at)?,
+            last_used_at: from_db_ts_opt(row.last_used_at)?,
+            last_used_ip: row.last_used_ip,
+            created_at: from_db_ts(row.created_at)?,
+            revoked_at: from_db_ts_opt(row.revoked_at)?,
         })
     }
 }

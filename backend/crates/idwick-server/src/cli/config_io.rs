@@ -21,11 +21,13 @@ use idwick_core::ExposeSecret;
 use idwick_core::clock::Clock;
 use idwick_core::domain::{
     AccountDeletionMode, AuditLogEntry, CustomClaimsConfig, DEFAULT_OAUTH_GRANTS,
-    GRANT_AUTHORIZATION_CODE, GRANT_CLIENT_CREDENTIALS, OAuthClient, RegistrationMode,
-    SUPPORTED_OAUTH_GRANTS, SigningAlgorithm, SmtpTlsMode, StoredEmailSmtpConfig,
-    StoredGovernanceSettings, WebhookEndpoint, normalize_allowed_email_domains,
-    normalize_and_validate_email, validate_custom_claims_config, validate_default_acr_values,
-    validate_default_max_age_secs, validate_privacy_deletion_grace_period_days,
+    DEFAULT_PAT_MAX_ACTIVE_PER_USER, DEFAULT_PAT_MAX_TTL_DAYS, GRANT_AUTHORIZATION_CODE,
+    GRANT_CLIENT_CREDENTIALS, OAuthClient, RegistrationMode, SUPPORTED_OAUTH_GRANTS,
+    SigningAlgorithm, SmtpTlsMode, StoredEmailSmtpConfig, StoredGovernanceSettings,
+    WebhookEndpoint, normalize_allowed_email_domains, normalize_and_validate_email,
+    normalize_and_validate_pat_custom_scopes, validate_custom_claims_config,
+    validate_default_acr_values, validate_default_max_age_secs, validate_pat_max_active_per_user,
+    validate_pat_max_ttl_days, validate_privacy_deletion_grace_period_days,
     validate_security_alerts_cooldown_secs, validate_security_alerts_revoke_link_ttl_secs,
     validate_sensitive_action_max_age_secs, validate_webhook_events,
 };
@@ -117,6 +119,8 @@ pub struct ExportedOAuthClient {
     pub default_acr_values: Vec<String>,
     #[serde(default)]
     pub require_pushed_authorization_requests: bool,
+    #[serde(default)]
+    pub allow_pat_introspection: bool,
     /// Import-only environment variable name containing a client secret for newly created
     /// confidential clients (NEVER exported).
     #[serde(default, skip_serializing)]
@@ -139,6 +143,24 @@ pub struct ExportedGovernanceSettings {
     pub privacy_data_export_enabled: bool,
     pub privacy_account_deletion_mode: AccountDeletionMode,
     pub privacy_deletion_grace_period_days: u32,
+    #[serde(default = "default_true")]
+    pub pat_enabled: bool,
+    #[serde(default = "default_pat_max_active_per_user")]
+    pub pat_max_active_per_user: u32,
+    #[serde(default = "default_pat_max_ttl_days")]
+    pub pat_max_ttl_days: u32,
+    #[serde(default)]
+    pub pat_allow_non_expiring: bool,
+    #[serde(default)]
+    pub pat_custom_scopes: Vec<String>,
+}
+
+const fn default_pat_max_active_per_user() -> u32 {
+    DEFAULT_PAT_MAX_ACTIVE_PER_USER
+}
+
+const fn default_pat_max_ttl_days() -> u32 {
+    DEFAULT_PAT_MAX_TTL_DAYS
 }
 
 /// Non-secret SMTP metadata for declarative export/import.
@@ -318,6 +340,7 @@ impl From<&OAuthClient> for ExportedOAuthClient {
             default_max_age_secs: c.default_max_age_secs,
             default_acr_values: c.default_acr_values.clone(),
             require_pushed_authorization_requests: c.require_pushed_authorization_requests,
+            allow_pat_introspection: c.allow_pat_introspection,
             client_secret_env: None,
         }
     }
@@ -336,6 +359,11 @@ impl From<&StoredGovernanceSettings> for ExportedGovernanceSettings {
             privacy_data_export_enabled: g.privacy_data_export_enabled,
             privacy_account_deletion_mode: g.privacy_account_deletion_mode,
             privacy_deletion_grace_period_days: g.privacy_deletion_grace_period_days,
+            pat_enabled: g.pat_enabled,
+            pat_max_active_per_user: g.pat_max_active_per_user,
+            pat_max_ttl_days: g.pat_max_ttl_days,
+            pat_allow_non_expiring: g.pat_allow_non_expiring,
+            pat_custom_scopes: g.pat_custom_scopes.clone(),
         }
     }
 }
@@ -511,6 +539,7 @@ struct ValidatedClientSpec {
     default_max_age_secs: Option<u64>,
     default_acr_values: Vec<String>,
     require_pushed_authorization_requests: bool,
+    allow_pat_introspection: bool,
     client_secret_env: Option<String>,
 }
 
@@ -761,6 +790,13 @@ fn validate_clients(
                 )
             })?;
 
+        if raw.is_public && raw.allow_pat_introspection {
+            anyhow::bail!(
+                "oauth client '{}': public clients cannot enable allow_pat_introspection",
+                client_id.as_str()
+            );
+        }
+
         let client_secret_env = match raw.client_secret_env.as_deref() {
             Some(var) if raw.is_public => {
                 anyhow::bail!(
@@ -790,6 +826,7 @@ fn validate_clients(
             default_max_age_secs,
             default_acr_values,
             require_pushed_authorization_requests: raw.require_pushed_authorization_requests,
+            allow_pat_introspection: raw.allow_pat_introspection,
             client_secret_env,
         });
     }
@@ -814,6 +851,12 @@ fn validate_governance(
     let privacy_deletion_grace_period_days =
         validate_privacy_deletion_grace_period_days(raw.privacy_deletion_grace_period_days)
             .map_err(|err| anyhow::anyhow!("governance_settings: {err}"))?;
+    let pat_max_active_per_user = validate_pat_max_active_per_user(raw.pat_max_active_per_user)
+        .map_err(|err| anyhow::anyhow!("governance_settings: {err}"))?;
+    let pat_max_ttl_days = validate_pat_max_ttl_days(raw.pat_max_ttl_days)
+        .map_err(|err| anyhow::anyhow!("governance_settings: {err}"))?;
+    let pat_custom_scopes = normalize_and_validate_pat_custom_scopes(&raw.pat_custom_scopes)
+        .map_err(|err| anyhow::anyhow!("governance_settings: {err}"))?;
 
     Ok(ExportedGovernanceSettings {
         registration_mode: raw.registration_mode,
@@ -826,6 +869,11 @@ fn validate_governance(
         privacy_data_export_enabled: raw.privacy_data_export_enabled,
         privacy_account_deletion_mode: raw.privacy_account_deletion_mode,
         privacy_deletion_grace_period_days,
+        pat_enabled: raw.pat_enabled,
+        pat_max_active_per_user,
+        pat_max_ttl_days,
+        pat_allow_non_expiring: raw.pat_allow_non_expiring,
+        pat_custom_scopes,
     })
 }
 
@@ -950,6 +998,7 @@ fn client_metadata_matches(existing: &OAuthClient, spec: &ValidatedClientSpec) -
         && existing.default_acr_values == spec.default_acr_values
         && existing.require_pushed_authorization_requests
             == spec.require_pushed_authorization_requests
+        && existing.allow_pat_introspection == spec.allow_pat_introspection
 }
 
 fn governance_matches(
@@ -968,6 +1017,11 @@ fn governance_matches(
         && existing.privacy_data_export_enabled == spec.privacy_data_export_enabled
         && existing.privacy_account_deletion_mode == spec.privacy_account_deletion_mode
         && existing.privacy_deletion_grace_period_days == spec.privacy_deletion_grace_period_days
+        && existing.pat_enabled == spec.pat_enabled
+        && existing.pat_max_active_per_user == spec.pat_max_active_per_user
+        && existing.pat_max_ttl_days == spec.pat_max_ttl_days
+        && existing.pat_allow_non_expiring == spec.pat_allow_non_expiring
+        && existing.pat_custom_scopes == spec.pat_custom_scopes
 }
 
 fn smtp_metadata_matches(existing: &StoredEmailSmtpConfig, spec: &ValidatedSmtpSpec) -> bool {
@@ -1351,6 +1405,7 @@ where
                     default_acr_values: spec.default_acr_values.clone(),
                     require_pushed_authorization_requests: spec
                         .require_pushed_authorization_requests,
+                    allow_pat_introspection: spec.allow_pat_introspection,
                     created_at: prev.created_at,
                     updated_at: now,
                 };
@@ -1391,6 +1446,7 @@ where
                     default_acr_values: spec.default_acr_values.clone(),
                     require_pushed_authorization_requests: spec
                         .require_pushed_authorization_requests,
+                    allow_pat_introspection: spec.allow_pat_introspection,
                     created_at: now,
                     updated_at: now,
                 };
@@ -1423,6 +1479,11 @@ where
             privacy_data_export_enabled: gov.privacy_data_export_enabled,
             privacy_account_deletion_mode: gov.privacy_account_deletion_mode,
             privacy_deletion_grace_period_days: gov.privacy_deletion_grace_period_days,
+            pat_enabled: gov.pat_enabled,
+            pat_max_active_per_user: gov.pat_max_active_per_user,
+            pat_max_ttl_days: gov.pat_max_ttl_days,
+            pat_allow_non_expiring: gov.pat_allow_non_expiring,
+            pat_custom_scopes: gov.pat_custom_scopes.clone(),
             updated_at: now,
         };
         tx.upsert_governance_settings(&stored)
