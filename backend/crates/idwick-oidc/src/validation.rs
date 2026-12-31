@@ -230,7 +230,7 @@ pub fn match_exact_redirect_uri(
 
     if !registered.iter().any(|allowed| allowed == requested) {
         return Err(OidcError::InvalidRequest(format!(
-            "{param_name} does not match any registered URI for this client"
+            "{param_name} does not match any registered URI for this client; hint: idwick requires an exact string match (scheme, host, port, path, and trailing slash) with no wildcards — register the exact callback URI in the OAuth client settings"
         )));
     }
 
@@ -250,7 +250,7 @@ pub fn match_exact_oauth_redirect_uri(
 
     if !registered.iter().any(|allowed| allowed == requested) {
         return Err(OidcError::InvalidRequest(format!(
-            "{param_name} does not match any registered URI for this client"
+            "{param_name} does not match any registered URI for this client; hint: idwick requires an exact string match (scheme, host, port, path, and trailing slash) with no wildcards — register the exact callback URI in the OAuth client settings"
         )));
     }
 
@@ -286,18 +286,20 @@ pub fn parse_and_validate_scopes(
 
     if scopes.is_empty() {
         return Err(OidcError::InvalidScope(
-            "scope parameter must not be empty".into(),
+            "scope parameter must not be empty; hint: pass a space-delimited list of scopes allowed for this client (for example 'openid profile email')"
+                .into(),
         ));
     }
     if require_openid && !scopes.iter().any(|s| s == "openid") {
         return Err(OidcError::InvalidScope(
-            "OIDC authorization requests must include the 'openid' scope".into(),
+            "OIDC authorization requests must include the 'openid' scope; hint: include 'openid' in the space-delimited scope parameter"
+                .into(),
         ));
     }
     for scope in &scopes {
         if !allowed_scopes.iter().any(|allowed| allowed == scope) {
             return Err(OidcError::InvalidScope(format!(
-                "requested scope '{scope}' is not allowed for this client"
+                "requested scope '{scope}' is not allowed for this client; hint: request only scopes granted to this OAuth client or enable the scope in the client configuration"
             )));
         }
     }
@@ -418,11 +420,15 @@ pub fn validate_and_authorize_resource(
     let Some(raw_val) = raw else {
         return Ok(None);
     };
-    let validated =
-        validate_resource_uri(raw_val).map_err(|err| OidcError::InvalidTarget(err.to_string()))?;
+    let validated = validate_resource_uri(raw_val).map_err(|err| {
+        OidcError::InvalidTarget(format!(
+            "{err}; hint: provide a canonical absolute RFC 8707 resource URI with scheme and host and without a fragment (e.g. 'https://api.example.com/mcp')"
+        ))
+    })?;
     if !allowed_resources.is_empty() && !allowed_resources.iter().any(|a| a == &validated) {
         return Err(OidcError::InvalidTarget(
-            "requested resource is not allowed for this client".into(),
+            "requested resource is not allowed for this client; hint: pass an exact RFC 8707 resource URI registered in this client's allowed_resources"
+                .into(),
         ));
     }
     Ok(Some(validated))

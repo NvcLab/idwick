@@ -897,6 +897,41 @@ export interface AuthCallbackResponse {
 }
 
 /**
+ * Public runtime capabilities and active feature flags returned by `GET /api/v1/meta/capabilities`.
+ */
+export interface CapabilitiesResponse {
+  /** Available API/PAT scopes (built-in scopes plus configured custom scopes). */
+  available_scopes: string[];
+  /** Whether email verification is enabled and backed by an active email sender. */
+  email_verification_enabled: boolean;
+  /** Whether offline GeoIP enrichment is loaded and active. */
+  geoip_enabled: boolean;
+  /** Active MCP Dynamic Client Registration mode: `"disabled" | "initial_access_token" | "open"`. */
+  mcp_dcr_mode: string;
+  /** Whether RFC 9728 Protected Resource Metadata (`/.well-known/oauth-protected-resource`) is enabled. */
+  mcp_protected_resource_metadata_enabled: boolean;
+  /** Whether RFC 9126 Pushed Authorization Requests (`POST /oauth/par`) are enabled. */
+  par_enabled: boolean;
+  /** Whether WebAuthn / Passkey authentication is enabled. */
+  passkeys_enabled: boolean;
+  /** Whether non-expiring Personal Access Tokens are permitted. */
+  pat_allow_non_expiring: boolean;
+  /** Whether user Personal Access Tokens (PATs) are enabled. */
+  pat_enabled: boolean;
+  /**
+     * Maximum allowed Personal Access Token lifetime in days.
+     * @minimum 0
+     */
+  pat_max_ttl_days: number;
+  /** Effective registration governance mode: `"open" | "invite_only" | "closed"`. */
+  registration_mode: string;
+  /** Whether PAR is globally required for all authorization requests. */
+  require_pushed_authorization_requests: boolean;
+  /** Whether TOTP (authenticator app) 2FA is enabled. */
+  totp_enabled: boolean;
+}
+
+/**
  * Request body for `POST /api/v1/profile/identities/email/confirm`.
  */
 export interface ConfirmEmailIdentityLinkRequest {

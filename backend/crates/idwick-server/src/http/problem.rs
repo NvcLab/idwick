@@ -7,6 +7,7 @@ use axum::response::{IntoResponse, Response};
 use idwick_core::CoreError;
 use idwick_core::domain::{User, UserAccountStatus};
 use idwick_core::ports::UnitOfWork;
+use idwick_oidc::OidcError;
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
@@ -176,6 +177,41 @@ impl ApiProblem {
         }
     }
 
+    /// Maps an [`OidcError`] into a sanitized RFC 7807 / RFC 9457 Problem Details payload with
+    /// actionable, non-sensitive remediation hints for common OIDC/OAuth client misconfigurations.
+    ///
+    /// Security invariant: NEVER exposes secrets, client secret hashes, internal IPs,
+    /// registered redirect URI lists, user existence, or raw internal server errors.
+    #[must_use]
+    pub fn from_oidc_error(err: &OidcError) -> Self {
+        if let OidcError::ServerError(msg) = err {
+            tracing::error!(error = %msg, "OIDC internal error mapped to RFC 9457 problem");
+            return Self::internal("an internal server error occurred");
+        }
+
+        let status = match err {
+            OidcError::InvalidClient(_)
+            | OidcError::InvalidToken(_)
+            | OidcError::LoginRequired(_) => StatusCode::UNAUTHORIZED,
+            OidcError::AccessDenied(_)
+            | OidcError::ConsentRequired(_)
+            | OidcError::UnmetAuthenticationRequirements(_) => StatusCode::FORBIDDEN,
+            OidcError::ServerError(_) => StatusCode::INTERNAL_SERVER_ERROR,
+            OidcError::InvalidRequest(_)
+            | OidcError::UnauthorizedClient(_)
+            | OidcError::UnsupportedResponseType(_)
+            | OidcError::InvalidScope(_)
+            | OidcError::InvalidTarget(_)
+            | OidcError::InvalidGrant(_)
+            | OidcError::UnsupportedGrantType(_)
+            | OidcError::AuthorizationPending(_)
+            | OidcError::SlowDown(_)
+            | OidcError::ExpiredToken(_) => StatusCode::BAD_REQUEST,
+        };
+
+        Self::new(status, err.error_code(), format_oidc_error_detail(err))
+    }
+
     /// Builds a sanitized `403 Forbidden` Problem Details when `user` is suspended or banned at `now`.
     ///
     /// Never leaks private `suspended_reason` when `user.suspended_reason_public` is `false`.
@@ -311,6 +347,73 @@ pub async fn ensure_user_can_login_or_reset(
             .map_err(|err| ApiProblem::from_core_error(&err));
     }
     Ok(user)
+}
+
+/// Returns a concise, non-sensitive remediation hint for common OIDC/OAuth client
+/// misconfiguration errors when not already embedded in the error description.
+#[must_use]
+pub fn oidc_error_hint(err: &OidcError) -> Option<&'static str> {
+    let lower = err.error_description().to_ascii_lowercase();
+    match err {
+        OidcError::InvalidRequest(_) => {
+            if lower.contains("pushed authorization request") {
+                Some(
+                    "submit authorization parameters via POST /oauth/par first, then redirect to GET /oauth/authorize with client_id and the returned request_uri",
+                )
+            } else if lower.contains("request_uri") {
+                Some(
+                    "PAR request_uri values are single-use and short-lived — call POST /oauth/par again and pass only client_id and request_uri to GET /oauth/authorize",
+                )
+            } else if lower.contains("redirect_uri") {
+                Some(
+                    "idwick requires an exact string match (scheme, host, port, path, and trailing slash) with no wildcards — register the exact callback URI in the OAuth client settings",
+                )
+            } else if lower.contains("code_challenge") || lower.contains("pkce") {
+                Some(
+                    "use PKCE S256: generate a 43-128 character code_verifier and send code_challenge=BASE64URL(SHA256(code_verifier)) with code_challenge_method=S256",
+                )
+            } else {
+                None
+            }
+        }
+        OidcError::InvalidScope(_) => Some(
+            "request only space-delimited scopes granted to this OAuth client (include 'openid' for OIDC authorization requests)",
+        ),
+        OidcError::InvalidTarget(_) => Some(
+            "provide an exact canonical absolute RFC 8707 resource URI registered in this client's allowed_resources without a fragment",
+        ),
+        OidcError::InvalidGrant(_) => {
+            if lower.contains("redirect_uri") {
+                Some(
+                    "send the exact same redirect_uri to POST /oauth/token that was used in the initial authorization request",
+                )
+            } else if lower.contains("code_verifier") || lower.contains("pkce") {
+                Some(
+                    "send the original unhashed code_verifier whose SHA-256 base64url digest matches the code_challenge from /oauth/authorize",
+                )
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
+}
+
+/// Formats a safe, client-facing OIDC error description enriched with a concise remediation hint
+/// for common client misconfigurations without duplicating an existing `; hint:` suffix.
+#[must_use]
+pub fn format_oidc_error_detail(err: &OidcError) -> String {
+    if matches!(err, OidcError::ServerError(_)) {
+        return "internal server error".to_owned();
+    }
+    let base = err.error_description();
+    if base.contains("; hint:") {
+        return base.to_owned();
+    }
+    match oidc_error_hint(err) {
+        Some(hint) => format!("{base}; hint: {hint}"),
+        None => base.to_owned(),
+    }
 }
 
 impl IntoResponse for ApiProblem {

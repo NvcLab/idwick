@@ -98,7 +98,8 @@ impl OidcService {
                 || req.resource.is_some()
             {
                 return Err(OidcError::InvalidRequest(
-                    "authorization parameters must not be supplied alongside request_uri".into(),
+                    "authorization parameters must not be supplied alongside request_uri; hint: send only client_id and request_uri to GET /oauth/authorize when using PAR"
+                        .into(),
                 ));
             }
 
@@ -111,11 +112,19 @@ impl OidcService {
                             .bytes()
                             .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
                 })
-                .ok_or_else(|| OidcError::InvalidRequest("invalid request_uri".into()))?;
+                .ok_or_else(|| {
+                    OidcError::InvalidRequest(
+                        "invalid request_uri; hint: pass the exact urn:ietf:params:oauth:request_uri:... value returned by POST /oauth/par"
+                            .into(),
+                    )
+                })?;
             let par_key = format!("{PAR_KEY_PREFIX}{}", sha256_hex(opaque));
 
             let raw_record = self.cache.get(&par_key).await?.ok_or_else(|| {
-                OidcError::InvalidRequest("request_uri is invalid or expired".into())
+                OidcError::InvalidRequest(
+                    "request_uri is invalid or expired; hint: PAR request_uri values are single-use and short-lived — call POST /oauth/par again to obtain a fresh request_uri"
+                        .into(),
+                )
             })?;
             let record: ParRecord = serde_json::from_str(&raw_record)
                 .map_err(|_| OidcError::ServerError("corrupted PAR record in cache".into()))?;
@@ -123,12 +132,14 @@ impl OidcService {
             if record.expires_at <= now {
                 let _ = self.cache.delete(&par_key).await;
                 return Err(OidcError::InvalidRequest(
-                    "request_uri is invalid or expired".into(),
+                    "request_uri is invalid or expired; hint: PAR request_uri values are single-use and short-lived — call POST /oauth/par again to obtain a fresh request_uri"
+                        .into(),
                 ));
             }
             if record.client_id != client.client_id.as_str() {
                 return Err(OidcError::InvalidRequest(
-                    "request_uri does not belong to client_id".into(),
+                    "request_uri does not belong to client_id; hint: use the same client_id on GET /oauth/authorize that authenticated the POST /oauth/par request"
+                        .into(),
                 ));
             }
 
@@ -156,7 +167,8 @@ impl OidcService {
                 || client.require_pushed_authorization_requests
             {
                 return Err(OidcError::InvalidRequest(
-                    "pushed authorization request (PAR) is required".into(),
+                    "pushed authorization request (PAR) is required; hint: submit authorization parameters via POST /oauth/par first, then redirect to GET /oauth/authorize with client_id and the returned request_uri"
+                        .into(),
                 ));
             }
             req
@@ -188,17 +200,20 @@ impl OidcService {
 
         let Some(code_challenge) = req.code_challenge.as_deref() else {
             return Ok(error_redirect(&OidcError::InvalidRequest(
-                "PKCE code_challenge is required".into(),
+                "PKCE code_challenge is required; hint: generate a 43-128 character code_verifier and send code_challenge=BASE64URL(SHA256(code_verifier)) with code_challenge_method=S256"
+                    .into(),
             )));
         };
         if req.code_challenge_method.as_deref() != Some("S256") {
             return Ok(error_redirect(&OidcError::InvalidRequest(
-                "PKCE code_challenge_method must be S256".into(),
+                "PKCE code_challenge_method must be S256; hint: plain PKCE is not supported — compute code_challenge=BASE64URL(SHA256(code_verifier)) and set code_challenge_method=S256"
+                    .into(),
             )));
         }
         if !is_valid_pkce_s256_challenge(code_challenge) {
             return Ok(error_redirect(&OidcError::InvalidRequest(
-                "PKCE code_challenge is malformed".into(),
+                "PKCE code_challenge is malformed; hint: send a 43-character unpadded base64url-encoded SHA-256 digest of your code_verifier"
+                    .into(),
             )));
         }
 
@@ -448,15 +463,18 @@ impl OidcService {
         let Some(key) = par_key else {
             return Ok(());
         };
-        let raw =
-            self.cache.get_del(key).await?.ok_or_else(|| {
-                OidcError::InvalidRequest("request_uri is invalid or expired".into())
-            })?;
+        let raw = self.cache.get_del(key).await?.ok_or_else(|| {
+            OidcError::InvalidRequest(
+                "request_uri is invalid or expired; hint: PAR request_uri values are single-use and short-lived — call POST /oauth/par again to obtain a fresh request_uri"
+                    .into(),
+            )
+        })?;
         let record: ParRecord = serde_json::from_str(&raw)
             .map_err(|_| OidcError::ServerError("corrupted PAR record in cache".into()))?;
         if record.expires_at <= now || record.client_id != expected_client_id {
             return Err(OidcError::InvalidRequest(
-                "request_uri is invalid or expired".into(),
+                "request_uri is invalid or expired; hint: PAR request_uri values are single-use and short-lived — call POST /oauth/par again to obtain a fresh request_uri"
+                    .into(),
             ));
         }
         Ok(())

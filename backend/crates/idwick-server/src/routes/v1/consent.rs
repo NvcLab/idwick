@@ -20,7 +20,7 @@ fn map_consent_error(err: &OidcError) -> ApiProblem {
         OidcError::InvalidRequest(msg) => ApiProblem::not_found("consent_challenge_invalid", msg),
         OidcError::AccessDenied(msg) => ApiProblem::forbidden("access_denied", msg),
         OidcError::ServerError(_) => ApiProblem::internal("failed to process consent challenge"),
-        other => ApiProblem::bad_request(other.error_code(), other.error_description()),
+        other => ApiProblem::from_oidc_error(other),
     }
 }
 

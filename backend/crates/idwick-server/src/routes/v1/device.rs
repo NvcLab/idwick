@@ -29,7 +29,7 @@ fn map_device_error(err: &OidcError) -> ApiProblem {
             ApiProblem::forbidden("step_up_required", msg)
         }
         OidcError::ServerError(_) => ApiProblem::internal("failed to process device authorization"),
-        other => ApiProblem::bad_request(other.error_code(), other.error_description()),
+        other => ApiProblem::from_oidc_error(other),
     }
 }
 

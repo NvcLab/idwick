@@ -8,6 +8,7 @@ mod admin_api;
 mod admin_presets_security;
 #[cfg(feature = "provider-google")]
 mod auth_profile_sessions;
+mod capabilities_and_error_hints;
 mod cli_commands;
 mod device_flow_security;
 mod email_security;

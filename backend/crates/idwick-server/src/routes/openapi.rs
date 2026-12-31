@@ -9,8 +9,8 @@ use crate::routes::internal;
 use crate::routes::v1::{
     admin, admin_dcr, admin_email, admin_governance, admin_invites, admin_moderation,
     admin_presets, admin_roles, admin_telegram, admin_webhooks, alerts, auth, consent, device, dto,
-    email, forward, impersonation, mfa, password, pat, privacy, profile, session_events, sessions,
-    step_up, telegram, ui_config, webauthn, workspace,
+    email, forward, impersonation, meta, mfa, password, pat, privacy, profile, session_events,
+    sessions, step_up, telegram, ui_config, webauthn, workspace,
 };
 
 struct SecurityAddon;
@@ -52,6 +52,7 @@ impl Modify for SecurityAddon {
     modifiers(&SecurityAddon),
     paths(
         ui_config::get_ui_config,
+        meta::get_capabilities,
         workspace::get_workspace_summary,
         consent::get_consent,
         consent::submit_consent,
@@ -193,6 +194,7 @@ impl Modify for SecurityAddon {
         schemas(
             ApiProblem,
             dto::ProviderInfoDto,
+            dto::CapabilitiesResponse,
             dto::ProvidersListResponse,
             dto::LinkedIdentityDto,
             dto::ProfileResponse,
@@ -406,6 +408,7 @@ impl Modify for SecurityAddon {
     ),
     tags(
         (name = "UI", description = "Public UI branding and runtime configuration"),
+        (name = "Meta", description = "Public runtime capabilities and active feature flags"),
         (name = "Auth", description = "Interactive provider login, callback, discovery, consent, ForwardAuth, and logout"),
         (name = "MFA", description = "Two-factor authentication enrollment, preferences, backup codes, and sign-in step-up"),
         (name = "Profile", description = "Authenticated user profile and preferences management"),
