@@ -133,6 +133,11 @@ define_uuid_v7_id!(
     DcrInitialAccessTokenId
 );
 
+define_uuid_v7_id!(
+    /// Strongly typed Unified MCP Gateway upstream server identifier backed by UUIDv7.
+    McpServerId
+);
+
 /// Maximum allowed byte length of a `ClientId`.
 pub const MAX_CLIENT_ID_LEN: usize = 256;
 

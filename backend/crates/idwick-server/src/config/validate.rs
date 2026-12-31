@@ -14,9 +14,9 @@ use super::security::validate_impersonation_config;
 use super::{
     AppConfig, DatabaseBackend, RuntimeConfig, TelegramRuntimeConfig, default_ui_dir,
     validate_anti_abuse_config, validate_branding, validate_email_config, validate_mcp_config,
-    validate_password_config, validate_pat_config, validate_privacy_config,
-    validate_registration_config, validate_security_alerts_config, validate_security_config,
-    validate_webauthn_config,
+    validate_mcp_gateway_config, validate_password_config, validate_pat_config,
+    validate_privacy_config, validate_registration_config, validate_security_alerts_config,
+    validate_security_config, validate_webauthn_config,
 };
 
 impl AppConfig {
@@ -526,6 +526,7 @@ impl AppConfig {
         let privacy_runtime = validate_privacy_config(&self.privacy)?;
         let pat_runtime = validate_pat_config(&self.pat)?;
         let mcp_runtime = validate_mcp_config(&self.mcp)?;
+        let mcp_gateway_runtime = validate_mcp_gateway_config(&self.mcp_gateway)?;
 
         Ok(RuntimeConfig {
             oidc,
@@ -554,6 +555,7 @@ impl AppConfig {
             privacy: privacy_runtime,
             pat: pat_runtime,
             mcp: mcp_runtime,
+            mcp_gateway: mcp_gateway_runtime,
             outbound: self.outbound.clone(),
             audit_export: self.audit_export.clone(),
         })

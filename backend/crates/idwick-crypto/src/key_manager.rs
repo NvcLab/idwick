@@ -152,6 +152,12 @@ impl KeyManager {
         self.cipher.as_ref()
     }
 
+    /// Returns a cloned `Arc<dyn KeyCipher>` handle for services that own a cipher reference.
+    #[must_use]
+    pub fn cipher_arc(&self) -> Arc<dyn KeyCipher> {
+        Arc::clone(&self.cipher)
+    }
+
     #[must_use]
     pub fn new(
         storage: Arc<dyn Storage>,

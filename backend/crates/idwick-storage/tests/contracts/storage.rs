@@ -3028,4 +3028,88 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
         assert!(tx.delete_oauth_client(&active_dcr_id).await.unwrap());
         tx.commit().await.unwrap();
     }
+
+    // ------------------------------------------------------------------
+    // Unified MCP Gateway Server Registry (`McpServerRepo`)
+    // ------------------------------------------------------------------
+    {
+        use idwick_core::domain::{McpAuthType, McpServer};
+        use idwick_core::ids::McpServerId;
+
+        let gw_now = OffsetDateTime::from_unix_timestamp(1_770_000_000).unwrap();
+        let slug_a = format!("srv_a_{}", &suffix[..8.min(suffix.len())]).to_ascii_lowercase();
+        let slug_b = format!("srv_b_{}", &suffix[..8.min(suffix.len())]).to_ascii_lowercase();
+
+        let srv_a = McpServer {
+            id: McpServerId::new_at(gw_now),
+            slug: slug_a.clone(),
+            name: "Docs MCP".to_owned(),
+            upstream_url: "https://docs-mcp.example.com/mcp".to_owned(),
+            auth_type: McpAuthType::BearerStatic,
+            kek_version: Some(1),
+            encrypted_credentials: Some(vec![1, 2, 3, 4, 5]),
+            enabled: true,
+            timeout_secs: 30,
+            allowed_roles: vec!["admin".to_owned(), "user".to_owned()],
+            allowed_tools: vec!["search".to_owned()],
+            denied_tools: vec!["delete_all".to_owned()],
+            created_at: gw_now,
+            updated_at: gw_now,
+        };
+        let srv_b = McpServer {
+            id: McpServerId::new_at(gw_now + Duration::seconds(1)),
+            slug: slug_b.clone(),
+            name: "Public MCP".to_owned(),
+            upstream_url: "https://public-mcp.example.com/mcp".to_owned(),
+            auth_type: McpAuthType::None,
+            kek_version: None,
+            encrypted_credentials: None,
+            enabled: false,
+            timeout_secs: 15,
+            allowed_roles: vec![],
+            allowed_tools: vec![],
+            denied_tools: vec![],
+            created_at: gw_now + Duration::seconds(1),
+            updated_at: gw_now + Duration::seconds(1),
+        };
+
+        let mut tx = storage.begin().await.unwrap();
+        tx.create_mcp_server(&srv_a).await.unwrap();
+        tx.create_mcp_server(&srv_b).await.unwrap();
+
+        // Duplicate slug must return Conflict.
+        let mut dup = srv_b.clone();
+        dup.id = McpServerId::new_at(gw_now + Duration::seconds(2));
+        dup.slug = slug_a.clone();
+        assert!(matches!(
+            tx.create_mcp_server(&dup).await,
+            Err(CoreError::Conflict(_))
+        ));
+
+        let fetched_id = tx.find_mcp_server_by_id(srv_a.id).await.unwrap().unwrap();
+        assert_eq!(fetched_id, srv_a);
+        let fetched_slug = tx.find_mcp_server_by_slug(&slug_b).await.unwrap().unwrap();
+        assert_eq!(fetched_slug, srv_b);
+
+        let all = tx.list_mcp_servers().await.unwrap();
+        assert!(all.iter().any(|s| s.id == srv_a.id));
+        assert!(all.iter().any(|s| s.id == srv_b.id));
+
+        let mut updated = srv_a.clone();
+        updated.name = "Docs MCP Updated".to_owned();
+        updated.enabled = false;
+        updated.timeout_secs = 45;
+        updated.updated_at = gw_now + Duration::seconds(10);
+        assert!(tx.update_mcp_server(&updated).await.unwrap());
+        assert_eq!(
+            tx.find_mcp_server_by_id(srv_a.id).await.unwrap().unwrap(),
+            updated
+        );
+
+        assert!(tx.delete_mcp_server(srv_a.id).await.unwrap());
+        assert!(!tx.delete_mcp_server(srv_a.id).await.unwrap());
+        assert!(tx.find_mcp_server_by_id(srv_a.id).await.unwrap().is_none());
+        assert!(tx.delete_mcp_server(srv_b.id).await.unwrap());
+        tx.commit().await.unwrap();
+    }
 }

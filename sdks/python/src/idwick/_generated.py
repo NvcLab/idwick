@@ -177,6 +177,31 @@ class AdminInviteListResponse(BaseModel):
     total: conint(ge=0)
 
 
+class AdminMcpServerDto(BaseModel):
+    allowed_roles: list[str]
+    allowed_tools: list[str]
+    auth_type: str = Field(
+        ...,
+        description='Upstream auth mode: `"none" | "bearer_static" | "header_static" | "oauth_delegated"`.',
+    )
+    created_at: AwareDatetime
+    denied_tools: list[str]
+    enabled: bool
+    has_credentials: bool = Field(
+        ..., description="Whether encrypted credentials are stored in the AES-256-GCM vault."
+    )
+    id: UUID
+    name: str
+    slug: str
+    timeout_secs: int
+    updated_at: AwareDatetime
+    upstream_url: str
+
+
+class AdminMcpServersListResponse(BaseModel):
+    items: list[AdminMcpServerDto]
+
+
 class AdminOutboxCountsDto(BaseModel):
     dead_letter: conint(ge=0)
     delivered: conint(ge=0)
@@ -377,6 +402,9 @@ class CapabilitiesResponse(BaseModel):
         ...,
         description='Active MCP Dynamic Client Registration mode: `"disabled" | "initial_access_token" | "open"`.',
     )
+    mcp_gateway_enabled: bool = Field(
+        ..., description="Whether the optional Unified MCP Gateway (`POST /mcp`) is enabled."
+    )
     mcp_protected_resource_metadata_enabled: bool = Field(
         ...,
         description="Whether RFC 9728 Protected Resource Metadata (`/.well-known/oauth-protected-resource`) is enabled.",
@@ -482,6 +510,32 @@ class CreateAdminInviteResponse(BaseModel):
     email_queued: bool
     invite: AdminInviteDto
     invite_url: str
+
+
+class CreateAdminMcpServerRequest(BaseModel):
+    allowed_roles: list[str] | None = None
+    allowed_tools: list[str] | None = None
+    auth_type: str | None = Field(
+        None,
+        description='`"none" | "bearer_static" | "header_static" | "oauth_delegated"` (default `"none"`).',
+    )
+    bearer_token: str | None = Field(
+        None,
+        description='Static Bearer token when `auth_type = "bearer_static"` (encrypted at rest; never returned).',
+    )
+    denied_tools: list[str] | None = None
+    enabled: bool | None = None
+    header_name: str | None = Field(
+        None, description='Custom HTTP header name when `auth_type = "header_static"`.'
+    )
+    header_value: str | None = Field(
+        None,
+        description='Custom HTTP header value when `auth_type = "header_static"` (encrypted at rest; never returned).',
+    )
+    name: str
+    slug: str
+    timeout_secs: int | None = None
+    upstream_url: str
 
 
 class CreateAdminTelegramBotRequest(BaseModel):
@@ -619,6 +673,10 @@ class DeleteAdminClientResponse(BaseModel):
 
 
 class DeleteAdminEmailSmtpResponse(BaseModel):
+    deleted: bool
+
+
+class DeleteAdminMcpServerResponse(BaseModel):
     deleted: bool
 
 
@@ -1562,6 +1620,13 @@ class TestAdminEmailSmtpResponse(BaseModel):
     to: str
 
 
+class TestAdminMcpServerResponse(BaseModel):
+    error: str | None = None
+    latency_ms: conint(ge=0)
+    ok: bool
+    tool_count: conint(ge=0)
+
+
 class TestAdminWebhookResponse(BaseModel):
     enqueued: bool
     outbox_event_id: UUID
@@ -1615,6 +1680,22 @@ class UiConfigResponse(BaseModel):
 class UnlinkIdentityResponse(BaseModel):
     identity_id: UUID
     unlinked: bool
+
+
+class UpdateAdminMcpServerRequest(BaseModel):
+    allowed_roles: list[str] | None = None
+    allowed_tools: list[str] | None = None
+    auth_type: str | None = None
+    bearer_token: str | None = None
+    clear_credentials: bool | None = None
+    denied_tools: list[str] | None = None
+    enabled: bool | None = None
+    header_name: str | None = None
+    header_value: str | None = None
+    name: str | None = None
+    slug: str | None = None
+    timeout_secs: int | None = None
+    upstream_url: str | None = None
 
 
 class UpdateAdminTelegramBotRequest(BaseModel):

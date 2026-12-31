@@ -21,7 +21,7 @@ pub use events::{
 pub use geoip::{GeoIpLookup, GeoIpMetadata, GeoLocation, NoopGeoIpLookup};
 pub use ids::{
     AuditLogId, ClientId, ClientSessionId, CredentialId, IdentityId, InviteId, InviteRedemptionId,
-    KeyId, KnownDeviceId, OutboxEventId, PersonalAccessTokenId, RefreshTokenId, SessionId,
-    TelegramBotId, TokenFamilyId, UserId, WebhookEndpointId,
+    KeyId, KnownDeviceId, McpServerId, OutboxEventId, PersonalAccessTokenId, RefreshTokenId,
+    SessionId, TelegramBotId, TokenFamilyId, UserId, WebhookEndpointId,
 };
 pub use secrets::{ExposeSecret, SecretBox, SecretString};

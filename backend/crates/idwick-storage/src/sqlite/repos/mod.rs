@@ -2,6 +2,7 @@ mod alerts;
 mod credentials;
 mod dcr;
 mod governance;
+mod mcp_gateway;
 mod oidc;
 mod ops;
 mod outbox;

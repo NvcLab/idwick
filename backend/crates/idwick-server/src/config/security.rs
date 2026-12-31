@@ -346,6 +346,86 @@ pub fn validate_mcp_config(cfg: &McpServerConfig) -> anyhow::Result<McpRuntimeCo
     })
 }
 
+fn default_mcp_gateway_timeout_secs() -> u32 {
+    u32::try_from(idwick_core::domain::DEFAULT_MCP_SERVER_TIMEOUT_SECS).unwrap_or(30)
+}
+
+fn default_mcp_gateway_max_response_bytes() -> usize {
+    idwick_core::domain::DEFAULT_MCP_GATEWAY_MAX_RESPONSE_BYTES
+}
+
+/// Declarative YAML/env configuration for the optional Unified MCP Gateway (`mcp_gateway.*`).
+///
+/// Disabled by default (`enabled: false`) so headless IdP deployments incur zero overhead.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct McpGatewayServerConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub allow_private_upstreams: bool,
+    #[serde(default = "default_mcp_gateway_timeout_secs")]
+    pub default_timeout_secs: u32,
+    #[serde(default = "default_mcp_gateway_max_response_bytes")]
+    pub max_response_bytes: usize,
+}
+
+impl Default for McpGatewayServerConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            allow_private_upstreams: false,
+            default_timeout_secs: default_mcp_gateway_timeout_secs(),
+            max_response_bytes: default_mcp_gateway_max_response_bytes(),
+        }
+    }
+}
+
+/// Validated runtime configuration for the optional Unified MCP Gateway stored in `RuntimeConfig`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpGatewayRuntimeConfig {
+    pub enabled: bool,
+    pub allow_private_upstreams: bool,
+    pub default_timeout_secs: u32,
+    pub max_response_bytes: usize,
+}
+
+impl Default for McpGatewayRuntimeConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            allow_private_upstreams: false,
+            default_timeout_secs: default_mcp_gateway_timeout_secs(),
+            max_response_bytes: default_mcp_gateway_max_response_bytes(),
+        }
+    }
+}
+
+/// Validates declarative `mcp_gateway.*` configuration.
+pub fn validate_mcp_gateway_config(
+    cfg: &McpGatewayServerConfig,
+) -> anyhow::Result<McpGatewayRuntimeConfig> {
+    let timeout_i32 = i32::try_from(cfg.default_timeout_secs).map_err(|_| {
+        anyhow::anyhow!("invalid mcp_gateway.default_timeout_secs: value out of range")
+    })?;
+    idwick_core::domain::validate_mcp_server_timeout_secs(timeout_i32)
+        .map_err(|err| anyhow::anyhow!("invalid mcp_gateway.default_timeout_secs: {err}"))?;
+
+    let min_bytes = idwick_core::domain::MIN_MCP_GATEWAY_MAX_RESPONSE_BYTES;
+    let max_bytes = idwick_core::domain::MAX_MCP_GATEWAY_MAX_RESPONSE_BYTES;
+    if !(min_bytes..=max_bytes).contains(&cfg.max_response_bytes) {
+        anyhow::bail!(
+            "invalid mcp_gateway.max_response_bytes: must be between {min_bytes} and {max_bytes}"
+        );
+    }
+
+    Ok(McpGatewayRuntimeConfig {
+        enabled: cfg.enabled,
+        allow_private_upstreams: cfg.allow_private_upstreams,
+        default_timeout_secs: cfg.default_timeout_secs,
+        max_response_bytes: cfg.max_response_bytes,
+    })
+}
+
 fn default_outbound_connect_timeout_secs() -> u64 {
     3
 }

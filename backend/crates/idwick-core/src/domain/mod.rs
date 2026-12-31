@@ -2,6 +2,7 @@ pub mod acr;
 pub mod alerts;
 pub mod governance;
 pub mod mcp;
+pub mod mcp_gateway;
 pub mod pat;
 pub mod user_agent;
 
@@ -40,6 +41,16 @@ pub use mcp::{
     MIN_DCR_RATE_LIMIT_PER_HOUR, is_loopback_url_host, validate_allowed_resources,
     validate_dcr_idle_ttl_days, validate_dcr_max_active_clients, validate_dcr_rate_limit_per_hour,
     validate_dcr_token_name, validate_resource_uri,
+};
+pub use mcp_gateway::{
+    DEFAULT_MCP_GATEWAY_MAX_RESPONSE_BYTES, DEFAULT_MCP_SERVER_TIMEOUT_SECS,
+    MAX_MCP_CREDENTIAL_HEADER_NAME_LEN, MAX_MCP_CREDENTIAL_SECRET_LEN,
+    MAX_MCP_GATEWAY_MAX_RESPONSE_BYTES, MAX_MCP_SERVER_NAME_LEN, MAX_MCP_SERVER_POLICY_ITEM_LEN,
+    MAX_MCP_SERVER_POLICY_ITEMS, MAX_MCP_SERVER_SLUG_LEN, MAX_MCP_SERVER_TIMEOUT_SECS,
+    MAX_MCP_SERVER_URL_LEN, MIN_MCP_GATEWAY_MAX_RESPONSE_BYTES, MIN_MCP_SERVER_TIMEOUT_SECS,
+    McpAuthType, McpServer, McpUpstreamCredentials, validate_mcp_credential_secret,
+    validate_mcp_header_name, validate_mcp_server_name, validate_mcp_server_policy_list,
+    validate_mcp_server_slug, validate_mcp_server_timeout_secs,
 };
 pub use pat::{
     BUILTIN_PAT_SCOPES, DEFAULT_PAT_ALLOW_NON_EXPIRING, DEFAULT_PAT_ENABLED,
