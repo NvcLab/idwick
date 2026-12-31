@@ -509,6 +509,8 @@
       "general": "Профиль",
       "accounts": "Подключённые аккаунты",
       "accountsDesc": "Управляйте привязанными провайдерами входа и внешними аккаунтами.",
+      "mcp": "Интеграции MCP",
+      "mcpDesc": "Подключайте ИИ-клиенты к единому MCP Gateway и управляйте персональными токенами серверов.",
       "security": "Безопасность",
       "securityDesc": "Настройте Passkeys, двухфакторную аутентификацию и пароль.",
       "sessions": "Активные сессии",
@@ -517,6 +519,49 @@
       "privacy": "Приватность и данные",
       "privacyDesc": "Скачайте копию ваших персональных данных или управляйте удалением аккаунта.",
       "passkeys": "Passkeys"
+    },
+    "mcp": {
+      "impersonationNotice": "Управление персональными токенами MCP недоступно во время активной сессии поддержки.",
+      "endpointCardTitle": "Единый эндпоинт MCP Gateway",
+      "endpointCardDesc": "Укажите этот единый Streamable HTTP эндпоинт в ИИ-ассистенте или IDE, чтобы получить доступ ко всем разрешённым MCP-серверам.",
+      "serversCardTitle": "Доступные MCP-серверы",
+      "serversCardDesc": "Серверы, настроенные администратором. Для серверов с персональной OAuth-авторизацией необходимо подключить ваш собственный токен.",
+      "emptyTitle": "Нет доступных MCP-серверов",
+      "emptyDescription": "Администратор ещё не включил ни одного внешнего MCP-сервера для вашей учётной записи.",
+      "status": {
+        "connected": "Подключён",
+        "notConnected": "Не подключён",
+        "ready": "Готов"
+      },
+      "connectedAt": "Подключён {{date}}",
+      "connectButton": "Подключить",
+      "updateTokenButton": "Обновить токен",
+      "disconnectButton": "Отключить",
+      "connectedToast": "Подключено к {{name}}.",
+      "disconnectedToast": "Подключение к MCP-серверу удалено.",
+      "disconnectTitle": "Отключить MCP-сервер?",
+      "disconnectDescription": "Удалить ваши сохранённые персональные учётные данные для {{name}}? Вы сможете подключиться снова в любой момент.",
+      "help": {
+        "gatewayLabel": "О едином MCP Gateway",
+        "gateway": "idwick проксирует вызовы инструментов от ИИ-клиентов (Claude Desktop, Cursor, Windsurf) к внешним MCP-серверам через единый OAuth-эндпоинт с проверкой ролей и политик.",
+        "delegatedLabel": "О персональных делегированных подключениях",
+        "delegated": "Некоторые MCP-серверы работают от имени вашего личного внешнего аккаунта. Токен шифруется с помощью AES-256-GCM и никогда не отображается повторно после сохранения."
+      },
+      "dialog": {
+        "connectTitle": "Подключить {{name}}",
+        "updateTitle": "Обновить токен для {{name}}",
+        "description": "Токен хранится в зашифрованном виде и никогда не показывается повторно. При сохранении старый токен будет заменён.",
+        "accessToken": "Токен доступа (Access Token)",
+        "accessTokenPlaceholder": "Вставьте ваш персональный или OAuth-токен",
+        "externalLabel": "Метка аккаунта (необязательно)",
+        "externalLabelPlaceholder": "например, alice@github",
+        "advancedTitle": "Дополнительные настройки OAuth-обновления (необязательно)",
+        "refreshToken": "Refresh Token",
+        "tokenUrl": "URL эндпоинта токенов (Token URL)",
+        "clientId": "OAuth Client ID",
+        "clientSecret": "OAuth Client Secret",
+        "expiresAt": "Срок действия (RFC 3339)"
+      }
     },
     "privacy": {
       "impersonationDisabledNotice": "Действия приватности (экспорт данных и удаление аккаунта) недоступны во время активной сессии поддержки.",
@@ -874,7 +919,218 @@
       "audit": "Журнал аудита",
       "telegramBots": "Telegram-боты",
       "emailSmtp": "Почта / SMTP",
-      "webhooks": "Вебхуки и Outbox"
+      "webhooks": "Вебхуки и Outbox",
+      "mcpGateway": "MCP Gateway"
+    },
+    "mcp": {
+      "title": "MCP Gateway",
+      "subtitle": "Регистрируйте внешние Streamable HTTP MCP-серверы, настраивайте наборы доступа (Access Bundles) и копируйте готовые конфиги для ИИ-клиентов.",
+      "tabs": {
+        "servers": "Внешние MCP-серверы",
+        "bundles": "Наборы доступа",
+        "snippets": "Конфиги для клиентов"
+      },
+      "status": {
+        "enabled": "Включён",
+        "disabled": "Отключён"
+      },
+      "authTypes": {
+        "none": "Без авторизации (публичный)",
+        "bearer_static": "Статический Bearer-токен",
+        "header_static": "Статический HTTP-заголовок",
+        "oauth_delegated": "Персональный OAuth"
+      },
+      "chips": {
+        "add": "Добавить",
+        "remove": "Удалить {{item}}",
+        "quickAdd": "Быстрый выбор:"
+      },
+      "advanced": {
+        "title": "Дополнительные настройки",
+        "activeCount": "активно: {{count}}"
+      },
+      "help": {
+        "slugLabel": "О Slug / префиксе пространства имён",
+        "slug": "Короткий идентификатор в нижнем регистре, который добавляется к именам инструментов этого сервера (например, github__list_issues), чтобы избежать конфликтов между серверами.",
+        "streamableHttpLabel": "О Streamable HTTP",
+        "streamableHttp": "Стандартный HTTP-транспорт MCP (JSON-RPC 2.0 через POST с поддержкой SSE). Укажите HTTPS-адрес, доступный с сервера idwick.",
+        "authModeLabel": "О режимах авторизации",
+        "authMode": "Статический Bearer / заголовок использует один зашифрованный ключ администратора для всех пользователей. Персональный OAuth позволяет каждому пользователю подключить свой токен в /profile.",
+        "killSwitchLabel": "О выключателе (Kill Switch)",
+        "killSwitch": "Мгновенно отключает маршрутизацию на этот сервер или набор доступа без удаления настроек и зашифрованных секретов.",
+        "allowedRolesLabel": "О разрешённых ролях",
+        "allowedRoles": "Ограничивает доступ пользователями с указанными ролями. Оставьте пустым, чтобы разрешить доступ всем авторизованным пользователям.",
+        "toolGlobsLabel": "О шаблонах (glob) инструментов",
+        "toolGlobs": "Маски имён инструментов (например, read_*, delete_*, *). Запрещающие правила (Deny) всегда имеют приоритет над разрешающими (Allow).",
+        "accessBundlesLabel": "О наборах доступа (Access Bundles)",
+        "accessBundles": "Переиспользуемые пакеты политик, объединяющие один или несколько MCP-серверов с ограничениями по ролям, шаблонами инструментов и требованиями Step-Up (AAL2).",
+        "stepUpToolsLabel": "Об инструментах с Step-Up (AAL2)",
+        "stepUpTools": "Маски критичных инструментов (например, delete_*, deploy_*), для вызова которых требуется недавнее повторное подтверждение MFA / Step-Up (AAL2)."
+      },
+      "presets": {
+        "pickerLabel": "Начать с пресета",
+        "docsLink": "Доки",
+        "github": {
+          "title": "GitHub MCP",
+          "summary": "Репозитории, задачи, pull requests и поиск по коду.",
+          "setupHint": "Используйте GitHub Personal Access Token (PAT) в режиме Static Bearer или выберите «Персональный OAuth», чтобы каждый разработчик подключал свой токен в /profile."
+        },
+        "linear": {
+          "title": "Linear MCP",
+          "summary": "Задачи, проекты, циклы и рабочие процессы команды.",
+          "setupHint": "Для Linear MCP лучше всего подходит «Персональный OAuth» (каждый участник подключается в /profile) или API-ключ воркспейса через Static Bearer."
+        },
+        "notion": {
+          "title": "Notion MCP",
+          "summary": "Поиск и редактирование страниц и баз данных Notion.",
+          "setupHint": "Используйте «Персональный OAuth» для личного доступа к Notion или секрет внутренней интеграции (Internal Integration Secret) через Static Bearer."
+        },
+        "sentry": {
+          "title": "Sentry MCP",
+          "summary": "Анализ ошибок, стектрейсов и релизов.",
+          "setupHint": "Создайте Sentry Auth Token с правами issue:read / project:read и вставьте его как статический Bearer-токен."
+        },
+        "cloudflare": {
+          "title": "Cloudflare MCP",
+          "summary": "Документация Cloudflare, Workers и инфраструктурные инструменты.",
+          "setupHint": "Эндпоинт документации Cloudflare MCP работает без авторизации. Для серверов уровня аккаунта выберите Static Bearer или «Персональный OAuth»."
+        },
+        "custom": {
+          "title": "Свой MCP",
+          "summary": "Любой self-hosted или сторонний Streamable HTTP сервер.",
+          "setupHint": "Укажите URL любого MCP Streamable HTTP сервера, доступного для бэкенда idwick, и выберите подходящий режим авторизации."
+        }
+      },
+      "servers": {
+        "addButton": "Добавить MCP-сервер",
+        "emptyTitle": "Внешние MCP-серверы не настроены",
+        "emptyDescription": "Добавьте GitHub, Linear, Notion, Sentry, Cloudflare или любой свой Streamable HTTP MCP-сервер, чтобы публиковать инструменты через idwick.",
+        "createTitle": "Добавить внешний MCP-сервер",
+        "createDescription": "Выберите готовый пресет или настройте собственный Streamable HTTP MCP-сервер.",
+        "editTitle": "Редактировать MCP-сервер",
+        "editDescription": "Измените маршрутизацию, авторизацию или политики инструментов. Сохранённые секреты никогда не отображаются.",
+        "createSubmit": "Зарегистрировать сервер",
+        "credentialsStored": "Секреты сохранены в зашифрованном виде",
+        "oauthDelegatedHint": "Секрет администратора не требуется. Каждый пользователь подключит свой личный токен в разделе /profile -> Интеграции MCP.",
+        "toggleAria": "Переключить {{name}}",
+        "testButton": "Проверить подключение",
+        "timeoutBadge": "Таймаут: {{secs}} с",
+        "rolesBadge": "Роли: {{roles}}",
+        "allRolesBadge": "Все роли",
+        "allowToolsBadge": "Разрешено: {{count}}",
+        "denyToolsBadge": "Запрещено: {{count}}",
+        "testResultOk": "Подключено — обнаружено инструментов: {{count}} за {{ms}} мс",
+        "testResultError": "Ошибка подключения ({{ms}} мс): {{error}}",
+        "testSuccessToast": "Подключение успешно ({{count}} инструментов, {{ms}} мс).",
+        "testFailedToast": "Проверка подключения к MCP-серверу не удалась.",
+        "createdToast": "MCP-сервер зарегистрирован.",
+        "updatedToast": "MCP-сервер обновлён.",
+        "deletedToast": "MCP-сервер удалён.",
+        "enabledToast": "Сервер {{name}} включён.",
+        "disabledToast": "Сервер {{name}} отключён.",
+        "deleteTitle": "Удалить MCP-сервер?",
+        "deleteDescription": "Сервер {{name}} и все сохранённые зашифрованные секреты будут удалены безвозвратно. Активные клиенты сразу потеряют доступ к его инструментам.",
+        "fields": {
+          "name": "Название сервера",
+          "namePlaceholder": "например, GitHub MCP",
+          "slug": "Slug / префикс пространства имён",
+          "upstreamUrl": "URL внешнего Streamable HTTP сервера",
+          "authType": "Режим авторизации",
+          "enabled": "Включён (Kill Switch)",
+          "bearerToken": "Статический Bearer-токен",
+          "bearerPlaceholder": "Вставьте Bearer-токен внешнего сервера",
+          "secretKeepExisting": "Оставьте пустым, чтобы сохранить текущий секрет",
+          "clearCredentials": "Очистить сохранённые учётные данные",
+          "customHeaderGroup": "Пользовательский заголовок авторизации",
+          "headerName": "Имя заголовка",
+          "headerValue": "Значение заголовка",
+          "headerValuePlaceholder": "Вставьте секретное значение заголовка",
+          "timeoutSecs": "Таймаут запроса (секунды)",
+          "allowedRoles": "Разрешённые роли",
+          "allowedRolesEmpty": "Ограничений по ролям нет — доступ открыт всем авторизованным пользователям.",
+          "allowedTools": "Разрешённые шаблоны инструментов",
+          "allowedToolsEmpty": "Пустой список разрешает все инструменты внешнего сервера.",
+          "deniedTools": "Запрещённые шаблоны инструментов",
+          "deniedToolsEmpty": "Запрещённых инструментов нет."
+        },
+        "validation": {
+          "nameRequired": "Укажите название сервера.",
+          "slugInvalid": "Slug должен начинаться с латинской буквы или цифры и содержать только a-z, 0-9 и дефисы (до 64 символов).",
+          "urlInvalid": "URL сервера должен начинаться с http:// или https://.",
+          "bearerRequired": "Для режима Static Bearer необходимо указать токен.",
+          "headerRequired": "Для режима пользовательского заголовка укажите имя и значение заголовка.",
+          "timeoutInvalid": "Таймаут должен быть от 1 до 300 секунд."
+        }
+      },
+      "bundles": {
+        "intro": "Объединяйте внешние MCP-серверы в переиспользуемые наборы доступа с ограничениями по ролям, шаблонами инструментов и защитой Step-Up (AAL2).",
+        "addButton": "Создать набор доступа",
+        "emptyTitle": "Наборы доступа ещё не созданы",
+        "emptyDescription": "Создайте набор доступа (Access Bundle), чтобы выдавать командам наборы MCP-серверов, шаблоны инструментов и правила Step-Up (AAL2) для опасных операций.",
+        "createTitle": "Создать набор доступа",
+        "createDescription": "Выберите внешние серверы и задайте политики ролей и инструментов для этого набора.",
+        "editTitle": "Редактировать набор доступа",
+        "editDescription": "Измените состав серверов, роли, шаблоны инструментов и правила Step-Up.",
+        "createSubmit": "Создать набор",
+        "toggleAria": "Переключить {{name}}",
+        "noServersBadge": "Серверы не выбраны",
+        "stepUpBadge": "Step-Up: {{count}}",
+        "createdToast": "Набор доступа создан.",
+        "updatedToast": "Набор доступа обновлён.",
+        "deletedToast": "Набор доступа удалён.",
+        "enabledToast": "Набор {{name}} включён.",
+        "disabledToast": "Набор {{name}} отключён.",
+        "deleteTitle": "Удалить набор доступа?",
+        "deleteDescription": "Набор доступа {{name}} будет удалён безвозвратно. Сами внешние MCP-серверы затронуты не будут.",
+        "fields": {
+          "name": "Название набора",
+          "namePlaceholder": "например, Engineering Read-Only",
+          "slug": "Slug набора",
+          "description": "Описание (необязательно)",
+          "descriptionPlaceholder": "Краткое описание назначения этого набора",
+          "enabled": "Включён (Kill Switch)",
+          "servers": "Включённые MCP-серверы",
+          "serversSelectedCount": "выбрано: {{count}}",
+          "noServersAvailable": "Внешние MCP-серверы ещё не зарегистрированы. Сначала добавьте их на первой вкладке.",
+          "allowedRoles": "Разрешённые роли",
+          "allowedRolesEmpty": "Без фильтра по ролям — применяется ко всем авторизованным пользователям.",
+          "allowTools": "Разрешённые шаблоны инструментов",
+          "allowToolsEmpty": "Пустой список разрешает все инструменты выбранных серверов.",
+          "denyTools": "Запрещённые шаблоны инструментов",
+          "denyToolsEmpty": "Запрещённых инструментов в этом наборе нет.",
+          "stepUpTools": "Критичные инструменты с Step-Up (AAL2)",
+          "stepUpToolsEmpty": "Инструментов, требующих Step-Up, не задано."
+        },
+        "validation": {
+          "nameRequired": "Укажите название набора.",
+          "slugInvalid": "Slug должен начинаться с латинской буквы или цифры и содержать только a-z, 0-9 и дефисы (до 64 символов)."
+        }
+      },
+      "snippets": {
+        "disabledBannerTitle": "Единый MCP Gateway сейчас отключён",
+        "disabledBannerDesc": "Вы можете заранее настроить серверы и наборы доступа, но POST /mcp будет возвращать 404, пока шлюз не включён в конфиге или переменных окружения:",
+        "disabledBannerShort": "POST /mcp отключён в конфигурации. Откройте вкладку «Конфиги для клиентов», чтобы увидеть точный параметр config.yml / env для включения.",
+        "enabledBannerTitle": "Единый MCP Gateway активен",
+        "enabledBannerDesc": "ИИ-клиенты могут подключаться к единому Streamable HTTP эндпоинту с защитой OAuth:",
+        "clients": {
+          "claudeDesktop": {
+            "title": "Claude Desktop",
+            "description": "Вставьте в конфиг Claude Desktop для подключения через mcp-remote с OAuth."
+          },
+          "cursor": {
+            "title": "Cursor",
+            "description": "Добавьте в проектный или глобальный конфиг Cursor MCP для нативного Streamable HTTP."
+          },
+          "windsurf": {
+            "title": "Windsurf",
+            "description": "Добавьте в конфиг Windsurf MCP, указав Streamable HTTP serverUrl."
+          },
+          "generic": {
+            "title": "Универсальный Streamable HTTP клиент",
+            "description": "Проверьте работу или интегрируйте любой JSON-RPC 2.0 MCP-клиент с OAuth-токеном или PAT."
+          }
+        }
+      }
     },
     "settings": {
       "title": "Настройки управления",

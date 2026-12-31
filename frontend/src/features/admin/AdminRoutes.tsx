@@ -39,6 +39,9 @@ const EmailSmtpPage = lazy(() =>
 const WebhooksPage = lazy(() =>
   import('@/features/admin/webhooks/WebhooksPage').then((m) => ({ default: m.WebhooksPage })),
 )
+const McpGatewayPage = lazy(() =>
+  import('@/features/admin/mcp/McpGatewayPage').then((m) => ({ default: m.McpGatewayPage })),
+)
 const OidcTesterPage = lazy(() =>
   import('@/features/admin/tester/OidcTesterPage').then((m) => ({ default: m.OidcTesterPage })),
 )
@@ -62,6 +65,7 @@ export function AdminRoutes() {
               <Route path="telegram-bots" element={<TelegramBotsPage />} />
               <Route path="email" element={<EmailSmtpPage />} />
               <Route path="webhooks" element={<WebhooksPage />} />
+              <Route path="mcp" element={<McpGatewayPage />} />
               <Route
                 path="tester"
                 element={isDev ? <OidcTesterPage /> : <Navigate to="/admin" replace />}

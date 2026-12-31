@@ -509,6 +509,8 @@
       "general": "Profile",
       "accounts": "Connected Accounts",
       "accountsDesc": "Manage linked identity providers and sign-in connections.",
+      "mcp": "MCP Integrations",
+      "mcpDesc": "Connect AI clients to your unified MCP Gateway endpoint and manage per-user tool credentials.",
       "security": "Security",
       "securityDesc": "Configure passkeys, two-factor authentication, and password settings.",
       "sessions": "Active Sessions",
@@ -517,6 +519,49 @@
       "privacy": "Privacy & Data",
       "privacyDesc": "Download a copy of your personal data or manage account deletion.",
       "passkeys": "Passkeys"
+    },
+    "mcp": {
+      "impersonationNotice": "Managing personal MCP credentials is disabled during an active support impersonation session.",
+      "endpointCardTitle": "Unified MCP Gateway Endpoint",
+      "endpointCardDesc": "Point your AI assistant or IDE to this single Streamable HTTP endpoint to access all MCP servers enabled for your account.",
+      "serversCardTitle": "Available MCP Servers",
+      "serversCardDesc": "Servers configured by your administrator. Servers using per-user delegated OAuth require your own personal access token.",
+      "emptyTitle": "No MCP servers available",
+      "emptyDescription": "Your administrator has not enabled any upstream MCP servers for your account yet.",
+      "status": {
+        "connected": "Connected",
+        "notConnected": "Not connected",
+        "ready": "Ready"
+      },
+      "connectedAt": "Connected {{date}}",
+      "connectButton": "Connect",
+      "updateTokenButton": "Update token",
+      "disconnectButton": "Disconnect",
+      "connectedToast": "Connected to {{name}}.",
+      "disconnectedToast": "MCP server connection removed.",
+      "disconnectTitle": "Disconnect MCP server?",
+      "disconnectDescription": "Remove your stored personal credentials for {{name}}? You can reconnect at any time.",
+      "help": {
+        "gatewayLabel": "About Unified MCP Gateway",
+        "gateway": "idwick proxies tool calls from AI clients (Claude Desktop, Cursor, Windsurf) to upstream MCP servers through one OAuth-protected endpoint, enforcing your roles and tool policies.",
+        "delegatedLabel": "About per-user delegated connections",
+        "delegated": "Some upstream MCP servers act on behalf of your personal external account. Your token is encrypted at rest with AES-256-GCM and is never displayed again after saving."
+      },
+      "dialog": {
+        "connectTitle": "Connect {{name}}",
+        "updateTitle": "Update credentials for {{name}}",
+        "description": "Your token is encrypted at rest and never shown again. Existing tokens are replaced on save.",
+        "accessToken": "Access Token",
+        "accessTokenPlaceholder": "Paste your personal access or OAuth token",
+        "externalLabel": "Account label (optional)",
+        "externalLabelPlaceholder": "e.g. alice@github",
+        "advancedTitle": "Advanced OAuth refresh settings (optional)",
+        "refreshToken": "Refresh Token",
+        "tokenUrl": "OAuth Token URL",
+        "clientId": "OAuth Client ID",
+        "clientSecret": "OAuth Client Secret",
+        "expiresAt": "Expiry (RFC 3339)"
+      }
     },
     "privacy": {
       "impersonationDisabledNotice": "Privacy actions (data export and account deletion) are disabled during an active support impersonation session.",
@@ -874,7 +919,218 @@
       "audit": "Audit Logs",
       "telegramBots": "Telegram Bots",
       "emailSmtp": "Email / SMTP",
-      "webhooks": "Webhooks & Outbox"
+      "webhooks": "Webhooks & Outbox",
+      "mcpGateway": "MCP Gateway"
+    },
+    "mcp": {
+      "title": "MCP Gateway",
+      "subtitle": "Register upstream Streamable HTTP MCP servers, organize role-based Access Bundles, and copy client setup snippets.",
+      "tabs": {
+        "servers": "Upstream MCP Servers",
+        "bundles": "Access Bundles",
+        "snippets": "Client Setup Snippets"
+      },
+      "status": {
+        "enabled": "Enabled",
+        "disabled": "Disabled"
+      },
+      "authTypes": {
+        "none": "No Auth (Public)",
+        "bearer_static": "Static Bearer Token",
+        "header_static": "Static Custom Header",
+        "oauth_delegated": "Per-User OAuth"
+      },
+      "chips": {
+        "add": "Add",
+        "remove": "Remove {{item}}",
+        "quickAdd": "Quick add:"
+      },
+      "advanced": {
+        "title": "Advanced settings",
+        "activeCount": "{{count}} active"
+      },
+      "help": {
+        "slugLabel": "About Slug / Namespace Prefix",
+        "slug": "Short lowercase identifier used to namespace tools from this server (for example, github__list_issues) so tools from multiple servers never collide.",
+        "streamableHttpLabel": "About Streamable HTTP",
+        "streamableHttp": "The standard MCP HTTP transport endpoint (JSON-RPC 2.0 over POST with optional SSE streaming). Must be an HTTPS URL reachable by the idwick server.",
+        "authModeLabel": "About Auth Modes",
+        "authMode": "Static Bearer / Custom Header shares one encrypted admin credential for all allowed users. Per-User OAuth lets each user connect their own personal token in /profile.",
+        "killSwitchLabel": "About Kill Switch",
+        "killSwitch": "Immediately disables routing to this server or bundle without deleting its configuration or encrypted credentials.",
+        "allowedRolesLabel": "About Allowed Roles",
+        "allowedRoles": "Restricts access to users holding at least one listed role. Leave empty to allow any authenticated user permitted by OAuth scopes.",
+        "toolGlobsLabel": "About Tool Allow / Deny Globs",
+        "toolGlobs": "Wildcard patterns (e.g. read_*, delete_*, *) matched against tool names. Deny rules always override allow rules.",
+        "accessBundlesLabel": "About Access Bundles",
+        "accessBundles": "Reusable policy packs that group one or more upstream MCP servers with role restrictions, tool glob filters, and Step-Up (AAL2) requirements.",
+        "stepUpToolsLabel": "About Step-Up (AAL2) Tools",
+        "stepUpTools": "High-risk tool globs (e.g. delete_*, deploy_*) that require recent multi-factor / Step-Up authentication (AAL2) before the gateway executes them."
+      },
+      "presets": {
+        "pickerLabel": "Start from a preset",
+        "docsLink": "Docs",
+        "github": {
+          "title": "GitHub MCP",
+          "summary": "Repos, issues, pull requests, and code search.",
+          "setupHint": "Use a GitHub Personal Access Token (PAT) with Static Bearer, or switch to Per-User OAuth so each developer connects their own GitHub token in /profile."
+        },
+        "linear": {
+          "title": "Linear MCP",
+          "summary": "Issues, projects, cycles, and team workflows.",
+          "setupHint": "Linear MCP works best with Per-User OAuth (each member connects in /profile) or a workspace API key via Static Bearer."
+        },
+        "notion": {
+          "title": "Notion MCP",
+          "summary": "Search and edit Notion pages and databases.",
+          "setupHint": "Use Per-User OAuth for personal Notion access or a Notion Internal Integration Secret via Static Bearer."
+        },
+        "sentry": {
+          "title": "Sentry MCP",
+          "summary": "Inspect issues, stack traces, and releases.",
+          "setupHint": "Create a Sentry Auth Token with issue:read / project:read scopes and paste it as a Static Bearer token."
+        },
+        "cloudflare": {
+          "title": "Cloudflare MCP",
+          "summary": "Cloudflare docs, Workers, and infrastructure tools.",
+          "setupHint": "The Cloudflare Docs MCP endpoint works without auth. For account-level Cloudflare MCP servers, switch to Static Bearer or Per-User OAuth."
+        },
+        "custom": {
+          "title": "Custom MCP",
+          "summary": "Any self-hosted or third-party Streamable HTTP server.",
+          "setupHint": "Enter any MCP Streamable HTTP endpoint URL reachable from the idwick backend and pick the matching authentication mode."
+        }
+      },
+      "servers": {
+        "addButton": "Add MCP Server",
+        "emptyTitle": "No upstream MCP servers registered",
+        "emptyDescription": "Add GitHub, Linear, Notion, Sentry, Cloudflare, or any custom Streamable HTTP MCP server to expose tools through idwick.",
+        "createTitle": "Add Upstream MCP Server",
+        "createDescription": "Pick a preset or configure a custom Streamable HTTP MCP server.",
+        "editTitle": "Edit Upstream MCP Server",
+        "editDescription": "Update routing, authentication, or tool policies. Existing secrets are never displayed.",
+        "createSubmit": "Register server",
+        "credentialsStored": "Encrypted credentials stored",
+        "oauthDelegatedHint": "No admin secret is required here. Each user will connect their own personal token from /profile -> MCP Integrations.",
+        "toggleAria": "Toggle {{name}}",
+        "testButton": "Test Connection",
+        "timeoutBadge": "Timeout: {{secs}}s",
+        "rolesBadge": "Roles: {{roles}}",
+        "allRolesBadge": "All roles",
+        "allowToolsBadge": "Allow: {{count}}",
+        "denyToolsBadge": "Deny: {{count}}",
+        "testResultOk": "Connected — {{count}} tools discovered in {{ms}} ms",
+        "testResultError": "Connection failed ({{ms}} ms): {{error}}",
+        "testSuccessToast": "Connected successfully ({{count}} tools, {{ms}} ms).",
+        "testFailedToast": "Upstream MCP connection test failed.",
+        "createdToast": "MCP server registered.",
+        "updatedToast": "MCP server updated.",
+        "deletedToast": "MCP server deleted.",
+        "enabledToast": "Enabled {{name}}.",
+        "disabledToast": "Disabled {{name}}.",
+        "deleteTitle": "Delete MCP server?",
+        "deleteDescription": "This permanently removes {{name}} and any stored encrypted credentials. Active clients will immediately lose access to its tools.",
+        "fields": {
+          "name": "Server name",
+          "namePlaceholder": "e.g. GitHub MCP",
+          "slug": "Slug / Namespace prefix",
+          "upstreamUrl": "Upstream Streamable HTTP URL",
+          "authType": "Auth mode",
+          "enabled": "Enabled (Kill Switch)",
+          "bearerToken": "Static Bearer Token",
+          "bearerPlaceholder": "Paste upstream bearer token",
+          "secretKeepExisting": "Leave blank to keep existing secret",
+          "clearCredentials": "Clear stored credentials",
+          "customHeaderGroup": "Custom authentication header",
+          "headerName": "Header name",
+          "headerValue": "Header value",
+          "headerValuePlaceholder": "Paste header secret value",
+          "timeoutSecs": "Upstream timeout (seconds)",
+          "allowedRoles": "Allowed roles",
+          "allowedRolesEmpty": "No role restrictions — all authenticated users can access this server.",
+          "allowedTools": "Allowed tool globs",
+          "allowedToolsEmpty": "Empty means all tools exposed by the upstream server are allowed.",
+          "deniedTools": "Denied tool globs",
+          "deniedToolsEmpty": "No tools explicitly denied."
+        },
+        "validation": {
+          "nameRequired": "Server name is required.",
+          "slugInvalid": "Slug must start with a lowercase letter or digit and contain only a-z, 0-9, and hyphens (max 64 chars).",
+          "urlInvalid": "Upstream URL must start with http:// or https://.",
+          "bearerRequired": "A static Bearer token is required for Bearer auth mode.",
+          "headerRequired": "Both header name and header value are required for Custom Header auth mode.",
+          "timeoutInvalid": "Timeout must be between 1 and 300 seconds."
+        }
+      },
+      "bundles": {
+        "intro": "Group upstream MCP servers into reusable role-based Access Bundles with tool globs and Step-Up (AAL2) protection.",
+        "addButton": "Create Access Bundle",
+        "emptyTitle": "No Access Bundles yet",
+        "emptyDescription": "Create an Access Bundle to grant teams curated sets of MCP servers, tool globs, and Step-Up (AAL2) rules for destructive tools.",
+        "createTitle": "Create Access Bundle",
+        "createDescription": "Select upstream servers and define role and tool policies for this bundle.",
+        "editTitle": "Edit Access Bundle",
+        "editDescription": "Update servers, roles, tool globs, and Step-Up policies for this bundle.",
+        "createSubmit": "Create bundle",
+        "toggleAria": "Toggle {{name}}",
+        "noServersBadge": "No servers selected",
+        "stepUpBadge": "Step-Up: {{count}}",
+        "createdToast": "Access Bundle created.",
+        "updatedToast": "Access Bundle updated.",
+        "deletedToast": "Access Bundle deleted.",
+        "enabledToast": "Enabled bundle {{name}}.",
+        "disabledToast": "Disabled bundle {{name}}.",
+        "deleteTitle": "Delete Access Bundle?",
+        "deleteDescription": "This permanently deletes the {{name}} Access Bundle. Upstream MCP servers themselves will not be deleted.",
+        "fields": {
+          "name": "Bundle name",
+          "namePlaceholder": "e.g. Engineering Read-Only",
+          "slug": "Bundle slug",
+          "description": "Description (optional)",
+          "descriptionPlaceholder": "Short summary of who should use this bundle",
+          "enabled": "Enabled (Kill Switch)",
+          "servers": "Included MCP servers",
+          "serversSelectedCount": "{{count}} selected",
+          "noServersAvailable": "No upstream MCP servers registered yet. Add servers in the first tab to attach them here.",
+          "allowedRoles": "Allowed roles",
+          "allowedRolesEmpty": "No role filter — applies to all authenticated users.",
+          "allowTools": "Allowed tool globs",
+          "allowToolsEmpty": "Empty allows all tools from the selected servers.",
+          "denyTools": "Denied tool globs",
+          "denyToolsEmpty": "No tools denied by this bundle.",
+          "stepUpTools": "Step-Up (AAL2) high-risk tool globs",
+          "stepUpToolsEmpty": "No tools require Step-Up authentication."
+        },
+        "validation": {
+          "nameRequired": "Bundle name is required.",
+          "slugInvalid": "Slug must start with a lowercase letter or digit and contain only a-z, 0-9, and hyphens (max 64 chars)."
+        }
+      },
+      "snippets": {
+        "disabledBannerTitle": "Unified MCP Gateway is currently disabled",
+        "disabledBannerDesc": "You can pre-configure servers and bundles here, but POST /mcp will return 404 until enabled in your server config or environment:",
+        "disabledBannerShort": "POST /mcp is disabled in runtime config. Open the Client Setup Snippets tab for the exact config.yml / environment variable to enable it.",
+        "enabledBannerTitle": "Unified MCP Gateway is active",
+        "enabledBannerDesc": "AI clients can connect to your single OAuth-protected Streamable HTTP endpoint:",
+        "clients": {
+          "claudeDesktop": {
+            "title": "Claude Desktop",
+            "description": "Paste into your Claude Desktop configuration file to connect via mcp-remote with OAuth."
+          },
+          "cursor": {
+            "title": "Cursor",
+            "description": "Add to your workspace or global Cursor MCP config for native Streamable HTTP."
+          },
+          "windsurf": {
+            "title": "Windsurf",
+            "description": "Add to your Windsurf MCP config file using the Streamable HTTP serverUrl."
+          },
+          "generic": {
+            "title": "Generic Streamable HTTP Client",
+            "description": "Verify or integrate with any JSON-RPC 2.0 MCP client using an OAuth access token or PAT."
+          }
+        }
+      }
     },
     "settings": {
       "title": "Governance Settings",
