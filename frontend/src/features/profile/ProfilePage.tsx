@@ -61,11 +61,17 @@ const PersonalAccessTokensSection = lazy(() =>
     default: m.PersonalAccessTokensSection,
   })),
 )
+const McpIntegrationsSection = lazy(() =>
+  import('@/features/profile/McpIntegrationsSection').then((m) => ({
+    default: m.McpIntegrationsSection,
+  })),
+)
 
 const SECTION_PATH: Record<ProfileSectionId, string> = {
   overview: '/profile',
   details: '/profile/details',
   connections: '/profile/connections',
+  mcp: '/profile/mcp',
   security: '/profile/security',
   sessions: '/profile/sessions',
   activity: '/profile/activity',
@@ -145,6 +151,8 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
       targetPath = SECTION_PATH.connections
     } else if (tab === 'accounts' || tab === 'connections') {
       targetPath = SECTION_PATH.connections
+    } else if (tab === 'mcp') {
+      targetPath = SECTION_PATH.mcp
     } else if (tab === 'security' || tab === 'passkeys' || tab === 'tokens') {
       targetPath = SECTION_PATH.security
     } else if (tab === 'sessions') {
@@ -187,6 +195,10 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
     connections: {
       title: t('profile.sections.accounts'),
       subtitle: t('profile.sections.accountsDesc'),
+    },
+    mcp: {
+      title: t('profile.sections.mcp'),
+      subtitle: t('profile.sections.mcpDesc'),
     },
     security: {
       title: t('profile.sections.security'),
@@ -241,6 +253,8 @@ function ProfileContent({ profile }: { profile: ProfileResponse }) {
               initialError={linkError}
               passkeysCount={passkeysQuery.data?.length ?? 0}
             />
+          ) : activeSection === 'mcp' ? (
+            <McpIntegrationsSection isImpersonated={Boolean(profile.impersonation)} />
           ) : activeSection === 'security' ? (
             <Tabs defaultValue="auth" className="min-w-0 gap-5">
               <TabsList variant="line" className="w-full justify-start">
