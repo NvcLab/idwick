@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://idwick.nvclab.com"><img src="https://img.shields.io/badge/website-idwick.nvclab.com-EB550C.svg" alt="Website" /></a>
   <a href="https://id.nvclab.com"><img src="https://img.shields.io/badge/live%20demo-id.nvclab.com-10B981.svg" alt="Live Demo" /></a>
-  <a href="docs/roadmap.md"><img src="https://img.shields.io/badge/release-v0.8.0%20WIP-orange.svg" alt="Release: v0.8.0 WIP" /></a>
+  <a href="docs/roadmap.md"><img src="https://img.shields.io/badge/release-v0.9.0%20WIP-orange.svg" alt="Release: v0.9.0 WIP" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MPL_2.0-brightgreen.svg" alt="License: MPL 2.0" /></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/NvcLab/idwick"><img src="https://api.scorecard.dev/projects/github.com/NvcLab/idwick/badge" alt="OpenSSF Scorecard" /></a>
   <a href="https://www.bestpractices.dev/projects/19011"><img src="https://www.bestpractices.dev/projects/19011/badge" alt="OpenSSF Best Practices" /></a>
@@ -21,8 +21,8 @@
 Use it as a headless API behind your own frontend (`SERVE_UI=false`), serve the built-in React UI from the same binary (`SERVE_UI=true`), or put it in front of homelab and internal apps with Caddy, Nginx, or Traefik `forward_auth`.
 
 > [!WARNING]
-> ### Status: `v0.8.0` (`v0.x` work in progress)
-> **idwick** is under active development and is not ready for production use. `v0.8.0` adds Self-Host Ergonomics, Presets & SQLite Mode: single-file SQLite WAL storage and zero-dependency single-container mode (`docker-compose.sqlite.yml` with bundled SQLite + automatic in-memory cache), one-click Admin OIDC & ForwardAuth app presets (Grafana, Forgejo, Nextcloud, OpenCloud, Immich, Outline, Portainer, Caddy/Nginx/Traefik) with safe RFC 8252 reverse-DNS native redirect URIs, zero-downtime `idwick keys rotate-kek` across all 6 KEK-encrypted stores and declarative non-secret `idwick config export`/`import` CLI commands, and optional 100% offline MaxMind `.mmdb` GeoIP enrichment across sessions, activity feed, GDPR export, and Email/Telegram login alerts. Modern OAuth 2.1 (`PAR`), Personal Access Tokens (PATs), and MCP Auth are scheduled for `v0.9`.
+> ### Status: `v0.9.0` (`v0.x` work in progress)
+> **idwick** is under active development and is not ready for production use. `v0.9.0` adds Modern OAuth 2.1, PATs & MCP Auth: Pushed Authorization Requests (`POST /oauth/par`, RFC 9126) and RFC 8414 discovery, scoped user Personal Access Tokens (`idw_pat_...`) with `/oauth/introspect` and `/profile` UI, MCP OAuth 2.1 (RFC 8707 Resource Indicators, RFC 9728 Protected Resource Metadata, `mcp-server` preset, and guarded RFC 7591 Dynamic Client Registration), an optional Unified MCP Gateway (`idwick-mcp-gateway`, `POST /mcp`, AES-GCM credential vault, tool-level RBAC, Access Bundles, and per-user OAuth connectors), interactive `idwick init` & `idwick client` CLI commands, Admin/Profile UX overhaul with `?` contextual help tooltips and OIDC scope checkboxes, and full v0.9 parity across `@idwick/sdk`, `idwick[fastapi]`, and `idwick-sdk`. Production dogfooding and stability hardening are scheduled for `v1.0`.
 
 ---
 
@@ -103,7 +103,7 @@ See [`docs/roadmap.md`](docs/roadmap.md) for the full milestone breakdown and [G
 | `v0.6` | M2M Client Credentials, `/oauth/introspect`, Device Flow, RBAC/Custom Claims, Back-Channel Logout, HMAC Webhooks, OTLP, Rust SDK | Released (`v0.6.0`) |
 | `v0.7` | Invite-only / domain allowlist, user suspend/ban, instant SSE session kickout, OIDC step-up auth, new-device alerts, `/profile/activity`, GDPR export/delete | Released (`v0.7.0`) |
 | `v0.8` | One-click Admin OIDC presets (Grafana, Forgejo, Immich, Nextcloud, OpenCloud, Outline, Portainer, ForwardAuth), single-file SQLite WAL mode, `keys rotate-kek`, `config export`/`import`, offline GeoIP | Released (`v0.8.0`) |
-| `v0.9` | Pushed Authorization Requests (`PAR`, RFC 9126), user Personal Access Tokens (PATs), MCP OAuth 2.1 + Dynamic Client Registration | Next |
+| `v0.9` | Pushed Authorization Requests (`PAR`, RFC 9126), user Personal Access Tokens (PATs), MCP OAuth 2.1 + guarded DCR, optional Unified MCP Gateway, CLI `init`/`client`, Admin/Profile UX & SDKs v0.9 | Released (`v0.9.0`) |
 | `v1.0` | Production dogfooding, full docs, RAM/RPS benchmarks, stable release | Planned |
 
 ---
