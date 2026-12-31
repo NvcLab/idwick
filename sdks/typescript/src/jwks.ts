@@ -1,17 +1,23 @@
 import { createLocalJWKSet, type JWK, type JSONWebKeySet } from 'jose'
-import { IdwickTokenError } from './errors.js'
+import { IdwickConfigError, IdwickTokenError } from './errors.js'
 import {
   MAX_RESPONSE_BYTES,
   ResponseTooLargeError,
   readBoundedJson,
+  stripTrailingSlashes,
   validateHttpUrl,
 } from './http.js'
+import { DiscoveryCache } from './oidc.js'
 
 export type FetchLike = typeof globalThis.fetch
 
 export interface JwksCacheOptions {
-  /** Full URL to the JWKS endpoint (e.g. `https://auth.example.com/.well-known/jwks.json`). */
-  jwksUri: string
+  /** Full URL to the JWKS endpoint (e.g. `https://auth.example.com/.well-known/jwks.json`). Optional when `issuer` is set. */
+  jwksUri?: string
+  /** Canonical OIDC/OAuth2 issuer URL for automatic `jwks_uri` discovery when `jwksUri` is omitted. */
+  issuer?: string
+  /** Optional internal base URL for split-horizon discovery. */
+  discoveryBaseUrl?: string
   /** Custom `fetch` implementation (defaults to `globalThis.fetch`). */
   fetch?: FetchLike
   /** Allow plain `http://` for non-loopback hosts (loopback is always allowed; default: `false`). */
@@ -105,7 +111,9 @@ function buildCachedKeySet(jwks: JSONWebKeySet): CachedKeySet {
  * single-flight request deduplication, and bounded unknown-`kid` refresh throttling.
  */
 export class JwksCache {
-  readonly jwksUri: string
+  private _jwksUri: string | null
+  private readonly discoveryCache: DiscoveryCache | null
+  private readonly allowInsecureHttp: boolean
   private readonly fetchImpl: FetchLike
   private readonly timeoutMs: number
   private readonly defaultTtlMs: number
@@ -122,7 +130,7 @@ export class JwksCache {
   private generation = 0
 
   constructor(options: JwksCacheOptions) {
-    this.jwksUri = validateHttpUrl(options.jwksUri, 'jwksUri', options.allowInsecureHttp ?? false)
+    this.allowInsecureHttp = options.allowInsecureHttp ?? false
     this.fetchImpl = options.fetch ?? globalThis.fetch
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
     this.defaultTtlMs = options.defaultTtlMs ?? DEFAULT_TTL_MS
@@ -130,6 +138,40 @@ export class JwksCache {
     this.maxTtlMs = options.maxTtlMs ?? DEFAULT_MAX_TTL_MS
     this.unknownKidCooldownMs = options.unknownKidCooldownMs ?? DEFAULT_UNKNOWN_KID_COOLDOWN_MS
     this.now = options.now ?? Date.now
+
+    if (options.jwksUri) {
+      this._jwksUri = validateHttpUrl(options.jwksUri, 'jwksUri', this.allowInsecureHttp)
+      this.discoveryCache = null
+    } else if (options.issuer) {
+      const normalizedIssuer = stripTrailingSlashes(
+        validateHttpUrl(options.issuer, 'issuer', this.allowInsecureHttp),
+      )
+      this._jwksUri = null
+      this.discoveryCache = new DiscoveryCache({
+        issuer: normalizedIssuer,
+        discoveryBaseUrl: options.discoveryBaseUrl,
+        fetch: this.fetchImpl,
+        timeoutMs: this.timeoutMs,
+        allowInsecureHttp: this.allowInsecureHttp,
+        ttlMs: this.defaultTtlMs,
+        now: this.now,
+      })
+    } else {
+      throw new IdwickConfigError('Either jwksUri or issuer is required to create a JwksCache')
+    }
+  }
+
+  /** Creates a `JwksCache` that auto-discovers `jwks_uri` from `issuer` with TTL caching. */
+  static fromIssuer(
+    issuer: string,
+    options: Omit<JwksCacheOptions, 'issuer' | 'jwksUri'> = {},
+  ): JwksCache {
+    return new JwksCache({ ...options, issuer })
+  }
+
+  /** Returns the configured or most recently discovered JWKS URI (empty string before first discovery). */
+  get jwksUri(): string {
+    return this._jwksUri ?? ''
   }
 
   /** Returns `true` if a key with the given `kid` is currently cached. */
@@ -200,7 +242,33 @@ export class JwksCache {
     return Math.min(this.maxTtlMs, Math.max(this.minTtlMs, raw))
   }
 
+  private async resolveJwksUri(): Promise<string> {
+    if (this._jwksUri) {
+      return this._jwksUri
+    }
+    if (!this.discoveryCache) {
+      throw new IdwickTokenError('jwks_fetch_failed', 'No JWKS URI or issuer configured')
+    }
+    try {
+      const doc = await this.discoveryCache.get()
+      if (!doc.jwks_uri) {
+        throw new IdwickTokenError('jwks_fetch_failed', 'Discovery document is missing jwks_uri')
+      }
+      const validated = validateHttpUrl(doc.jwks_uri, 'jwks_uri', this.allowInsecureHttp)
+      this._jwksUri = validated
+      return validated
+    } catch (error) {
+      if (error instanceof IdwickTokenError) {
+        throw error
+      }
+      throw new IdwickTokenError('jwks_fetch_failed', 'Failed to resolve jwks_uri via discovery', {
+        cause: error,
+      })
+    }
+  }
+
   private async fetchJwks(requestGeneration: number): Promise<CachedKeySet> {
+    const jwksUri = await this.resolveJwksUri()
     const headers: Record<string, string> = {
       Accept: 'application/json',
     }
@@ -210,7 +278,7 @@ export class JwksCache {
 
     let response: Response
     try {
-      response = await this.fetchImpl(this.jwksUri, {
+      response = await this.fetchImpl(jwksUri, {
         method: 'GET',
         headers,
         redirect: 'error',

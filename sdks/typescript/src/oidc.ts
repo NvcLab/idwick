@@ -20,6 +20,8 @@ export interface DiscoveryDocument {
   revocation_endpoint: string
   introspection_endpoint?: string
   device_authorization_endpoint?: string
+  pushed_authorization_request_endpoint?: string
+  require_pushed_authorization_requests?: boolean
   end_session_endpoint: string
   response_types_supported: string[]
   subject_types_supported: string[]
@@ -53,6 +55,35 @@ export interface BuildAuthorizationUrlParams {
   prompt?: string
   acrValues?: string | string[]
   maxAge?: number
+  /** Optional RFC 8707 Resource Indicator URI (e.g. an MCP server URL). */
+  resource?: string
+  /** Allow plain `http://` for non-loopback hosts (default: `false`). */
+  allowInsecureHttp?: boolean
+}
+
+export interface PushAuthorizationRequestParams {
+  /** PAR endpoint URL (e.g. `<issuer>/oauth/par`). */
+  parEndpoint: string
+  clientId: string
+  redirectUri: string
+  scope?: string
+  state?: string
+  nonce?: string
+  codeChallenge: string
+  prompt?: string
+  acrValues?: string | string[]
+  maxAge?: number
+  /** Optional RFC 8707 Resource Indicator URI (e.g. an MCP server URL). */
+  resource?: string
+  /** Optional confidential client secret. */
+  clientSecret?: string
+  /** Client authentication method when `clientSecret` is provided (default: `'client_secret_basic'`). */
+  clientAuthMethod?: 'client_secret_basic' | 'client_secret_post'
+}
+
+export interface ParResponse {
+  request_uri: string
+  expires_in: number
 }
 
 export interface ExchangeAuthorizationCodeParams {
@@ -62,6 +93,8 @@ export interface ExchangeAuthorizationCodeParams {
   code: string
   codeVerifier: string
   clientSecret?: string
+  /** Optional RFC 8707 Resource Indicator URI bound to the access token. */
+  resource?: string
 }
 
 export interface ClientCredentialsTokenParams {
@@ -69,6 +102,8 @@ export interface ClientCredentialsTokenParams {
   clientId: string
   clientSecret: string
   scope?: string
+  /** Optional RFC 8707 Resource Indicator URI bound to the access token. */
+  resource?: string
 }
 
 export interface RefreshTokenParams {
@@ -77,6 +112,8 @@ export interface RefreshTokenParams {
   refreshToken: string
   clientSecret?: string
   scope?: string
+  /** Optional RFC 8707 Resource Indicator URI bound to the refreshed access token. */
+  resource?: string
 }
 
 export interface RevokeTokenParams {
@@ -105,6 +142,8 @@ export interface IntrospectResponse {
   iat?: number
   nbf?: number
   sub?: string
+  username?: string
+  email?: string
   aud?: string | string[]
   iss?: string
   jti?: string
@@ -232,7 +271,11 @@ export async function generatePkcePair(byteLength = 48): Promise<PkcePair> {
 
 /** Builds an OIDC Authorization Code + PKCE (`S256`) authorization URL. */
 export function buildAuthorizationUrl(params: BuildAuthorizationUrlParams): string {
-  const safeEndpoint = validateHttpUrl(params.authorizationEndpoint, 'authorizationEndpoint', false)
+  const safeEndpoint = validateHttpUrl(
+    params.authorizationEndpoint,
+    'authorizationEndpoint',
+    params.allowInsecureHttp ?? false,
+  )
   const url = new URL(safeEndpoint)
   url.searchParams.set('response_type', 'code')
   url.searchParams.set('client_id', params.clientId)
@@ -264,10 +307,128 @@ export function buildAuthorizationUrl(params: BuildAuthorizationUrlParams): stri
     }
     url.searchParams.set('max_age', String(params.maxAge))
   }
+  if (params.resource !== undefined && params.resource.trim().length > 0) {
+    url.searchParams.set('resource', params.resource.trim())
+  }
   return url.toString()
 }
 
-/** Fetches `/.well-known/openid-configuration` and strictly validates `discovery.issuer`. */
+/**
+ * Builds an RFC 9126 authorization redirect URL referencing a previously pushed `request_uri`.
+ */
+export function buildAuthorizeUrlWithRequestUri(
+  authorizationEndpoint: string,
+  clientId: string,
+  requestUri: string,
+  allowInsecureHttp = false,
+): string {
+  if (!clientId || !clientId.trim()) {
+    throw new IdwickConfigError('clientId must not be empty')
+  }
+  if (!requestUri || !requestUri.trim()) {
+    throw new IdwickConfigError('requestUri must not be empty')
+  }
+  const safeEndpoint = validateHttpUrl(
+    authorizationEndpoint,
+    'authorizationEndpoint',
+    allowInsecureHttp,
+  )
+  const url = new URL(safeEndpoint)
+  url.searchParams.set('client_id', clientId.trim())
+  url.searchParams.set('request_uri', requestUri.trim())
+  return url.toString()
+}
+
+function encodeBasicAuth(clientId: string, clientSecret: string): string {
+  const encoded = `${encodeURIComponent(clientId)}:${encodeURIComponent(clientSecret)}`
+  const bytes = new TextEncoder().encode(encoded)
+  let binary = ''
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i] ?? 0)
+  }
+  return `Basic ${btoa(binary)}`
+}
+
+/**
+ * Pushes an authorization request to `POST /oauth/par` (RFC 9126) and returns `{ request_uri, expires_in }`.
+ */
+export async function pushAuthorizationRequest(
+  params: PushAuthorizationRequestParams,
+  options: OidcHttpOptions = {},
+): Promise<ParResponse> {
+  if (!params.clientId || !params.clientId.trim()) {
+    throw new IdwickConfigError('clientId is required for pushAuthorizationRequest')
+  }
+  if (!params.redirectUri || !params.redirectUri.trim()) {
+    throw new IdwickConfigError('redirectUri is required for pushAuthorizationRequest')
+  }
+  if (!params.codeChallenge || !params.codeChallenge.trim()) {
+    throw new IdwickConfigError('codeChallenge is required for pushAuthorizationRequest')
+  }
+
+  const body = new URLSearchParams({
+    response_type: 'code',
+    client_id: params.clientId,
+    redirect_uri: params.redirectUri,
+    scope: params.scope ?? 'openid profile email',
+    code_challenge: params.codeChallenge,
+    code_challenge_method: 'S256',
+  })
+  if (params.state) {
+    body.set('state', params.state)
+  }
+  if (params.nonce) {
+    body.set('nonce', params.nonce)
+  }
+  if (params.prompt) {
+    body.set('prompt', params.prompt)
+  }
+  if (params.acrValues !== undefined) {
+    const rawAcr = Array.isArray(params.acrValues)
+      ? params.acrValues
+          .map((v) => v.trim())
+          .filter((v) => v.length > 0)
+          .join(' ')
+      : params.acrValues.trim()
+    if (rawAcr.length > 0) {
+      body.set('acr_values', rawAcr)
+    }
+  }
+  if (params.maxAge !== undefined) {
+    if (!Number.isInteger(params.maxAge) || params.maxAge < 0) {
+      throw new IdwickConfigError('maxAge must be a non-negative integer')
+    }
+    body.set('max_age', String(params.maxAge))
+  }
+  if (params.resource !== undefined && params.resource.trim().length > 0) {
+    body.set('resource', params.resource.trim())
+  }
+
+  const extraHeaders: Record<string, string> = {}
+  if (params.clientSecret) {
+    const authMethod = params.clientAuthMethod ?? 'client_secret_basic'
+    if (authMethod === 'client_secret_basic') {
+      extraHeaders.Authorization = encodeBasicAuth(params.clientId, params.clientSecret)
+    } else {
+      body.set('client_secret', params.clientSecret)
+    }
+  }
+
+  return postOAuthForm<ParResponse>(
+    params.parEndpoint,
+    body,
+    extraHeaders,
+    'OAuth2 Pushed Authorization Request failed',
+    'par_failed',
+    options,
+  )
+}
+
+/**
+ * Fetches OAuth 2.0 Authorization Server Metadata (`/.well-known/oauth-authorization-server`)
+ * with automatic fallback to `/.well-known/openid-configuration` on HTTP 404, and strictly
+ * validates `discovery.issuer`.
+ */
 export async function fetchDiscovery(
   issuer: string,
   options: FetchDiscoveryOptions = {},
@@ -284,12 +445,21 @@ export async function fetchDiscovery(
   const fetchImpl = options.fetch ?? globalThis.fetch
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
 
-  const response = await fetchImpl(`${fetchBase}/.well-known/openid-configuration`, {
+  let response = await fetchImpl(`${fetchBase}/.well-known/oauth-authorization-server`, {
     method: 'GET',
     headers: { Accept: 'application/json' },
     redirect: 'error',
     signal: AbortSignal.timeout(timeoutMs),
   })
+
+  if (response.status === 404) {
+    response = await fetchImpl(`${fetchBase}/.well-known/openid-configuration`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      redirect: 'error',
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+  }
 
   if (!response.ok) {
     throw new IdwickApiError({
@@ -336,7 +506,79 @@ export async function fetchDiscovery(
   if (typeof raw.jwks_uri === 'string') {
     validateHttpUrl(raw.jwks_uri, 'jwks_uri', allowInsecureHttp)
   }
+  if (typeof raw.pushed_authorization_request_endpoint === 'string') {
+    validateHttpUrl(
+      raw.pushed_authorization_request_endpoint,
+      'pushed_authorization_request_endpoint',
+      allowInsecureHttp,
+    )
+  }
   return raw as unknown as DiscoveryDocument
+}
+
+export interface DiscoveryCacheOptions extends FetchDiscoveryOptions {
+  /** Canonical OIDC/OAuth2 issuer URL. */
+  issuer: string
+  /** Cache TTL in milliseconds (default: 300_000). */
+  ttlMs?: number
+  /** Injectable wall-clock returning epoch milliseconds. */
+  now?: () => number
+}
+
+/**
+ * In-memory TTL cache with single-flight deduplication for OAuth2 / OIDC Discovery metadata.
+ */
+export class DiscoveryCache {
+  readonly issuer: string
+  private readonly options: FetchDiscoveryOptions
+  private readonly ttlMs: number
+  private readonly now: () => number
+  private cached: { doc: DiscoveryDocument; expiresAtMs: number } | null = null
+  private inFlight: Promise<DiscoveryDocument> | null = null
+
+  constructor(options: DiscoveryCacheOptions) {
+    const allowInsecureHttp = options.allowInsecureHttp ?? false
+    this.issuer = stripTrailingSlashes(
+      validateHttpUrl(options.issuer, 'issuer', allowInsecureHttp),
+    )
+    this.options = {
+      fetch: options.fetch,
+      timeoutMs: options.timeoutMs,
+      allowInsecureHttp,
+      discoveryBaseUrl: options.discoveryBaseUrl,
+    }
+    this.ttlMs = options.ttlMs ?? 300_000
+    this.now = options.now ?? Date.now
+  }
+
+  /** Clears cached discovery metadata. */
+  clear(): void {
+    this.cached = null
+    this.inFlight = null
+  }
+
+  /** Returns cached discovery metadata or fetches a fresh copy when expired or forced. */
+  async get(options: { forceRefresh?: boolean } = {}): Promise<DiscoveryDocument> {
+    const nowMs = this.now()
+    if (!options.forceRefresh && this.cached && nowMs < this.cached.expiresAtMs) {
+      return this.cached.doc
+    }
+    if (this.inFlight) {
+      return this.inFlight
+    }
+    const request = fetchDiscovery(this.issuer, this.options).then((doc) => {
+      this.cached = { doc, expiresAtMs: this.now() + this.ttlMs }
+      return doc
+    })
+    this.inFlight = request
+    try {
+      return await request
+    } finally {
+      if (this.inFlight === request) {
+        this.inFlight = null
+      }
+    }
+  }
 }
 
 /** Exchanges an OAuth2 authorization code + PKCE verifier at `tokenEndpoint`. */
@@ -353,6 +595,9 @@ export async function exchangeAuthorizationCode(
   })
   if (params.clientSecret) {
     body.set('client_secret', params.clientSecret)
+  }
+  if (params.resource !== undefined && params.resource.trim().length > 0) {
+    body.set('resource', params.resource.trim())
   }
 
   return postOAuthForm<TokenResponse>(
@@ -383,6 +628,9 @@ export async function refreshToken(
   }
   if (params.scope) {
     body.set('scope', params.scope)
+  }
+  if (params.resource !== undefined && params.resource.trim().length > 0) {
+    body.set('resource', params.resource.trim())
   }
   return postOAuthForm<TokenResponse>(
     params.tokenEndpoint,
@@ -612,6 +860,9 @@ export async function requestClientCredentialsToken(
   })
   if (params.scope) {
     body.set('scope', params.scope)
+  }
+  if (params.resource !== undefined && params.resource.trim().length > 0) {
+    body.set('resource', params.resource.trim())
   }
   return postOAuthForm<TokenResponse>(
     params.tokenEndpoint,

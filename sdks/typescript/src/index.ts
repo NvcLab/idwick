@@ -1,4 +1,12 @@
 export {
+  AuthFlow,
+  type AuthFlowCallbackResult,
+  type AuthFlowOptions,
+  type HandleCallbackParams,
+  type StartLoginOptions,
+  type StartLoginResult,
+} from './auth-flow.js'
+export {
   IdwickClient,
   MAX_INTERNAL_BATCH_SIZE,
   type ApiProblem,
@@ -26,10 +34,14 @@ export {
   type UpdatePasskeyLabelRequest,
 } from './client.js'
 export {
+  AudienceMismatchError,
   IdwickApiError,
   IdwickConfigError,
   IdwickError,
   IdwickTokenError,
+  InsufficientScopeError,
+  InvalidSignatureError,
+  TokenExpiredError,
   type IdwickTokenErrorCode,
 } from './errors.js'
 export type * as OpenApiModels from './generated/openapi.js'
@@ -52,8 +64,39 @@ export {
   type VerifyTokenOptions,
 } from './jwt.js'
 export {
+  PAT_TOKEN_PREFIX,
+  buildProtectedResourceMetadata,
+  buildWwwAuthenticateHeader,
+  isPersonalAccessTokenIntrospection,
+  parsePersonalAccessTokenIntrospection,
+  parseScopes,
+  requireScopes,
+  type BuildProtectedResourceMetadataParams,
+  type BuildWwwAuthenticateHeaderParams,
+  type PersonalAccessTokenInfo,
+  type ProtectedResourceMetadata,
+  type ScopeSource,
+} from './mcp.js'
+export {
+  createBearerAuthGuard,
+  expressAuthMiddleware,
+  honoAuthMiddleware,
+  verifyBearerRequest,
+  type BearerAuthGuardResult,
+  type BearerAuthOptions,
+  type ExpressNextFunction,
+  type ExpressRequestLike,
+  type ExpressResponseLike,
+  type HonoContextLike,
+  type PatIntrospectionOptions,
+  type RequestLike,
+  type VerifiedBearerPrincipal,
+} from './middleware.js'
+export {
+  DiscoveryCache,
   base64UrlEncode,
   buildAuthorizationUrl,
+  buildAuthorizeUrlWithRequestUri,
   computePkceChallengeS256,
   exchangeAuthorizationCode,
   exchangeDeviceCode,
@@ -64,6 +107,7 @@ export {
   generateRandomState,
   generateRandomUrlSafe,
   introspectToken,
+  pushAuthorizationRequest,
   refreshToken,
   requestClientCredentialsToken,
   requestDeviceAuthorization,
@@ -72,6 +116,7 @@ export {
   type ClientCredentialsTokenParams,
   type DeviceAuthorizationParams,
   type DeviceAuthorizationResponse,
+  type DiscoveryCacheOptions,
   type DiscoveryDocument,
   type ExchangeAuthorizationCodeParams,
   type ExchangeDeviceCodeParams,
@@ -79,7 +124,9 @@ export {
   type IntrospectResponse,
   type IntrospectTokenParams,
   type OidcHttpOptions,
+  type ParResponse,
   type PkcePair,
+  type PushAuthorizationRequestParams,
   type RefreshTokenParams,
   type RevokeTokenParams,
   type TokenResponse,

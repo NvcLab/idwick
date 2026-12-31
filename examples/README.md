@@ -5,6 +5,7 @@ Minimal integration examples for **idwick** (`v0.2+`).
 | Example | Use case | Flow / endpoint |
 | :--- | :--- | :--- |
 | [`fastapi-oidc/`](./fastapi-oidc/) | Python FastAPI backend web app & API | Raw OIDC + PKCE (`main.py`) and thin `idwick[fastapi]` SDK (`sdk_api.py`) |
+| [`mcp-resource-server/`](./mcp-resource-server/) | MCP-compatible OAuth 2.1 Resource Server | RFC 9728 metadata, `WWW-Authenticate` 401/403, strict RFC 8707 `aud`, and PAT introspection |
 | [`spa-pkce/`](./spa-pkce/) | Browser Single-Page App | Zero-build Web Crypto PKCE (`app.js`) + `@idwick/sdk` thin SDK snippet |
 | [`caddy-forward-auth/`](./caddy-forward-auth/) | Reverse-proxy auth for internal apps | Caddy `forward_auth` using `GET /api/v1/auth/forward?mode=redirect` |
 

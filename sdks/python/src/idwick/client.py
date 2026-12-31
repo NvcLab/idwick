@@ -10,7 +10,7 @@ import threading
 import time
 from collections.abc import Callable, Sequence
 from types import TracebackType
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 from uuid import UUID
 
 import httpx
@@ -41,6 +41,7 @@ from idwick.models import (
     InternalUsersBatchRequest,
     InternalUsersBatchResponse,
     IntrospectResponse,
+    ParResponse,
     PkcePair,
     ProvidersListResponse,
     TokenResponse,
@@ -92,6 +93,7 @@ def build_authorization_url(
     prompt: str | None = None,
     acr_values: str | Sequence[str] | None = None,
     max_age: int | None = None,
+    resource: str | None = None,
     allow_insecure_http: bool = False,
 ) -> str:
     """Build an OIDC Authorization Code + PKCE (`S256`) authorization URL."""
@@ -138,9 +140,101 @@ def build_authorization_url(
         if isinstance(max_age, bool) or max_age < 0:
             raise IdwickConfigError("max_age must be a non-negative integer")
         query_items["max_age"] = str(max_age)
+    if resource is not None and resource.strip():
+        query_items["resource"] = resource.strip()
     return urlunsplit(
         (parts.scheme, parts.netloc, parts.path, urlencode(query_items), parts.fragment)
     )
+
+
+def build_authorize_url_with_request_uri(
+    authorization_endpoint: str,
+    client_id: str,
+    request_uri: str,
+    *,
+    allow_insecure_http: bool = False,
+) -> str:
+    """Build an RFC 9126 authorization redirect URL referencing a pushed `request_uri`."""
+    endpoint = validate_http_url(
+        authorization_endpoint,
+        label="authorization_endpoint",
+        allow_insecure_http=allow_insecure_http,
+    )
+    if not client_id.strip():
+        raise IdwickConfigError("client_id must not be empty")
+    if not request_uri.strip():
+        raise IdwickConfigError("request_uri must not be empty")
+    parts = urlsplit(endpoint)
+    query_items = dict(parse_qsl(parts.query, keep_blank_values=True))
+    query_items["client_id"] = client_id.strip()
+    query_items["request_uri"] = request_uri.strip()
+    return urlunsplit(
+        (parts.scheme, parts.netloc, parts.path, urlencode(query_items), parts.fragment)
+    )
+
+
+def _encode_basic_auth(client_id: str, client_secret: str) -> str:
+    raw = f"{quote(client_id, safe='')}:{quote(client_secret, safe='')}".encode()
+    return f"Basic {base64.b64encode(raw).decode('ascii')}"
+
+
+def _build_par_request(
+    *,
+    client_id: str,
+    redirect_uri: str,
+    code_challenge: str,
+    scope: str = "openid profile email",
+    state: str | None = None,
+    nonce: str | None = None,
+    prompt: str | None = None,
+    acr_values: str | Sequence[str] | None = None,
+    max_age: int | None = None,
+    resource: str | None = None,
+    client_secret: str | None = None,
+    client_auth_method: str = "client_secret_basic",
+) -> tuple[dict[str, str], dict[str, str]]:
+    if not client_id.strip() or not redirect_uri.strip() or not code_challenge.strip():
+        raise IdwickConfigError("client_id, redirect_uri, and code_challenge are required for PAR")
+    form: dict[str, str] = {
+        "response_type": "code",
+        "client_id": client_id,
+        "redirect_uri": redirect_uri,
+        "scope": scope,
+        "code_challenge": code_challenge,
+        "code_challenge_method": "S256",
+    }
+    if state:
+        form["state"] = state
+    if nonce:
+        form["nonce"] = nonce
+    if prompt:
+        form["prompt"] = prompt
+    if acr_values is not None:
+        raw_acr = (
+            acr_values.strip()
+            if isinstance(acr_values, str)
+            else " ".join(v.strip() for v in acr_values if v.strip())
+        )
+        if raw_acr:
+            form["acr_values"] = raw_acr
+    if max_age is not None:
+        if isinstance(max_age, bool) or max_age < 0:
+            raise IdwickConfigError("max_age must be a non-negative integer")
+        form["max_age"] = str(max_age)
+    if resource is not None and resource.strip():
+        form["resource"] = resource.strip()
+
+    headers: dict[str, str] = {"Accept": "application/json"}
+    if client_secret:
+        if client_auth_method == "client_secret_basic":
+            headers["Authorization"] = _encode_basic_auth(client_id, client_secret)
+        elif client_auth_method == "client_secret_post":
+            form["client_secret"] = client_secret
+        else:
+            raise IdwickConfigError(
+                "client_auth_method must be 'client_secret_basic' or 'client_secret_post'"
+            )
+    return form, headers
 
 
 def _normalize_base_url(
@@ -268,11 +362,12 @@ class IdwickClient:
 
     def __init__(
         self,
-        base_url: str,
+        base_url: str | None = None,
         *,
         issuer: str | None = None,
         jwks_uri: str | None = None,
         audience: str | Sequence[str] | None = None,
+        expected_resource: str | None = None,
         internal_api_key: str | None = None,
         algorithms: Sequence[str] = DEFAULT_ALLOWED_ALGORITHMS,
         timeout: httpx.Timeout = DEFAULT_HTTP_TIMEOUT,
@@ -285,8 +380,11 @@ class IdwickClient:
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._allow_insecure_http = allow_insecure_http
+        raw_base = base_url if base_url is not None else issuer
+        if raw_base is None:
+            raise IdwickConfigError("Either base_url or issuer is required for IdwickClient")
         self.base_url = _normalize_base_url(
-            base_url,
+            raw_base,
             label="base_url",
             allow_insecure_http=allow_insecure_http,
         )
@@ -300,6 +398,9 @@ class IdwickClient:
             else self.base_url
         )
         self.audience = audience
+        self.expected_resource = (
+            expected_resource.strip() if expected_resource and expected_resource.strip() else None
+        )
         self._internal_api_key = internal_api_key
         self._algorithms = tuple(algorithms)
         self._clock = clock
@@ -367,10 +468,18 @@ class IdwickClient:
             response = request_bounded_sync(
                 self._client,
                 "GET",
-                f"{self.base_url}/.well-known/openid-configuration",
+                f"{self.base_url}/.well-known/oauth-authorization-server",
                 max_bytes=MAX_RESPONSE_BYTES,
                 headers={"Accept": "application/json"},
             )
+            if response.status_code == 404:
+                response = request_bounded_sync(
+                    self._client,
+                    "GET",
+                    f"{self.base_url}/.well-known/openid-configuration",
+                    max_bytes=MAX_RESPONSE_BYTES,
+                    headers={"Accept": "application/json"},
+                )
             if response.status_code != 200:
                 raise _parse_api_error(response)
             doc = DiscoveryDocument.model_validate_json(response.content)
@@ -385,18 +494,24 @@ class IdwickClient:
         token: str,
         *,
         audience: str | Sequence[str] | None = None,
+        expected_resource: str | None = None,
         leeway_seconds: int = 0,
     ) -> AccessTokenClaims:
         """Verify an idwick JWT `access_token` against the cached JWKS."""
+        resolved_resource = (
+            expected_resource if expected_resource is not None else self.expected_resource
+        )
         resolved_aud = audience if audience is not None else self.audience
-        if not resolved_aud:
+        if not resolved_aud and not resolved_resource:
             raise IdwickConfigError(
-                "audience must be configured on IdwickClient or passed to verify_access_token()"
+                "audience or expected_resource must be configured on IdwickClient or passed to "
+                "verify_access_token()"
             )
         return verify_access_token_sync(
             token,
             issuer=self.issuer,
             audience=resolved_aud,
+            expected_resource=resolved_resource,
             jwks_cache=self.jwks_cache,
             algorithms=self._algorithms,
             leeway_seconds=leeway_seconds,
@@ -482,6 +597,71 @@ class IdwickClient:
         )
         return InternalTelegramMiniAppResponse.model_validate_json(response.content)
 
+    def push_authorization_request(
+        self,
+        *,
+        client_id: str,
+        redirect_uri: str,
+        code_challenge: str,
+        scope: str = "openid profile email",
+        state: str | None = None,
+        nonce: str | None = None,
+        prompt: str | None = None,
+        acr_values: str | Sequence[str] | None = None,
+        max_age: int | None = None,
+        resource: str | None = None,
+        client_secret: str | None = None,
+        client_auth_method: str = "client_secret_basic",
+        par_endpoint: str | None = None,
+    ) -> ParResponse:
+        """Push an OAuth 2.1 authorization request via RFC 9126 `POST /oauth/par`."""
+        form, headers = _build_par_request(
+            client_id=client_id,
+            redirect_uri=redirect_uri,
+            code_challenge=code_challenge,
+            scope=scope,
+            state=state,
+            nonce=nonce,
+            prompt=prompt,
+            acr_values=acr_values,
+            max_age=max_age,
+            resource=resource,
+            client_secret=client_secret,
+            client_auth_method=client_auth_method,
+        )
+        endpoint = self._resolve_endpoint(par_endpoint, "/oauth/par", "par_endpoint")
+        response = request_bounded_sync(
+            self._client,
+            "POST",
+            endpoint,
+            max_bytes=MAX_RESPONSE_BYTES,
+            headers=headers,
+            data=form,
+        )
+        if response.status_code not in (200, 201):
+            raise _parse_oauth_error(
+                response,
+                fallback_code="par_failed",
+                title="OAuth2 Pushed Authorization Request failed",
+            )
+        return ParResponse.model_validate_json(response.content)
+
+    def build_authorize_url_with_request_uri(
+        self,
+        client_id: str,
+        request_uri: str,
+        *,
+        authorization_endpoint: str | None = None,
+    ) -> str:
+        """Build an RFC 9126 authorization URL from a pushed `request_uri`."""
+        endpoint = authorization_endpoint or f"{self.issuer}/oauth/authorize"
+        return build_authorize_url_with_request_uri(
+            endpoint,
+            client_id,
+            request_uri,
+            allow_insecure_http=self._allow_insecure_http,
+        )
+
     def exchange_code(
         self,
         *,
@@ -490,6 +670,7 @@ class IdwickClient:
         client_id: str,
         code_verifier: str,
         client_secret: str | None = None,
+        resource: str | None = None,
         token_endpoint: str | None = None,
     ) -> TokenResponse:
         """Exchange an OAuth2 authorization code + PKCE verifier at `POST /oauth/token`."""
@@ -506,6 +687,8 @@ class IdwickClient:
         }
         if client_secret:
             form["client_secret"] = client_secret
+        if resource is not None and resource.strip():
+            form["resource"] = resource.strip()
         endpoint = self._resolve_endpoint(token_endpoint, "/oauth/token", "token_endpoint")
         response = request_bounded_sync(
             self._client,
@@ -530,6 +713,7 @@ class IdwickClient:
         client_id: str,
         client_secret: str | None = None,
         scope: str | None = None,
+        resource: str | None = None,
         token_endpoint: str | None = None,
     ) -> TokenResponse:
         """Refresh tokens using a rotating `refresh_token` at `POST /oauth/token`."""
@@ -544,6 +728,8 @@ class IdwickClient:
             form["client_secret"] = client_secret
         if scope:
             form["scope"] = scope
+        if resource is not None and resource.strip():
+            form["resource"] = resource.strip()
         endpoint = self._resolve_endpoint(token_endpoint, "/oauth/token", "token_endpoint")
         response = request_bounded_sync(
             self._client,
@@ -630,6 +816,7 @@ class IdwickClient:
         client_id: str,
         client_secret: str,
         scope: str | None = None,
+        resource: str | None = None,
         token_endpoint: str | None = None,
     ) -> TokenResponse:
         """Request an M2M access token via `grant_type=client_credentials` (RFC 6749 §4.4)."""
@@ -644,6 +831,8 @@ class IdwickClient:
         }
         if scope:
             form["scope"] = scope
+        if resource is not None and resource.strip():
+            form["resource"] = resource.strip()
         endpoint = self._resolve_endpoint(token_endpoint, "/oauth/token", "token_endpoint")
         response = request_bounded_sync(
             self._client,
@@ -795,11 +984,12 @@ class AsyncIdwickClient:
 
     def __init__(
         self,
-        base_url: str,
+        base_url: str | None = None,
         *,
         issuer: str | None = None,
         jwks_uri: str | None = None,
         audience: str | Sequence[str] | None = None,
+        expected_resource: str | None = None,
         internal_api_key: str | None = None,
         algorithms: Sequence[str] = DEFAULT_ALLOWED_ALGORITHMS,
         timeout: httpx.Timeout = DEFAULT_HTTP_TIMEOUT,
@@ -812,8 +1002,11 @@ class AsyncIdwickClient:
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self._allow_insecure_http = allow_insecure_http
+        raw_base = base_url if base_url is not None else issuer
+        if raw_base is None:
+            raise IdwickConfigError("Either base_url or issuer is required for AsyncIdwickClient")
         self.base_url = _normalize_base_url(
-            base_url,
+            raw_base,
             label="base_url",
             allow_insecure_http=allow_insecure_http,
         )
@@ -827,6 +1020,9 @@ class AsyncIdwickClient:
             else self.base_url
         )
         self.audience = audience
+        self.expected_resource = (
+            expected_resource.strip() if expected_resource and expected_resource.strip() else None
+        )
         self._internal_api_key = internal_api_key
         self._algorithms = tuple(algorithms)
         self._clock = clock
@@ -894,10 +1090,18 @@ class AsyncIdwickClient:
             response = await request_bounded_async(
                 self._client,
                 "GET",
-                f"{self.base_url}/.well-known/openid-configuration",
+                f"{self.base_url}/.well-known/oauth-authorization-server",
                 max_bytes=MAX_RESPONSE_BYTES,
                 headers={"Accept": "application/json"},
             )
+            if response.status_code == 404:
+                response = await request_bounded_async(
+                    self._client,
+                    "GET",
+                    f"{self.base_url}/.well-known/openid-configuration",
+                    max_bytes=MAX_RESPONSE_BYTES,
+                    headers={"Accept": "application/json"},
+                )
             if response.status_code != 200:
                 raise _parse_api_error(response)
             doc = DiscoveryDocument.model_validate_json(response.content)
@@ -912,18 +1116,24 @@ class AsyncIdwickClient:
         token: str,
         *,
         audience: str | Sequence[str] | None = None,
+        expected_resource: str | None = None,
         leeway_seconds: int = 0,
     ) -> AccessTokenClaims:
         """Verify an idwick JWT `access_token` against the cached JWKS."""
+        resolved_resource = (
+            expected_resource if expected_resource is not None else self.expected_resource
+        )
         resolved_aud = audience if audience is not None else self.audience
-        if not resolved_aud:
+        if not resolved_aud and not resolved_resource:
             raise IdwickConfigError(
-                "audience must be set on AsyncIdwickClient or passed to verify_access_token()"
+                "audience or expected_resource must be set on AsyncIdwickClient or passed to "
+                "verify_access_token()"
             )
         return await verify_access_token_async(
             token,
             issuer=self.issuer,
             audience=resolved_aud,
+            expected_resource=resolved_resource,
             jwks_cache=self.jwks_cache,
             algorithms=self._algorithms,
             leeway_seconds=leeway_seconds,
@@ -1009,6 +1219,71 @@ class AsyncIdwickClient:
         )
         return InternalTelegramMiniAppResponse.model_validate_json(response.content)
 
+    async def push_authorization_request(
+        self,
+        *,
+        client_id: str,
+        redirect_uri: str,
+        code_challenge: str,
+        scope: str = "openid profile email",
+        state: str | None = None,
+        nonce: str | None = None,
+        prompt: str | None = None,
+        acr_values: str | Sequence[str] | None = None,
+        max_age: int | None = None,
+        resource: str | None = None,
+        client_secret: str | None = None,
+        client_auth_method: str = "client_secret_basic",
+        par_endpoint: str | None = None,
+    ) -> ParResponse:
+        """Push an OAuth 2.1 authorization request via RFC 9126 `POST /oauth/par`."""
+        form, headers = _build_par_request(
+            client_id=client_id,
+            redirect_uri=redirect_uri,
+            code_challenge=code_challenge,
+            scope=scope,
+            state=state,
+            nonce=nonce,
+            prompt=prompt,
+            acr_values=acr_values,
+            max_age=max_age,
+            resource=resource,
+            client_secret=client_secret,
+            client_auth_method=client_auth_method,
+        )
+        endpoint = self._resolve_endpoint(par_endpoint, "/oauth/par", "par_endpoint")
+        response = await request_bounded_async(
+            self._client,
+            "POST",
+            endpoint,
+            max_bytes=MAX_RESPONSE_BYTES,
+            headers=headers,
+            data=form,
+        )
+        if response.status_code not in (200, 201):
+            raise _parse_oauth_error(
+                response,
+                fallback_code="par_failed",
+                title="OAuth2 Pushed Authorization Request failed",
+            )
+        return ParResponse.model_validate_json(response.content)
+
+    def build_authorize_url_with_request_uri(
+        self,
+        client_id: str,
+        request_uri: str,
+        *,
+        authorization_endpoint: str | None = None,
+    ) -> str:
+        """Build an RFC 9126 authorization URL from a pushed `request_uri`."""
+        endpoint = authorization_endpoint or f"{self.issuer}/oauth/authorize"
+        return build_authorize_url_with_request_uri(
+            endpoint,
+            client_id,
+            request_uri,
+            allow_insecure_http=self._allow_insecure_http,
+        )
+
     async def exchange_code(
         self,
         *,
@@ -1017,6 +1292,7 @@ class AsyncIdwickClient:
         client_id: str,
         code_verifier: str,
         client_secret: str | None = None,
+        resource: str | None = None,
         token_endpoint: str | None = None,
     ) -> TokenResponse:
         """Exchange an OAuth2 authorization code + PKCE verifier at `POST /oauth/token`."""
@@ -1033,6 +1309,8 @@ class AsyncIdwickClient:
         }
         if client_secret:
             form["client_secret"] = client_secret
+        if resource is not None and resource.strip():
+            form["resource"] = resource.strip()
         endpoint = self._resolve_endpoint(token_endpoint, "/oauth/token", "token_endpoint")
         response = await request_bounded_async(
             self._client,
@@ -1057,6 +1335,7 @@ class AsyncIdwickClient:
         client_id: str,
         client_secret: str | None = None,
         scope: str | None = None,
+        resource: str | None = None,
         token_endpoint: str | None = None,
     ) -> TokenResponse:
         """Refresh tokens using a rotating `refresh_token` at `POST /oauth/token`."""
@@ -1071,6 +1350,8 @@ class AsyncIdwickClient:
             form["client_secret"] = client_secret
         if scope:
             form["scope"] = scope
+        if resource is not None and resource.strip():
+            form["resource"] = resource.strip()
         endpoint = self._resolve_endpoint(token_endpoint, "/oauth/token", "token_endpoint")
         response = await request_bounded_async(
             self._client,
@@ -1157,6 +1438,7 @@ class AsyncIdwickClient:
         client_id: str,
         client_secret: str,
         scope: str | None = None,
+        resource: str | None = None,
         token_endpoint: str | None = None,
     ) -> TokenResponse:
         """Request an M2M access token via `grant_type=client_credentials` (RFC 6749 §4.4)."""
@@ -1171,6 +1453,8 @@ class AsyncIdwickClient:
         }
         if scope:
             form["scope"] = scope
+        if resource is not None and resource.strip():
+            form["resource"] = resource.strip()
         endpoint = self._resolve_endpoint(token_endpoint, "/oauth/token", "token_endpoint")
         response = await request_bounded_async(
             self._client,

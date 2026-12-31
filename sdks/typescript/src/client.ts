@@ -40,10 +40,14 @@ import {
   type VerifyTokenOptions,
 } from './jwt.js'
 import {
+  buildAuthorizeUrlWithRequestUri as oidcBuildAuthorizeUrlWithRequestUri,
   fetchDiscovery,
+  pushAuthorizationRequest as oidcPushAuthorizationRequest,
   refreshToken as oidcRefreshToken,
   revokeToken as oidcRevokeToken,
   type DiscoveryDocument,
+  type ParResponse,
+  type PushAuthorizationRequestParams,
   type TokenResponse,
 } from './oidc.js'
 
@@ -77,14 +81,16 @@ const DEFAULT_DISCOVERY_TTL_MS = 300_000
 export const MAX_INTERNAL_BATCH_SIZE = 100
 
 export interface IdwickClientOptions {
-  /** Base URL / OIDC issuer of the idwick instance (e.g. `https://auth.example.com`). */
-  baseUrl: string
-  /** Optional explicit OIDC `iss` override when different from `baseUrl`. */
+  /** Base URL / OIDC issuer of the idwick instance (e.g. `https://auth.example.com`). Optional when `issuer` is set. */
+  baseUrl?: string
+  /** Canonical OIDC `iss` URL (defaults to `baseUrl`; may be passed alone for auto-discovery). */
   issuer?: string
   /** Optional explicit JWKS URL (defaults to `<baseUrl>/.well-known/jwks.json`). */
   jwksUri?: string
   /** Default expected `aud` claim for token verification (OAuth2 `client_id`). */
   audience?: string | string[]
+  /** Default strict RFC 8707 expected resource URI enforced against the JWT `aud` claim. */
+  expectedResource?: string
   /** Pre-shared `INTERNAL_API_KEY` for `/internal/*` service-to-service endpoints. */
   internalApiKey?: string
   /** Strict HTTP timeout in milliseconds for all requests (default: 10_000). */
@@ -153,6 +159,7 @@ export class IdwickClient {
   readonly jwksCache: JwksCache
 
   private readonly audience?: string | string[]
+  private readonly expectedResource?: string
   #internalApiKey?: string
   private readonly timeoutMs: number
   private readonly fetchImpl: FetchLike
@@ -166,8 +173,12 @@ export class IdwickClient {
 
   constructor(options: IdwickClientOptions) {
     this.allowInsecureHttp = options.allowInsecureHttp ?? false
+    const rawBase = options.baseUrl ?? options.issuer
+    if (!rawBase) {
+      throw new IdwickConfigError('Either baseUrl or issuer is required to create an IdwickClient')
+    }
     const normalizedBase = stripTrailingSlashes(
-      validateHttpUrl(options.baseUrl, 'baseUrl', this.allowInsecureHttp),
+      validateHttpUrl(rawBase, 'baseUrl', this.allowInsecureHttp),
     )
     this.baseUrl = normalizedBase
     this.issuer =
@@ -175,6 +186,7 @@ export class IdwickClient {
         ? stripTrailingSlashes(validateHttpUrl(options.issuer, 'issuer', this.allowInsecureHttp))
         : normalizedBase
     this.audience = options.audience
+    this.expectedResource = options.expectedResource?.trim() || undefined
     this.#internalApiKey = options.internalApiKey
     this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
     this.fetchImpl = options.fetch ?? globalThis.fetch
@@ -227,13 +239,17 @@ export class IdwickClient {
     token: string,
     overrides: Partial<Omit<VerifyTokenOptions, 'jwksCache'>> = {},
   ): Promise<AccessTokenClaims> {
+    const expectedResource = overrides.expectedResource ?? this.expectedResource
     const audience = overrides.audience ?? this.audience
-    if (!audience) {
-      throw new IdwickConfigError('audience must be configured on IdwickClient or passed in options')
+    if (!audience && !expectedResource) {
+      throw new IdwickConfigError(
+        'audience or expectedResource must be configured on IdwickClient or passed in options',
+      )
     }
     return verifyAccessToken(token, {
       issuer: overrides.issuer ?? this.issuer,
       audience,
+      expectedResource,
       jwksCache: this.jwksCache,
       algorithms: overrides.algorithms ?? this.algorithms,
       clockToleranceSeconds: overrides.clockToleranceSeconds,
@@ -264,12 +280,44 @@ export class IdwickClient {
     })
   }
 
+  /** Pushes an authorization request via RFC 9126 `POST /oauth/par`. */
+  async pushAuthorizationRequest(
+    params: Omit<PushAuthorizationRequestParams, 'parEndpoint'> & { parEndpoint?: string },
+  ): Promise<ParResponse> {
+    return oidcPushAuthorizationRequest(
+      {
+        ...params,
+        parEndpoint: params.parEndpoint ?? `${this.baseUrl}/oauth/par`,
+      },
+      {
+        fetch: this.fetchImpl,
+        timeoutMs: this.timeoutMs,
+        allowInsecureHttp: this.allowInsecureHttp,
+      },
+    )
+  }
+
+  /** Builds an RFC 9126 authorization URL from a pushed `request_uri`. */
+  buildAuthorizeUrlWithRequestUri(
+    clientId: string,
+    requestUri: string,
+    authorizationEndpoint?: string,
+  ): string {
+    return oidcBuildAuthorizeUrlWithRequestUri(
+      authorizationEndpoint ?? `${this.issuer}/oauth/authorize`,
+      clientId,
+      requestUri,
+      this.allowInsecureHttp,
+    )
+  }
+
   /** Refreshes tokens using a rotating `refresh_token` at `POST /oauth/token`. */
   async refreshToken(params: {
     clientId: string
     refreshToken: string
     clientSecret?: string
     scope?: string
+    resource?: string
     tokenEndpoint?: string
   }): Promise<TokenResponse> {
     return oidcRefreshToken(
@@ -279,6 +327,7 @@ export class IdwickClient {
         refreshToken: params.refreshToken,
         clientSecret: params.clientSecret,
         scope: params.scope,
+        resource: params.resource,
       },
       {
         fetch: this.fetchImpl,

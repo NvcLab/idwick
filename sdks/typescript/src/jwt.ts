@@ -1,10 +1,17 @@
 import {
+  decodeJwt,
   decodeProtectedHeader,
   errors as joseErrors,
   jwtVerify,
   type JWTPayload,
 } from 'jose'
-import { IdwickConfigError, IdwickTokenError } from './errors.js'
+import {
+  AudienceMismatchError,
+  IdwickConfigError,
+  IdwickTokenError,
+  InvalidSignatureError,
+  TokenExpiredError,
+} from './errors.js'
 import { stripTrailingSlashes } from './http.js'
 import { JwksCache, type CachedKeySet, type FetchLike } from './jwks.js'
 
@@ -76,8 +83,13 @@ export interface IdTokenClaims extends JWTPayload {
 export interface VerifyTokenOptions {
   /** Expected `iss` claim (exact match against idwick's configured issuer). */
   issuer: string
-  /** Expected `aud` claim (OAuth2 `client_id` or list of accepted audiences). */
-  audience: string | string[]
+  /** Expected `aud` claim (OAuth2 `client_id` or list of accepted audiences). Optional when `expectedResource` is set. */
+  audience?: string | string[]
+  /**
+   * Strict RFC 8707 expected resource URI enforced against the JWT `aud` claim.
+   * When set, tokens minted for any other resource are rejected with `AudienceMismatchError`.
+   */
+  expectedResource?: string
   /** Reusable `JwksCache` instance (recommended for production services). */
   jwksCache?: JwksCache
   /** Explicit JWKS URI (defaults to `<issuer>/.well-known/jwks.json` when `jwksCache` is omitted). */
@@ -135,19 +147,44 @@ function resolveJwksCache(options: VerifyTokenOptions): JwksCache {
   })
 }
 
-function mapJoseError(error: unknown): IdwickTokenError {
+function mapJoseError(
+  error: unknown,
+  token: string,
+  expectedAudiences: readonly string[],
+): IdwickTokenError {
   if (error instanceof IdwickTokenError) {
     return error
   }
   if (error instanceof joseErrors.JWTExpired) {
-    return new IdwickTokenError('token_expired', 'JWT has expired', { cause: error })
+    let expiredAt: number | undefined
+    try {
+      const unverified = decodeJwt(token)
+      if (typeof unverified.exp === 'number') {
+        expiredAt = unverified.exp
+      }
+    } catch {
+      // ignore
+    }
+    return new TokenExpiredError('JWT has expired', { cause: error, expiredAt })
   }
   if (error instanceof joseErrors.JWTClaimValidationFailed) {
     if (error.claim === 'iss') {
       return new IdwickTokenError('invalid_issuer', 'JWT issuer mismatch', { cause: error })
     }
     if (error.claim === 'aud') {
-      return new IdwickTokenError('invalid_audience', 'JWT audience mismatch', { cause: error })
+      let actualAud: string | string[] | undefined
+      try {
+        const unverified = decodeJwt(token)
+        if (typeof unverified.aud === 'string' || Array.isArray(unverified.aud)) {
+          actualAud = unverified.aud
+        }
+      } catch {
+        // ignore
+      }
+      return new AudienceMismatchError(
+        { expected: expectedAudiences, actual: actualAud },
+        { cause: error },
+      )
     }
     if (error.claim === 'nbf') {
       return new IdwickTokenError('token_not_yet_valid', 'JWT is not yet valid', { cause: error })
@@ -165,11 +202,28 @@ function mapJoseError(error: unknown): IdwickTokenError {
     })
   }
   if (error instanceof joseErrors.JWSSignatureVerificationFailed) {
-    return new IdwickTokenError('invalid_signature', 'JWT signature verification failed', {
-      cause: error,
-    })
+    return new InvalidSignatureError('JWT signature verification failed', { cause: error })
   }
   return new IdwickTokenError('malformed_token', 'JWT verification failed', { cause: error })
+}
+
+function resolveEffectiveAudiences(options: VerifyTokenOptions): {
+  audiences: string[]
+  expectedResource?: string
+} {
+  const expectedResource = options.expectedResource?.trim() || undefined
+  const rawAud = options.audience
+  const audList = rawAud === undefined ? [] : Array.isArray(rawAud) ? rawAud : [rawAud]
+  const cleanedAud = audList.map((a) => a.trim()).filter((a) => a.length > 0)
+
+  if (expectedResource) {
+    // Strict RFC 8707 resource enforcement: the token MUST carry expectedResource in `aud`.
+    return { audiences: [expectedResource], expectedResource }
+  }
+  if (cleanedAud.length === 0) {
+    throw new IdwickConfigError('audience or expectedResource is required for JWT verification')
+  }
+  return { audiences: cleanedAud }
 }
 
 function assertJwkAlgorithmMatch(
@@ -196,12 +250,7 @@ async function verifyJwtWithJwks(
   if (!options.issuer) {
     throw new IdwickConfigError('issuer is required for JWT verification')
   }
-  if (
-    !options.audience ||
-    (Array.isArray(options.audience) && options.audience.length === 0)
-  ) {
-    throw new IdwickConfigError('audience is required for JWT verification')
-  }
+  const { audiences: effectiveAudiences } = resolveEffectiveAudiences(options)
 
   const allowedAlgorithms = validateAllowedAlgorithms(options.algorithms)
 
@@ -227,7 +276,7 @@ async function verifyJwtWithJwks(
     assertJwkAlgorithmMatch(entry, kid, headerAlg)
     const { payload } = await jwtVerify(token, entry.localJwkSet, {
       issuer: options.issuer,
-      audience: options.audience,
+      audience: effectiveAudiences.length === 1 ? effectiveAudiences[0] : effectiveAudiences,
       algorithms: [headerAlg],
       clockTolerance: options.clockToleranceSeconds ?? 0,
       currentDate: options.now ? new Date(options.now()) : undefined,
@@ -256,10 +305,10 @@ async function verifyJwtWithJwks(
         const payload = await verifyWithSet(refreshed)
         return { header, payload }
       } catch (retryError) {
-        throw mapJoseError(retryError)
+        throw mapJoseError(retryError, token, effectiveAudiences)
       }
     }
-    throw mapJoseError(error)
+    throw mapJoseError(error, token, effectiveAudiences)
   }
 }
 
@@ -327,7 +376,7 @@ export async function verifyIdToken(
   }
 
   // OIDC Core 1.0 §3.1.3.7 rules 4 & 5: azp validation.
-  const expectedAudiences = Array.isArray(options.audience) ? options.audience : [options.audience]
+  const { audiences: expectedAudiences } = resolveEffectiveAudiences(options)
   const expectedAzp =
     options.authorizedParty ??
     (expectedAudiences.length === 1 ? expectedAudiences[0] : undefined)
@@ -337,23 +386,33 @@ export async function verifyIdToken(
 
   if (hasAzp) {
     if (typeof payload.azp !== 'string' || payload.azp.length === 0) {
-      throw new IdwickTokenError('invalid_audience', 'ID token azp claim must be a non-empty string')
+      throw new AudienceMismatchError({
+        expected: expectedAzp ? [expectedAzp] : expectedAudiences,
+        actual: undefined,
+        message: 'ID token azp claim must be a non-empty string',
+      })
     }
     if (expectedAzp !== undefined) {
       if (payload.azp !== expectedAzp) {
-        throw new IdwickTokenError('invalid_audience', 'ID token azp claim mismatch')
+        throw new AudienceMismatchError({
+          expected: [expectedAzp],
+          actual: payload.azp,
+          message: 'ID token azp claim mismatch',
+        })
       }
     } else if (!expectedAudiences.includes(payload.azp)) {
-      throw new IdwickTokenError(
-        'invalid_audience',
-        'ID token azp claim is not in the allowed audiences',
-      )
+      throw new AudienceMismatchError({
+        expected: expectedAudiences,
+        actual: payload.azp,
+        message: 'ID token azp claim is not in the allowed audiences',
+      })
     }
   } else if (hasMultipleAud) {
-    throw new IdwickTokenError(
-      'invalid_audience',
-      'ID token with multiple audiences must include an azp claim',
-    )
+    throw new AudienceMismatchError({
+      expected: expectedAudiences,
+      actual: payload.aud,
+      message: 'ID token with multiple audiences must include an azp claim',
+    })
   }
 
   if (options.nonce !== undefined && payload.nonce !== options.nonce) {

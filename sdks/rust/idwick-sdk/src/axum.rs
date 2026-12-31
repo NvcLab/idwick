@@ -11,6 +11,7 @@ use serde_json::json;
 
 use crate::client::IdwickClient;
 use crate::error::IdwickError;
+use crate::mcp::{WwwAuthenticateParams, build_www_authenticate_header};
 use crate::models::IdwickClaims;
 
 /// HTTP rejection returned when Bearer JWT extraction or verification fails.
@@ -19,25 +20,36 @@ pub struct IdwickAuthRejection {
     status: StatusCode,
     error: &'static str,
     message: &'static str,
-    www_authenticate: Option<&'static str>,
+    www_authenticate: Option<String>,
 }
 
 impl IdwickAuthRejection {
-    fn missing_token() -> Self {
+    fn missing_token(resource_metadata_url: Option<&str>) -> Self {
+        let header = build_www_authenticate_header(&WwwAuthenticateParams {
+            resource_metadata_url,
+            ..Default::default()
+        })
+        .unwrap_or_else(|_| "Bearer".to_owned());
         Self {
             status: StatusCode::UNAUTHORIZED,
             error: "missing_token",
             message: "Missing or malformed Authorization Bearer token",
-            www_authenticate: Some("Bearer"),
+            www_authenticate: Some(header),
         }
     }
 
-    fn invalid_token() -> Self {
+    fn invalid_token(resource_metadata_url: Option<&str>) -> Self {
+        let header = build_www_authenticate_header(&WwwAuthenticateParams {
+            resource_metadata_url,
+            error: Some("invalid_token"),
+            ..Default::default()
+        })
+        .unwrap_or_else(|_| "Bearer error=\"invalid_token\"".to_owned());
         Self {
             status: StatusCode::UNAUTHORIZED,
             error: "invalid_token",
             message: "Invalid or expired access token",
-            www_authenticate: Some("Bearer error=\"invalid_token\""),
+            www_authenticate: Some(header),
         }
     }
 
@@ -68,10 +80,10 @@ impl IntoResponse for IdwickAuthRejection {
         )
             .into_response();
 
-        if let Some(challenge) = self.www_authenticate {
-            response
-                .headers_mut()
-                .insert(WWW_AUTHENTICATE, HeaderValue::from_static(challenge));
+        if let Some(challenge) = self.www_authenticate
+            && let Ok(val) = HeaderValue::from_str(&challenge)
+        {
+            response.headers_mut().insert(WWW_AUTHENTICATE, val);
         }
 
         response
@@ -99,14 +111,16 @@ async fn verify_headers(
     client: &IdwickClient,
     headers: &HeaderMap,
 ) -> Result<IdwickClaims, IdwickAuthRejection> {
-    let token = extract_bearer_token(headers).ok_or_else(IdwickAuthRejection::missing_token)?;
+    let meta_url = client.resource_metadata_url();
+    let token = extract_bearer_token(headers)
+        .ok_or_else(|| IdwickAuthRejection::missing_token(meta_url))?;
 
     client
         .verify_access_token(token)
         .await
         .map_err(|err| match err {
             IdwickError::JwksFetch(_) => IdwickAuthRejection::jwks_unavailable(),
-            _ => IdwickAuthRejection::invalid_token(),
+            _ => IdwickAuthRejection::invalid_token(meta_url),
         })
 }
 

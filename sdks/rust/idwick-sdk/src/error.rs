@@ -64,6 +64,28 @@ pub enum IdwickError {
     #[error("invalid JWT audience")]
     InvalidAudience,
 
+    /// JWT `aud` claim did not match the expected audience or RFC 8707 resource (diagnostic variant).
+    #[error("JWT audience mismatch: expected one of {expected:?}, got {actual:?}")]
+    AudienceMismatch {
+        /// Expected audience / RFC 8707 resource values.
+        expected: Vec<String>,
+        /// Actual `aud` claim values present in the token, if extractable.
+        actual: Option<Vec<String>>,
+    },
+
+    /// Verified JWT or Personal Access Token is missing one or more required OAuth2 scopes.
+    #[error(
+        "insufficient token scopes: missing {missing:?} (required: {required:?}, granted: {granted:?})"
+    )]
+    InsufficientScope {
+        /// Required scopes.
+        required: Vec<String>,
+        /// Scopes granted by the token.
+        granted: Vec<String>,
+        /// Required scopes absent from the token.
+        missing: Vec<String>,
+    },
+
     /// JWT `token_use` claim did not match expected token type (prevents access/ID token confusion).
     #[error("invalid JWT token_use: {0}")]
     InvalidTokenUse(String),
