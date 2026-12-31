@@ -362,14 +362,19 @@ impl JwksCache {
             return Ok(cached.doc);
         }
 
-        let url = format!(
-            "{}/.well-known/openid-configuration",
-            self.base_url.trim_end_matches('/')
-        );
-        let resp =
-            self.http.get(&url).send().await.map_err(|err| {
+        let base = self.base_url.trim_end_matches('/');
+        let oauth_url = format!("{base}/.well-known/oauth-authorization-server");
+        let mut resp =
+            self.http.get(&oauth_url).send().await.map_err(|err| {
                 IdwickError::JwksFetch(format!("discovery request failed: {err}"))
             })?;
+
+        if resp.status() == reqwest::StatusCode::NOT_FOUND {
+            let oidc_url = format!("{base}/.well-known/openid-configuration");
+            resp = self.http.get(&oidc_url).send().await.map_err(|err| {
+                IdwickError::JwksFetch(format!("discovery request failed: {err}"))
+            })?;
+        }
 
         if !resp.status().is_success() {
             return Err(IdwickError::JwksFetch(format!(

@@ -47,6 +47,7 @@ __all__ = [
     "InternalUsersBatchResponse",
     "IntrospectResponse",
     "LinkedIdentityDto",
+    "ParResponse",
     "PasskeyAuthResponse",
     "PasskeyDto",
     "PasskeyLoginFinishRequest",
@@ -56,8 +57,10 @@ __all__ = [
     "PasskeyRegisterStartRequest",
     "PasskeyRegisterStartResponse",
     "PasskeysListResponse",
+    "PersonalAccessTokenInfo",
     "PkcePair",
     "ProfileResponse",
+    "ProtectedResourceMetadata",
     "ProviderInfoDto",
     "ProvidersListResponse",
     "TokenResponse",
@@ -80,6 +83,8 @@ class DiscoveryDocument(BaseModel):
     revocation_endpoint: str | None = None
     introspection_endpoint: str | None = None
     device_authorization_endpoint: str | None = None
+    pushed_authorization_request_endpoint: str | None = None
+    require_pushed_authorization_requests: bool = False
     end_session_endpoint: str | None = None
     response_types_supported: list[str] = Field(default_factory=list)
     subject_types_supported: list[str] = Field(default_factory=list)
@@ -165,11 +170,55 @@ class IntrospectResponse(BaseModel):
     iat: int | None = None
     nbf: int | None = None
     sub: str | None = None
+    username: str | None = None
+    email: str | None = None
     aud: str | list[str] | None = None
     iss: str | None = None
     jti: str | None = None
     acr: str | None = None
     act: ActorClaim | None = None
+
+
+class ParResponse(BaseModel):
+    """RFC 9126 Pushed Authorization Request (`POST /oauth/par`) response."""
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    request_uri: str
+    expires_in: int
+
+
+class ProtectedResourceMetadata(BaseModel):
+    """RFC 9728 OAuth 2.0 Protected Resource Metadata document."""
+
+    model_config = ConfigDict(frozen=True, extra="ignore")
+
+    resource: str
+    authorization_servers: list[str]
+    bearer_methods_supported: list[str] = Field(default_factory=lambda: ["header"])
+    scopes_supported: list[str] | None = None
+    jwks_uri: str | None = None
+    resource_name: str | None = None
+    resource_documentation: str | None = None
+
+
+class PersonalAccessTokenInfo(BaseModel):
+    """Typed introspection result for an active idwick Personal Access Token."""
+
+    model_config = ConfigDict(frozen=True)
+
+    active: Literal[True] = True
+    token_type: Literal["personal_access_token"] = "personal_access_token"  # noqa: S105
+    sub: str
+    username: str | None = None
+    email: str | None = None
+    scope: str | None = None
+    scopes: tuple[str, ...] = ()
+    exp: int | None = None
+    iat: int | None = None
+    nbf: int | None = None
+    jti: str | None = None
+    iss: str | None = None
 
 
 class DeviceAuthorizationResponse(BaseModel):

@@ -26,7 +26,8 @@ use crate::jwt::{
 use crate::models::{
     AuthorizeUrlOptions, DeviceAuthorizationResponse, DiscoveryDocument, IdTokenVerifyOptions,
     IdwickClaims, InternalTelegramMiniAppResponse, InternalUsersBatchResponse, IntrospectResponse,
-    ProvidersListResponse, TokenExchangeRequest, TokenResponse, UiConfigResponse, UserInfoResponse,
+    ParClientAuthMethod, ParRequest, ParResponse, ProvidersListResponse, TokenExchangeRequest,
+    TokenResponse, UiConfigResponse, UserInfoResponse,
 };
 use crate::pkce::PkceChallenge;
 
@@ -47,6 +48,10 @@ pub struct IdwickClientConfig {
     pub base_url: Option<String>,
     /// Expected JWT audience(s) (typically your OAuth2 `client_id` or API audience).
     pub audiences: Vec<String>,
+    /// Optional strict RFC 8707 expected resource URI enforced against the JWT `aud` claim.
+    pub expected_resource: Option<String>,
+    /// Optional RFC 9728 Protected Resource Metadata URL emitted in `WWW-Authenticate` headers.
+    pub resource_metadata_url: Option<String>,
     /// Optional OAuth2 client ID used for `/oauth/token`, `/oauth/revoke`, `/oauth/introspect`, and Device Flow.
     pub client_id: Option<String>,
     /// Optional confidential OAuth2 client secret.
@@ -105,6 +110,8 @@ impl IdwickClientConfig {
             issuer: issuer.into(),
             base_url: None,
             audiences: vec![audience_str.clone()],
+            expected_resource: None,
+            resource_metadata_url: None,
             client_id: Some(audience_str),
             client_secret: None,
             internal_api_key: None,
@@ -117,6 +124,47 @@ impl IdwickClientConfig {
             jwks_default_ttl: DEFAULT_JWKS_TTL,
             kid_refresh_cooldown: DEFAULT_KID_REFRESH_COOLDOWN,
         }
+    }
+
+    /// Creates a configuration initialized from `issuer` alone (auto-discovering endpoints & JWKS).
+    /// Pair with `.with_expected_resource(...)` or `.with_client_id(...)` as needed.
+    #[must_use]
+    pub fn from_issuer(issuer: impl Into<String>) -> Self {
+        let issuer_str = issuer.into();
+        Self {
+            issuer: issuer_str.clone(),
+            base_url: None,
+            audiences: vec![issuer_str],
+            expected_resource: None,
+            resource_metadata_url: None,
+            client_id: None,
+            client_secret: None,
+            internal_api_key: None,
+            jwks_uri: None,
+            allow_insecure_http: false,
+            allowed_algorithms: DEFAULT_ALLOWED_ALGORITHMS.to_vec(),
+            leeway_secs: 0,
+            connect_timeout: DEFAULT_CONNECT_TIMEOUT,
+            request_timeout: DEFAULT_REQUEST_TIMEOUT,
+            jwks_default_ttl: DEFAULT_JWKS_TTL,
+            kid_refresh_cooldown: DEFAULT_KID_REFRESH_COOLDOWN,
+        }
+    }
+
+    /// Enforces strict RFC 8707 resource audience matching (`aud`) on verified access tokens.
+    #[must_use]
+    pub fn with_expected_resource(mut self, resource: impl Into<String>) -> Self {
+        let res = resource.into();
+        self.audiences = vec![res.clone()];
+        self.expected_resource = Some(res);
+        self
+    }
+
+    /// Sets the RFC 9728 Protected Resource Metadata URL emitted in `WWW-Authenticate` on `401`.
+    #[must_use]
+    pub fn with_resource_metadata_url(mut self, url: impl Into<String>) -> Self {
+        self.resource_metadata_url = Some(url.into());
+        self
     }
 
     /// Sets an internal `base_url` override for split-horizon HTTP calls while validating `issuer`.
@@ -183,10 +231,13 @@ pub struct IdwickClient {
     issuer: String,
     base_url: String,
     audiences: Vec<String>,
+    expected_resource: Option<String>,
+    resource_metadata_url: Option<String>,
     client_id: Option<String>,
     client_secret: Option<SecretString>,
     internal_api_key: Option<SecretString>,
     allowed_algorithms: Vec<Algorithm>,
+    leeway_secs: u64,
     validations: Arc<Vec<(Algorithm, Validation)>>,
     jwks: JwksCache,
 }
@@ -241,7 +292,18 @@ impl IdwickClient {
             None => None,
         };
 
-        if config.audiences.is_empty() || config.audiences.iter().any(|a| a.trim().is_empty()) {
+        let expected_resource = config
+            .expected_resource
+            .map(|r| r.trim().to_owned())
+            .filter(|r| !r.is_empty());
+
+        let effective_audiences = match &expected_resource {
+            Some(res) => vec![res.clone()],
+            None => config.audiences,
+        };
+
+        if effective_audiences.is_empty() || effective_audiences.iter().any(|a| a.trim().is_empty())
+        {
             return Err(IdwickError::Config(
                 "audiences must contain at least one non-empty audience".to_owned(),
             ));
@@ -271,7 +333,7 @@ impl IdwickClient {
             .map(|&alg| {
                 (
                     alg,
-                    build_validation(alg, &issuer, &config.audiences, config.leeway_secs),
+                    build_validation(alg, &issuer, &effective_audiences, config.leeway_secs),
                 )
             })
             .collect();
@@ -280,11 +342,14 @@ impl IdwickClient {
             http,
             issuer,
             base_url,
-            audiences: config.audiences,
+            audiences: effective_audiences,
+            expected_resource,
+            resource_metadata_url: config.resource_metadata_url,
             client_id: config.client_id,
             client_secret: config.client_secret,
             internal_api_key: config.internal_api_key,
             allowed_algorithms,
+            leeway_secs: config.leeway_secs,
             validations: Arc::new(validations),
             jwks,
         })
@@ -300,6 +365,24 @@ impl IdwickClient {
     #[must_use]
     pub fn base_url(&self) -> &str {
         &self.base_url
+    }
+
+    /// Returns the configured OAuth2 `client_id`, if any.
+    #[must_use]
+    pub fn client_id(&self) -> Option<&str> {
+        self.client_id.as_deref()
+    }
+
+    /// Returns the configured strict RFC 8707 `expected_resource`, if any.
+    #[must_use]
+    pub fn expected_resource(&self) -> Option<&str> {
+        self.expected_resource.as_deref()
+    }
+
+    /// Returns the configured RFC 9728 `resource_metadata_url`, if any.
+    #[must_use]
+    pub fn resource_metadata_url(&self) -> Option<&str> {
+        self.resource_metadata_url.as_deref()
     }
 
     /// Fetches (and caches) `{issuer}/.well-known/openid-configuration`.
@@ -377,15 +460,170 @@ impl IdwickClient {
             if let Some(max_age) = options.max_age {
                 query.append_pair("max_age", &max_age.to_string());
             }
+            if let Some(resource) = options
+                .resource
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                query.append_pair("resource", resource);
+            }
         }
         Ok(url)
     }
 
+    /// Builds an RFC 9126 authorization redirect URL referencing a previously pushed `request_uri`.
+    pub fn build_authorize_url_with_request_uri(
+        &self,
+        request_uri: &str,
+    ) -> Result<Url, IdwickError> {
+        let client_id = self
+            .client_id
+            .as_deref()
+            .ok_or(IdwickError::MissingCredential("client_id"))?;
+        build_authorize_url_with_request_uri(
+            &format!("{}/oauth/authorize", self.issuer),
+            client_id,
+            request_uri,
+        )
+    }
+
+    /// Pushes an OAuth 2.1 authorization request via RFC 9126 `POST /oauth/par`.
+    pub async fn push_authorization_request(
+        &self,
+        req: &ParRequest,
+    ) -> Result<ParResponse, IdwickError> {
+        let client_id = self
+            .client_id
+            .as_deref()
+            .ok_or(IdwickError::MissingCredential("client_id"))?;
+        if req.redirect_uri.trim().is_empty() || req.code_challenge.trim().is_empty() {
+            return Err(IdwickError::Config(
+                "redirect_uri and code_challenge are required for push_authorization_request"
+                    .to_owned(),
+            ));
+        }
+
+        let scope_str = if req.scopes.is_empty() {
+            "openid profile email".to_owned()
+        } else {
+            req.scopes.join(" ")
+        };
+        let acr_joined = req.acr_values.as_ref().map(|v| {
+            v.iter()
+                .map(|s| s.trim())
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>()
+                .join(" ")
+        });
+        let max_age_str = req.max_age.map(|m| m.to_string());
+
+        let mut form: Vec<(&str, &str)> = vec![
+            ("response_type", "code"),
+            ("client_id", client_id),
+            ("redirect_uri", req.redirect_uri.as_str()),
+            ("scope", scope_str.as_str()),
+            ("code_challenge", req.code_challenge.as_str()),
+            ("code_challenge_method", "S256"),
+        ];
+        if let Some(state) = req.state.as_deref().filter(|s| !s.is_empty()) {
+            form.push(("state", state));
+        }
+        if let Some(nonce) = req.nonce.as_deref().filter(|s| !s.is_empty()) {
+            form.push(("nonce", nonce));
+        }
+        if let Some(prompt) = req
+            .prompt
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            form.push(("prompt", prompt));
+        }
+        if let Some(acr) = acr_joined.as_deref().filter(|s| !s.is_empty()) {
+            form.push(("acr_values", acr));
+        }
+        if let Some(max_age) = max_age_str.as_deref() {
+            form.push(("max_age", max_age));
+        }
+        if let Some(resource) = req
+            .resource
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            form.push(("resource", resource));
+        }
+
+        let mut request_builder = self.http.post(format!("{}/oauth/par", self.base_url));
+        if let Some(secret) = &self.client_secret {
+            match req.auth_method {
+                ParClientAuthMethod::ClientSecretBasic => {
+                    request_builder = request_builder.header(
+                        AUTHORIZATION,
+                        encode_basic_auth_rfc6749(client_id, secret.expose_secret()),
+                    );
+                }
+                ParClientAuthMethod::ClientSecretPost => {
+                    form.push(("client_secret", secret.expose_secret()));
+                }
+            }
+        }
+
+        let resp = request_builder.form(&form).send().await?;
+        parse_json_response(resp).await
+    }
+
     /// Verifies an idwick OAuth2 JWT `access_token` (`token_use == "access"`).
+    ///
+    /// When `expected_resource` is configured on this client, tokens minted for another audience
+    /// are rejected with [`IdwickError::AudienceMismatch`].
     pub async fn verify_access_token(&self, token: &str) -> Result<IdwickClaims, IdwickError> {
-        let (_header, claims) =
-            verify_jwt_with_validations(&self.jwks, token, &self.validations).await?;
-        validate_access_token_claims(claims)
+        let res = verify_jwt_with_validations(&self.jwks, token, &self.validations).await;
+        match res {
+            Ok((_header, claims)) => validate_access_token_claims(claims),
+            Err(IdwickError::InvalidAudience) if self.expected_resource.is_some() => {
+                Err(IdwickError::AudienceMismatch {
+                    expected: self.audiences.clone(),
+                    actual: extract_unverified_aud(token),
+                })
+            }
+            Err(err) => Err(err),
+        }
+    }
+
+    /// Verifies an idwick OAuth2 JWT `access_token` against an explicit RFC 8707 `expected_resource`,
+    /// rejecting tokens minted for any other resource with [`IdwickError::AudienceMismatch`].
+    pub async fn verify_access_token_for_resource(
+        &self,
+        token: &str,
+        expected_resource: &str,
+    ) -> Result<IdwickClaims, IdwickError> {
+        let resource = expected_resource.trim();
+        if resource.is_empty() {
+            return Err(IdwickError::Config(
+                "expected_resource must not be empty".to_owned(),
+            ));
+        }
+        let target_audiences = vec![resource.to_owned()];
+        let validations: Vec<(Algorithm, Validation)> = self
+            .allowed_algorithms
+            .iter()
+            .map(|&alg| {
+                (
+                    alg,
+                    build_validation(alg, &self.issuer, &target_audiences, self.leeway_secs),
+                )
+            })
+            .collect();
+        match verify_jwt_with_validations(&self.jwks, token, &validations).await {
+            Ok((_header, claims)) => validate_access_token_claims(claims),
+            Err(IdwickError::InvalidAudience) => Err(IdwickError::AudienceMismatch {
+                expected: target_audiences,
+                actual: extract_unverified_aud(token),
+            }),
+            Err(err) => Err(err),
+        }
     }
 
     /// Verifies an idwick OIDC `id_token` (rejects access tokens, `logout_token`, and enforces `azp`/`nonce`).
@@ -461,6 +699,14 @@ impl IdwickClient {
         }
         if let Some(secret) = &self.client_secret {
             form.push(("client_secret", secret.expose_secret()));
+        }
+        if let Some(resource) = req
+            .resource
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            form.push(("resource", resource));
         }
 
         let resp = self
@@ -775,6 +1021,48 @@ fn encode_basic_auth_rfc6749(client_id: &str, client_secret: &str) -> String {
         url::form_urlencoded::byte_serialize(client_secret.as_bytes()).collect();
     let credentials = format!("{encoded_id}:{encoded_secret}");
     format!("Basic {}", BASE64_STANDARD.encode(credentials.as_bytes()))
+}
+
+/// Builds an RFC 9126 authorization redirect URL referencing a previously pushed `request_uri`.
+pub fn build_authorize_url_with_request_uri(
+    authorization_endpoint: &str,
+    client_id: &str,
+    request_uri: &str,
+) -> Result<Url, IdwickError> {
+    if client_id.trim().is_empty() {
+        return Err(IdwickError::Config(
+            "client_id must not be empty".to_owned(),
+        ));
+    }
+    if request_uri.trim().is_empty() {
+        return Err(IdwickError::Config(
+            "request_uri must not be empty".to_owned(),
+        ));
+    }
+    let mut url = Url::parse(authorization_endpoint.trim())
+        .map_err(|err| IdwickError::Config(format!("invalid authorize URL: {err}")))?;
+    {
+        let mut query = url.query_pairs_mut();
+        query.append_pair("client_id", client_id.trim());
+        query.append_pair("request_uri", request_uri.trim());
+    }
+    Ok(url)
+}
+
+fn extract_unverified_aud(token: &str) -> Option<Vec<String>> {
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let payload_b64 = token.split('.').nth(1)?;
+    let bytes = URL_SAFE_NO_PAD.decode(payload_b64).ok()?;
+    let val: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    match val.get("aud")? {
+        serde_json::Value::String(s) => Some(vec![s.clone()]),
+        serde_json::Value::Array(arr) => Some(
+            arr.iter()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect(),
+        ),
+        _ => None,
+    }
 }
 
 #[derive(Deserialize)]

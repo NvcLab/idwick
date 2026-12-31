@@ -452,6 +452,7 @@ async fn typed_http_client_calls_oidc_and_internal_endpoints() {
             code: "code-123".to_owned(),
             redirect_uri: "https://app.example.com/cb".to_owned(),
             code_verifier: Some(pkce.code_verifier),
+            resource: None,
         })
         .await
         .expect("exchange_code");
@@ -1180,6 +1181,7 @@ async fn step_up_authorize_url_and_id_token_max_age_acr_verification() {
                     "urn:idwick:aal:1".to_owned(),
                 ]),
                 max_age: Some(0),
+                resource: None,
             },
         )
         .unwrap();

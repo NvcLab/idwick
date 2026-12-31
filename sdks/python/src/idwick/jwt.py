@@ -8,7 +8,13 @@ from typing import Any
 import jwt
 from jwt import PyJWK
 
-from idwick.errors import IdwickConfigError, IdwickTokenError
+from idwick.errors import (
+    AudienceMismatchError,
+    IdwickConfigError,
+    IdwickTokenError,
+    InvalidSignatureError,
+    TokenExpiredError,
+)
 from idwick.jwks import AsyncJwksCache, SyncJwksCache, _ParsedKeySet
 from idwick.models import AccessTokenClaims, ActorClaim, IdTokenClaims
 
@@ -85,6 +91,7 @@ def _decode_with_key(
     allowed_algorithms: Sequence[str],
     leeway_seconds: int = 0,
 ) -> dict[str, Any]:
+    expected_audiences = (audience,) if isinstance(audience, str) else tuple(audience)
     try:
         payload = jwt.decode(
             token,
@@ -102,23 +109,52 @@ def _decode_with_key(
             },
         )
     except jwt.ExpiredSignatureError as exc:
-        raise IdwickTokenError("token_expired", "JWT has expired") from exc
+        expired_at: int | None = None
+        try:
+            unverified = jwt.decode(token, options={"verify_signature": False})
+            raw_exp = unverified.get("exp") if isinstance(unverified, dict) else None
+            if isinstance(raw_exp, int) and not isinstance(raw_exp, bool):
+                expired_at = raw_exp
+        except Exception:  # noqa: S110
+            pass
+        raise TokenExpiredError("JWT has expired", expired_at=expired_at) from exc
     except jwt.ImmatureSignatureError as exc:
         raise IdwickTokenError("token_not_yet_valid", "JWT is not yet valid") from exc
     except jwt.InvalidIssuerError as exc:
         raise IdwickTokenError("invalid_issuer", "JWT issuer mismatch") from exc
     except jwt.InvalidAudienceError as exc:
-        raise IdwickTokenError("invalid_audience", "JWT audience mismatch") from exc
+        actual_aud: str | tuple[str, ...] | None = None
+        try:
+            unverified = jwt.decode(token, options={"verify_signature": False})
+            raw_aud = unverified.get("aud") if isinstance(unverified, dict) else None
+            if isinstance(raw_aud, str):
+                actual_aud = raw_aud
+            elif isinstance(raw_aud, list):
+                actual_aud = tuple(str(a) for a in raw_aud)
+        except Exception:  # noqa: S110
+            pass
+        raise AudienceMismatchError(expected=expected_audiences, actual=actual_aud) from exc
     except jwt.InvalidAlgorithmError as exc:
         raise IdwickTokenError("invalid_algorithm", "JWT signing algorithm is not allowed") from exc
     except jwt.InvalidSignatureError as exc:
-        raise IdwickTokenError("invalid_signature", "JWT signature verification failed") from exc
+        raise InvalidSignatureError("JWT signature verification failed") from exc
     except jwt.InvalidTokenError as exc:
         raise IdwickTokenError("malformed_token", "JWT verification failed") from exc
 
     if not isinstance(payload, dict):
         raise IdwickTokenError("malformed_token", "JWT payload must be a JSON object")
     return payload
+
+
+def _resolve_effective_audience(
+    audience: str | Sequence[str] | None,
+    expected_resource: str | None,
+) -> str | Sequence[str]:
+    if expected_resource is not None and expected_resource.strip():
+        return expected_resource.strip()
+    if not audience:
+        raise IdwickConfigError("audience or expected_resource is required for JWT verification")
+    return audience
 
 
 def _extract_str_tuple(payload: dict[str, Any], key: str) -> tuple[str, ...]:
@@ -405,16 +441,18 @@ def verify_access_token_sync(
     token: str,
     *,
     issuer: str,
-    audience: str | Sequence[str],
+    audience: str | Sequence[str] | None = None,
+    expected_resource: str | None = None,
     jwks_cache: SyncJwksCache,
     algorithms: Sequence[str] | None = None,
     leeway_seconds: int = 0,
 ) -> AccessTokenClaims:
     """Synchronously verify an idwick JWT `access_token`."""
+    effective_aud = _resolve_effective_audience(audience, expected_resource)
     payload, _header_typ = _verify_raw_sync(
         token,
         issuer=issuer,
-        audience=audience,
+        audience=effective_aud,
         jwks_cache=jwks_cache,
         algorithms=algorithms,
         leeway_seconds=leeway_seconds,
@@ -426,16 +464,18 @@ async def verify_access_token_async(
     token: str,
     *,
     issuer: str,
-    audience: str | Sequence[str],
+    audience: str | Sequence[str] | None = None,
+    expected_resource: str | None = None,
     jwks_cache: AsyncJwksCache,
     algorithms: Sequence[str] | None = None,
     leeway_seconds: int = 0,
 ) -> AccessTokenClaims:
     """Asynchronously verify an idwick JWT `access_token`."""
+    effective_aud = _resolve_effective_audience(audience, expected_resource)
     payload, _header_typ = await _verify_raw_async(
         token,
         issuer=issuer,
-        audience=audience,
+        audience=effective_aud,
         jwks_cache=jwks_cache,
         algorithms=algorithms,
         leeway_seconds=leeway_seconds,

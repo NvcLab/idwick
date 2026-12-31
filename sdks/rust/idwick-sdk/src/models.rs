@@ -22,6 +22,10 @@ pub struct DiscoveryDocument {
     #[serde(default)]
     pub device_authorization_endpoint: Option<String>,
     #[serde(default)]
+    pub pushed_authorization_request_endpoint: Option<String>,
+    #[serde(default)]
+    pub require_pushed_authorization_requests: bool,
+    #[serde(default)]
     pub end_session_endpoint: Option<String>,
     #[serde(default)]
     pub response_types_supported: Vec<String>,
@@ -66,6 +70,15 @@ impl Audience {
         match self {
             Self::Single(s) => s == expected,
             Self::Multiple(list) => list.iter().any(|s| s == expected),
+        }
+    }
+
+    /// Returns all audience values as a `Vec<String>`.
+    #[must_use]
+    pub fn to_vec(&self) -> Vec<String> {
+        match self {
+            Self::Single(s) => vec![s.clone()],
+            Self::Multiple(list) => list.clone(),
         }
     }
 }
@@ -204,6 +217,8 @@ pub struct TokenExchangeRequest {
     pub code: String,
     pub redirect_uri: String,
     pub code_verifier: Option<SecretString>,
+    /// Optional RFC 8707 Resource Indicator URI bound to the issued access token.
+    pub resource: Option<String>,
 }
 
 impl fmt::Debug for TokenExchangeRequest {
@@ -215,6 +230,7 @@ impl fmt::Debug for TokenExchangeRequest {
                 "code_verifier",
                 &self.code_verifier.as_ref().map(|_| "[REDACTED]"),
             )
+            .field("resource", &self.resource)
             .finish()
     }
 }
@@ -266,6 +282,10 @@ pub struct IntrospectResponse {
     #[serde(default)]
     pub sub: Option<String>,
     #[serde(default)]
+    pub username: Option<String>,
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
     pub aud: Option<Audience>,
     #[serde(default)]
     pub iss: Option<String>,
@@ -277,7 +297,83 @@ pub struct IntrospectResponse {
     pub act: Option<ActorClaim>,
 }
 
-/// Optional parameters for building an OIDC `/oauth/authorize` URL (prompt, step-up ACR, max_age).
+/// Client authentication method used for RFC 9126 Pushed Authorization Requests (`POST /oauth/par`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ParClientAuthMethod {
+    /// Authenticate confidential client via RFC 6749 §2.3.1 HTTP Basic Authorization header.
+    #[default]
+    ClientSecretBasic,
+    /// Authenticate confidential client via `client_secret` form body parameter.
+    ClientSecretPost,
+}
+
+/// Parameters for RFC 9126 Pushed Authorization Request (`POST /oauth/par`).
+#[derive(Debug, Clone)]
+pub struct ParRequest {
+    pub redirect_uri: String,
+    pub scopes: Vec<String>,
+    pub code_challenge: String,
+    pub state: Option<String>,
+    pub nonce: Option<String>,
+    pub prompt: Option<String>,
+    pub acr_values: Option<Vec<String>>,
+    pub max_age: Option<u64>,
+    /// Optional RFC 8707 Resource Indicator URI (e.g. an MCP server URL).
+    pub resource: Option<String>,
+    /// Client authentication method when `client_secret` is configured (defaults to HTTP Basic).
+    pub auth_method: ParClientAuthMethod,
+}
+
+/// Response returned by RFC 9126 `POST /oauth/par`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ParResponse {
+    pub request_uri: String,
+    pub expires_in: u64,
+}
+
+/// RFC 9728 OAuth 2.0 Protected Resource Metadata document.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProtectedResourceMetadata {
+    pub resource: String,
+    pub authorization_servers: Vec<String>,
+    pub bearer_methods_supported: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scopes_supported: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jwks_uri: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resource_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resource_documentation: Option<String>,
+}
+
+/// Typed introspection result for an active idwick Personal Access Token (`personal_access_token`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersonalAccessTokenInfo {
+    pub active: bool,
+    pub token_type: String,
+    pub sub: String,
+    #[serde(default)]
+    pub username: Option<String>,
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub scope: Option<String>,
+    #[serde(default)]
+    pub scopes: Vec<String>,
+    #[serde(default)]
+    pub exp: Option<u64>,
+    #[serde(default)]
+    pub iat: Option<u64>,
+    #[serde(default)]
+    pub nbf: Option<u64>,
+    #[serde(default)]
+    pub jti: Option<String>,
+    #[serde(default)]
+    pub iss: Option<String>,
+}
+
+/// Optional parameters for building an OIDC `/oauth/authorize` URL (prompt, step-up ACR, max_age, resource).
 #[derive(Debug, Clone, Default)]
 pub struct AuthorizeUrlOptions {
     /// Optional OIDC `prompt` parameter (e.g. `"login"`, `"consent"`, `"none"`).
@@ -286,6 +382,8 @@ pub struct AuthorizeUrlOptions {
     pub acr_values: Option<Vec<String>>,
     /// Optional OIDC Core 1.0 `max_age` in seconds (e.g. `Some(0)` or `Some(300)`).
     pub max_age: Option<u64>,
+    /// Optional RFC 8707 Resource Indicator URI (e.g. an MCP server URL).
+    pub resource: Option<String>,
 }
 
 /// Verification options for [`crate::IdwickClient::verify_id_token_with_options`].
