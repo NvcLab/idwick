@@ -172,6 +172,9 @@ async fn sqlite_storage_passes_contract_suite() {
         default_acr_values: Vec::new(),
         require_pushed_authorization_requests: false,
         allow_pat_introspection: false,
+        allowed_resources: Vec::new(),
+        dynamically_registered: false,
+        dcr_expires_at: None,
         created_at: now,
         updated_at: now,
     };
@@ -231,6 +234,9 @@ async fn postgres_storage_passes_contract_suite_and_advisory_locks() {
         default_acr_values: Vec::new(),
         require_pushed_authorization_requests: false,
         allow_pat_introspection: false,
+        allowed_resources: Vec::new(),
+        dynamically_registered: false,
+        dcr_expires_at: None,
         created_at: now,
         updated_at: now,
     };

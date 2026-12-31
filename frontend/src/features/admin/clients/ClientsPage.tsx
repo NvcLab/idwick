@@ -75,7 +75,7 @@ import {
 } from '@/features/admin/clients/PresetGuideDialog'
 import { cn } from '@/lib/utils'
 
-type ClientTypeFilter = 'all' | 'public' | 'confidential'
+type ClientTypeFilter = 'all' | 'public' | 'confidential' | 'dcr'
 
 export function ClientsPage() {
   const { t } = useTranslation()
@@ -149,6 +149,7 @@ export function ClientsPage() {
         backchannel_logout_session_required: values.backchannel_logout_session_required,
         require_pushed_authorization_requests: values.require_pushed_authorization_requests,
         allow_pat_introspection: values.is_public ? false : values.allow_pat_introspection,
+        allowed_resources: parseLines(values.allowed_resources),
         default_max_age_secs: values.default_max_age_secs?.trim()
           ? Number(values.default_max_age_secs.trim())
           : null,
@@ -210,6 +211,7 @@ export function ClientsPage() {
         backchannel_logout_session_required: values.backchannel_logout_session_required,
         require_pushed_authorization_requests: values.require_pushed_authorization_requests,
         allow_pat_introspection: values.is_public ? false : values.allow_pat_introspection,
+        allowed_resources: parseLines(values.allowed_resources),
         default_max_age_secs: values.default_max_age_secs?.trim()
           ? Number(values.default_max_age_secs.trim())
           : null,
@@ -276,6 +278,7 @@ export function ClientsPage() {
     return items.filter((c) => {
       if (typeFilter === 'public' && !c.is_public) return false
       if (typeFilter === 'confidential' && c.is_public) return false
+      if (typeFilter === 'dcr' && !c.dynamically_registered) return false
       if (!needle) return true
       return (
         c.client_id.toLowerCase().includes(needle) ||
@@ -343,6 +346,19 @@ export function ClientsPage() {
             >
               {row.original.signing_algorithm}
             </Badge>
+            {row.original.dynamically_registered ? (
+              <Badge
+                variant="outline"
+                className="font-mono text-[10px] px-1.5 py-0 border-amber-500/40 text-amber-600 dark:text-amber-400"
+                title={
+                  row.original.dcr_expires_at
+                    ? `${t('admin.clients.dcrExpiresAt')}: ${new Date(row.original.dcr_expires_at).toLocaleString()}`
+                    : undefined
+                }
+              >
+                {t('admin.clients.dcrBadge')}
+              </Badge>
+            ) : null}
           </div>
         ),
       },
@@ -539,7 +555,12 @@ export function ClientsPage() {
         <Select
           value={typeFilter}
           onValueChange={(value) => {
-            if (value === 'all' || value === 'public' || value === 'confidential') {
+            if (
+              value === 'all' ||
+              value === 'public' ||
+              value === 'confidential' ||
+              value === 'dcr'
+            ) {
               setTypeFilter(value)
             }
           }}
@@ -550,7 +571,9 @@ export function ClientsPage() {
                 ? t('admin.clients.filterAll', { defaultValue: 'All' })
                 : typeFilter === 'public'
                   ? t('admin.clients.public')
-                  : t('admin.clients.confidential')}
+                  : typeFilter === 'dcr'
+                    ? t('admin.clients.dcrFilter')
+                    : t('admin.clients.confidential')}
             </SelectValue>
           </SelectTrigger>
           <SelectContent align="end" alignItemWithTrigger={false}>
@@ -559,6 +582,7 @@ export function ClientsPage() {
             </SelectItem>
             <SelectItem value="public">{t('admin.clients.public')}</SelectItem>
             <SelectItem value="confidential">{t('admin.clients.confidential')}</SelectItem>
+            <SelectItem value="dcr">{t('admin.clients.dcrFilter')}</SelectItem>
           </SelectContent>
         </Select>
       </div>

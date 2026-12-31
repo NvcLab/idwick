@@ -42,11 +42,12 @@ pub use registration::{
 pub use security::{
     AntiAbuseProviderKind, AntiAbuseRuntimeConfig, AntiAbuseServerConfig, AuditExportConfig,
     AuditExportSink, AuditExportSyslogConfig, AuditExportWebhookConfig, ImpersonationMode,
-    ImpersonationRuntimeConfig, ImpersonationServerConfig, OutboundConfig, PatRuntimeConfig,
-    PatServerConfig, PrivacyRuntimeConfig, PrivacyServerConfig, SecurityAlertsRuntimeConfig,
-    SecurityAlertsServerConfig, SecurityRuntimeConfig, SecurityServerConfig, SyslogTransport,
-    validate_anti_abuse_config, validate_pat_config, validate_privacy_config,
-    validate_security_alerts_config, validate_security_config,
+    ImpersonationRuntimeConfig, ImpersonationServerConfig, McpRuntimeConfig, McpServerConfig,
+    OutboundConfig, PatRuntimeConfig, PatServerConfig, PrivacyRuntimeConfig, PrivacyServerConfig,
+    SecurityAlertsRuntimeConfig, SecurityAlertsServerConfig, SecurityRuntimeConfig,
+    SecurityServerConfig, SyslogTransport, validate_anti_abuse_config, validate_mcp_config,
+    validate_pat_config, validate_privacy_config, validate_security_alerts_config,
+    validate_security_config,
 };
 pub use server::{
     BrandingConfig, CacheBackend, CacheConfig, CryptoConfig, DatabaseBackend, DatabaseConfig,
@@ -104,6 +105,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub pat: PatServerConfig,
     #[serde(default)]
+    pub mcp: McpServerConfig,
+    #[serde(default)]
     pub outbound: OutboundConfig,
     #[serde(default)]
     pub audit_export: AuditExportConfig,
@@ -141,6 +144,7 @@ pub struct RuntimeConfig {
     pub security_alerts: SecurityAlertsRuntimeConfig,
     pub privacy: PrivacyRuntimeConfig,
     pub pat: PatRuntimeConfig,
+    pub mcp: McpRuntimeConfig,
     pub outbound: OutboundConfig,
     pub audit_export: AuditExportConfig,
 }
@@ -182,6 +186,7 @@ impl RuntimeConfig {
             security_alerts: SecurityAlertsRuntimeConfig::default(),
             privacy: PrivacyRuntimeConfig::default(),
             pat: PatRuntimeConfig::default(),
+            mcp: McpRuntimeConfig::default(),
             outbound: OutboundConfig::default(),
             audit_export: AuditExportConfig::default(),
         })

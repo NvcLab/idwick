@@ -7,32 +7,34 @@ use async_trait::async_trait;
 use idwick_core::CoreError;
 use idwick_core::clock::{Clock, SystemClock};
 use idwick_core::domain::{
-    AuditLogEntry, AuthAssuranceLevel, ClientRoleAssignment, MAX_INVITE_NOTE_LEN,
-    MAX_INVITE_PREFIX_LEN, MAX_OUTBOX_ERROR_LEN, MIN_INVITE_PREFIX_LEN, OAuthClient,
-    OidcClientSession, OutboxEvent, OutboxStatus, OutboxStatusCounts, PersonalAccessToken,
-    RefreshToken, RegistrationInvite, RegistrationInviteRedemption, RetentionCleanupReport,
-    Session, SigningKey, SigningKeyStatus, StoredEmailSmtpConfig, StoredGovernanceSettings,
-    TelegramBot, User, UserAccountStatus, UserAlertPreferences, UserCredential, UserIdentity,
-    UserKnownDevice, UserMfaBackupCode, UserMfaSettings, UserRole, WebhookEndpoint,
-    normalize_and_validate_pat_custom_scopes, validate_client_role, validate_custom_claims_config,
-    validate_default_acr_values, validate_default_max_age_secs, validate_known_device_fields,
-    validate_pat_max_active_per_user, validate_pat_max_ttl_days, validate_pat_name,
-    validate_privacy_deletion_grace_period_days, validate_security_alerts_cooldown_secs,
-    validate_security_alerts_revoke_link_ttl_secs, validate_sensitive_action_max_age_secs,
-    validate_suspended_reason, validate_user_preferences,
+    AuditLogEntry, AuthAssuranceLevel, ClientRoleAssignment, DcrInitialAccessToken,
+    MAX_INVITE_NOTE_LEN, MAX_INVITE_PREFIX_LEN, MAX_OUTBOX_ERROR_LEN, MIN_INVITE_PREFIX_LEN,
+    OAuthClient, OidcClientSession, OutboxEvent, OutboxStatus, OutboxStatusCounts,
+    PersonalAccessToken, RefreshToken, RegistrationInvite, RegistrationInviteRedemption,
+    RetentionCleanupReport, Session, SigningKey, SigningKeyStatus, StoredEmailSmtpConfig,
+    StoredGovernanceSettings, TelegramBot, User, UserAccountStatus, UserAlertPreferences,
+    UserCredential, UserIdentity, UserKnownDevice, UserMfaBackupCode, UserMfaSettings, UserRole,
+    WebhookEndpoint, normalize_and_validate_pat_custom_scopes, validate_client_role,
+    validate_custom_claims_config, validate_dcr_idle_ttl_days, validate_dcr_max_active_clients,
+    validate_dcr_rate_limit_per_hour, validate_dcr_token_name, validate_default_acr_values,
+    validate_default_max_age_secs, validate_known_device_fields, validate_pat_max_active_per_user,
+    validate_pat_max_ttl_days, validate_pat_name, validate_privacy_deletion_grace_period_days,
+    validate_security_alerts_cooldown_secs, validate_security_alerts_revoke_link_ttl_secs,
+    validate_sensitive_action_max_age_secs, validate_suspended_reason, validate_user_preferences,
 };
 use idwick_core::ids::{
-    AuditLogId, ClientId, ClientSessionId, CredentialId, IdentityId, InviteId, InviteRedemptionId,
-    KeyId, KnownDeviceId, MfaBackupCodeId, OutboxEventId, PersonalAccessTokenId, RefreshTokenId,
-    SessionId, TelegramBotId, TokenFamilyId, UserId, WebhookEndpointId,
+    AuditLogId, ClientId, ClientSessionId, CredentialId, DcrInitialAccessTokenId, IdentityId,
+    InviteId, InviteRedemptionId, KeyId, KnownDeviceId, MfaBackupCodeId, OutboxEventId,
+    PersonalAccessTokenId, RefreshTokenId, SessionId, TelegramBotId, TokenFamilyId, UserId,
+    WebhookEndpointId,
 };
 use idwick_core::ports::{
     AlertPreferencesRepo, AuditLogFilter, AuditLogRepo, CacheStore, CredentialRepo,
-    EmailSmtpConfigRepo, GovernanceSettingsRepo, IdentityRepo, InviteListFilter, InviteRepo,
-    KnownDeviceRepo, MfaRepo, OAuthClientRepo, OidcClientSessionRepo, OutboxListFilter, OutboxRepo,
-    Paginated, PersonalAccessTokenRepo, RateLimitOutcome, RefreshTokenRepo, SessionRepo,
-    SigningKeyRepo, Storage, TelegramBotRepo, UnitOfWork, UserClientRoleRepo, UserListFilter,
-    UserRepo, WebhookEndpointRepo,
+    DcrInitialAccessTokenRepo, EmailSmtpConfigRepo, GovernanceSettingsRepo, IdentityRepo,
+    InviteListFilter, InviteRepo, KnownDeviceRepo, MfaRepo, OAuthClientRepo, OidcClientSessionRepo,
+    OutboxListFilter, OutboxRepo, Paginated, PersonalAccessTokenRepo, RateLimitOutcome,
+    RefreshTokenRepo, SessionRepo, SigningKeyRepo, Storage, TelegramBotRepo, UnitOfWork,
+    UserClientRoleRepo, UserListFilter, UserRepo, WebhookEndpointRepo,
 };
 use idwick_core::secrets::ExposeSecret;
 use std::str::FromStr;
@@ -57,6 +59,7 @@ struct MemoryDb {
     known_devices: HashMap<KnownDeviceId, UserKnownDevice>,
     alert_preferences: HashMap<UserId, UserAlertPreferences>,
     personal_access_tokens: HashMap<PersonalAccessTokenId, PersonalAccessToken>,
+    dcr_initial_access_tokens: HashMap<DcrInitialAccessTokenId, DcrInitialAccessToken>,
     mfa_settings: HashMap<UserId, UserMfaSettings>,
     mfa_backup_codes: HashMap<MfaBackupCodeId, UserMfaBackupCode>,
     user_client_roles: HashMap<(UserId, ClientId, String), ClientRoleAssignment>,
@@ -878,6 +881,31 @@ impl OAuthClientRepo for MemoryUnitOfWork {
         Ok(self.staging.oauth_clients.len() as u64)
     }
 
+    async fn count_active_dcr_clients(&mut self, now: OffsetDateTime) -> Result<u64, CoreError> {
+        let count = self
+            .staging
+            .oauth_clients
+            .values()
+            .filter(|c| c.dynamically_registered && c.dcr_expires_at.is_none_or(|exp| exp > now))
+            .count();
+        Ok(count as u64)
+    }
+
+    async fn touch_dcr_client_expiry(
+        &mut self,
+        client_id: &ClientId,
+        new_expires_at: OffsetDateTime,
+        now: OffsetDateTime,
+    ) -> Result<(), CoreError> {
+        if let Some(client) = self.staging.oauth_clients.get_mut(client_id)
+            && client.dynamically_registered
+        {
+            client.dcr_expires_at = Some(new_expires_at);
+            client.updated_at = now;
+        }
+        Ok(())
+    }
+
     async fn delete_oauth_client(&mut self, client_id: &ClientId) -> Result<bool, CoreError> {
         let existed = self.staging.oauth_clients.remove(client_id).is_some();
         if existed {
@@ -1561,6 +1589,9 @@ impl GovernanceSettingsRepo for MemoryUnitOfWork {
         validate_pat_max_ttl_days(settings.pat_max_ttl_days)?;
         let normalized_scopes =
             normalize_and_validate_pat_custom_scopes(&settings.pat_custom_scopes)?;
+        validate_dcr_max_active_clients(settings.mcp_dcr_max_active_clients)?;
+        validate_dcr_idle_ttl_days(settings.mcp_dcr_idle_ttl_days)?;
+        validate_dcr_rate_limit_per_hour(settings.mcp_dcr_rate_limit_per_hour)?;
         let mut stored = settings.clone();
         stored.pat_custom_scopes = normalized_scopes;
         self.staging.governance_settings = Some(stored.clone());
@@ -1569,6 +1600,109 @@ impl GovernanceSettingsRepo for MemoryUnitOfWork {
 
     async fn delete_governance_settings(&mut self) -> Result<bool, CoreError> {
         Ok(self.staging.governance_settings.take().is_some())
+    }
+}
+
+#[async_trait]
+impl DcrInitialAccessTokenRepo for MemoryUnitOfWork {
+    async fn create_dcr_token(&mut self, token: &DcrInitialAccessToken) -> Result<(), CoreError> {
+        validate_dcr_token_name(&token.name)?;
+        if token.max_uses.is_some_and(|m| m < 1) {
+            return Err(CoreError::InvalidInput("max_uses must be >= 1".into()));
+        }
+        if self
+            .staging
+            .dcr_initial_access_tokens
+            .contains_key(&token.id)
+        {
+            return Err(CoreError::Conflict(
+                "dcr_initial_access_tokens_pkey violated".into(),
+            ));
+        }
+        if self
+            .staging
+            .dcr_initial_access_tokens
+            .values()
+            .any(|t| t.token_hash.expose_secret() == token.token_hash.expose_secret())
+        {
+            return Err(CoreError::Conflict(
+                "dcr_initial_access_tokens_token_hash_key violated".into(),
+            ));
+        }
+        self.staging
+            .dcr_initial_access_tokens
+            .insert(token.id, token.clone());
+        Ok(())
+    }
+
+    async fn find_dcr_token_by_id(
+        &mut self,
+        id: DcrInitialAccessTokenId,
+    ) -> Result<Option<DcrInitialAccessToken>, CoreError> {
+        Ok(self.staging.dcr_initial_access_tokens.get(&id).cloned())
+    }
+
+    async fn find_dcr_token_by_hash(
+        &mut self,
+        token_hash: &str,
+    ) -> Result<Option<DcrInitialAccessToken>, CoreError> {
+        Ok(self
+            .staging
+            .dcr_initial_access_tokens
+            .values()
+            .find(|t| t.token_hash.expose_secret() == token_hash)
+            .cloned())
+    }
+
+    async fn list_dcr_tokens(&mut self) -> Result<Vec<DcrInitialAccessToken>, CoreError> {
+        let mut items: Vec<DcrInitialAccessToken> = self
+            .staging
+            .dcr_initial_access_tokens
+            .values()
+            .cloned()
+            .collect();
+        items.sort_by(|a, b| {
+            b.created_at
+                .cmp(&a.created_at)
+                .then_with(|| b.id.cmp(&a.id))
+        });
+        Ok(items)
+    }
+
+    async fn consume_dcr_token(
+        &mut self,
+        token_hash: &str,
+        now: OffsetDateTime,
+    ) -> Result<Option<DcrInitialAccessToken>, CoreError> {
+        let Some(token) = self
+            .staging
+            .dcr_initial_access_tokens
+            .values_mut()
+            .find(|t| t.token_hash.expose_secret() == token_hash)
+        else {
+            return Ok(None);
+        };
+        if !token.is_active_at(now) {
+            return Ok(None);
+        }
+        token.uses_count = token.uses_count.saturating_add(1);
+        token.last_used_at = Some(now);
+        Ok(Some(token.clone()))
+    }
+
+    async fn revoke_dcr_token(
+        &mut self,
+        id: DcrInitialAccessTokenId,
+        revoked_at: OffsetDateTime,
+    ) -> Result<bool, CoreError> {
+        let Some(token) = self.staging.dcr_initial_access_tokens.get_mut(&id) else {
+            return Ok(false);
+        };
+        if token.revoked_at.is_some() {
+            return Ok(false);
+        }
+        token.revoked_at = Some(revoked_at);
+        Ok(true)
     }
 }
 
@@ -2688,6 +2822,32 @@ impl Storage for MemoryStorage {
         let expired_personal_access_tokens =
             u64::try_from(pats_before - db.personal_access_tokens.len()).unwrap_or(0);
 
+        let dcr_clients_before = db.oauth_clients.len();
+        let expired_client_ids: Vec<ClientId> = db
+            .oauth_clients
+            .iter()
+            .filter(|(_, c)| {
+                c.dynamically_registered && c.dcr_expires_at.is_some_and(|exp| exp <= now)
+            })
+            .map(|(cid, _)| cid.clone())
+            .collect();
+        for cid in &expired_client_ids {
+            db.oauth_clients.remove(cid);
+            db.refresh_tokens.retain(|_, rt| &rt.client_id != cid);
+            db.user_client_roles.retain(|(_, c, _), _| c != cid);
+        }
+        let expired_dcr_clients =
+            u64::try_from(dcr_clients_before - db.oauth_clients.len()).unwrap_or(0);
+
+        let dcr_tokens_before = db.dcr_initial_access_tokens.len();
+        db.dcr_initial_access_tokens.retain(|_, t| {
+            let revoked_old = t.revoked_at.is_some_and(|r| r < audit_cutoff);
+            let expired_old = t.expires_at.is_some_and(|e| e < audit_cutoff);
+            !revoked_old && !expired_old
+        });
+        let expired_dcr_tokens =
+            u64::try_from(dcr_tokens_before - db.dcr_initial_access_tokens.len()).unwrap_or(0);
+
         for user in db.users.values_mut() {
             if user.is_suspension_expired(now) {
                 user.status = UserAccountStatus::Active;
@@ -2706,6 +2866,8 @@ impl Storage for MemoryStorage {
             expired_audit_logs,
             expired_outbox_events,
             expired_personal_access_tokens,
+            expired_dcr_clients,
+            expired_dcr_tokens,
         })
     }
 

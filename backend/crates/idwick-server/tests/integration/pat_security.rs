@@ -192,6 +192,9 @@ async fn make_pat_harness() -> PatHarness {
         default_acr_values: vec![],
         require_pushed_authorization_requests: false,
         allow_pat_introspection: true,
+        allowed_resources: Vec::new(),
+        dynamically_registered: false,
+        dcr_expires_at: None,
         created_at: base_now,
         updated_at: base_now,
     })
@@ -217,6 +220,9 @@ async fn make_pat_harness() -> PatHarness {
         default_acr_values: vec![],
         require_pushed_authorization_requests: false,
         allow_pat_introspection: false,
+        allowed_resources: Vec::new(),
+        dynamically_registered: false,
+        dcr_expires_at: None,
         created_at: base_now,
         updated_at: base_now,
     })
@@ -240,6 +246,9 @@ async fn make_pat_harness() -> PatHarness {
         default_acr_values: vec![],
         require_pushed_authorization_requests: false,
         allow_pat_introspection: false,
+        allowed_resources: Vec::new(),
+        dynamically_registered: false,
+        dcr_expires_at: None,
         created_at: base_now,
         updated_at: base_now,
     })

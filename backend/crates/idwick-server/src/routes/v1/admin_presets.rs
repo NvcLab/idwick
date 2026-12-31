@@ -307,6 +307,39 @@ pub(crate) fn canonical_presets() -> Vec<AdminClientPresetDto> {
                 "Add the protected origin to FORWARD_AUTH_ALLOWED_ORIGINS and ensure your proxy IP is in TRUSTED_PROXIES.".to_owned(),
             ],
         },
+        AdminClientPresetDto {
+            id: "mcp-server".to_owned(),
+            name: "MCP Server (OAuth 2.1)".to_owned(),
+            description: "Model Context Protocol (MCP) server with RFC 9728 Protected Resource Metadata and RFC 8707 audience binding."
+                .to_owned(),
+            category: "ai".to_owned(),
+            kind: "forward_auth".to_owned(),
+            suggested_client_id: String::new(),
+            is_public: true,
+            allowed_scopes: vec![
+                "openid".to_owned(),
+                "profile".to_owned(),
+                "email".to_owned(),
+                "offline_access".to_owned(),
+            ],
+            allowed_grants: vec![
+                "authorization_code".to_owned(),
+                "refresh_token".to_owned(),
+            ],
+            signing_algorithm: "EdDSA".to_owned(),
+            redirect_uri_templates: Vec::new(),
+            post_logout_redirect_uri_templates: Vec::new(),
+            optional_redirect_uris: Vec::new(),
+            example_app_url: "https://mcp.example.com".to_owned(),
+            docs_url: "https://modelcontextprotocol.io/specification/2025-06-18/basic/authorization"
+                .to_owned(),
+            notes: vec![
+                "Expose GET /.well-known/oauth-protected-resource on your MCP server pointing authorization_servers to your idwick issuer.".to_owned(),
+                "On unauthenticated requests, return HTTP 401 with WWW-Authenticate: Bearer resource_metadata=\"<mcp_url>/.well-known/oauth-protected-resource\".".to_owned(),
+                "Verify every incoming Bearer JWT against idwick's JWKS (/.well-known/jwks.json), checking iss == idwick issuer and aud == your exact MCP server resource URI.".to_owned(),
+                "For dynamic MCP clients (Claude Desktop, Cursor, VS Code), enable Initial Access Token or Open DCR under Admin -> Settings -> MCP & DCR.".to_owned(),
+            ],
+        },
     ]
 }
 
@@ -908,6 +941,163 @@ fn render_snippets(
                 },
             ]
         }
+        "mcp-server" => {
+            let resource = &app.base_url;
+            let metadata_url = format!("{resource}/.well-known/oauth-protected-resource");
+            let metadata_json = serde_json::to_string_pretty(&serde_json::json!({
+                "resource": resource,
+                "authorization_servers": [issuer],
+                "bearer_methods_supported": ["header"],
+                "scopes_supported": ["openid", "profile", "email", "offline_access"],
+            }))
+            .unwrap_or_default();
+            let www_auth = format!("Bearer resource_metadata=\"{metadata_url}\"");
+
+            let caddy_content = format!(
+                "{} {{\n\
+                 \thandle /.well-known/oauth-protected-resource {{\n\
+                 \t\theader Content-Type \"application/json\"\n\
+                 \t\theader Cache-Control \"public, max-age=300\"\n\
+                 \t\trespond `{}` 200\n\
+                 \t}}\n\
+                 \treverse_proxy mcp-server:8000\n\
+                 }}",
+                app.host, metadata_json,
+            );
+
+            let nginx_json = metadata_json.replace('\n', "").replace('\'', "\\'");
+            let nginx_content = format!(
+                "server {{\n\
+                 \tlisten 443 ssl http2;\n\
+                 \tserver_name {};\n\
+                 \n\
+                 \tlocation = /.well-known/oauth-protected-resource {{\n\
+                 \t\tdefault_type application/json;\n\
+                 \t\tadd_header Cache-Control \"public, max-age=300\" always;\n\
+                 \t\treturn 200 '{}';\n\
+                 \t}}\n\
+                 \n\
+                 \tlocation / {{\n\
+                 \t\tproxy_pass http://mcp-server:8000;\n\
+                 \t\tproxy_set_header Host $host;\n\
+                 \t\tproxy_set_header X-Forwarded-Proto $scheme;\n\
+                 \t}}\n\
+                 }}",
+                app.host, nginx_json,
+            );
+
+            let fastapi_content = format!(
+                "from fastapi import FastAPI, HTTPException, Request\n\
+                 \n\
+                 app = FastAPI()\n\
+                 RESOURCE = \"{}\"\n\
+                 ISSUER = \"{}\"\n\
+                 WWW_AUTH = 'Bearer resource_metadata=\"{}\"'\n\
+                 \n\
+                 @app.get(\"/.well-known/oauth-protected-resource\")\n\
+                 async def protected_resource_metadata():\n\
+                     return {{\n\
+                         \"resource\": RESOURCE,\n\
+                         \"authorization_servers\": [ISSUER],\n\
+                         \"bearer_methods_supported\": [\"header\"],\n\
+                         \"scopes_supported\": [\"openid\", \"profile\", \"email\", \"offline_access\"],\n\
+                     }}\n\
+                 \n\
+                 # On missing/invalid Bearer JWT (verify iss == ISSUER and aud == RESOURCE via {}/jwks):\n\
+                 def unauthorized():\n\
+                     raise HTTPException(status_code=401, headers={{\"WWW-Authenticate\": WWW_AUTH}})\n",
+                double_quote_escape(resource),
+                double_quote_escape(issuer),
+                double_quote_escape(&metadata_url),
+                double_quote_escape(&format!("{issuer}/.well-known/jwks.json")),
+            );
+
+            let express_content = format!(
+                "import express from \"express\";\n\
+                 \n\
+                 const app = express();\n\
+                 const RESOURCE = \"{}\";\n\
+                 const ISSUER = \"{}\";\n\
+                 const WWW_AUTH = 'Bearer resource_metadata=\"{}\"';\n\
+                 \n\
+                 app.get(\"/.well-known/oauth-protected-resource\", (_req, res) => {{\n\
+                   res.setHeader(\"Cache-Control\", \"public, max-age=300\");\n\
+                   res.json({{\n\
+                     resource: RESOURCE,\n\
+                     authorization_servers: [ISSUER],\n\
+                     bearer_methods_supported: [\"header\"],\n\
+                     scopes_supported: [\"openid\", \"profile\", \"email\", \"offline_access\"],\n\
+                   }});\n\
+                 }});\n\
+                 \n\
+                 // On 401 Unauthorized, send: res.setHeader(\"WWW-Authenticate\", WWW_AUTH).status(401).end();\n",
+                double_quote_escape(resource),
+                double_quote_escape(issuer),
+                double_quote_escape(&metadata_url),
+            );
+
+            let axum_content = format!(
+                "use axum::{{Json, http::{{HeaderValue, StatusCode, header::WWW_AUTHENTICATE}}, response::IntoResponse}};\n\
+                 use serde_json::json;\n\
+                 \n\
+                 pub async fn protected_resource_metadata() -> impl IntoResponse {{\n\
+                     Json(json!({{\n\
+                         \"resource\": \"{}\",\n\
+                         \"authorization_servers\": [\"{}\"],\n\
+                         \"bearer_methods_supported\": [\"header\"],\n\
+                         \"scopes_supported\": [\"openid\", \"profile\", \"email\", \"offline_access\"],\n\
+                     }}))\n\
+                 }}\n\
+                 \n\
+                 pub fn unauthorized_challenge() -> impl IntoResponse {{\n\
+                     (\n\
+                         StatusCode::UNAUTHORIZED,\n\
+                         [(WWW_AUTHENTICATE, HeaderValue::from_static(\"{}\"))],\n\
+                     )\n\
+                 }}\n",
+                double_quote_escape(resource),
+                double_quote_escape(issuer),
+                double_quote_escape(&www_auth),
+            );
+
+            vec![
+                RenderedPresetSnippetDto {
+                    id: "caddy".to_owned(),
+                    label: "Caddy".to_owned(),
+                    language: "caddyfile".to_owned(),
+                    filename: Some("Caddyfile".to_owned()),
+                    content: caddy_content,
+                },
+                RenderedPresetSnippetDto {
+                    id: "nginx".to_owned(),
+                    label: "Nginx".to_owned(),
+                    language: "nginx".to_owned(),
+                    filename: Some("mcp.conf".to_owned()),
+                    content: nginx_content,
+                },
+                RenderedPresetSnippetDto {
+                    id: "fastapi".to_owned(),
+                    label: "FastAPI (Python)".to_owned(),
+                    language: "python".to_owned(),
+                    filename: Some("mcp_auth.py".to_owned()),
+                    content: fastapi_content,
+                },
+                RenderedPresetSnippetDto {
+                    id: "express".to_owned(),
+                    label: "Express (TypeScript)".to_owned(),
+                    language: "typescript".to_owned(),
+                    filename: Some("mcp-auth.ts".to_owned()),
+                    content: express_content,
+                },
+                RenderedPresetSnippetDto {
+                    id: "axum".to_owned(),
+                    label: "Axum (Rust)".to_owned(),
+                    language: "rust".to_owned(),
+                    filename: Some("mcp_auth.rs".to_owned()),
+                    content: axum_content,
+                },
+            ]
+        }
         _ => Vec::new(),
     }
 }
@@ -1039,7 +1229,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn canonical_presets_contains_all_eight_expected_apps() {
+    fn canonical_presets_contains_all_nine_expected_apps() {
         let presets = canonical_presets();
         let ids: Vec<&str> = presets.iter().map(|p| p.id.as_str()).collect();
         assert_eq!(
@@ -1053,6 +1243,7 @@ mod tests {
                 "outline",
                 "portainer",
                 "forward-auth",
+                "mcp-server",
             ]
         );
     }

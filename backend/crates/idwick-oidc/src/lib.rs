@@ -41,5 +41,6 @@ pub use tokens::{
 };
 pub use validation::{
     append_query_params, match_exact_oauth_redirect_uri, match_exact_redirect_uri,
-    parse_and_validate_scopes, validate_oauth_redirect_uri_syntax, validate_redirect_uri_syntax,
+    parse_and_validate_scopes, validate_and_authorize_resource, validate_dcr_redirect_uri,
+    validate_oauth_redirect_uri_syntax, validate_redirect_uri_syntax,
 };

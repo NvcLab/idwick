@@ -248,6 +248,9 @@ pub async fn seed_dev_sandbox(storage: &dyn Storage, clock: &dyn Clock) -> anyho
         default_acr_values: Vec::new(),
         require_pushed_authorization_requests: false,
         allow_pat_introspection: false,
+        allowed_resources: Vec::new(),
+        dynamically_registered: false,
+        dcr_expires_at: None,
         created_at: now,
         updated_at: now,
     };

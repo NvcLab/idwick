@@ -51,6 +51,8 @@ pub fn spawn_retention_cleanup_task(
                                 || report.expired_audit_logs > 0
                                 || report.expired_outbox_events > 0
                                 || report.expired_personal_access_tokens > 0
+                                || report.expired_dcr_clients > 0
+                                || report.expired_dcr_tokens > 0
                             {
                                 tracing::info!(
                                     expired_sessions = report.expired_sessions,
@@ -58,6 +60,8 @@ pub fn spawn_retention_cleanup_task(
                                     expired_audit_logs = report.expired_audit_logs,
                                     expired_outbox_events = report.expired_outbox_events,
                                     expired_personal_access_tokens = report.expired_personal_access_tokens,
+                                    expired_dcr_clients = report.expired_dcr_clients,
+                                    expired_dcr_tokens = report.expired_dcr_tokens,
                                     "retention cleanup purged expired records"
                                 );
                             } else {

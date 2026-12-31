@@ -132,6 +132,9 @@ async fn sqlite_wal_single_container_end_to_end_flows() {
             default_acr_values: Vec::new(),
             require_pushed_authorization_requests: false,
             allow_pat_introspection: false,
+            allowed_resources: Vec::new(),
+            dynamically_registered: false,
+            dcr_expires_at: None,
             created_at: now,
             updated_at: now,
         }])

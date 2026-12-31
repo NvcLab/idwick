@@ -8,8 +8,9 @@ use axum::extract::State;
 use axum::extract::rejection::JsonRejection;
 use axum::http::HeaderMap;
 use idwick_core::domain::{
-    AccountDeletionMode, AuditLogEntry, RegistrationMode, StoredGovernanceSettings,
+    AccountDeletionMode, AuditLogEntry, DcrMode, RegistrationMode, StoredGovernanceSettings,
     normalize_allowed_email_domains, normalize_and_validate_pat_custom_scopes,
+    validate_dcr_idle_ttl_days, validate_dcr_max_active_clients, validate_dcr_rate_limit_per_hour,
     validate_pat_max_active_per_user, validate_pat_max_ttl_days,
     validate_privacy_deletion_grace_period_days, validate_security_alerts_cooldown_secs,
     validate_security_alerts_revoke_link_ttl_secs, validate_sensitive_action_max_age_secs,
@@ -65,6 +66,16 @@ pub struct AdminGovernanceSettingsResponse {
     pub pat_allow_non_expiring: bool,
     /// Admin-configured custom API scopes beyond built-in scopes (`^[a-z0-9:._-]{1,64}$`).
     pub pat_custom_scopes: Vec<String>,
+    /// Guarded MCP Dynamic Client Registration mode: `"disabled" | "initial_access_token" | "open"`.
+    pub mcp_dcr_mode: String,
+    /// Global cap on active dynamically registered OAuth clients (`1..=10000`).
+    pub mcp_dcr_max_active_clients: u32,
+    /// Idle TTL in days before dynamically registered OAuth clients expire (`1..=365`).
+    pub mcp_dcr_idle_ttl_days: u32,
+    /// Per-IP hourly rate limit for `POST /oauth/register` (`1..=1000`).
+    pub mcp_dcr_rate_limit_per_hour: u32,
+    /// Whether `GET /.well-known/oauth-protected-resource` (RFC 9728) is enabled.
+    pub mcp_protected_resource_metadata_enabled: bool,
     #[serde(
         skip_serializing_if = "Option::is_none",
         with = "time::serde::rfc3339::option"
@@ -91,6 +102,11 @@ impl From<EffectiveRegistrationPolicy> for AdminGovernanceSettingsResponse {
             pat_max_ttl_days: policy.pat_max_ttl_days,
             pat_allow_non_expiring: policy.pat_allow_non_expiring,
             pat_custom_scopes: policy.pat_custom_scopes,
+            mcp_dcr_mode: policy.mcp_dcr_mode.as_str().to_owned(),
+            mcp_dcr_max_active_clients: policy.mcp_dcr_max_active_clients,
+            mcp_dcr_idle_ttl_days: policy.mcp_dcr_idle_ttl_days,
+            mcp_dcr_rate_limit_per_hour: policy.mcp_dcr_rate_limit_per_hour,
+            mcp_protected_resource_metadata_enabled: policy.mcp_protected_resource_metadata_enabled,
             updated_at: policy.updated_at,
         }
     }
@@ -150,6 +166,21 @@ pub struct UpsertAdminGovernanceSettingsRequest {
     /// Optional override for admin-configured custom PAT scopes (`^[a-z0-9:._-]{1,64}$`).
     #[serde(default)]
     pub pat_custom_scopes: Option<Vec<String>>,
+    /// Optional override for guarded MCP DCR mode: `"disabled" | "initial_access_token" | "open"`.
+    #[serde(default)]
+    pub mcp_dcr_mode: Option<String>,
+    /// Optional override for global active DCR client cap (`1..=10000`).
+    #[serde(default)]
+    pub mcp_dcr_max_active_clients: Option<u32>,
+    /// Optional override for idle TTL in days for DCR clients (`1..=365`).
+    #[serde(default)]
+    pub mcp_dcr_idle_ttl_days: Option<u32>,
+    /// Optional override for per-IP hourly DCR rate limit (`1..=1000`).
+    #[serde(default)]
+    pub mcp_dcr_rate_limit_per_hour: Option<u32>,
+    /// Optional override enabling or disabling RFC 9728 Protected Resource Metadata.
+    #[serde(default)]
+    pub mcp_protected_resource_metadata_enabled: Option<bool>,
 }
 
 const fn default_true() -> bool {
@@ -274,6 +305,29 @@ pub async fn upsert_admin_governance_settings(
             .map_err(|err| ApiProblem::from_core_error(&err))?,
         None => current_policy.pat_custom_scopes,
     };
+    let mcp_dcr_mode = match req.mcp_dcr_mode.as_deref() {
+        Some(raw) => DcrMode::from_str(raw).map_err(|err| ApiProblem::from_core_error(&err))?,
+        None => current_policy.mcp_dcr_mode,
+    };
+    let mcp_dcr_max_active_clients = match req.mcp_dcr_max_active_clients {
+        Some(limit) => validate_dcr_max_active_clients(limit)
+            .map_err(|err| ApiProblem::from_core_error(&err))?,
+        None => current_policy.mcp_dcr_max_active_clients,
+    };
+    let mcp_dcr_idle_ttl_days = match req.mcp_dcr_idle_ttl_days {
+        Some(days) => {
+            validate_dcr_idle_ttl_days(days).map_err(|err| ApiProblem::from_core_error(&err))?
+        }
+        None => current_policy.mcp_dcr_idle_ttl_days,
+    };
+    let mcp_dcr_rate_limit_per_hour = match req.mcp_dcr_rate_limit_per_hour {
+        Some(limit) => validate_dcr_rate_limit_per_hour(limit)
+            .map_err(|err| ApiProblem::from_core_error(&err))?,
+        None => current_policy.mcp_dcr_rate_limit_per_hour,
+    };
+    let mcp_protected_resource_metadata_enabled = req
+        .mcp_protected_resource_metadata_enabled
+        .unwrap_or(current_policy.mcp_protected_resource_metadata_enabled);
 
     let stored = StoredGovernanceSettings {
         registration_mode,
@@ -291,6 +345,11 @@ pub async fn upsert_admin_governance_settings(
         pat_max_ttl_days,
         pat_allow_non_expiring,
         pat_custom_scopes,
+        mcp_dcr_mode,
+        mcp_dcr_max_active_clients,
+        mcp_dcr_idle_ttl_days,
+        mcp_dcr_rate_limit_per_hour,
+        mcp_protected_resource_metadata_enabled,
         updated_at: now,
     };
 
@@ -321,6 +380,11 @@ pub async fn upsert_admin_governance_settings(
             "pat_max_ttl_days": saved.pat_max_ttl_days,
             "pat_allow_non_expiring": saved.pat_allow_non_expiring,
             "pat_custom_scopes_count": saved.pat_custom_scopes.len(),
+            "mcp_dcr_mode": saved.mcp_dcr_mode.as_str(),
+            "mcp_dcr_max_active_clients": saved.mcp_dcr_max_active_clients,
+            "mcp_dcr_idle_ttl_days": saved.mcp_dcr_idle_ttl_days,
+            "mcp_dcr_rate_limit_per_hour": saved.mcp_dcr_rate_limit_per_hour,
+            "mcp_protected_resource_metadata_enabled": saved.mcp_protected_resource_metadata_enabled,
         }),
         created_at: now,
     })
@@ -348,6 +412,11 @@ pub async fn upsert_admin_governance_settings(
         pat_max_ttl_days: saved.pat_max_ttl_days,
         pat_allow_non_expiring: saved.pat_allow_non_expiring,
         pat_custom_scopes: saved.pat_custom_scopes,
+        mcp_dcr_mode: saved.mcp_dcr_mode.as_str().to_owned(),
+        mcp_dcr_max_active_clients: saved.mcp_dcr_max_active_clients,
+        mcp_dcr_idle_ttl_days: saved.mcp_dcr_idle_ttl_days,
+        mcp_dcr_rate_limit_per_hour: saved.mcp_dcr_rate_limit_per_hour,
+        mcp_protected_resource_metadata_enabled: saved.mcp_protected_resource_metadata_enabled,
         updated_at: Some(saved.updated_at),
     }))
 }

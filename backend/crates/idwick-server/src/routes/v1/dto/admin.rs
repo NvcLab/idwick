@@ -31,6 +31,16 @@ pub struct AdminClientDto {
     pub default_acr_values: Vec<String>,
     pub require_pushed_authorization_requests: bool,
     pub allow_pat_introspection: bool,
+    #[serde(default)]
+    pub allowed_resources: Vec<String>,
+    #[serde(default)]
+    pub dynamically_registered: bool,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "time::serde::rfc3339::option"
+    )]
+    pub dcr_expires_at: Option<OffsetDateTime>,
     #[serde(with = "time::serde::rfc3339")]
     pub created_at: OffsetDateTime,
     #[serde(with = "time::serde::rfc3339")]
@@ -59,6 +69,9 @@ impl From<&OAuthClient> for AdminClientDto {
             default_acr_values: client.default_acr_values.clone(),
             require_pushed_authorization_requests: client.require_pushed_authorization_requests,
             allow_pat_introspection: client.allow_pat_introspection,
+            allowed_resources: client.allowed_resources.clone(),
+            dynamically_registered: client.dynamically_registered,
+            dcr_expires_at: client.dcr_expires_at,
             created_at: client.created_at,
             updated_at: client.updated_at,
         }
@@ -103,6 +116,8 @@ pub struct CreateAdminClientRequest {
     pub require_pushed_authorization_requests: bool,
     #[serde(default)]
     pub allow_pat_introspection: bool,
+    #[serde(default)]
+    pub allowed_resources: Vec<String>,
 }
 
 /// Response body for `POST /api/v1/admin/clients` (plaintext `client_secret` returned ONCE).
@@ -140,6 +155,8 @@ pub struct UpdateAdminClientRequest {
     pub require_pushed_authorization_requests: Option<bool>,
     #[serde(default)]
     pub allow_pat_introspection: Option<bool>,
+    #[serde(default)]
+    pub allowed_resources: Option<Vec<String>>,
 }
 
 /// Response body for `POST /api/v1/admin/clients/{client_id}/rotate-secret`.

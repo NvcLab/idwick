@@ -1,6 +1,7 @@
 pub mod acr;
 pub mod alerts;
 pub mod governance;
+pub mod mcp;
 pub mod pat;
 pub mod user_agent;
 
@@ -28,6 +29,17 @@ pub use governance::{
     RegistrationInviteRedemption, RegistrationMode, StoredGovernanceSettings, extract_email_domain,
     is_email_domain_allowed, normalize_allowed_email_domains, normalize_email_domain,
     normalize_invite_code, validate_invite_note, validate_privacy_deletion_grace_period_days,
+};
+pub use mcp::{
+    DCR_IAT_DISPLAY_PREFIX_LEN, DCR_IAT_TOKEN_PREFIX, DEFAULT_DCR_IDLE_TTL_DAYS,
+    DEFAULT_DCR_MAX_ACTIVE_CLIENTS, DEFAULT_DCR_RATE_LIMIT_PER_HOUR,
+    DEFAULT_MCP_PROTECTED_RESOURCE_METADATA_ENABLED, DcrInitialAccessToken, DcrMode,
+    DcrTokenStatus, MAX_ALLOWED_RESOURCES, MAX_DCR_IDLE_TTL_DAYS, MAX_DCR_MAX_ACTIVE_CLIENTS,
+    MAX_DCR_RATE_LIMIT_PER_HOUR, MAX_DCR_TOKEN_MAX_USES, MAX_DCR_TOKEN_NAME_LEN,
+    MAX_RESOURCE_URI_LEN, MIN_DCR_IDLE_TTL_DAYS, MIN_DCR_MAX_ACTIVE_CLIENTS,
+    MIN_DCR_RATE_LIMIT_PER_HOUR, is_loopback_url_host, validate_allowed_resources,
+    validate_dcr_idle_ttl_days, validate_dcr_max_active_clients, validate_dcr_rate_limit_per_hour,
+    validate_dcr_token_name, validate_resource_uri,
 };
 pub use pat::{
     BUILTIN_PAT_SCOPES, DEFAULT_PAT_ALLOW_NON_EXPIRING, DEFAULT_PAT_ENABLED,
@@ -1069,6 +1081,9 @@ pub struct OAuthClient {
     pub default_acr_values: Vec<String>,
     pub require_pushed_authorization_requests: bool,
     pub allow_pat_introspection: bool,
+    pub allowed_resources: Vec<String>,
+    pub dynamically_registered: bool,
+    pub dcr_expires_at: Option<OffsetDateTime>,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
 }
@@ -1154,6 +1169,7 @@ pub struct RefreshToken {
     pub client_id: ClientId,
     pub token_hash: SecretString,
     pub scopes: Vec<String>,
+    pub resource: Option<String>,
     pub expires_at: OffsetDateTime,
     pub used_at: Option<OffsetDateTime>,
     pub revoked_at: Option<OffsetDateTime>,
@@ -1325,6 +1341,8 @@ pub struct RetentionCleanupReport {
     pub expired_audit_logs: u64,
     pub expired_outbox_events: u64,
     pub expired_personal_access_tokens: u64,
+    pub expired_dcr_clients: u64,
+    pub expired_dcr_tokens: u64,
 }
 
 /// Maximum allowed byte length for an email address (RFC 5321).

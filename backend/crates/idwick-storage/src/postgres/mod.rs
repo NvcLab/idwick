@@ -325,6 +325,9 @@ impl Storage for PostgresStorage {
                 .bind(&client.default_acr_values)
                 .bind(client.require_pushed_authorization_requests)
                 .bind(client.allow_pat_introspection)
+                .bind(&client.allowed_resources)
+                .bind(client.dynamically_registered)
+                .bind(client.dcr_expires_at)
                 .bind(client.created_at)
                 .bind(client.updated_at)
                 .fetch_one(&mut *tx)
@@ -543,6 +546,65 @@ impl Storage for PostgresStorage {
             }
         }
 
+        let mut expired_dcr_clients = 0_u64;
+        for _ in 0..RETENTION_MAX_BATCHES_PER_PASS {
+            let deleted = sqlx::query(
+                r#"
+                DELETE FROM oauth_clients
+                WHERE ctid = ANY (
+                    ARRAY(
+                        SELECT ctid FROM oauth_clients
+                        WHERE dynamically_registered = TRUE
+                          AND dcr_expires_at IS NOT NULL
+                          AND dcr_expires_at <= $1
+                        ORDER BY dcr_expires_at
+                        LIMIT $2
+                        FOR UPDATE SKIP LOCKED
+                    )
+                )
+                "#,
+            )
+            .bind(now)
+            .bind(RETENTION_DELETE_BATCH_SIZE)
+            .execute(&self.pool)
+            .await
+            .map_err(|err| map_sqlx_error(&err, "cleanup expired dcr oauth_clients"))?
+            .rows_affected();
+            expired_dcr_clients = expired_dcr_clients.saturating_add(deleted);
+            if deleted < batch_limit {
+                break;
+            }
+        }
+
+        let mut expired_dcr_tokens = 0_u64;
+        for _ in 0..RETENTION_MAX_BATCHES_PER_PASS {
+            let deleted = sqlx::query(
+                r#"
+                DELETE FROM dcr_initial_access_tokens
+                WHERE ctid = ANY (
+                    ARRAY(
+                        SELECT ctid FROM dcr_initial_access_tokens
+                        WHERE (revoked_at IS NOT NULL AND revoked_at < $1)
+                           OR (expires_at IS NOT NULL AND expires_at < $1)
+                        ORDER BY created_at
+                        LIMIT $2
+                        FOR UPDATE SKIP LOCKED
+                    )
+                )
+                "#,
+            )
+            .bind(audit_cutoff)
+            .bind(RETENTION_DELETE_BATCH_SIZE)
+            .execute(&self.pool)
+            .await
+            .map_err(|err| map_sqlx_error(&err, "cleanup expired dcr_initial_access_tokens"))?
+            .rows_affected();
+            expired_dcr_tokens = expired_dcr_tokens.saturating_add(deleted);
+            if deleted < batch_limit {
+                break;
+            }
+        }
+
         // Periodically reset expired temporary suspensions back to active.
         sqlx::query(
             r#"
@@ -571,6 +633,8 @@ impl Storage for PostgresStorage {
             expired_audit_logs,
             expired_outbox_events,
             expired_personal_access_tokens,
+            expired_dcr_clients,
+            expired_dcr_tokens,
         })
     }
 

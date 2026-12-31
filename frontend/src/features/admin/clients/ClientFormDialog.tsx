@@ -54,6 +54,7 @@ const clientFormSchema = z
     backchannel_logout_session_required: z.boolean(),
     require_pushed_authorization_requests: z.boolean(),
     allow_pat_introspection: z.boolean(),
+    allowed_resources: z.string().optional(),
     default_max_age_secs: z
       .string()
       .optional()
@@ -120,6 +121,7 @@ export function ClientFormDialog({
       backchannel_logout_session_required: false,
       require_pushed_authorization_requests: false,
       allow_pat_introspection: false,
+      allowed_resources: '',
       default_max_age_secs: '',
       default_acr_value: 'none',
     },
@@ -153,6 +155,7 @@ export function ClientFormDialog({
         allow_pat_introspection: editingClient.is_public
           ? false
           : editingClient.allow_pat_introspection,
+        allowed_resources: (editingClient.allowed_resources ?? []).join('\n'),
         default_max_age_secs:
           editingClient.default_max_age_secs !== null &&
           editingClient.default_max_age_secs !== undefined
@@ -180,6 +183,7 @@ export function ClientFormDialog({
         require_pushed_authorization_requests:
           initialValues?.require_pushed_authorization_requests ?? false,
         allow_pat_introspection: initialValues?.allow_pat_introspection ?? false,
+        allowed_resources: initialValues?.allowed_resources ?? '',
         default_max_age_secs: initialValues?.default_max_age_secs ?? '',
         default_acr_value: initialValues?.default_acr_value ?? 'none',
       })
@@ -504,6 +508,20 @@ export function ClientFormDialog({
             >
               {t('admin.clients.allowPatIntrospection')}
             </Label>
+          </div>
+
+          <div className="flex flex-col gap-1.5 min-w-0">
+            <Label htmlFor="allowed_resources">{t('admin.clients.allowedResources')}</Label>
+            <Textarea
+              id="allowed_resources"
+              rows={2}
+              placeholder={t('admin.clients.allowedResourcesPlaceholder')}
+              className="font-mono text-xs"
+              {...form.register('allowed_resources')}
+            />
+            <p className="text-[11px] text-muted-foreground">
+              {t('admin.clients.allowedResourcesHint')}
+            </p>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 min-w-0">

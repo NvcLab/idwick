@@ -7,17 +7,17 @@ use time::OffsetDateTime;
 
 use crate::CoreError;
 use crate::domain::{
-    AuditLogEntry, ClientRoleAssignment, InviteStatus, OAuthClient, OidcClientSession, OutboxEvent,
-    OutboxStatus, OutboxStatusCounts, PersonalAccessToken, RefreshToken, RegistrationInvite,
-    RegistrationInviteRedemption, RetentionCleanupReport, Session, SigningKey, SigningKeyStatus,
-    StoredEmailSmtpConfig, StoredGovernanceSettings, TelegramBot, User, UserAccountStatus,
-    UserAlertPreferences, UserCredential, UserIdentity, UserKnownDevice, UserMfaBackupCode,
-    UserMfaSettings, UserRole, WebhookEndpoint,
+    AuditLogEntry, ClientRoleAssignment, DcrInitialAccessToken, InviteStatus, OAuthClient,
+    OidcClientSession, OutboxEvent, OutboxStatus, OutboxStatusCounts, PersonalAccessToken,
+    RefreshToken, RegistrationInvite, RegistrationInviteRedemption, RetentionCleanupReport,
+    Session, SigningKey, SigningKeyStatus, StoredEmailSmtpConfig, StoredGovernanceSettings,
+    TelegramBot, User, UserAccountStatus, UserAlertPreferences, UserCredential, UserIdentity,
+    UserKnownDevice, UserMfaBackupCode, UserMfaSettings, UserRole, WebhookEndpoint,
 };
 use crate::ids::{
-    ClientId, ClientSessionId, CredentialId, IdentityId, InviteId, KeyId, OutboxEventId,
-    PersonalAccessTokenId, RefreshTokenId, SessionId, TelegramBotId, TokenFamilyId, UserId,
-    WebhookEndpointId,
+    ClientId, ClientSessionId, CredentialId, DcrInitialAccessTokenId, IdentityId, InviteId, KeyId,
+    OutboxEventId, PersonalAccessTokenId, RefreshTokenId, SessionId, TelegramBotId, TokenFamilyId,
+    UserId, WebhookEndpointId,
 };
 use crate::secrets::{SecretBox, SecretString};
 
@@ -222,6 +222,15 @@ pub trait OAuthClientRepo: Send {
     ) -> Result<Option<OAuthClient>, CoreError>;
     async fn list_oauth_clients(&mut self) -> Result<Vec<OAuthClient>, CoreError>;
     async fn count_oauth_clients(&mut self) -> Result<u64, CoreError>;
+    /// Counts currently active (non-expired) dynamically registered OAuth clients.
+    async fn count_active_dcr_clients(&mut self, now: OffsetDateTime) -> Result<u64, CoreError>;
+    /// Refreshes the sliding idle expiry timestamp on a dynamically registered OAuth client.
+    async fn touch_dcr_client_expiry(
+        &mut self,
+        client_id: &ClientId,
+        new_expires_at: OffsetDateTime,
+        now: OffsetDateTime,
+    ) -> Result<(), CoreError>;
     async fn delete_oauth_client(&mut self, client_id: &ClientId) -> Result<bool, CoreError>;
 }
 
@@ -731,6 +740,34 @@ pub trait PersonalAccessTokenRepo: Send {
     ) -> Result<u64, CoreError>;
 }
 
+/// Transactional repository for `dcr_initial_access_tokens` (RFC 7591 Initial Access Tokens).
+#[async_trait]
+pub trait DcrInitialAccessTokenRepo: Send {
+    async fn create_dcr_token(&mut self, token: &DcrInitialAccessToken) -> Result<(), CoreError>;
+    async fn find_dcr_token_by_id(
+        &mut self,
+        id: DcrInitialAccessTokenId,
+    ) -> Result<Option<DcrInitialAccessToken>, CoreError>;
+    async fn find_dcr_token_by_hash(
+        &mut self,
+        token_hash: &str,
+    ) -> Result<Option<DcrInitialAccessToken>, CoreError>;
+    async fn list_dcr_tokens(&mut self) -> Result<Vec<DcrInitialAccessToken>, CoreError>;
+    /// Atomically verifies that the token matching `token_hash` is active (not revoked, not expired,
+    /// and below `max_uses` if set), increments `uses_count`, and updates `last_used_at`.
+    /// Returns `Ok(Some(token))` if consumed, or `Ok(None)` if not found / inactive / exhausted.
+    async fn consume_dcr_token(
+        &mut self,
+        token_hash: &str,
+        now: OffsetDateTime,
+    ) -> Result<Option<DcrInitialAccessToken>, CoreError>;
+    async fn revoke_dcr_token(
+        &mut self,
+        id: DcrInitialAccessTokenId,
+        revoked_at: OffsetDateTime,
+    ) -> Result<bool, CoreError>;
+}
+
 /// Transactional unit of work ensuring multi-table mutations commit atomically.
 #[async_trait]
 pub trait UnitOfWork:
@@ -749,6 +786,7 @@ pub trait UnitOfWork:
     + KnownDeviceRepo
     + AlertPreferencesRepo
     + PersonalAccessTokenRepo
+    + DcrInitialAccessTokenRepo
     + MfaRepo
     + UserClientRoleRepo
     + OidcClientSessionRepo

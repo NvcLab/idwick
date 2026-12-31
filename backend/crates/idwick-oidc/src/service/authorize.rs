@@ -12,6 +12,7 @@ use crate::config::OidcConfig;
 use crate::error::OidcError;
 use crate::validation::{
     append_query_params, match_exact_oauth_redirect_uri, parse_and_validate_scopes,
+    validate_and_authorize_resource,
 };
 
 use super::{
@@ -43,6 +44,12 @@ impl OidcService {
                 .find_oauth_client(&client_id)
                 .await?
                 .ok_or_else(|| OidcError::InvalidRequest("unknown client_id".into()))?;
+            if client.dynamically_registered && client.dcr_expires_at.is_some_and(|exp| exp <= now)
+            {
+                return Err(OidcError::InvalidClient(
+                    "dynamically registered client has expired".into(),
+                ));
+            }
 
             let user = if let Some(raw_session) = session_token {
                 let hash = sha256_hex(raw_session.expose_secret());
@@ -88,6 +95,7 @@ impl OidcService {
                 || req.max_age.is_some()
                 || req.max_age_malformed
                 || req.acr_values.is_some()
+                || req.resource.is_some()
             {
                 return Err(OidcError::InvalidRequest(
                     "authorization parameters must not be supplied alongside request_uri".into(),
@@ -138,6 +146,7 @@ impl OidcService {
                 max_age: record.max_age,
                 max_age_malformed: false,
                 acr_values: record.acr_values,
+                resource: record.resource,
                 request_uri: None,
                 has_extra_par_params: false,
                 require_consent: req.require_consent,
@@ -195,6 +204,14 @@ impl OidcService {
 
         let scopes = match parse_and_validate_scopes(&req.scope, &client.allowed_scopes, true) {
             Ok(s) => s,
+            Err(err) => return Ok(error_redirect(&err)),
+        };
+
+        let validated_resource = match validate_and_authorize_resource(
+            req.resource.as_deref(),
+            &client.allowed_resources,
+        ) {
+            Ok(r) => r,
             Err(err) => return Ok(error_redirect(&err)),
         };
 
@@ -348,7 +365,7 @@ impl OidcService {
             return Ok(error_redirect(&OidcError::AccessDenied(reason)));
         }
 
-        if req.require_consent || prompt_consent {
+        if req.require_consent || prompt_consent || client.dynamically_registered {
             if prompt_none {
                 return Ok(error_redirect(&OidcError::ConsentRequired(
                     "user consent is required".into(),
@@ -372,6 +389,7 @@ impl OidcService {
                 },
                 redirect_uri: req.redirect_uri,
                 scopes,
+                resource: validated_resource,
                 code_challenge: code_challenge.to_owned(),
                 nonce: req.nonce,
                 state: req.state,
@@ -406,6 +424,7 @@ impl OidcService {
                 &req.redirect_uri,
                 &redirect_url,
                 scopes,
+                validated_resource,
                 code_challenge,
                 req.nonce,
                 req.state.as_deref(),
@@ -612,6 +631,7 @@ impl OidcService {
                     &record.redirect_uri,
                     &redirect_url,
                     record.scopes,
+                    record.resource,
                     &record.code_challenge,
                     record.nonce,
                     record.state.as_deref(),
@@ -637,6 +657,7 @@ impl OidcService {
         redirect_uri: &str,
         redirect_url: &url::Url,
         scopes: Vec<String>,
+        resource: Option<String>,
         code_challenge: &str,
         nonce: Option<String>,
         state: Option<&str>,
@@ -658,6 +679,7 @@ impl OidcService {
             client_id: client_id.to_owned(),
             redirect_uri: redirect_uri.to_owned(),
             scopes,
+            resource,
             code_challenge: code_challenge.to_owned(),
             nonce,
             auth_time,

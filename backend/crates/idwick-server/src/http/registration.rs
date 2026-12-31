@@ -6,7 +6,7 @@
 
 use idwick_core::CoreError;
 use idwick_core::domain::{
-    AccountDeletionMode, AuditLogEntry, RegistrationInviteRedemption, RegistrationMode,
+    AccountDeletionMode, AuditLogEntry, DcrMode, RegistrationInviteRedemption, RegistrationMode,
     is_email_domain_allowed, normalize_invite_code,
 };
 use idwick_core::ids::{AuditLogId, InviteId, InviteRedemptionId, UserId};
@@ -38,6 +38,11 @@ pub struct EffectiveRegistrationPolicy {
     pub pat_max_ttl_days: u32,
     pub pat_allow_non_expiring: bool,
     pub pat_custom_scopes: Vec<String>,
+    pub mcp_dcr_mode: DcrMode,
+    pub mcp_dcr_max_active_clients: u32,
+    pub mcp_dcr_idle_ttl_days: u32,
+    pub mcp_dcr_rate_limit_per_hour: u32,
+    pub mcp_protected_resource_metadata_enabled: bool,
     pub updated_at: Option<OffsetDateTime>,
 }
 
@@ -68,6 +73,11 @@ pub async fn resolve_effective_registration_policy_in_tx(
             pat_max_ttl_days: db.pat_max_ttl_days,
             pat_allow_non_expiring: db.pat_allow_non_expiring,
             pat_custom_scopes: db.pat_custom_scopes,
+            mcp_dcr_mode: db.mcp_dcr_mode,
+            mcp_dcr_max_active_clients: db.mcp_dcr_max_active_clients,
+            mcp_dcr_idle_ttl_days: db.mcp_dcr_idle_ttl_days,
+            mcp_dcr_rate_limit_per_hour: db.mcp_dcr_rate_limit_per_hour,
+            mcp_protected_resource_metadata_enabled: db.mcp_protected_resource_metadata_enabled,
             updated_at: Some(db.updated_at),
         });
     }
@@ -92,6 +102,11 @@ pub async fn resolve_effective_registration_policy_in_tx(
         pat_max_ttl_days: runtime.pat.max_ttl_days,
         pat_allow_non_expiring: runtime.pat.allow_non_expiring,
         pat_custom_scopes: runtime.pat.custom_scopes.clone(),
+        mcp_dcr_mode: runtime.mcp.dcr_mode,
+        mcp_dcr_max_active_clients: runtime.mcp.dcr_max_active_clients,
+        mcp_dcr_idle_ttl_days: runtime.mcp.dcr_idle_ttl_days,
+        mcp_dcr_rate_limit_per_hour: runtime.mcp.dcr_rate_limit_per_hour,
+        mcp_protected_resource_metadata_enabled: runtime.mcp.protected_resource_metadata_enabled,
         updated_at: None,
     })
 }

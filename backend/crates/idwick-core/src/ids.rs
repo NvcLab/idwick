@@ -128,6 +128,11 @@ define_uuid_v7_id!(
     PersonalAccessTokenId
 );
 
+define_uuid_v7_id!(
+    /// Strongly typed RFC 7591 DCR Initial Access Token identifier backed by UUIDv7.
+    DcrInitialAccessTokenId
+);
+
 /// Maximum allowed byte length of a `ClientId`.
 pub const MAX_CLIENT_ID_LEN: usize = 256;
 

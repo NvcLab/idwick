@@ -156,6 +156,7 @@ export interface CustomClaimsConfigDto {
 export interface AdminClientDto {
   allow_pat_introspection: boolean;
   allowed_grants: string[];
+  allowed_resources?: string[];
   allowed_scopes: string[];
   backchannel_logout_session_required: boolean;
   /** @nullable */
@@ -163,12 +164,15 @@ export interface AdminClientDto {
   client_id: string;
   created_at: string;
   custom_claims_config?: CustomClaimsConfigDto | null;
+  /** @nullable */
+  dcr_expires_at?: string | null;
   default_acr_values: string[];
   /**
      * @minimum 0
      * @nullable
      */
   default_max_age_secs?: number | null;
+  dynamically_registered?: boolean;
   has_secret: boolean;
   is_public: boolean;
   name: string;
@@ -254,6 +258,36 @@ export interface AdminClientsListResponse {
 }
 
 /**
+ * Metadata for a single RFC 7591 DCR Initial Access Token (never exposes token hash).
+ */
+export interface AdminDcrTokenDto {
+  created_at: string;
+  /** @nullable */
+  created_by?: string | null;
+  /** @nullable */
+  expires_at?: string | null;
+  id: string;
+  /** @nullable */
+  last_used_at?: string | null;
+  /** @nullable */
+  max_uses?: number | null;
+  name: string;
+  /** @nullable */
+  revoked_at?: string | null;
+  /** Derived status: `"active" | "used" | "expired" | "revoked"`. */
+  status: string;
+  token_prefix: string;
+  uses_count: number;
+}
+
+/**
+ * Response body for `GET /api/v1/admin/dcr/tokens`.
+ */
+export interface AdminDcrTokensListResponse {
+  tokens: AdminDcrTokenDto[];
+}
+
+/**
  * Admin view of the effective SMTP configuration (`GET /api/v1/admin/email/smtp`).
  * Never exposes plaintext SMTP passwords.
  */
@@ -295,6 +329,25 @@ export interface AdminGovernanceSettingsResponse {
   allow_existing_users_outside_domains: boolean;
   /** Normalized lowercase exact email domains permitted for open registration (empty = unrestricted). */
   allowed_email_domains: string[];
+  /**
+     * Idle TTL in days before dynamically registered OAuth clients expire (`1..=365`).
+     * @minimum 0
+     */
+  mcp_dcr_idle_ttl_days: number;
+  /**
+     * Global cap on active dynamically registered OAuth clients (`1..=10000`).
+     * @minimum 0
+     */
+  mcp_dcr_max_active_clients: number;
+  /** Guarded MCP Dynamic Client Registration mode: `"disabled" | "initial_access_token" | "open"`. */
+  mcp_dcr_mode: string;
+  /**
+     * Per-IP hourly rate limit for `POST /oauth/register` (`1..=1000`).
+     * @minimum 0
+     */
+  mcp_dcr_rate_limit_per_hour: number;
+  /** Whether `GET /.well-known/oauth-protected-resource` (RFC 9728) is enabled. */
+  mcp_protected_resource_metadata_enabled: boolean;
   /** Whether users may create non-expiring PATs (default `false`). */
   pat_allow_non_expiring: boolean;
   /** Admin-configured custom API scopes beyond built-in scopes (`^[a-z0-9:._-]{1,64}$`). */
@@ -889,6 +942,7 @@ export interface CreateAdminClientRequest {
   allow_pat_introspection?: boolean;
   /** @nullable */
   allowed_grants?: string[] | null;
+  allowed_resources?: string[];
   allowed_scopes?: string[];
   backchannel_logout_session_required?: boolean;
   /** @nullable */
@@ -920,6 +974,35 @@ export interface CreateAdminClientResponse {
      * @nullable
      */
   client_secret?: string | null;
+}
+
+/**
+ * Request body for `POST /api/v1/admin/dcr/tokens`.
+ */
+export interface CreateAdminDcrTokenRequest {
+  /**
+     * Optional maximum number of registrations permitted with this token (`1..=1000`, `null` = unlimited).
+     * @nullable
+     */
+  max_uses?: number | null;
+  /** Human-readable label (1..=100 chars). */
+  name: string;
+  /**
+     * Optional lifetime in seconds (`60..=31536000`, `null` = non-expiring).
+     * @minimum 0
+     * @nullable
+     */
+  ttl_seconds?: number | null;
+}
+
+/**
+ * Response body for `POST /api/v1/admin/dcr/tokens` (plaintext `token` returned ONCE).
+ */
+export interface CreateAdminDcrTokenResponse {
+  id: string;
+  metadata: AdminDcrTokenDto;
+  /** Plaintext RFC 7591 Bearer Initial Access Token (`idw_dcr_...`), returned ONCE. */
+  token: string;
 }
 
 /**
@@ -2230,6 +2313,14 @@ export interface RenderAdminClientPresetResponse {
 }
 
 /**
+ * Response body for `DELETE /api/v1/admin/dcr/tokens/{token_id}`.
+ */
+export interface RevokeAdminDcrTokenResponse {
+  id: string;
+  revoked: boolean;
+}
+
+/**
  * Response body for `DELETE /api/v1/admin/invites/{id}`.
  */
 export interface RevokeAdminInviteResponse {
@@ -2675,6 +2766,8 @@ export interface UpdateAdminClientRequest {
   /** @nullable */
   allowed_grants?: string[] | null;
   /** @nullable */
+  allowed_resources?: string[] | null;
+  /** @nullable */
   allowed_scopes?: string[] | null;
   /** @nullable */
   backchannel_logout_session_required?: boolean | null;
@@ -2829,6 +2922,34 @@ export interface UpsertAdminGovernanceSettingsRequest {
   allow_existing_users_outside_domains?: boolean;
   /** Exact email domains permitted for open registration (empty = unrestricted). */
   allowed_email_domains?: string[];
+  /**
+     * Optional override for idle TTL in days for DCR clients (`1..=365`).
+     * @minimum 0
+     * @nullable
+     */
+  mcp_dcr_idle_ttl_days?: number | null;
+  /**
+     * Optional override for global active DCR client cap (`1..=10000`).
+     * @minimum 0
+     * @nullable
+     */
+  mcp_dcr_max_active_clients?: number | null;
+  /**
+     * Optional override for guarded MCP DCR mode: `"disabled" | "initial_access_token" | "open"`.
+     * @nullable
+     */
+  mcp_dcr_mode?: string | null;
+  /**
+     * Optional override for per-IP hourly DCR rate limit (`1..=1000`).
+     * @minimum 0
+     * @nullable
+     */
+  mcp_dcr_rate_limit_per_hour?: number | null;
+  /**
+     * Optional override enabling or disabling RFC 9728 Protected Resource Metadata.
+     * @nullable
+     */
+  mcp_protected_resource_metadata_enabled?: boolean | null;
   /**
      * Optional override allowing or disallowing non-expiring PATs.
      * @nullable
@@ -4180,6 +4301,163 @@ export const rotateClientSecret = async (clientId: string, options?: Parameters<
   {
     ...options,
     method: 'POST'
+
+
+  }
+);}
+
+
+
+export type listDcrTokensResponse200 = {
+  data: AdminDcrTokensListResponse
+  status: 200
+}
+
+export type listDcrTokensResponse401 = {
+  data: ApiProblem
+  status: 401
+}
+
+export type listDcrTokensResponse403 = {
+  data: ApiProblem
+  status: 403
+}
+
+export type listDcrTokensResponseSuccess = (listDcrTokensResponse200) & {
+  headers: Headers;
+};
+export type listDcrTokensResponseError = (listDcrTokensResponse401 | listDcrTokensResponse403) & {
+  headers: Headers;
+};
+
+export type listDcrTokensResponse = (listDcrTokensResponseSuccess | listDcrTokensResponseError)
+
+export const getListDcrTokensUrl = () => {
+
+
+
+
+  return `/api/v1/admin/dcr/tokens`
+}
+
+/**
+ * @summary Lists all RFC 7591 DCR Initial Access Tokens (admin only).
+ */
+export const listDcrTokens = async ( options?: Parameters<typeof customFetch>[1]): Promise<listDcrTokensResponse> => {
+
+  return customFetch<listDcrTokensResponse>(getListDcrTokensUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+export type createDcrTokenResponse201 = {
+  data: CreateAdminDcrTokenResponse
+  status: 201
+}
+
+export type createDcrTokenResponse400 = {
+  data: ApiProblem
+  status: 400
+}
+
+export type createDcrTokenResponse401 = {
+  data: ApiProblem
+  status: 401
+}
+
+export type createDcrTokenResponse403 = {
+  data: ApiProblem
+  status: 403
+}
+
+export type createDcrTokenResponseSuccess = (createDcrTokenResponse201) & {
+  headers: Headers;
+};
+export type createDcrTokenResponseError = (createDcrTokenResponse400 | createDcrTokenResponse401 | createDcrTokenResponse403) & {
+  headers: Headers;
+};
+
+export type createDcrTokenResponse = (createDcrTokenResponseSuccess | createDcrTokenResponseError)
+
+export const getCreateDcrTokenUrl = () => {
+
+
+
+
+  return `/api/v1/admin/dcr/tokens`
+}
+
+/**
+ * @summary Creates a new RFC 7591 DCR Initial Access Token (plaintext returned once, admin only).
+ */
+export const createDcrToken = async (createAdminDcrTokenRequest: CreateAdminDcrTokenRequest, options?: Parameters<typeof customFetch>[1]): Promise<createDcrTokenResponse> => {
+
+  return customFetch<createDcrTokenResponse>(getCreateDcrTokenUrl(),
+  {
+    ...options,
+    ...jsonRequestOptions('POST', createAdminDcrTokenRequest, options?.headers)
+  }
+);}
+
+
+
+export type revokeDcrTokenResponse200 = {
+  data: RevokeAdminDcrTokenResponse
+  status: 200
+}
+
+export type revokeDcrTokenResponse400 = {
+  data: ApiProblem
+  status: 400
+}
+
+export type revokeDcrTokenResponse401 = {
+  data: ApiProblem
+  status: 401
+}
+
+export type revokeDcrTokenResponse403 = {
+  data: ApiProblem
+  status: 403
+}
+
+export type revokeDcrTokenResponse404 = {
+  data: ApiProblem
+  status: 404
+}
+
+export type revokeDcrTokenResponseSuccess = (revokeDcrTokenResponse200) & {
+  headers: Headers;
+};
+export type revokeDcrTokenResponseError = (revokeDcrTokenResponse400 | revokeDcrTokenResponse401 | revokeDcrTokenResponse403 | revokeDcrTokenResponse404) & {
+  headers: Headers;
+};
+
+export type revokeDcrTokenResponse = (revokeDcrTokenResponseSuccess | revokeDcrTokenResponseError)
+
+export const getRevokeDcrTokenUrl = (tokenId: string,) => {
+
+
+
+
+  return `/api/v1/admin/dcr/tokens/${tokenId}`
+}
+
+/**
+ * @summary Revokes an RFC 7591 DCR Initial Access Token (admin only).
+ */
+export const revokeDcrToken = async (tokenId: string, options?: Parameters<typeof customFetch>[1]): Promise<revokeDcrTokenResponse> => {
+
+  return customFetch<revokeDcrTokenResponse>(getRevokeDcrTokenUrl(tokenId),
+  {
+    ...options,
+    method: 'DELETE'
 
 
   }

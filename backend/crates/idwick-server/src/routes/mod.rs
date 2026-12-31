@@ -1,3 +1,4 @@
+pub mod dcr;
 pub mod health;
 pub mod internal;
 pub mod jwks;
@@ -36,6 +37,11 @@ pub fn router(state: AppState) -> Router {
             "/.well-known/oauth-authorization-server",
             get(oidc::oauth_authorization_server_metadata),
         )
+        .route(
+            "/.well-known/oauth-protected-resource",
+            get(oidc::oauth_protected_resource_metadata),
+        )
+        .route("/oauth/register", post(dcr::register_client))
         .route("/oauth/par", post(oidc::pushed_authorization_request))
         .route("/oauth/authorize", get(oidc::authorize))
         .route(

@@ -13,9 +13,10 @@ use time::OffsetDateTime;
 use super::security::validate_impersonation_config;
 use super::{
     AppConfig, DatabaseBackend, RuntimeConfig, TelegramRuntimeConfig, default_ui_dir,
-    validate_anti_abuse_config, validate_branding, validate_email_config, validate_password_config,
-    validate_pat_config, validate_privacy_config, validate_registration_config,
-    validate_security_alerts_config, validate_security_config, validate_webauthn_config,
+    validate_anti_abuse_config, validate_branding, validate_email_config, validate_mcp_config,
+    validate_password_config, validate_pat_config, validate_privacy_config,
+    validate_registration_config, validate_security_alerts_config, validate_security_config,
+    validate_webauthn_config,
 };
 
 impl AppConfig {
@@ -524,6 +525,7 @@ impl AppConfig {
         let security_alerts_runtime = validate_security_alerts_config(&self.security_alerts)?;
         let privacy_runtime = validate_privacy_config(&self.privacy)?;
         let pat_runtime = validate_pat_config(&self.pat)?;
+        let mcp_runtime = validate_mcp_config(&self.mcp)?;
 
         Ok(RuntimeConfig {
             oidc,
@@ -551,6 +553,7 @@ impl AppConfig {
             security_alerts: security_alerts_runtime,
             privacy: privacy_runtime,
             pat: pat_runtime,
+            mcp: mcp_runtime,
             outbound: self.outbound.clone(),
             audit_export: self.audit_export.clone(),
         })

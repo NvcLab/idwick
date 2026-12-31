@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
 use crate::CoreError;
+use crate::domain::mcp::DcrMode;
 use crate::ids::{InviteId, InviteRedemptionId, UserId};
 
 /// Maximum number of domains allowed in `allowed_email_domains`.
@@ -154,6 +155,11 @@ pub struct StoredGovernanceSettings {
     pub pat_max_ttl_days: u32,
     pub pat_allow_non_expiring: bool,
     pub pat_custom_scopes: Vec<String>,
+    pub mcp_dcr_mode: DcrMode,
+    pub mcp_dcr_max_active_clients: u32,
+    pub mcp_dcr_idle_ttl_days: u32,
+    pub mcp_dcr_rate_limit_per_hour: u32,
+    pub mcp_protected_resource_metadata_enabled: bool,
     pub updated_at: OffsetDateTime,
 }
 

@@ -874,7 +874,71 @@
         "security": "Security & Step-Up",
         "alerts": "Alerts",
         "privacy": "Privacy",
-        "pat": "Access tokens"
+        "pat": "Access tokens",
+        "mcp": "MCP & DCR"
+      },
+      "mcp": {
+        "title": "MCP OAuth 2.1 & Dynamic Client Registration",
+        "subtitle": "Control RFC 7591 Dynamic Client Registration (DCR) and RFC 9728 Protected Resource Metadata for MCP clients.",
+        "dcrModeLabel": "Dynamic Client Registration Policy",
+        "saved": "MCP & DCR settings saved.",
+        "modes": {
+          "disabled": {
+            "title": "Disabled (Recommended default)",
+            "desc": "Rejects POST /oauth/register and omits registration_endpoint from Discovery. Use static clients or presets only."
+          },
+          "initialAccessToken": {
+            "title": "Initial Access Token (Guarded)",
+            "desc": "Requires an admin-issued RFC 7591 Bearer token (idw_dcr_...) to register clients. Tokens are hashed, expirable, revocable, and use-bounded."
+          },
+          "open": {
+            "title": "Open (Public PKCE S256 only)",
+            "desc": "Allows unauthenticated registration of public PKCE S256-only clients with mandatory user consent, strict redirect URI allowlist, IP rate limiting, global cap, and idle TTL cleanup."
+          }
+        },
+        "prmEnabledLabel": "Expose RFC 9728 Protected Resource Metadata",
+        "prmEnabledHint": "Serves GET /.well-known/oauth-protected-resource pointing to this idwick issuer.",
+        "maxActiveClientsLabel": "Max active DCR clients",
+        "maxActiveClientsInvalid": "Enter an integer between 1 and 10,000.",
+        "idleTtlDaysLabel": "Idle TTL (days)",
+        "idleTtlDaysInvalid": "Enter an integer between 1 and 365.",
+        "rateLimitLabel": "Per-IP limit / hour",
+        "rateLimitInvalid": "Enter an integer between 1 and 1,000.",
+        "tokens": {
+          "title": "Initial Access Tokens (RFC 7591)",
+          "subtitle": "Issue Bearer tokens authorizing MCP clients or provisioning scripts to call POST /oauth/register.",
+          "createButton": "Create token",
+          "createTitle": "Create DCR Initial Access Token",
+          "createDesc": "The plaintext Bearer token will be displayed once after creation.",
+          "empty": "No Initial Access Tokens created yet.",
+          "nameLabel": "Token name",
+          "namePlaceholder": "e.g. Claude Desktop Provisioning",
+          "ttlLabel": "Expiration",
+          "ttl24h": "24 hours",
+          "ttl7d": "7 days",
+          "ttl30d": "30 days",
+          "ttlCustom": "Custom (hours)",
+          "customHoursLabel": "Lifetime in hours",
+          "neverExpires": "Never expires",
+          "maxUsesLabel": "Max uses (optional)",
+          "maxUsesPlaceholder": "Unlimited",
+          "usesLabel": "Uses",
+          "expiresLabel": "Expires",
+          "lastUsedLabel": "Last used",
+          "revokeButton": "Revoke",
+          "revokeTitle": "Revoke Initial Access Token?",
+          "revokeDesc": "Token \"{{name}}\" will immediately stop working for new client registrations. Already registered clients are not affected.",
+          "revealedTitle": "Copy your Initial Access Token",
+          "revealedDesc": "Store this Bearer token securely now — it will never be shown again.",
+          "createdToast": "Initial Access Token created.",
+          "revokedToast": "Initial Access Token revoked.",
+          "status": {
+            "active": "Active",
+            "used": "Exhausted",
+            "expired": "Expired",
+            "revoked": "Revoked"
+          }
+        }
       },
       "alerts": {
         "enabledLabel": "Enable new-device / new-IP login alerts",
@@ -1228,7 +1292,13 @@
         "scopesRequired": "Specify at least one allowed scope.",
         "invalidMaxAge": "Enter a non-negative integer in seconds."
       },
-      "allowPatIntrospection": "Allow Personal Access Token (PAT) introspection and revocation"
+      "allowPatIntrospection": "Allow Personal Access Token (PAT) introspection and revocation",
+      "dcrFilter": "Dynamic (DCR)",
+      "dcrBadge": "DCR",
+      "dcrExpiresAt": "Expires",
+      "allowedResources": "Allowed RFC 8707 Resource URIs (optional)",
+      "allowedResourcesPlaceholder": "https://mcp.example.com\nhttp://localhost:3000/mcp",
+      "allowedResourcesHint": "One canonical absolute URI per line (https:// or loopback http://). Leave empty to allow any valid resource URI."
     },
     "users": {
       "title": "Users & Sessions",

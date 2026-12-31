@@ -247,7 +247,7 @@ async fn list_presets_enforces_admin_rbac_and_returns_all_eight_presets() {
     assert_eq!(body["issuer"], TEST_ISSUER);
 
     let presets = body["presets"].as_array().unwrap();
-    assert_eq!(presets.len(), 8);
+    assert_eq!(presets.len(), 9);
     let ids: Vec<&str> = presets.iter().map(|p| p["id"].as_str().unwrap()).collect();
     assert_eq!(
         ids,
@@ -260,6 +260,7 @@ async fn list_presets_enforces_admin_rbac_and_returns_all_eight_presets() {
             "outline",
             "portainer",
             "forward-auth",
+            "mcp-server",
         ]
     );
 }

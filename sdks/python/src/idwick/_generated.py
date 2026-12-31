@@ -32,6 +32,26 @@ class ActiveSupportSessionDto(BaseModel):
     session_id: UUID
 
 
+class AdminDcrTokenDto(BaseModel):
+    created_at: AwareDatetime
+    created_by: UUID | None = None
+    expires_at: AwareDatetime | None = None
+    id: UUID
+    last_used_at: AwareDatetime | None = None
+    max_uses: int | None = None
+    name: str
+    revoked_at: AwareDatetime | None = None
+    status: str = Field(
+        ..., description='Derived status: `"active" | "used" | "expired" | "revoked"`.'
+    )
+    token_prefix: str
+    uses_count: int
+
+
+class AdminDcrTokensListResponse(BaseModel):
+    tokens: list[AdminDcrTokenDto]
+
+
 class AdminEmailSmtpConfigResponse(BaseModel):
     enabled: bool
     from_address: str
@@ -64,6 +84,24 @@ class AdminGovernanceSettingsResponse(BaseModel):
     allowed_email_domains: list[str] = Field(
         ...,
         description="Normalized lowercase exact email domains permitted for open registration (empty = unrestricted).",
+    )
+    mcp_dcr_idle_ttl_days: conint(ge=0) = Field(
+        ...,
+        description="Idle TTL in days before dynamically registered OAuth clients expire (`1..=365`).",
+    )
+    mcp_dcr_max_active_clients: conint(ge=0) = Field(
+        ..., description="Global cap on active dynamically registered OAuth clients (`1..=10000`)."
+    )
+    mcp_dcr_mode: str = Field(
+        ...,
+        description='Guarded MCP Dynamic Client Registration mode: `"disabled" | "initial_access_token" | "open"`.',
+    )
+    mcp_dcr_rate_limit_per_hour: conint(ge=0) = Field(
+        ..., description="Per-IP hourly rate limit for `POST /oauth/register` (`1..=1000`)."
+    )
+    mcp_protected_resource_metadata_enabled: bool = Field(
+        ...,
+        description="Whether `GET /.well-known/oauth-protected-resource` (RFC 9728) is enabled.",
     )
     pat_allow_non_expiring: bool = Field(
         ..., description="Whether users may create non-expiring PATs (default `false`)."
@@ -362,6 +400,26 @@ class ConsentDecisionResponse(BaseModel):
     redirect_to: str = Field(
         ...,
         description="Validated OAuth2/OIDC `redirect_uri` carrying either `code` or `error=access_denied`.",
+    )
+
+
+class CreateAdminDcrTokenRequest(BaseModel):
+    max_uses: int | None = Field(
+        None,
+        description="Optional maximum number of registrations permitted with this token (`1..=1000`, `null` = unlimited).",
+    )
+    name: str = Field(..., description="Human-readable label (1..=100 chars).")
+    ttl_seconds: conint(ge=0) | None = Field(
+        None, description="Optional lifetime in seconds (`60..=31536000`, `null` = non-expiring)."
+    )
+
+
+class CreateAdminDcrTokenResponse(BaseModel):
+    id: UUID
+    metadata: AdminDcrTokenDto
+    token: str = Field(
+        ...,
+        description="Plaintext RFC 7591 Bearer Initial Access Token (`idw_dcr_...`), returned ONCE.",
     )
 
 
@@ -1222,6 +1280,11 @@ class RenderedPresetSnippetDto(BaseModel):
     language: str
 
 
+class RevokeAdminDcrTokenResponse(BaseModel):
+    id: UUID
+    revoked: bool
+
+
 class RevokeAdminInviteResponse(BaseModel):
     invite: AdminInviteDto
 
@@ -1591,6 +1654,23 @@ class UpsertAdminGovernanceSettingsRequest(BaseModel):
         None,
         description="Exact email domains permitted for open registration (empty = unrestricted).",
     )
+    mcp_dcr_idle_ttl_days: conint(ge=0) | None = Field(
+        None, description="Optional override for idle TTL in days for DCR clients (`1..=365`)."
+    )
+    mcp_dcr_max_active_clients: conint(ge=0) | None = Field(
+        None, description="Optional override for global active DCR client cap (`1..=10000`)."
+    )
+    mcp_dcr_mode: str | None = Field(
+        None,
+        description='Optional override for guarded MCP DCR mode: `"disabled" | "initial_access_token" | "open"`.',
+    )
+    mcp_dcr_rate_limit_per_hour: conint(ge=0) | None = Field(
+        None, description="Optional override for per-IP hourly DCR rate limit (`1..=1000`)."
+    )
+    mcp_protected_resource_metadata_enabled: bool | None = Field(
+        None,
+        description="Optional override enabling or disabling RFC 9728 Protected Resource Metadata.",
+    )
     pat_allow_non_expiring: bool | None = Field(
         None, description="Optional override allowing or disallowing non-expiring PATs."
     )
@@ -1897,6 +1977,7 @@ class StepUpVerifyRequest(BaseModel):
 class UpdateAdminClientRequest(BaseModel):
     allow_pat_introspection: bool | None = None
     allowed_grants: list[str] | None = None
+    allowed_resources: list[str] | None = None
     allowed_scopes: list[str] | None = None
     backchannel_logout_session_required: bool | None = None
     backchannel_logout_uri: str | None = None
@@ -1922,14 +2003,17 @@ class WorkspaceSummaryResponse(BaseModel):
 class AdminClientDto(BaseModel):
     allow_pat_introspection: bool
     allowed_grants: list[str]
+    allowed_resources: list[str] | None = None
     allowed_scopes: list[str]
     backchannel_logout_session_required: bool
     backchannel_logout_uri: str | None = None
     client_id: str
     created_at: AwareDatetime
     custom_claims_config: CustomClaimsConfigDto | None = None
+    dcr_expires_at: AwareDatetime | None = None
     default_acr_values: list[str]
     default_max_age_secs: conint(ge=0) | None = None
+    dynamically_registered: bool | None = None
     has_secret: bool
     is_public: bool
     name: str
@@ -1947,6 +2031,7 @@ class AdminClientsListResponse(BaseModel):
 class CreateAdminClientRequest(BaseModel):
     allow_pat_introspection: bool | None = None
     allowed_grants: list[str] | None = None
+    allowed_resources: list[str] | None = None
     allowed_scopes: list[str] | None = None
     backchannel_logout_session_required: bool | None = None
     backchannel_logout_uri: str | None = None

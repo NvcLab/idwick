@@ -338,6 +338,9 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             default_acr_values: vec![idwick_core::domain::ACR_AAL1.into()],
             require_pushed_authorization_requests: true,
             allow_pat_introspection: false,
+            allowed_resources: Vec::new(),
+            dynamically_registered: false,
+            dcr_expires_at: None,
             created_at: now,
             updated_at: now,
         },
@@ -361,6 +364,9 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             default_acr_values: Vec::new(),
             require_pushed_authorization_requests: false,
             allow_pat_introspection: false,
+            allowed_resources: Vec::new(),
+            dynamically_registered: false,
+            dcr_expires_at: None,
             created_at: now,
             updated_at: now,
         },
@@ -438,6 +444,9 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             default_acr_values: vec![idwick_core::domain::ACR_AAL2.into()],
             require_pushed_authorization_requests: true,
             allow_pat_introspection: false,
+            allowed_resources: Vec::new(),
+            dynamically_registered: false,
+            dcr_expires_at: None,
             created_at: now,
             updated_at: now,
         };
@@ -670,6 +679,7 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
         client_id: conf_client_id.clone(),
         token_hash: SecretString::from(format!("rt1-hash-{suffix}")),
         scopes: vec!["openid".into(), "email".into()],
+        resource: None,
         expires_at: now + Duration::days(30),
         used_at: None,
         revoked_at: None,
@@ -682,6 +692,7 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
         client_id: conf_client_id.clone(),
         token_hash: SecretString::from(format!("rt2-hash-{suffix}")),
         scopes: vec!["openid".into(), "email".into()],
+        resource: None,
         expires_at: now + Duration::days(30),
         used_at: None,
         revoked_at: None,
@@ -750,6 +761,7 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
         client_id: conf_client_id.clone(),
         token_hash: SecretString::from(format!("rt-user-all-a-{suffix}")),
         scopes: vec!["openid".into()],
+        resource: None,
         expires_at: now + Duration::hours(1),
         used_at: None,
         revoked_at: None,
@@ -762,6 +774,7 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
         client_id: conf_client_id.clone(),
         token_hash: SecretString::from(format!("rt-user-all-b-{suffix}")),
         scopes: vec!["openid".into()],
+        resource: None,
         expires_at: now + Duration::hours(1),
         used_at: None,
         revoked_at: None,
@@ -799,6 +812,7 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
         client_id: conf_client_id.clone(),
         token_hash: SecretString::from(format!("rt-exp-consume-{suffix}")),
         scopes: vec!["openid".into()],
+        resource: None,
         expires_at: now - Duration::seconds(1),
         used_at: None,
         revoked_at: None,
@@ -918,6 +932,7 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
         client_id: conf_client_id.clone(),
         token_hash: SecretString::from(format!("expired-rt-{suffix}")),
         scopes: vec!["openid".into()],
+        resource: None,
         expires_at: now - Duration::seconds(1),
         used_at: None,
         revoked_at: None,
@@ -1184,6 +1199,9 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             default_acr_values: Vec::new(),
             require_pushed_authorization_requests: false,
             allow_pat_introspection: false,
+            allowed_resources: Vec::new(),
+            dynamically_registered: false,
+            dcr_expires_at: None,
             created_at: now,
             updated_at: now,
         };
@@ -1563,6 +1581,9 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             default_acr_values: Vec::new(),
             require_pushed_authorization_requests: false,
             allow_pat_introspection: false,
+            allowed_resources: Vec::new(),
+            dynamically_registered: false,
+            dcr_expires_at: None,
             created_at: sid_now,
             updated_at: sid_now,
         };
@@ -1669,6 +1690,11 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             pat_max_ttl_days: 365,
             pat_allow_non_expiring: false,
             pat_custom_scopes: vec!["api:read".to_owned()],
+            mcp_dcr_mode: idwick_core::domain::DcrMode::InitialAccessToken,
+            mcp_dcr_max_active_clients: 150,
+            mcp_dcr_idle_ttl_days: 45,
+            mcp_dcr_rate_limit_per_hour: 20,
+            mcp_protected_resource_metadata_enabled: true,
             updated_at: gov_now,
         };
         let saved = tx
@@ -1697,6 +1723,11 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             pat_max_ttl_days: 90,
             pat_allow_non_expiring: true,
             pat_custom_scopes: vec![],
+            mcp_dcr_mode: idwick_core::domain::DcrMode::Disabled,
+            mcp_dcr_max_active_clients: 100,
+            mcp_dcr_idle_ttl_days: 30,
+            mcp_dcr_rate_limit_per_hour: 10,
+            mcp_protected_resource_metadata_enabled: true,
             updated_at: gov_now + Duration::seconds(10),
         };
         let saved2 = tx
@@ -2121,6 +2152,11 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             pat_max_ttl_days: 365,
             pat_allow_non_expiring: false,
             pat_custom_scopes: vec![],
+            mcp_dcr_mode: idwick_core::domain::DcrMode::Disabled,
+            mcp_dcr_max_active_clients: 100,
+            mcp_dcr_idle_ttl_days: 30,
+            mcp_dcr_rate_limit_per_hour: 10,
+            mcp_protected_resource_metadata_enabled: true,
             updated_at: alerts_now,
         };
         assert!(matches!(
@@ -2290,6 +2326,11 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             pat_max_ttl_days: 365,
             pat_allow_non_expiring: false,
             pat_custom_scopes: vec![],
+            mcp_dcr_mode: idwick_core::domain::DcrMode::Disabled,
+            mcp_dcr_max_active_clients: 100,
+            mcp_dcr_idle_ttl_days: 30,
+            mcp_dcr_rate_limit_per_hour: 10,
+            mcp_protected_resource_metadata_enabled: true,
             updated_at: del_now,
         };
         assert!(matches!(
@@ -2828,6 +2869,163 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
                 .is_none()
         );
         assert!(tx.delete_user(pat_user_1.id).await.unwrap());
+        tx.commit().await.unwrap();
+    }
+
+    // 14. MCP OAuth 2.1: allowed_resources, DCR client lifecycle, DCR Initial Access Tokens,
+    //     refresh token resource binding, and retention cleanup.
+    {
+        let mcp_now = OffsetDateTime::from_unix_timestamp(1_760_600_000).unwrap();
+        let active_dcr_id = ClientId::new(format!("dcr-active-{suffix}")).unwrap();
+        let expired_dcr_id = ClientId::new(format!("dcr-expired-{suffix}")).unwrap();
+        let active_dcr = OAuthClient {
+            client_id: active_dcr_id.clone(),
+            name: "MCP Active DCR Client".into(),
+            client_secret_hash: None,
+            redirect_uris: vec!["http://127.0.0.1:8765/callback".into()],
+            post_logout_redirect_uris: Vec::new(),
+            allowed_scopes: vec!["openid".into(), "profile".into()],
+            allowed_grants: vec!["authorization_code".into(), "refresh_token".into()],
+            signing_algorithm: SigningAlgorithm::EdDsa,
+            is_public: true,
+            backchannel_logout_uri: None,
+            backchannel_logout_session_required: false,
+            custom_claims_config: None,
+            default_max_age_secs: None,
+            default_acr_values: Vec::new(),
+            require_pushed_authorization_requests: false,
+            allow_pat_introspection: false,
+            allowed_resources: vec!["https://mcp.example.com".into()],
+            dynamically_registered: true,
+            dcr_expires_at: Some(mcp_now + Duration::days(30)),
+            created_at: mcp_now,
+            updated_at: mcp_now,
+        };
+        let expired_dcr = OAuthClient {
+            client_id: expired_dcr_id.clone(),
+            name: "MCP Expired DCR Client".into(),
+            dcr_expires_at: Some(mcp_now - Duration::hours(1)),
+            ..active_dcr.clone()
+        };
+
+        let iat_limited = idwick_core::domain::DcrInitialAccessToken {
+            id: idwick_core::ids::DcrInitialAccessTokenId::new_at(mcp_now),
+            name: "CI MCP Token".into(),
+            token_prefix: "idw_dcr_11223344".into(),
+            token_hash: SecretString::from(format!("dcr-iat-limited-{suffix}")),
+            created_by: None,
+            max_uses: Some(2),
+            uses_count: 0,
+            expires_at: Some(mcp_now + Duration::days(7)),
+            revoked_at: None,
+            created_at: mcp_now,
+            last_used_at: None,
+        };
+        let iat_old_expired = idwick_core::domain::DcrInitialAccessToken {
+            id: idwick_core::ids::DcrInitialAccessTokenId::new_at(mcp_now - Duration::days(20)),
+            name: "Old Expired IAT".into(),
+            token_prefix: "idw_dcr_deadbeef".into(),
+            token_hash: SecretString::from(format!("dcr-iat-expired-{suffix}")),
+            created_by: None,
+            max_uses: None,
+            uses_count: 0,
+            expires_at: Some(mcp_now - Duration::days(10)),
+            revoked_at: None,
+            created_at: mcp_now - Duration::days(20),
+            last_used_at: None,
+        };
+
+        let mut tx = storage.begin().await.unwrap();
+        let created_active = tx.create_oauth_client(&active_dcr).await.unwrap();
+        assert_eq!(
+            created_active.allowed_resources,
+            vec!["https://mcp.example.com"]
+        );
+        assert!(created_active.dynamically_registered);
+        assert_eq!(
+            created_active.dcr_expires_at,
+            Some(mcp_now + Duration::days(30))
+        );
+        tx.create_oauth_client(&expired_dcr).await.unwrap();
+
+        assert_eq!(tx.count_active_dcr_clients(mcp_now).await.unwrap(), 1);
+        let extended_exp = mcp_now + Duration::days(45);
+        tx.touch_dcr_client_expiry(&active_dcr_id, extended_exp, mcp_now + Duration::minutes(1))
+            .await
+            .unwrap();
+        let touched_client = tx.find_oauth_client(&active_dcr_id).await.unwrap().unwrap();
+        assert_eq!(touched_client.dcr_expires_at, Some(extended_exp));
+
+        // DCR Initial Access Token lifecycle + atomic max_uses consumption.
+        tx.create_dcr_token(&iat_limited).await.unwrap();
+        tx.create_dcr_token(&iat_old_expired).await.unwrap();
+        assert!(
+            tx.find_dcr_token_by_id(iat_limited.id)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert!(tx.list_dcr_tokens().await.unwrap().len() >= 2);
+
+        let use1 = tx
+            .consume_dcr_token(iat_limited.token_hash.expose_secret(), mcp_now)
+            .await
+            .unwrap()
+            .expect("first consume must succeed");
+        assert_eq!(use1.uses_count, 1);
+        let use2 = tx
+            .consume_dcr_token(
+                iat_limited.token_hash.expose_secret(),
+                mcp_now + Duration::seconds(5),
+            )
+            .await
+            .unwrap()
+            .expect("second consume must succeed");
+        assert_eq!(use2.uses_count, 2);
+        assert!(
+            tx.consume_dcr_token(
+                iat_limited.token_hash.expose_secret(),
+                mcp_now + Duration::seconds(10)
+            )
+            .await
+            .unwrap()
+            .is_none(),
+            "third consume beyond max_uses=2 must return None"
+        );
+        assert!(
+            tx.revoke_dcr_token(iat_limited.id, mcp_now + Duration::seconds(15))
+                .await
+                .unwrap()
+        );
+        assert!(
+            !tx.revoke_dcr_token(iat_limited.id, mcp_now + Duration::seconds(20))
+                .await
+                .unwrap()
+        );
+        tx.commit().await.unwrap();
+
+        // Retention cleanup prunes expired DCR clients immediately and old expired DCR tokens.
+        let report = storage
+            .cleanup_expired(mcp_now, Duration::days(5))
+            .await
+            .unwrap();
+        assert!(report.expired_dcr_clients >= 1);
+        assert!(report.expired_dcr_tokens >= 1);
+
+        let mut tx = storage.begin().await.unwrap();
+        assert!(
+            tx.find_oauth_client(&expired_dcr_id)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(
+            tx.find_oauth_client(&active_dcr_id)
+                .await
+                .unwrap()
+                .is_some()
+        );
+        assert!(tx.delete_oauth_client(&active_dcr_id).await.unwrap());
         tx.commit().await.unwrap();
     }
 }
