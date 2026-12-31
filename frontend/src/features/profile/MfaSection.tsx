@@ -29,6 +29,7 @@ import { SecretRevealField } from '@/components/security/SecretRevealField'
 import { StepUpDialog } from '@/components/security/StepUpDialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { FieldHelp } from '@/components/ui/field-help'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import {
   Dialog,
@@ -327,7 +328,13 @@ export function MfaSection() {
                 <div className="flex items-start gap-3 min-w-0">
                   <Smartphone className="size-4 mt-0.5 text-primary shrink-0" aria-hidden="true" />
                   <div className="flex flex-col gap-0.5 min-w-0">
-                    <span className="text-sm font-medium">{t('profile.mfa.totpTitle')}</span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-sm font-medium">{t('profile.mfa.totpTitle')}</span>
+                      <FieldHelp
+                        label={t('profile.help.totpLabel')}
+                        content={t('profile.help.totp')}
+                      />
+                    </div>
                     <span className="text-xs text-muted-foreground">
                       {t('profile.mfa.totpDesc')}
                     </span>
@@ -462,9 +469,15 @@ export function MfaSection() {
                     <div className="flex items-start gap-3 min-w-0">
                       <KeyRound className="size-4 mt-0.5 text-primary shrink-0" aria-hidden="true" />
                       <div className="flex flex-col gap-0.5 min-w-0">
-                        <span className="text-sm font-medium">
-                          {t('profile.mfa.backupCodesTitle')}
-                        </span>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-sm font-medium">
+                            {t('profile.mfa.backupCodesTitle')}
+                          </span>
+                          <FieldHelp
+                            label={t('profile.help.backupCodesLabel')}
+                            content={t('profile.help.backupCodes')}
+                          />
+                        </div>
                         <span className="text-xs text-muted-foreground tabular-nums">
                           {t('profile.mfa.backupCodesDesc', {
                             remaining: status.backup_codes_remaining,

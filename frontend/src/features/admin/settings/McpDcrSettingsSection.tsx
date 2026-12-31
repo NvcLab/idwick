@@ -35,6 +35,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { FieldHelp } from '@/components/ui/field-help'
 import {
   Dialog,
   DialogContent,
@@ -313,7 +314,13 @@ export function McpDcrSettingsSection({
         </div>
 
         <div className="flex flex-col gap-2">
-          <Label>{t('admin.settings.mcp.dcrModeLabel')}</Label>
+          <div className="flex items-center gap-1.5">
+            <Label>{t('admin.settings.mcp.dcrModeLabel')}</Label>
+            <FieldHelp
+              label={t('admin.settings.help.dcrModeLabel')}
+              content={t('admin.settings.help.dcrMode')}
+            />
+          </div>
           <div className="grid grid-cols-1 gap-2.5">
             {modeOptions.map((opt) => {
               const selected = dcrMode === opt.value
@@ -448,7 +455,11 @@ export function McpDcrSettingsSection({
           <div className="flex flex-col gap-1">
             <h3 className="text-base font-semibold tracking-tight flex items-center gap-2">
               <KeyRound className="size-4 text-primary" aria-hidden="true" />
-              {t('admin.settings.mcp.tokens.title')}
+              <span>{t('admin.settings.mcp.tokens.title')}</span>
+              <FieldHelp
+                label={t('admin.settings.help.initialAccessTokenLabel')}
+                content={t('admin.settings.help.initialAccessToken')}
+              />
             </h3>
             <p className="text-sm text-muted-foreground">
               {t('admin.settings.mcp.tokens.subtitle')}

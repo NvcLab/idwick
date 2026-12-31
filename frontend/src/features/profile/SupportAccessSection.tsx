@@ -15,6 +15,7 @@ import {
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { FieldHelp } from '@/components/ui/field-help'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -280,6 +281,10 @@ export function SupportAccessSection({
             <div className="flex items-center gap-2">
               <KeyRound className="size-4 text-muted-foreground" aria-hidden="true" />
               <CardTitle className="text-base">{t('impersonation.profile.supportCodeTitle')}</CardTitle>
+              <FieldHelp
+                label={t('profile.help.supportAccessLabel')}
+                content={t('profile.help.supportAccess')}
+              />
             </div>
             <CardDescription>{t('impersonation.profile.supportCodeDesc')}</CardDescription>
           </CardHeader>

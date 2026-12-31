@@ -37,6 +37,7 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { FieldHelp } from '@/components/ui/field-help'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -163,9 +164,15 @@ function RegistrationGovernanceForm({
         className="rounded-xl border bg-card p-5 sm:p-6 flex flex-col gap-5"
       >
         <div className="flex flex-col gap-1.5">
-          <Label htmlFor="governance-registration-mode">
-            {t('admin.settings.registration.modeLabel')}
-          </Label>
+          <div className="flex items-center gap-1.5">
+            <Label htmlFor="governance-registration-mode">
+              {t('admin.settings.registration.modeLabel')}
+            </Label>
+            <FieldHelp
+              label={t('admin.settings.help.inviteOnlyLabel')}
+              content={t('admin.settings.help.inviteOnly')}
+            />
+          </div>
           <Select
             value={registrationMode}
             onValueChange={(value) => {
@@ -403,9 +410,15 @@ function SecurityStepUpForm({
         className="rounded-xl border bg-card p-5 sm:p-6 flex flex-col gap-5"
       >
         <div className="flex flex-col gap-1.5">
-          <Label htmlFor="governance-sensitive-max-age">
-            {t('admin.settings.security.sensitiveMaxAgeLabel')}
-          </Label>
+          <div className="flex items-center gap-1.5">
+            <Label htmlFor="governance-sensitive-max-age">
+              {t('admin.settings.security.sensitiveMaxAgeLabel')}
+            </Label>
+            <FieldHelp
+              label={t('admin.settings.help.stepUpAuthLabel')}
+              content={t('admin.settings.help.stepUpAuth')}
+            />
+          </div>
           <p className="text-xs text-muted-foreground">
             {t('admin.settings.security.sensitiveMaxAgeHint')}
           </p>
@@ -1075,9 +1088,15 @@ function PatSettingsForm({
       >
         <div className="flex items-start justify-between gap-4">
           <div className="flex flex-col gap-1">
-            <Label htmlFor="governance-pat-enabled" className="cursor-pointer">
-              {t('admin.settings.pat.enabledLabel')}
-            </Label>
+            <div className="flex items-center gap-1.5">
+              <Label htmlFor="governance-pat-enabled" className="cursor-pointer">
+                {t('admin.settings.pat.enabledLabel')}
+              </Label>
+              <FieldHelp
+                label={t('admin.settings.help.patLabel')}
+                content={t('admin.settings.help.pat')}
+              />
+            </div>
             <p className="text-xs text-muted-foreground">
               {t('admin.settings.pat.enabledHint')}
             </p>

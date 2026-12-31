@@ -26,6 +26,7 @@ import { StepUpDialog } from '@/components/security/StepUpDialog'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { FieldHelp } from '@/components/ui/field-help'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -237,6 +238,10 @@ export function PersonalAccessTokensSection({
             <CardTitle className="flex items-center gap-2 text-base">
               <KeyRound className="size-4 text-primary shrink-0" aria-hidden="true" />
               <span>{t('profile.tokens.title')}</span>
+              <FieldHelp
+                label={t('profile.help.patLabel')}
+                content={t('profile.help.pat')}
+              />
             </CardTitle>
             <CardDescription>{t('profile.tokens.description')}</CardDescription>
           </div>

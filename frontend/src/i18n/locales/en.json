@@ -690,6 +690,22 @@
     },
     "sessionsTitle": "Active Sessions",
     "sessionsDesc": "Inspect and revoke devices currently signed in to your account.",
+    "help": {
+      "passkeyLabel": "About Passkeys (WebAuthn)",
+      "passkey": "Passkeys use your device biometrics (Face ID, Touch ID, Windows Hello) or a hardware security key. They are phishing-resistant and recommended as your primary sign-in method.",
+      "totpLabel": "About Authenticator App (TOTP 2FA)",
+      "totp": "Time-based one-time 6-digit codes generated offline by an authenticator app (such as 1Password, Bitwarden, or Aegis). Strongly recommended if you sign in with a password or email.",
+      "backupCodesLabel": "About Backup Codes",
+      "backupCodes": "Single-use recovery codes that let you sign in if you lose your phone or security key. Store them in a password manager or offline safe; regenerating invalidates all previous codes.",
+      "patLabel": "About Personal Access Tokens (PAT)",
+      "pat": "Scoped bearer tokens for scripts, CLIs, and API integrations that cannot open a browser. Always grant the minimum required scopes and set an expiration date.",
+      "activeSessionsLabel": "About Active Sessions",
+      "activeSessions": "Each signed-in browser or device holds an HttpOnly session cookie. Revoke any unfamiliar device immediately to cut off access and invalidate its refresh tokens.",
+      "gdprExportLabel": "About GDPR Data Export",
+      "gdprExport": "Downloads a machine-readable JSON archive of your profile, linked identities, sessions, and audit history in accordance with GDPR Article 20 data portability.",
+      "supportAccessLabel": "About Support Access (Impersonation)",
+      "supportAccess": "Lets an authorized administrator temporarily inspect your account for troubleshooting. Access is strictly time-limited, requires your approval or support code, and is fully audit-logged."
+    },
     "noSessions": "No active sessions found.",
     "unknownBrowser": "Unknown device or browser",
     "currentSession": "Current",
@@ -869,6 +885,18 @@
       "resetToConfig": "Reset to Config",
       "resetConfirmTitle": "Reset governance settings to config defaults?",
       "resetConfirmDesc": "This deletes the database override and immediately restores your YAML and environment variable defaults.",
+      "help": {
+        "stepUpAuthLabel": "About Step-Up Authentication",
+        "stepUpAuth": "Requires users to re-verify their identity (passkey, 2FA, or password) before sensitive actions such as changing security settings or revoking tokens. Default: 5 minutes (300s).",
+        "inviteOnlyLabel": "About Registration Modes & Invite-Only",
+        "inviteOnly": "Controls who can create new accounts. Invite-Only requires a single-use or multi-use invite link from an admin; recommended for private teams and homelabs.",
+        "patLabel": "About Personal Access Tokens (PAT)",
+        "pat": "Allows users to mint scoped bearer tokens for CLI tools and automation. Keep enabled only if APIs verify tokens via /oauth/introspect, and enforce reasonable max TTLs.",
+        "dcrModeLabel": "About Dynamic Client Registration (DCR) Mode",
+        "dcrMode": "RFC 7591 allows MCP and AI clients to register OAuth clients automatically. Recommended default: Guarded (requires a one-time Initial Access Token) or Disabled unless public registration is needed.",
+        "initialAccessTokenLabel": "About Initial Access Tokens (IAT)",
+        "initialAccessToken": "Short-lived bearer tokens you issue to trusted MCP/AI clients so they can self-register under Guarded DCR mode without leaving registration open to the internet."
+      },
       "tabs": {
         "registration": "Registration",
         "security": "Security & Step-Up",
@@ -1267,6 +1295,103 @@
         "none": "None (default)",
         "aal1": "AAL1 (urn:idwick:aal:1)",
         "aal2": "AAL2 (urn:idwick:aal:2)"
+      },
+      "addUrl": "Add URL",
+      "removeUri": "Remove URL",
+      "uriBadges": {
+        "https": "HTTPS",
+        "localhost": "Localhost",
+        "http": "HTTP",
+        "native": "Native",
+        "invalid": "Invalid"
+      },
+      "scopes": {
+        "standard": {
+          "openid": {
+            "title": "OpenID",
+            "desc": "Required for OIDC sign-in; issues an ID Token with the user's subject ID (sub)."
+          },
+          "profile": {
+            "title": "Profile",
+            "desc": "Grants access to display name, username, avatar URL, and locale claims."
+          },
+          "email": {
+            "title": "Email",
+            "desc": "Grants access to the user's email address and email_verified status."
+          },
+          "offline_access": {
+            "title": "Offline Access",
+            "desc": "Allows issuing rotating refresh tokens so sessions stay signed in."
+          },
+          "roles": {
+            "title": "Roles",
+            "desc": "Includes the user's assigned idwick roles in ID/access tokens and UserInfo."
+          }
+        },
+        "governanceTitle": "Configured API scopes (Governance settings)",
+        "customTitle": "Custom scopes",
+        "customPlaceholder": "api:read",
+        "addButton": "Add",
+        "removeScope": "Remove scope {{scope}}",
+        "invalidFormat": "Use 1–64 lowercase letters, digits, or : . _ - characters."
+      },
+      "guided": {
+        "title": "What are you connecting?",
+        "subtitle": "Optional quick-start defaults",
+        "cards": {
+          "web-spa": {
+            "title": "Web App / SPA",
+            "desc": "Public client with Authorization Code + PKCE and Refresh Tokens."
+          },
+          "backend-m2m": {
+            "title": "Backend / API (M2M)",
+            "desc": "Confidential client using Client Credentials with a client secret."
+          },
+          "mobile-cli": {
+            "title": "Mobile / CLI",
+            "desc": "Public native client with PKCE, Device Code flow, and Offline Access."
+          },
+          "mcp-ai": {
+            "title": "MCP / AI Server",
+            "desc": "Public OAuth 2.1 client with PAR enforced and Offline Access."
+          }
+        }
+      },
+      "advanced": {
+        "title": "Advanced settings",
+        "activeCount": "{{count}} active"
+      },
+      "maxAgePresets": {
+        "none": "None",
+        "300": "5m",
+        "900": "15m",
+        "3600": "1h",
+        "86400": "24h",
+        "custom": "Custom"
+      },
+      "help": {
+        "clientTypeLabel": "About Public vs Confidential clients",
+        "clientType": "Public clients (SPAs, mobile apps, CLIs) cannot safely keep a secret and rely on PKCE (S256). Confidential clients (server-side web apps, backend APIs) authenticate with a client secret.",
+        "pkceLabel": "About PKCE (S256)",
+        "pkce": "Proof Key for Code Exchange (SHA-256) binds every authorization code to a per-request verifier, preventing code interception. Always required for public clients and recommended for confidential ones.",
+        "allowedGrantsLabel": "About Allowed Grants",
+        "allowedGrants": "OAuth 2.1 flows permitted for this client. Use Authorization Code + Refresh Token for user logins, Client Credentials for backend M2M services, and Device Code for CLIs or TVs.",
+        "signingAlgorithmLabel": "About Signing Algorithm (EdDSA vs RS256)",
+        "signingAlgorithm": "EdDSA (Ed25519) is the recommended default: compact, fast, and modern. Choose ES256 or RS256 only when integrating legacy OIDC clients that do not yet support EdDSA.",
+        "backchannelLogoutLabel": "About Back-Channel Logout",
+        "backchannelLogout": "Server-to-server webhook called by idwick with a signed Logout Token (JWT) when a user signs out, allowing your app to terminate local sessions immediately.",
+        "parLabel": "About PAR (Pushed Authorization Requests)",
+        "par": "RFC 9126 requires the client to push authorization parameters directly to the backend /oauth/par endpoint before redirecting the browser, preventing parameter tampering. Recommended for high-security and MCP clients.",
+        "patIntrospectionLabel": "About PAT Introspection",
+        "patIntrospection": "Allows this confidential resource server to call /oauth/introspect (RFC 7662) to validate user Personal Access Tokens. Disabled by default; enable only for trusted backend APIs.",
+        "allowedResourcesLabel": "About Allowed Resources (RFC 8707)",
+        "allowedResources": "Restricts which target API/MCP resource URIs this client can request audience-bound access tokens for. Leave empty to allow any registered resource indicator.",
+        "defaultMaxAgeLabel": "About Default Max Age",
+        "defaultMaxAge": "Maximum elapsed seconds since the user's last active authentication before idwick requires re-authentication during OIDC login. Leave as None unless this app needs fresh logins (e.g. 15m or 1h).",
+        "defaultAcrLabel": "About AAL1 / AAL2 (ACR)",
+        "defaultAcr": "Authentication Context Class Reference enforces minimum login assurance: AAL1 allows single-factor sign-in; AAL2 requires 2FA (TOTP, Passkey, or Email OTP). Default: None.",
+        "dcrLabel": "About Dynamic Client Registration (DCR)",
+        "dcr": "Clients marked DCR were registered automatically via RFC 7591 (typically by MCP or AI assistants) and expire automatically if unused according to your MCP/DCR settings."
       },
       "rotateSecret": "Rotate Secret",
       "snippets": "Integration Snippets",

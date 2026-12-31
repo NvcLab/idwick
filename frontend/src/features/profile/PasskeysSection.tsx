@@ -32,6 +32,7 @@ import { StepUpDialog } from '@/components/security/StepUpDialog'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { FieldHelp } from '@/components/ui/field-help'
 import {
   Dialog,
   DialogContent,
@@ -212,6 +213,10 @@ export function PasskeysSection({
             <h2 className="flex items-center gap-2 text-base font-semibold tracking-tight">
               <Fingerprint className="size-4 text-primary shrink-0" aria-hidden="true" />
               <span>{t('profile.passkeys.title')}</span>
+              <FieldHelp
+                label={t('profile.help.passkeyLabel')}
+                content={t('profile.help.passkey')}
+              />
             </h2>
             <p className="mt-1 text-xs sm:text-sm text-muted-foreground text-pretty">
               {t('profile.passkeys.description')}

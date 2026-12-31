@@ -41,6 +41,7 @@ import { PageHeader } from '@/components/layout/PagePrimitives'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { FieldHelp } from '@/components/ui/field-help'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -59,7 +60,6 @@ import {
 import {
   formatGrantBadgeLabel,
   parseLines,
-  parseScopes,
 } from '@/features/admin/clients/client-utils'
 import {
   ClientFormDialog,
@@ -144,7 +144,7 @@ export function ClientsPage() {
         signing_algorithm: values.signing_algorithm,
         redirect_uris: parseLines(values.redirect_uris),
         post_logout_redirect_uris: parseLines(values.post_logout_redirect_uris),
-        allowed_scopes: parseScopes(values.allowed_scopes),
+        allowed_scopes: values.allowed_scopes,
         backchannel_logout_uri: values.backchannel_logout_uri?.trim() || null,
         backchannel_logout_session_required: values.backchannel_logout_session_required,
         require_pushed_authorization_requests: values.require_pushed_authorization_requests,
@@ -206,7 +206,7 @@ export function ClientsPage() {
         signing_algorithm: values.signing_algorithm,
         redirect_uris: parseLines(values.redirect_uris),
         post_logout_redirect_uris: parseLines(values.post_logout_redirect_uris),
-        allowed_scopes: parseScopes(values.allowed_scopes),
+        allowed_scopes: values.allowed_scopes,
         backchannel_logout_uri: values.backchannel_logout_uri?.trim() || null,
         backchannel_logout_session_required: values.backchannel_logout_session_required,
         require_pushed_authorization_requests: values.require_pushed_authorization_requests,
@@ -552,39 +552,46 @@ export function ClientsPage() {
           ) : null}
         </div>
 
-        <Select
-          value={typeFilter}
-          onValueChange={(value) => {
-            if (
-              value === 'all' ||
-              value === 'public' ||
-              value === 'confidential' ||
-              value === 'dcr'
-            ) {
-              setTypeFilter(value)
-            }
-          }}
-        >
-          <SelectTrigger className="w-full sm:w-44" aria-label={t('admin.clients.type')}>
-            <SelectValue>
-              {typeFilter === 'all'
-                ? t('admin.clients.filterAll', { defaultValue: 'All' })
-                : typeFilter === 'public'
-                  ? t('admin.clients.public')
-                  : typeFilter === 'dcr'
-                    ? t('admin.clients.dcrFilter')
-                    : t('admin.clients.confidential')}
-            </SelectValue>
-          </SelectTrigger>
-          <SelectContent align="end" alignItemWithTrigger={false}>
-            <SelectItem value="all">
-              {t('admin.clients.filterAll', { defaultValue: 'All' })}
-            </SelectItem>
-            <SelectItem value="public">{t('admin.clients.public')}</SelectItem>
-            <SelectItem value="confidential">{t('admin.clients.confidential')}</SelectItem>
-            <SelectItem value="dcr">{t('admin.clients.dcrFilter')}</SelectItem>
-          </SelectContent>
-        </Select>
+        <div className="flex items-center gap-1.5">
+          <Select
+            value={typeFilter}
+            onValueChange={(value) => {
+              if (
+                value === 'all' ||
+                value === 'public' ||
+                value === 'confidential' ||
+                value === 'dcr'
+              ) {
+                setTypeFilter(value)
+              }
+            }}
+          >
+            <SelectTrigger className="w-full sm:w-44" aria-label={t('admin.clients.type')}>
+              <SelectValue>
+                {typeFilter === 'all'
+                  ? t('admin.clients.filterAll', { defaultValue: 'All' })
+                  : typeFilter === 'public'
+                    ? t('admin.clients.public')
+                    : typeFilter === 'dcr'
+                      ? t('admin.clients.dcrFilter')
+                      : t('admin.clients.confidential')}
+              </SelectValue>
+            </SelectTrigger>
+            <SelectContent align="end" alignItemWithTrigger={false}>
+              <SelectItem value="all">
+                {t('admin.clients.filterAll', { defaultValue: 'All' })}
+              </SelectItem>
+              <SelectItem value="public">{t('admin.clients.public')}</SelectItem>
+              <SelectItem value="confidential">{t('admin.clients.confidential')}</SelectItem>
+              <SelectItem value="dcr">{t('admin.clients.dcrFilter')}</SelectItem>
+            </SelectContent>
+          </Select>
+          <FieldHelp
+            label={t('admin.clients.help.dcrLabel')}
+            content={t('admin.clients.help.dcr')}
+            side="bottom"
+          />
+        </div>
       </div>
 
       <DataTable
