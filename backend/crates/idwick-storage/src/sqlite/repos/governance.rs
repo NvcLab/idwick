@@ -2,10 +2,11 @@ use async_trait::async_trait;
 use idwick_core::CoreError;
 use idwick_core::domain::{
     RegistrationInvite, RegistrationInviteRedemption, StoredGovernanceSettings,
-    normalize_and_validate_pat_custom_scopes, validate_pat_max_active_per_user,
-    validate_pat_max_ttl_days, validate_privacy_deletion_grace_period_days,
-    validate_security_alerts_cooldown_secs, validate_security_alerts_revoke_link_ttl_secs,
-    validate_sensitive_action_max_age_secs,
+    normalize_and_validate_pat_custom_scopes, validate_dcr_idle_ttl_days,
+    validate_dcr_max_active_clients, validate_dcr_rate_limit_per_hour,
+    validate_pat_max_active_per_user, validate_pat_max_ttl_days,
+    validate_privacy_deletion_grace_period_days, validate_security_alerts_cooldown_secs,
+    validate_security_alerts_revoke_link_ttl_secs, validate_sensitive_action_max_age_secs,
 };
 use idwick_core::ids::InviteId;
 use idwick_core::ports::{GovernanceSettingsRepo, InviteListFilter, InviteRepo, Paginated};
@@ -40,6 +41,11 @@ impl GovernanceSettingsRepo for SqliteUnitOfWork {
                 pat_max_ttl_days,
                 pat_allow_non_expiring,
                 pat_custom_scopes,
+                mcp_dcr_mode,
+                mcp_dcr_max_active_clients,
+                mcp_dcr_idle_ttl_days,
+                mcp_dcr_rate_limit_per_hour,
+                mcp_protected_resource_metadata_enabled,
                 updated_at
             FROM governance_settings
             WHERE id = 'default'
@@ -66,6 +72,9 @@ impl GovernanceSettingsRepo for SqliteUnitOfWork {
         validate_pat_max_ttl_days(settings.pat_max_ttl_days)?;
         let pat_custom_scopes =
             normalize_and_validate_pat_custom_scopes(&settings.pat_custom_scopes)?;
+        validate_dcr_max_active_clients(settings.mcp_dcr_max_active_clients)?;
+        validate_dcr_idle_ttl_days(settings.mcp_dcr_idle_ttl_days)?;
+        validate_dcr_rate_limit_per_hour(settings.mcp_dcr_rate_limit_per_hour)?;
 
         let sensitive_max_age =
             i64::try_from(settings.sensitive_action_max_age_secs).map_err(|_| {
@@ -82,6 +91,9 @@ impl GovernanceSettingsRepo for SqliteUnitOfWork {
         let grace_days = i64::from(settings.privacy_deletion_grace_period_days);
         let pat_max_active = i64::from(settings.pat_max_active_per_user);
         let pat_max_ttl = i64::from(settings.pat_max_ttl_days);
+        let mcp_dcr_max_active = i64::from(settings.mcp_dcr_max_active_clients);
+        let mcp_dcr_idle_ttl = i64::from(settings.mcp_dcr_idle_ttl_days);
+        let mcp_dcr_rate_limit = i64::from(settings.mcp_dcr_rate_limit_per_hour);
 
         let row = sqlx::query_as::<_, GovernanceSettingsRow>(
             r#"
@@ -102,9 +114,14 @@ impl GovernanceSettingsRepo for SqliteUnitOfWork {
                 pat_max_ttl_days,
                 pat_allow_non_expiring,
                 pat_custom_scopes,
+                mcp_dcr_mode,
+                mcp_dcr_max_active_clients,
+                mcp_dcr_idle_ttl_days,
+                mcp_dcr_rate_limit_per_hour,
+                mcp_protected_resource_metadata_enabled,
                 updated_at
             )
-            VALUES ('default', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+            VALUES ('default', ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
             ON CONFLICT (id) DO UPDATE SET
                 registration_mode = EXCLUDED.registration_mode,
                 allowed_email_domains = EXCLUDED.allowed_email_domains,
@@ -121,6 +138,11 @@ impl GovernanceSettingsRepo for SqliteUnitOfWork {
                 pat_max_ttl_days = EXCLUDED.pat_max_ttl_days,
                 pat_allow_non_expiring = EXCLUDED.pat_allow_non_expiring,
                 pat_custom_scopes = EXCLUDED.pat_custom_scopes,
+                mcp_dcr_mode = EXCLUDED.mcp_dcr_mode,
+                mcp_dcr_max_active_clients = EXCLUDED.mcp_dcr_max_active_clients,
+                mcp_dcr_idle_ttl_days = EXCLUDED.mcp_dcr_idle_ttl_days,
+                mcp_dcr_rate_limit_per_hour = EXCLUDED.mcp_dcr_rate_limit_per_hour,
+                mcp_protected_resource_metadata_enabled = EXCLUDED.mcp_protected_resource_metadata_enabled,
                 updated_at = EXCLUDED.updated_at
             RETURNING
                 registration_mode,
@@ -138,6 +160,11 @@ impl GovernanceSettingsRepo for SqliteUnitOfWork {
                 pat_max_ttl_days,
                 pat_allow_non_expiring,
                 pat_custom_scopes,
+                mcp_dcr_mode,
+                mcp_dcr_max_active_clients,
+                mcp_dcr_idle_ttl_days,
+                mcp_dcr_rate_limit_per_hour,
+                mcp_protected_resource_metadata_enabled,
                 updated_at
             "#,
         )
@@ -156,6 +183,11 @@ impl GovernanceSettingsRepo for SqliteUnitOfWork {
         .bind(pat_max_ttl)
         .bind(settings.pat_allow_non_expiring)
         .bind(encode_json(&pat_custom_scopes)?)
+        .bind(settings.mcp_dcr_mode.as_str())
+        .bind(mcp_dcr_max_active)
+        .bind(mcp_dcr_idle_ttl)
+        .bind(mcp_dcr_rate_limit)
+        .bind(settings.mcp_protected_resource_metadata_enabled)
         .bind(to_db_ts(settings.updated_at)?)
         .fetch_one(self.conn())
         .await

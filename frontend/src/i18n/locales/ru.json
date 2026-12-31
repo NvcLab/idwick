@@ -874,7 +874,71 @@
         "security": "Безопасность и Step-Up",
         "alerts": "Уведомления",
         "privacy": "Приватность",
-        "pat": "Токены доступа"
+        "pat": "Токены доступа",
+        "mcp": "MCP и DCR"
+      },
+      "mcp": {
+        "title": "MCP OAuth 2.1 и динамическая регистрация клиентов (DCR)",
+        "subtitle": "Управление политикой RFC 7591 Dynamic Client Registration (DCR) и метаданными RFC 9728 для MCP-клиентов.",
+        "dcrModeLabel": "Политика динамической регистрации клиентов",
+        "saved": "Настройки MCP и DCR сохранены.",
+        "modes": {
+          "disabled": {
+            "title": "Отключено (по умолчанию)",
+            "desc": "Отклоняет POST /oauth/register и скрывает registration_endpoint из Discovery. Используются только статические клиенты и пресеты."
+          },
+          "initialAccessToken": {
+            "title": "По токену доступа (Initial Access Token)",
+            "desc": "Требует выданный администратором RFC 7591 Bearer-токен (idw_dcr_...). Токены хешируются, имеют срок действия, лимит использований и могут быть отозваны."
+          },
+          "open": {
+            "title": "Открытая (только публичные PKCE S256)",
+            "desc": "Разрешает регистрацию публичных PKCE S256-клиентов с обязательным согласием пользователя, строгим списком Redirect URI, лимитом по IP, глобальным лимитом и автоочисткой по TTL."
+          }
+        },
+        "prmEnabledLabel": "Публиковать метаданные RFC 9728 Protected Resource",
+        "prmEnabledHint": "Отдаёт GET /.well-known/oauth-protected-resource с указанием текущего issuer idwick.",
+        "maxActiveClientsLabel": "Макс. активных DCR-клиентов",
+        "maxActiveClientsInvalid": "Введите целое число от 1 до 10 000.",
+        "idleTtlDaysLabel": "TTL неактивности (дней)",
+        "idleTtlDaysInvalid": "Введите целое число от 1 до 365.",
+        "rateLimitLabel": "Лимит на IP / час",
+        "rateLimitInvalid": "Введите целое число от 1 до 1 000.",
+        "tokens": {
+          "title": "Initial Access Tokens (RFC 7591)",
+          "subtitle": "Создавайте Bearer-токены, разрешающие MCP-клиентам или скриптам вызывать POST /oauth/register.",
+          "createButton": "Создать токен",
+          "createTitle": "Новый DCR Initial Access Token",
+          "createDesc": "Открытое значение Bearer-токена будет показано один раз сразу после создания.",
+          "empty": "Токены Initial Access Token ещё не созданы.",
+          "nameLabel": "Название токена",
+          "namePlaceholder": "например, Claude Desktop",
+          "ttlLabel": "Срок действия",
+          "ttl24h": "24 часа",
+          "ttl7d": "7 дней",
+          "ttl30d": "30 дней",
+          "ttlCustom": "Свой срок (часов)",
+          "customHoursLabel": "Срок действия в часах",
+          "neverExpires": "Бессрочный",
+          "maxUsesLabel": "Макс. использований (опционально)",
+          "maxUsesPlaceholder": "Без ограничений",
+          "usesLabel": "Использований",
+          "expiresLabel": "Истекает",
+          "lastUsedLabel": "Последнее использование",
+          "revokeButton": "Отозвать",
+          "revokeTitle": "Отозвать Initial Access Token?",
+          "revokeDesc": "Токен «{{name}}» сразу перестанет работать для новых регистраций. Уже зарегистрированные клиенты затронуты не будут.",
+          "revealedTitle": "Скопируйте Initial Access Token",
+          "revealedDesc": "Сохраните этот Bearer-токен прямо сейчас — повторно он показан не будет.",
+          "createdToast": "Initial Access Token создан.",
+          "revokedToast": "Initial Access Token отозван.",
+          "status": {
+            "active": "Активен",
+            "used": "Исчерпан",
+            "expired": "Истёк",
+            "revoked": "Отозван"
+          }
+        }
       },
       "alerts": {
         "enabledLabel": "Включить уведомления о входах с новых устройств и IP",
@@ -1228,7 +1292,13 @@
         "scopesRequired": "Укажите хотя бы один scope.",
         "invalidMaxAge": "Введите неотрицательное целое число секунд."
       },
-      "allowPatIntrospection": "Разрешить интроспекцию и отзыв персональных токенов доступа (PAT)"
+      "allowPatIntrospection": "Разрешить интроспекцию и отзыв персональных токенов доступа (PAT)",
+      "dcrFilter": "Динамические (DCR)",
+      "dcrBadge": "DCR",
+      "dcrExpiresAt": "Истекает",
+      "allowedResources": "Разрешённые RFC 8707 Resource URI (опционально)",
+      "allowedResourcesPlaceholder": "https://mcp.example.com\nhttp://localhost:3000/mcp",
+      "allowedResourcesHint": "По одному каноническому абсолютному URI на строку (https:// или loopback http://). Оставьте пустым, чтобы разрешить любой валидный URI."
     },
     "users": {
       "title": "Пользователи и сессии",

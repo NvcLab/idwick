@@ -333,6 +333,24 @@ pat:
   # Each scope must match ^[a-z0-9:._-]{1,64}$.
   custom_scopes: []
 
+# MCP OAuth 2.1 & Guarded Dynamic Client Registration (RFC 8707 / RFC 9728 / RFC 7591).
+# May be overridden at runtime via /admin/settings.
+# Overridden by MCP_DCR_MODE, MCP_DCR_MAX_ACTIVE_CLIENTS, MCP_DCR_IDLE_TTL_DAYS,
+# MCP_DCR_RATE_LIMIT_PER_HOUR, MCP_PROTECTED_RESOURCE_METADATA_ENABLED.
+mcp:
+  # Guarded DCR policy: "disabled" (default, omits registration_endpoint from Discovery) |
+  # "initial_access_token" (requires admin-issued Bearer idw_dcr_... token) |
+  # "open" (public PKCE S256-only clients with strict redirect URI, rate-limit, cap, and TTL guardrails).
+  dcr_mode: "disabled"
+  # Global cap on active dynamically registered OAuth clients (1..=10000, default: 100).
+  dcr_max_active_clients: 100
+  # Idle TTL in days before dynamically registered clients expire and are pruned (1..=365, default: 30).
+  dcr_idle_ttl_days: 30
+  # Per-IP hourly rate limit for POST /oauth/register (1..=1000, default: 10).
+  dcr_rate_limit_per_hour: 10
+  # Expose GET /.well-known/oauth-protected-resource (RFC 9728) for idwick's own resource surface.
+  protected_resource_metadata_enabled: true
+
 # Outbound HTTP SSRF protection & PostgreSQL Outbox dispatcher settings
 # (used for OIDC Back-Channel Logout, signed HMAC-SHA256 Webhooks, and Audit Export).
 outbound:

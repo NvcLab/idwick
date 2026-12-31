@@ -1,4 +1,7 @@
-use url::Url;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+use idwick_core::domain::{is_loopback_url_host, validate_resource_uri};
+use url::{Host, Url};
 
 use crate::error::OidcError;
 
@@ -302,6 +305,129 @@ pub fn parse_and_validate_scopes(
     Ok(scopes)
 }
 
+fn is_forbidden_dcr_ipv4(ip: Ipv4Addr) -> bool {
+    if ip.is_loopback() {
+        return false;
+    }
+    let [a, b, _, _] = ip.octets();
+    ip.is_private()
+        || ip.is_link_local()
+        || ip.is_unspecified()
+        || ip.is_broadcast()
+        || ip.is_multicast()
+        || ip.is_documentation()
+        // CGNAT 100.64.0.0/10 (RFC 6598) & Tailscale/carrier-grade internal space
+        || (a == 100 && (64..=127).contains(&b))
+        // Benchmarking 198.18.0.0/15
+        || (a == 198 && (b == 18 || b == 19))
+        // Reserved / future use 240.0.0.0/4 & 0.0.0.0/8
+        || a == 0
+        || a >= 240
+}
+
+fn is_forbidden_dcr_ipv6(ip: Ipv6Addr) -> bool {
+    if ip.is_loopback() {
+        return false;
+    }
+    if let Some(v4) = ip.to_ipv4_mapped() {
+        return is_forbidden_dcr_ipv4(v4);
+    }
+    let seg0 = ip.segments()[0];
+    ip.is_unspecified()
+        || ip.is_multicast()
+        // Unique local fc00::/7
+        || (seg0 & 0xfe00) == 0xfc00
+        // Link-local fe80::/10
+        || (seg0 & 0xffc0) == 0xfe80
+        // Site-local fec0::/10 (deprecated)
+        || (seg0 & 0xffc0) == 0xfec0
+}
+
+fn is_forbidden_dcr_host(url: &Url) -> bool {
+    match url.host() {
+        Some(Host::Ipv4(ip)) => is_forbidden_dcr_ipv4(ip),
+        Some(Host::Ipv6(ip)) => is_forbidden_dcr_ipv6(ip),
+        Some(Host::Domain(domain)) => {
+            let lower = domain.to_ascii_lowercase();
+            let trimmed = lower.trim_end_matches('.');
+            if trimmed == "localhost" {
+                return false;
+            }
+            if let Ok(ip) = trimmed.parse::<IpAddr>() {
+                return match ip {
+                    IpAddr::V4(v4) => is_forbidden_dcr_ipv4(v4),
+                    IpAddr::V6(v6) => is_forbidden_dcr_ipv6(v6),
+                };
+            }
+            trimmed.ends_with(".internal")
+                || trimmed.ends_with(".local")
+                || trimmed.ends_with(".localhost")
+                || trimmed.ends_with(".localdomain")
+                || trimmed.ends_with(".home.arpa")
+                || trimmed == "metadata.google.internal"
+                || trimmed == "metadata"
+                || trimmed == "instance-data"
+        }
+        None => true,
+    }
+}
+
+/// Validates a `redirect_uri` submitted to `POST /oauth/register` (RFC 7591 guarded DCR).
+///
+/// Strict allowlist:
+/// - `https://` with a non-private, non-metadata host (loopback `https://localhost` allowed).
+/// - `http://` ONLY for loopback hosts (`localhost`, `127.0.0.1`, `[::1]`).
+/// - Safe RFC 8252 §7.1 lowercase reverse-DNS custom URI schemes (e.g. `com.example.app:/cb`).
+///
+/// Explicitly rejects wildcards (`*`), non-loopback `http://`, SSRF/private/link-local/metadata
+/// IPs and `.internal`/`.local` domains, fragments, userinfo, path traversal, and dangerous schemes.
+pub fn validate_dcr_redirect_uri(raw: &str) -> Result<Url, OidcError> {
+    if raw.contains('*') {
+        return Err(OidcError::InvalidRequest(
+            "wildcard redirect_uri values are not allowed".into(),
+        ));
+    }
+
+    let parsed = validate_oauth_redirect_uri_syntax(raw)?;
+    match parsed.scheme() {
+        "https" if is_forbidden_dcr_host(&parsed) => {
+            return Err(OidcError::InvalidRequest(
+                "redirect_uri host targets a private, link-local, or internal address".into(),
+            ));
+        }
+        "http" if !is_loopback_url_host(&parsed) => {
+            return Err(OidcError::InvalidRequest(
+                "http redirect_uri is only allowed for loopback hosts (localhost, 127.0.0.1, [::1])"
+                    .into(),
+            ));
+        }
+        _ => {}
+    }
+
+    Ok(parsed)
+}
+
+/// Validates an optional RFC 8707 `resource` indicator and checks it against `allowed_resources`.
+///
+/// When `allowed_resources` is non-empty, any requested `resource` must exactly match an entry.
+/// Validation or allowlist failures return `OidcError::InvalidTarget` (`error="invalid_target"`).
+pub fn validate_and_authorize_resource(
+    raw: Option<&str>,
+    allowed_resources: &[String],
+) -> Result<Option<String>, OidcError> {
+    let Some(raw_val) = raw else {
+        return Ok(None);
+    };
+    let validated =
+        validate_resource_uri(raw_val).map_err(|err| OidcError::InvalidTarget(err.to_string()))?;
+    if !allowed_resources.is_empty() && !allowed_resources.iter().any(|a| a == &validated) {
+        return Err(OidcError::InvalidTarget(
+            "requested resource is not allowed for this client".into(),
+        ));
+    }
+    Ok(Some(validated))
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -471,5 +597,49 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn dcr_redirect_uri_allows_safe_uris_and_blocks_ssrf_wildcards_and_dangerous_schemes() {
+        for ok in [
+            "https://claude.ai/api/mcp/auth_callback",
+            "https://localhost:8443/callback",
+            "http://localhost:3000/cb",
+            "http://127.0.0.1:8765/callback",
+            "http://[::1]:8765/callback",
+            "com.example.mcp:/oauth2redirect",
+            "cursor.sh://anysphere.cursor-mcp/oauth",
+        ] {
+            assert!(
+                validate_dcr_redirect_uri(ok).is_ok(),
+                "expected DCR redirect_uri '{ok}' to be accepted"
+            );
+        }
+
+        for bad in [
+            "https://*.example.com/callback",
+            "https://example.com/*",
+            "http://example.com/callback",
+            "https://169.254.169.254/latest/meta-data/",
+            "https://10.0.0.1/cb",
+            "https://172.16.0.1/cb",
+            "https://192.168.1.1/cb",
+            "https://100.64.0.1/cb",
+            "https://[fe80::1]/cb",
+            "https://[fc00::1]/cb",
+            "https://metadata.google.internal/cb",
+            "https://service.internal/cb",
+            "https://printer.local/cb",
+            "javascript:alert(1)",
+            "data:text/html,<h1>hi</h1>",
+            "file:///etc/passwd",
+            "https://example.com/cb#frag",
+            "https://user:pass@example.com/cb",
+        ] {
+            assert!(
+                validate_dcr_redirect_uri(bad).is_err(),
+                "expected DCR redirect_uri '{bad}' to be rejected"
+            );
+        }
     }
 }

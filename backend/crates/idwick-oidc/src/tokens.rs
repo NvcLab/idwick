@@ -109,6 +109,7 @@ pub fn build_access_token_claims(
     issuer: &str,
     user_id: UserId,
     client_id: &ClientId,
+    resource: Option<&str>,
     scopes: &[String],
     now: OffsetDateTime,
     ttl: Duration,
@@ -127,7 +128,7 @@ pub fn build_access_token_claims(
     AccessTokenClaims {
         iss: issuer.to_owned(),
         sub: user_id.to_string(),
-        aud: client_id.as_str().to_owned(),
+        aud: resource.unwrap_or_else(|| client_id.as_str()).to_owned(),
         exp,
         iat,
         nbf: Some(iat),
@@ -147,6 +148,7 @@ pub fn build_access_token_claims(
 pub fn build_client_credentials_access_token_claims(
     issuer: &str,
     client_id: &ClientId,
+    resource: Option<&str>,
     scopes: &[String],
     now: OffsetDateTime,
     ttl: Duration,
@@ -159,7 +161,7 @@ pub fn build_client_credentials_access_token_claims(
     AccessTokenClaims {
         iss: issuer.to_owned(),
         sub: client_id.as_str().to_owned(),
-        aud: client_id.as_str().to_owned(),
+        aud: resource.unwrap_or_else(|| client_id.as_str()).to_owned(),
         exp,
         iat,
         nbf: Some(iat),

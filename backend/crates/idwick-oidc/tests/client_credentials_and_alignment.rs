@@ -98,6 +98,9 @@ impl TestHarness {
             default_acr_values: Vec::new(),
             require_pushed_authorization_requests: false,
             allow_pat_introspection: false,
+            allowed_resources: Vec::new(),
+            dynamically_registered: false,
+            dcr_expires_at: None,
             created_at: now,
             updated_at: now,
         };
@@ -202,6 +205,7 @@ async fn client_credentials_issues_jwt_per_signing_algorithm_and_writes_audit_lo
                 &auth,
                 ClientCredentialsGrantRequest {
                     scope: Some("api:read".to_owned()),
+                    resource: None,
                 },
                 &ctx,
             )
@@ -277,6 +281,7 @@ async fn client_credentials_rejects_public_client() {
             },
             ClientCredentialsGrantRequest {
                 scope: Some("api:read".to_owned()),
+                resource: None,
             },
             &RequestContext::default(),
         )
@@ -314,6 +319,7 @@ async fn client_credentials_rejects_unauthorized_grant_and_disallowed_scope() {
             },
             ClientCredentialsGrantRequest {
                 scope: Some("api:read".to_owned()),
+                resource: None,
             },
             &RequestContext::default(),
         )
@@ -345,6 +351,7 @@ async fn client_credentials_rejects_unauthorized_grant_and_disallowed_scope() {
             },
             ClientCredentialsGrantRequest {
                 scope: Some("api:write".to_owned()),
+                resource: None,
             },
             &RequestContext::default(),
         )
@@ -404,6 +411,7 @@ async fn exchange_authorization_code_uses_client_alg_at_hash_and_omits_refresh_w
                     max_age: None,
                     max_age_malformed: false,
                     acr_values: None,
+                    resource: None,
                     request_uri: None,
                     has_extra_par_params: false,
                     require_consent: false,
@@ -434,6 +442,7 @@ async fn exchange_authorization_code_uses_client_alg_at_hash_and_omits_refresh_w
                     code: SecretString::from(code),
                     redirect_uri: "https://app.example.com/callback".to_owned(),
                     code_verifier: SecretString::from(verifier),
+                    resource: None,
                 },
                 &ClientAuth {
                     client_id: cid.clone(),
@@ -502,6 +511,7 @@ async fn refresh_access_token_handles_openid_and_non_openid_tokens() {
             token_hash: SecretString::from(sha256_hex(openid_rt_raw)),
             scopes: vec!["openid".to_owned(), "profile".to_owned()],
             expires_at: now + Duration::days(1),
+            resource: None,
             used_at: None,
             revoked_at: None,
             created_at: now,
@@ -516,6 +526,7 @@ async fn refresh_access_token_handles_openid_and_non_openid_tokens() {
             token_hash: SecretString::from(sha256_hex(non_openid_rt_raw)),
             scopes: vec!["api:read".to_owned(), "api:write".to_owned()],
             expires_at: now + Duration::days(1),
+            resource: None,
             used_at: None,
             revoked_at: None,
             created_at: now,
@@ -538,6 +549,7 @@ async fn refresh_access_token_handles_openid_and_non_openid_tokens() {
             RefreshTokenGrantRequest {
                 refresh_token: SecretString::from(openid_rt_raw),
                 scope: None,
+                resource: None,
             },
             &auth,
             &RequestContext::default(),
@@ -568,6 +580,7 @@ async fn refresh_access_token_handles_openid_and_non_openid_tokens() {
             RefreshTokenGrantRequest {
                 refresh_token: SecretString::from(non_openid_rt_raw),
                 scope: Some("api:read".to_owned()),
+                resource: None,
             },
             &auth,
             &RequestContext::default(),

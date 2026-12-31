@@ -761,6 +761,9 @@ async fn run_config_export_import_suite(storage: Arc<dyn Storage>) {
             default_acr_values: vec!["urn:idwick:aal:2".to_owned()],
             require_pushed_authorization_requests: false,
             allow_pat_introspection: false,
+            allowed_resources: Vec::new(),
+            dynamically_registered: false,
+            dcr_expires_at: None,
             created_at: now,
             updated_at: now,
         })
@@ -794,6 +797,9 @@ async fn run_config_export_import_suite(storage: Arc<dyn Storage>) {
             default_acr_values: vec![],
             require_pushed_authorization_requests: false,
             allow_pat_introspection: false,
+            allowed_resources: Vec::new(),
+            dynamically_registered: false,
+            dcr_expires_at: None,
             created_at: now,
             updated_at: now,
         })
@@ -816,6 +822,11 @@ async fn run_config_export_import_suite(storage: Arc<dyn Storage>) {
             pat_max_ttl_days: 365,
             pat_allow_non_expiring: false,
             pat_custom_scopes: vec!["api:read".to_owned()],
+            mcp_dcr_mode: idwick_core::domain::DcrMode::Disabled,
+            mcp_dcr_max_active_clients: 100,
+            mcp_dcr_idle_ttl_days: 30,
+            mcp_dcr_rate_limit_per_hour: 10,
+            mcp_protected_resource_metadata_enabled: true,
             updated_at: now,
         })
         .await

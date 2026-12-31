@@ -6,7 +6,9 @@ use idwick_crypto::{generate_opaque_token, is_valid_pkce_s256_challenge, sha256_
 
 use crate::config::OidcConfig;
 use crate::error::OidcError;
-use crate::validation::{match_exact_oauth_redirect_uri, parse_and_validate_scopes};
+use crate::validation::{
+    match_exact_oauth_redirect_uri, parse_and_validate_scopes, validate_and_authorize_resource,
+};
 
 use super::{
     ClientAuth, OidcService, PAR_KEY_PREFIX, PAR_REQUEST_URI_PREFIX, ParRecord, ParRequest,
@@ -73,6 +75,8 @@ impl OidcService {
         }
 
         let _ = parse_and_validate_scopes(&req.scope, &client.allowed_scopes, true)?;
+        let validated_resource =
+            validate_and_authorize_resource(req.resource.as_deref(), &client.allowed_resources)?;
 
         if req.max_age_malformed {
             return Err(OidcError::InvalidRequest(
@@ -115,6 +119,7 @@ impl OidcService {
             prompt: req.prompt,
             max_age: req.max_age,
             acr_values: req.acr_values,
+            resource: validated_resource,
             expires_at: now + cfg.par_ttl,
         };
         let payload = serde_json::to_string(&record)

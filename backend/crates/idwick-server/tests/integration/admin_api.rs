@@ -594,6 +594,9 @@ async fn admin_users_role_protection_and_force_revoke_sessions() {
             default_acr_values: Vec::new(),
             require_pushed_authorization_requests: false,
             allow_pat_introspection: false,
+            allowed_resources: Vec::new(),
+            dynamically_registered: false,
+            dcr_expires_at: None,
             created_at: now,
             updated_at: now,
         })
@@ -606,6 +609,7 @@ async fn admin_users_role_protection_and_force_revoke_sessions() {
             client_id: cid,
             token_hash: SecretString::from("bob-active-rt-hash".to_owned()),
             scopes: vec!["openid".into()],
+            resource: None,
             expires_at: now + Duration::hours(1),
             used_at: None,
             revoked_at: None,

@@ -18,7 +18,7 @@ use crate::tokens::{
     ActorClaim, build_access_token_claims, build_client_credentials_access_token_claims,
     build_id_token_claims,
 };
-use crate::validation::parse_and_validate_scopes;
+use crate::validation::{parse_and_validate_scopes, validate_and_authorize_resource};
 
 use super::{
     AUTH_CODE_KEY_PREFIX, AuthCodeRecord, AuthorizationCodeGrantRequest, ClientAuth,
@@ -81,6 +81,25 @@ impl OidcService {
                 "PKCE code_verifier verification failed".into(),
             ));
         }
+
+        // RFC 8707 exact resource binding between /oauth/authorize (or PAR) and /oauth/token.
+        let requested_resource =
+            validate_and_authorize_resource(req.resource.as_deref(), &client.allowed_resources)?;
+        let effective_resource = match (&record.resource, &requested_resource) {
+            (Some(auth_res), Some(tok_res)) if auth_res == tok_res => Some(auth_res.clone()),
+            (Some(_), Some(_)) => {
+                return Err(OidcError::InvalidTarget(
+                    "resource parameter does not match the authorized resource".into(),
+                ));
+            }
+            (None, Some(_)) => {
+                return Err(OidcError::InvalidTarget(
+                    "resource parameter was not requested during authorization".into(),
+                ));
+            }
+            (Some(auth_res), None) => Some(auth_res.clone()),
+            (None, None) => None,
+        };
 
         let policy_decision = self
             .auth_policy
@@ -171,6 +190,7 @@ impl OidcService {
                 &user,
                 &client,
                 &record.scopes,
+                effective_resource.as_deref(),
                 now,
                 Some(record.auth_time),
                 record.acr,
@@ -302,6 +322,28 @@ impl OidcService {
             }
         }
 
+        // RFC 8707 resource binding on refresh_token exchange.
+        let requested_resource =
+            validate_and_authorize_resource(req.resource.as_deref(), &client.allowed_resources)?;
+        let effective_resource = match (&stored.resource, &requested_resource) {
+            (Some(rt_res), Some(tok_res)) if rt_res == tok_res => Some(rt_res.clone()),
+            (Some(_), Some(_)) => {
+                return Err(OidcError::InvalidTarget(
+                    "resource parameter does not match the refresh token resource".into(),
+                ));
+            }
+            (None, Some(_)) => {
+                return Err(OidcError::InvalidTarget(
+                    "resource parameter was not bound to the original grant".into(),
+                ));
+            }
+            (Some(rt_res), None) => {
+                // Re-check against current client.allowed_resources.
+                validate_and_authorize_resource(Some(rt_res.as_str()), &client.allowed_resources)?
+            }
+            (None, None) => None,
+        };
+
         let policy_decision = self
             .auth_policy
             .evaluate(&AuthPolicyContext {
@@ -340,6 +382,7 @@ impl OidcService {
                 &user,
                 &client,
                 &effective_scopes,
+                effective_resource.as_deref(),
                 now,
                 None,
                 None,
@@ -447,10 +490,14 @@ impl OidcService {
                 .collect()
         };
 
+        let effective_resource =
+            validate_and_authorize_resource(req.resource.as_deref(), &client.allowed_resources)?;
+
         let now = self.clock.now();
         let access_claims = build_client_credentials_access_token_claims(
             &config.issuer,
             &client.client_id,
+            effective_resource.as_deref(),
             &scopes,
             now,
             config.access_token_ttl,
@@ -557,6 +604,16 @@ impl OidcService {
             .ok_or_else(|| OidcError::InvalidClient("client authentication failed".into()))?;
         tx.commit().await?;
 
+        if client.dynamically_registered
+            && client
+                .dcr_expires_at
+                .is_some_and(|exp| exp <= self.clock.now())
+        {
+            return Err(OidcError::InvalidClient(
+                "dynamically registered client has expired".into(),
+            ));
+        }
+
         if client.is_public {
             if auth.client_secret.is_some() {
                 return Err(OidcError::InvalidClient(
@@ -593,6 +650,7 @@ impl OidcService {
         user: &User,
         client: &OAuthClient,
         scopes: &[String],
+        resource: Option<&str>,
         now: OffsetDateTime,
         auth_time: Option<OffsetDateTime>,
         acr: Option<String>,
@@ -628,6 +686,7 @@ impl OidcService {
             &cfg.issuer,
             user.id,
             client_id,
+            resource,
             scopes,
             now,
             access_ttl,
@@ -678,6 +737,7 @@ impl OidcService {
                 client_id: client_id.clone(),
                 token_hash: refresh_hash,
                 scopes: scopes.to_vec(),
+                resource: resource.map(str::to_owned),
                 expires_at: now + cfg.refresh_token_ttl,
                 used_at: None,
                 revoked_at: None,

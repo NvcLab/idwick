@@ -392,6 +392,8 @@ pub async fn create_client(
     let default_acr_values =
         idwick_core::domain::validate_default_acr_values(&req.default_acr_values)
             .map_err(|err| ApiProblem::from_core_error(&err))?;
+    let allowed_resources = idwick_core::domain::validate_allowed_resources(&req.allowed_resources)
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
     if req.is_public && req.allow_pat_introspection {
         return Err(ApiProblem::bad_request(
             "invalid_client_config",
@@ -416,6 +418,9 @@ pub async fn create_client(
         default_acr_values,
         require_pushed_authorization_requests: req.require_pushed_authorization_requests,
         allow_pat_introspection: req.allow_pat_introspection,
+        allowed_resources,
+        dynamically_registered: false,
+        dcr_expires_at: None,
         created_at: now,
         updated_at: now,
     };
@@ -586,6 +591,10 @@ pub async fn update_client(
             ));
         }
         client.allow_pat_introspection = allow_pat;
+    }
+    if let Some(resources) = req.allowed_resources {
+        client.allowed_resources = idwick_core::domain::validate_allowed_resources(&resources)
+            .map_err(|err| ApiProblem::from_core_error(&err))?;
     }
     client.updated_at = now;
 

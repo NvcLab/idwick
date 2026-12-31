@@ -119,6 +119,9 @@ async fn seed_client(
         default_acr_values: Vec::new(),
         require_pushed_authorization_requests: false,
         allow_pat_introspection: false,
+        allowed_resources: Vec::new(),
+        dynamically_registered: false,
+        dcr_expires_at: None,
         created_at: now,
         updated_at: now,
     };
@@ -293,6 +296,7 @@ async fn per_client_roles_are_isolated_and_custom_claims_target_configured_surfa
                 max_age: None,
                 max_age_malformed: false,
                 acr_values: None,
+                resource: None,
                 request_uri: None,
                 has_extra_par_params: false,
                 require_consent: false,
@@ -315,6 +319,7 @@ async fn per_client_roles_are_isolated_and_custom_claims_target_configured_surfa
                 code: SecretString::from(code),
                 redirect_uri: REDIRECT_URI.into(),
                 code_verifier: SecretString::from(PKCE_VERIFIER),
+                resource: None,
             },
             &ClientAuth {
                 client_id: "client-a".into(),
@@ -433,6 +438,7 @@ async fn reserved_claims_cannot_be_overridden_on_any_oidc_surface() {
                 max_age: None,
                 max_age_malformed: false,
                 acr_values: None,
+                resource: None,
                 request_uri: None,
                 has_extra_par_params: false,
                 require_consent: false,
@@ -454,6 +460,7 @@ async fn reserved_claims_cannot_be_overridden_on_any_oidc_surface() {
                 code: SecretString::from(extract_code(&url)),
                 redirect_uri: REDIRECT_URI.into(),
                 code_verifier: SecretString::from(PKCE_VERIFIER),
+                resource: None,
             },
             &ClientAuth {
                 client_id: "app-1".into(),
@@ -562,6 +569,7 @@ async fn impersonated_session_propagates_act_claim_blocks_refresh_and_caps_ttl()
                 max_age: None,
                 max_age_malformed: false,
                 acr_values: None,
+                resource: None,
                 request_uri: None,
                 has_extra_par_params: false,
                 require_consent: false,
@@ -583,6 +591,7 @@ async fn impersonated_session_propagates_act_claim_blocks_refresh_and_caps_ttl()
                 code: SecretString::from(extract_code(&url)),
                 redirect_uri: REDIRECT_URI.into(),
                 code_verifier: SecretString::from(PKCE_VERIFIER),
+                resource: None,
             },
             &ClientAuth {
                 client_id: "conf-app".into(),
@@ -718,6 +727,9 @@ async fn rbac_enricher_skips_storage_when_client_preloaded_and_roles_not_request
         default_acr_values: Vec::new(),
         require_pushed_authorization_requests: false,
         allow_pat_introspection: false,
+        allowed_resources: Vec::new(),
+        dynamically_registered: false,
+        dcr_expires_at: None,
         created_at: now,
         updated_at: now,
     };

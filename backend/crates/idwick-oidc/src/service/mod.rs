@@ -72,6 +72,8 @@ pub struct DiscoveryDocument {
     pub introspection_endpoint: String,
     pub device_authorization_endpoint: String,
     pub pushed_authorization_request_endpoint: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub registration_endpoint: Option<String>,
     pub end_session_endpoint: String,
     pub require_pushed_authorization_requests: bool,
     pub response_types_supported: Vec<String>,
@@ -108,6 +110,8 @@ pub struct AuthorizeRequest {
     pub max_age_malformed: bool,
     /// Optional OIDC Core 1.0 space-separated `acr_values` parameter.
     pub acr_values: Option<String>,
+    /// Optional RFC 8707 Resource Indicator target URI.
+    pub resource: Option<String>,
     /// Optional RFC 9126 Pushed Authorization Request URI (`urn:ietf:params:oauth:request_uri:...`).
     pub request_uri: Option<String>,
     /// Set by the HTTP layer when any extra/overriding authorization query parameter (e.g.
@@ -133,6 +137,7 @@ pub struct ParRequest {
     pub max_age: Option<u64>,
     pub max_age_malformed: bool,
     pub acr_values: Option<String>,
+    pub resource: Option<String>,
     pub request_uri: Option<String>,
 }
 
@@ -180,18 +185,21 @@ pub struct AuthorizationCodeGrantRequest {
     pub code: SecretString,
     pub redirect_uri: String,
     pub code_verifier: SecretString,
+    pub resource: Option<String>,
 }
 
 /// Parameters for `POST /oauth/token` with `grant_type=refresh_token`.
 pub struct RefreshTokenGrantRequest {
     pub refresh_token: SecretString,
     pub scope: Option<String>,
+    pub resource: Option<String>,
 }
 
 /// Parameters for `POST /oauth/token` with `grant_type=client_credentials` (RFC 6749 §4.4).
 #[derive(Debug, Clone, Default)]
 pub struct ClientCredentialsGrantRequest {
     pub scope: Option<String>,
+    pub resource: Option<String>,
 }
 
 /// Standardized OAuth2 / OIDC token response payload.
@@ -383,6 +391,8 @@ struct ParRecord {
     prompt: Option<String>,
     max_age: Option<u64>,
     acr_values: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    resource: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
     expires_at: OffsetDateTime,
 }
@@ -396,6 +406,8 @@ struct AuthCodeRecord {
     client_id: String,
     redirect_uri: String,
     scopes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    resource: Option<String>,
     code_challenge: String,
     nonce: Option<String>,
     #[serde(with = "time::serde::rfc3339")]
@@ -422,6 +434,8 @@ struct ConsentChallengeRecord {
     client_name: String,
     redirect_uri: String,
     scopes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    resource: Option<String>,
     code_challenge: String,
     nonce: Option<String>,
     state: Option<String>,
@@ -503,9 +517,16 @@ impl OidcService {
         &self.events
     }
 
-    /// Builds the RFC 8414 / OIDC Discovery 1.0 metadata document for `cfg`.
+    /// Builds the RFC 8414 / OIDC Discovery 1.0 metadata document for `cfg` (with DCR omitted).
     #[must_use]
     pub fn discovery(&self, cfg: &OidcConfig) -> DiscoveryDocument {
+        self.discovery_with_dcr(cfg, false)
+    }
+
+    /// Builds the RFC 8414 / OIDC Discovery 1.0 metadata document for `cfg`, advertising
+    /// `registration_endpoint` only when `dcr_enabled` is `true`.
+    #[must_use]
+    pub fn discovery_with_dcr(&self, cfg: &OidcConfig, dcr_enabled: bool) -> DiscoveryDocument {
         DiscoveryDocument {
             issuer: cfg.issuer.clone(),
             authorization_endpoint: cfg.endpoint("/oauth/authorize"),
@@ -516,6 +537,7 @@ impl OidcService {
             introspection_endpoint: cfg.endpoint("/oauth/introspect"),
             device_authorization_endpoint: cfg.endpoint("/oauth/device_authorization"),
             pushed_authorization_request_endpoint: cfg.endpoint("/oauth/par"),
+            registration_endpoint: dcr_enabled.then(|| cfg.endpoint("/oauth/register")),
             end_session_endpoint: cfg.endpoint("/oauth/logout"),
             require_pushed_authorization_requests: cfg.require_pushed_authorization_requests,
             response_types_supported: vec!["code".to_owned()],
@@ -597,7 +619,7 @@ impl OidcService {
         .await?;
 
         // Reject machine-to-machine (client_credentials) access tokens on /oauth/userinfo.
-        if claims.client_id.as_deref() == Some(claims.sub.as_str()) && claims.aud == claims.sub {
+        if claims.client_id.as_deref() == Some(claims.sub.as_str()) {
             return Err(OidcError::InvalidToken(
                 "client_credentials access tokens are not valid for userinfo".into(),
             ));

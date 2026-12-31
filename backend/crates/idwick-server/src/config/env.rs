@@ -835,6 +835,34 @@ impl AppConfig {
                 .collect();
             figment = figment.merge(("pat.custom_scopes", scopes));
         }
+        if let Some(v) = non_empty_env("MCP_DCR_MODE") {
+            let parsed = v
+                .parse::<idwick_core::domain::DcrMode>()
+                .with_context(|| format!("invalid MCP_DCR_MODE value: '{v}'"))?;
+            figment = figment.merge(("mcp.dcr_mode", parsed.as_str()));
+        }
+        if let Some(v) = non_empty_env("MCP_DCR_MAX_ACTIVE_CLIENTS") {
+            let parsed = v
+                .parse::<u32>()
+                .with_context(|| format!("invalid MCP_DCR_MAX_ACTIVE_CLIENTS value: '{v}'"))?;
+            figment = figment.merge(("mcp.dcr_max_active_clients", parsed));
+        }
+        if let Some(v) = non_empty_env("MCP_DCR_IDLE_TTL_DAYS") {
+            let parsed = v
+                .parse::<u32>()
+                .with_context(|| format!("invalid MCP_DCR_IDLE_TTL_DAYS value: '{v}'"))?;
+            figment = figment.merge(("mcp.dcr_idle_ttl_days", parsed));
+        }
+        if let Some(v) = non_empty_env("MCP_DCR_RATE_LIMIT_PER_HOUR") {
+            let parsed = v
+                .parse::<u32>()
+                .with_context(|| format!("invalid MCP_DCR_RATE_LIMIT_PER_HOUR value: '{v}'"))?;
+            figment = figment.merge(("mcp.dcr_rate_limit_per_hour", parsed));
+        }
+        if let Some(v) = non_empty_env("MCP_PROTECTED_RESOURCE_METADATA_ENABLED") {
+            let parsed = parse_bool_env("MCP_PROTECTED_RESOURCE_METADATA_ENABLED", &v)?;
+            figment = figment.merge(("mcp.protected_resource_metadata_enabled", parsed));
+        }
 
         let mut config: Self = figment
             .extract()

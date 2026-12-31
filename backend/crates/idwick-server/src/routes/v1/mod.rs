@@ -1,4 +1,5 @@
 pub mod admin;
+pub mod admin_dcr;
 pub mod admin_email;
 pub mod admin_governance;
 pub mod admin_invites;
@@ -436,6 +437,14 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(
             "/api/v1/admin/clients/{client_id}/roles",
             get(admin_roles::list_client_roles),
+        )
+        .route(
+            "/api/v1/admin/dcr/tokens",
+            get(admin_dcr::list_dcr_tokens).post(admin_dcr::create_dcr_token),
+        )
+        .route(
+            "/api/v1/admin/dcr/tokens/{token_id}",
+            delete(admin_dcr::revoke_dcr_token),
         )
         .route(
             "/api/v1/admin/telegram-bots",

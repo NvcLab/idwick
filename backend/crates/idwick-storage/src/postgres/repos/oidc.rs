@@ -19,9 +19,10 @@ INSERT INTO oauth_clients (
     allowed_grants, signing_algorithm, is_public, backchannel_logout_uri,
     backchannel_logout_session_required, custom_claims_config,
     default_max_age_secs, default_acr_values, require_pushed_authorization_requests,
-    allow_pat_introspection, created_at, updated_at
+    allow_pat_introspection, allowed_resources, dynamically_registered, dcr_expires_at,
+    created_at, updated_at
 )
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
 ON CONFLICT (client_id) DO UPDATE SET
     name = EXCLUDED.name,
     client_secret_hash = EXCLUDED.client_secret_hash,
@@ -38,13 +39,17 @@ ON CONFLICT (client_id) DO UPDATE SET
     default_acr_values = EXCLUDED.default_acr_values,
     require_pushed_authorization_requests = EXCLUDED.require_pushed_authorization_requests,
     allow_pat_introspection = EXCLUDED.allow_pat_introspection,
+    allowed_resources = EXCLUDED.allowed_resources,
+    dynamically_registered = EXCLUDED.dynamically_registered,
+    dcr_expires_at = EXCLUDED.dcr_expires_at,
     updated_at = EXCLUDED.updated_at
 RETURNING
     client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris, allowed_scopes,
     allowed_grants, signing_algorithm, is_public, backchannel_logout_uri,
     backchannel_logout_session_required, custom_claims_config,
     default_max_age_secs, default_acr_values, require_pushed_authorization_requests,
-    allow_pat_introspection, created_at, updated_at
+    allow_pat_introspection, allowed_resources, dynamically_registered, dcr_expires_at,
+    created_at, updated_at
 "#;
 
 fn default_max_age_to_i32(secs: Option<u64>) -> Result<Option<i32>, CoreError> {
@@ -80,15 +85,17 @@ impl OAuthClientRepo for PostgresUnitOfWork {
                 allowed_scopes, allowed_grants, signing_algorithm, is_public,
                 backchannel_logout_uri, backchannel_logout_session_required, custom_claims_config,
                 default_max_age_secs, default_acr_values, require_pushed_authorization_requests,
-                allow_pat_introspection, created_at, updated_at
+                allow_pat_introspection, allowed_resources, dynamically_registered, dcr_expires_at,
+                created_at, updated_at
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
             RETURNING
                 client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris,
                 allowed_scopes, allowed_grants, signing_algorithm, is_public,
                 backchannel_logout_uri, backchannel_logout_session_required, custom_claims_config,
                 default_max_age_secs, default_acr_values, require_pushed_authorization_requests,
-                allow_pat_introspection, created_at, updated_at
+                allow_pat_introspection, allowed_resources, dynamically_registered, dcr_expires_at,
+                created_at, updated_at
             "#,
         )
         .bind(client.client_id.as_str())
@@ -107,6 +114,9 @@ impl OAuthClientRepo for PostgresUnitOfWork {
         .bind(&client.default_acr_values)
         .bind(client.require_pushed_authorization_requests)
         .bind(client.allow_pat_introspection)
+        .bind(&client.allowed_resources)
+        .bind(client.dynamically_registered)
+        .bind(client.dcr_expires_at)
         .bind(client.created_at)
         .bind(client.updated_at)
         .fetch_one(self.conn())
@@ -147,6 +157,9 @@ impl OAuthClientRepo for PostgresUnitOfWork {
             .bind(&client.default_acr_values)
             .bind(client.require_pushed_authorization_requests)
             .bind(client.allow_pat_introspection)
+            .bind(&client.allowed_resources)
+            .bind(client.dynamically_registered)
+            .bind(client.dcr_expires_at)
             .bind(client.created_at)
             .bind(client.updated_at)
             .fetch_one(self.conn())
@@ -189,14 +202,18 @@ impl OAuthClientRepo for PostgresUnitOfWork {
                 default_acr_values = $14,
                 require_pushed_authorization_requests = $15,
                 allow_pat_introspection = $16,
-                updated_at = $17
+                allowed_resources = $17,
+                dynamically_registered = $18,
+                dcr_expires_at = $19,
+                updated_at = $20
             WHERE client_id = $1
             RETURNING
                 client_id, name, client_secret_hash, redirect_uris, post_logout_redirect_uris,
                 allowed_scopes, allowed_grants, signing_algorithm, is_public,
                 backchannel_logout_uri, backchannel_logout_session_required, custom_claims_config,
                 default_max_age_secs, default_acr_values, require_pushed_authorization_requests,
-                allow_pat_introspection, created_at, updated_at
+                allow_pat_introspection, allowed_resources, dynamically_registered, dcr_expires_at,
+                created_at, updated_at
             "#,
         )
         .bind(client.client_id.as_str())
@@ -215,6 +232,9 @@ impl OAuthClientRepo for PostgresUnitOfWork {
         .bind(&client.default_acr_values)
         .bind(client.require_pushed_authorization_requests)
         .bind(client.allow_pat_introspection)
+        .bind(&client.allowed_resources)
+        .bind(client.dynamically_registered)
+        .bind(client.dcr_expires_at)
         .bind(client.updated_at)
         .fetch_optional(self.conn())
         .await
@@ -235,7 +255,8 @@ impl OAuthClientRepo for PostgresUnitOfWork {
                 allowed_scopes, allowed_grants, signing_algorithm, is_public,
                 backchannel_logout_uri, backchannel_logout_session_required, custom_claims_config,
                 default_max_age_secs, default_acr_values, require_pushed_authorization_requests,
-                allow_pat_introspection, created_at, updated_at
+                allow_pat_introspection, allowed_resources, dynamically_registered, dcr_expires_at,
+                created_at, updated_at
             FROM oauth_clients
             WHERE client_id = $1
             "#,
@@ -259,7 +280,8 @@ impl OAuthClientRepo for PostgresUnitOfWork {
                 allowed_scopes, allowed_grants, signing_algorithm, is_public,
                 backchannel_logout_uri, backchannel_logout_session_required, custom_claims_config,
                 default_max_age_secs, default_acr_values, require_pushed_authorization_requests,
-                allow_pat_introspection, created_at, updated_at
+                allow_pat_introspection, allowed_resources, dynamically_registered, dcr_expires_at,
+                created_at, updated_at
             FROM oauth_clients
             WHERE client_id = $1
             FOR UPDATE
@@ -281,7 +303,8 @@ impl OAuthClientRepo for PostgresUnitOfWork {
                 allowed_scopes, allowed_grants, signing_algorithm, is_public,
                 backchannel_logout_uri, backchannel_logout_session_required, custom_claims_config,
                 default_max_age_secs, default_acr_values, require_pushed_authorization_requests,
-                allow_pat_introspection, created_at, updated_at
+                allow_pat_introspection, allowed_resources, dynamically_registered, dcr_expires_at,
+                created_at, updated_at
             FROM oauth_clients
             ORDER BY client_id ASC
             "#,
@@ -299,6 +322,43 @@ impl OAuthClientRepo for PostgresUnitOfWork {
             .await
             .map_err(|err| map_sqlx_error(&err, "count_oauth_clients"))?;
         Ok(u64::try_from(count).unwrap_or(0))
+    }
+
+    async fn count_active_dcr_clients(&mut self, now: OffsetDateTime) -> Result<u64, CoreError> {
+        let count: i64 = sqlx::query_scalar(
+            r#"
+            SELECT COUNT(*) FROM oauth_clients
+            WHERE dynamically_registered = TRUE
+              AND (dcr_expires_at IS NULL OR dcr_expires_at > $1)
+            "#,
+        )
+        .bind(now)
+        .fetch_one(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "count_active_dcr_clients"))?;
+        Ok(u64::try_from(count).unwrap_or(0))
+    }
+
+    async fn touch_dcr_client_expiry(
+        &mut self,
+        client_id: &ClientId,
+        new_expires_at: OffsetDateTime,
+        now: OffsetDateTime,
+    ) -> Result<(), CoreError> {
+        sqlx::query(
+            r#"
+            UPDATE oauth_clients
+            SET dcr_expires_at = $2, updated_at = $3
+            WHERE client_id = $1 AND dynamically_registered = TRUE
+            "#,
+        )
+        .bind(client_id.as_str())
+        .bind(new_expires_at)
+        .bind(now)
+        .execute(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "touch_dcr_client_expiry"))?;
+        Ok(())
     }
 
     async fn delete_oauth_client(&mut self, client_id: &ClientId) -> Result<bool, CoreError> {
@@ -321,12 +381,12 @@ impl RefreshTokenRepo for PostgresUnitOfWork {
         let row = sqlx::query_as::<_, RefreshTokenRow>(
             r#"
             INSERT INTO refresh_tokens (
-                id, family_id, user_id, client_id, token_hash, scopes,
+                id, family_id, user_id, client_id, token_hash, scopes, resource,
                 expires_at, used_at, revoked_at, created_at
             )
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
             RETURNING
-                id, family_id, user_id, client_id, token_hash, scopes,
+                id, family_id, user_id, client_id, token_hash, scopes, resource,
                 expires_at, used_at, revoked_at, created_at
             "#,
         )
@@ -336,6 +396,7 @@ impl RefreshTokenRepo for PostgresUnitOfWork {
         .bind(token.client_id.as_str())
         .bind(token.token_hash.expose_secret())
         .bind(&token.scopes)
+        .bind(&token.resource)
         .bind(token.expires_at)
         .bind(token.used_at)
         .bind(token.revoked_at)
@@ -354,7 +415,7 @@ impl RefreshTokenRepo for PostgresUnitOfWork {
         let row = sqlx::query_as::<_, RefreshTokenRow>(
             r#"
             SELECT
-                id, family_id, user_id, client_id, token_hash, scopes,
+                id, family_id, user_id, client_id, token_hash, scopes, resource,
                 expires_at, used_at, revoked_at, created_at
             FROM refresh_tokens
             WHERE token_hash = $1
@@ -382,7 +443,7 @@ impl RefreshTokenRepo for PostgresUnitOfWork {
               AND revoked_at IS NULL
               AND expires_at > $2
             RETURNING
-                id, family_id, user_id, client_id, token_hash, scopes,
+                id, family_id, user_id, client_id, token_hash, scopes, resource,
                 expires_at, used_at, revoked_at, created_at
             "#,
         )

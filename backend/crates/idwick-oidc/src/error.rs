@@ -19,6 +19,9 @@ pub enum OidcError {
     #[error("invalid_scope: {0}")]
     InvalidScope(String),
 
+    #[error("invalid_target: {0}")]
+    InvalidTarget(String),
+
     #[error("invalid_client: {0}")]
     InvalidClient(String),
 
@@ -63,6 +66,7 @@ impl OidcError {
             Self::AccessDenied(_) => "access_denied",
             Self::UnsupportedResponseType(_) => "unsupported_response_type",
             Self::InvalidScope(_) => "invalid_scope",
+            Self::InvalidTarget(_) => "invalid_target",
             Self::InvalidClient(_) => "invalid_client",
             Self::InvalidGrant(_) => "invalid_grant",
             Self::UnsupportedGrantType(_) => "unsupported_grant_type",
@@ -86,6 +90,7 @@ impl OidcError {
             | Self::AccessDenied(msg)
             | Self::UnsupportedResponseType(msg)
             | Self::InvalidScope(msg)
+            | Self::InvalidTarget(msg)
             | Self::InvalidClient(msg)
             | Self::InvalidGrant(msg)
             | Self::UnsupportedGrantType(msg)

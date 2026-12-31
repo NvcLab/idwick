@@ -90,6 +90,7 @@ fn map_oidc_error(err: &OidcError) -> Response {
         | OidcError::UnauthorizedClient(_)
         | OidcError::UnsupportedResponseType(_)
         | OidcError::InvalidScope(_)
+        | OidcError::InvalidTarget(_)
         | OidcError::InvalidGrant(_)
         | OidcError::UnsupportedGrantType(_)
         | OidcError::AuthorizationPending(_)
@@ -304,9 +305,14 @@ fn extract_bearer_token(headers: &HeaderMap) -> Result<SecretString, OidcError> 
     Ok(SecretString::from(token.to_owned()))
 }
 
-fn discovery_response(state: &AppState, request_headers: &HeaderMap) -> Response {
+async fn discovery_response(state: &AppState, request_headers: &HeaderMap) -> Response {
     let runtime = state.runtime_config.load();
-    let doc = state.oidc.discovery(&runtime.oidc);
+    let dcr_enabled =
+        match crate::http::registration::resolve_effective_registration_policy(state).await {
+            Ok(policy) => policy.mcp_dcr_mode.is_enabled(),
+            Err(_) => runtime.mcp.dcr_mode.is_enabled(),
+        };
+    let doc = state.oidc.discovery_with_dcr(&runtime.oidc, dcr_enabled);
     let serialized = match serde_json::to_string(&doc) {
         Ok(json) => json,
         Err(err) => {
@@ -355,7 +361,7 @@ fn discovery_response(state: &AppState, request_headers: &HeaderMap) -> Response
 
 /// `GET /.well-known/openid-configuration` (OIDC Discovery 1.0)
 pub async fn discovery(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    discovery_response(&state, &headers)
+    discovery_response(&state, &headers).await
 }
 
 /// `GET /.well-known/oauth-authorization-server` (RFC 8414 OAuth 2.0 Authorization Server Metadata)
@@ -363,7 +369,55 @@ pub async fn oauth_authorization_server_metadata(
     State(state): State<AppState>,
     headers: HeaderMap,
 ) -> Response {
-    discovery_response(&state, &headers)
+    discovery_response(&state, &headers).await
+}
+
+/// RFC 9728 OAuth 2.0 Protected Resource Metadata document.
+#[derive(Debug, Clone, Serialize)]
+pub struct ProtectedResourceMetadataDocument {
+    pub resource: String,
+    pub authorization_servers: Vec<String>,
+    pub bearer_methods_supported: Vec<String>,
+    pub scopes_supported: Vec<String>,
+    pub jwks_uri: String,
+}
+
+/// `GET /.well-known/oauth-protected-resource` (RFC 9728 Protected Resource Metadata)
+pub async fn oauth_protected_resource_metadata(State(state): State<AppState>) -> Response {
+    let runtime = state.runtime_config.load();
+    let enabled =
+        match crate::http::registration::resolve_effective_registration_policy(&state).await {
+            Ok(policy) => policy.mcp_protected_resource_metadata_enabled,
+            Err(_) => runtime.mcp.protected_resource_metadata_enabled,
+        };
+    if !enabled {
+        return oauth2_error_response(
+            StatusCode::NOT_FOUND,
+            "not_found",
+            "protected resource metadata is disabled",
+        );
+    }
+
+    let doc = ProtectedResourceMetadataDocument {
+        resource: runtime.oidc.issuer.clone(),
+        authorization_servers: vec![runtime.oidc.issuer.clone()],
+        bearer_methods_supported: vec!["header".to_owned()],
+        scopes_supported: vec![
+            "openid".to_owned(),
+            "profile".to_owned(),
+            "email".to_owned(),
+            "roles".to_owned(),
+            "offline_access".to_owned(),
+        ],
+        jwks_uri: runtime.oidc.endpoint("/.well-known/jwks.json"),
+    };
+
+    let mut response = (StatusCode::OK, Json(doc)).into_response();
+    response.headers_mut().insert(
+        CACHE_CONTROL,
+        HeaderValue::from_static(DISCOVERY_CACHE_CONTROL),
+    );
+    response
 }
 
 #[derive(Deserialize)]
@@ -383,6 +437,7 @@ pub struct ParForm {
     pub prompt: Option<String>,
     pub max_age: Option<String>,
     pub acr_values: Option<String>,
+    pub resource: Option<String>,
     pub request_uri: Option<String>,
 }
 
@@ -444,6 +499,7 @@ pub async fn pushed_authorization_request(
                 max_age,
                 max_age_malformed,
                 acr_values: payload.acr_values,
+                resource: payload.resource,
                 request_uri: payload.request_uri,
             },
         )
@@ -545,6 +601,7 @@ pub async fn authorize(
         max_age,
         max_age_malformed,
         acr_values: params.acr_values,
+        resource: params.resource,
         request_uri: params.request_uri,
         has_extra_par_params,
         require_consent: runtime.serve_ui,
@@ -700,6 +757,7 @@ pub struct TokenForm {
     pub refresh_token: Option<String>,
     pub device_code: Option<String>,
     pub scope: Option<String>,
+    pub resource: Option<String>,
     pub client_id: Option<String>,
     pub client_secret: Option<String>,
 }
@@ -786,6 +844,7 @@ pub async fn token(
                         code: SecretString::from(code),
                         redirect_uri,
                         code_verifier: SecretString::from(code_verifier),
+                        resource: payload.resource,
                     },
                     &client_auth,
                     &ctx,
@@ -810,6 +869,7 @@ pub async fn token(
                     RefreshTokenGrantRequest {
                         refresh_token: SecretString::from(refresh_token),
                         scope: payload.scope,
+                        resource: payload.resource,
                     },
                     &client_auth,
                     &ctx,
@@ -824,6 +884,7 @@ pub async fn token(
                     &client_auth,
                     ClientCredentialsGrantRequest {
                         scope: payload.scope,
+                        resource: payload.resource,
                     },
                     &ctx,
                 )

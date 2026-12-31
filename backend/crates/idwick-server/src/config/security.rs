@@ -262,6 +262,90 @@ pub fn validate_pat_config(cfg: &PatServerConfig) -> anyhow::Result<PatRuntimeCo
     })
 }
 
+fn default_mcp_dcr_max_active_clients() -> u32 {
+    idwick_core::domain::DEFAULT_DCR_MAX_ACTIVE_CLIENTS
+}
+
+fn default_mcp_dcr_idle_ttl_days() -> u32 {
+    idwick_core::domain::DEFAULT_DCR_IDLE_TTL_DAYS
+}
+
+fn default_mcp_dcr_rate_limit_per_hour() -> u32 {
+    idwick_core::domain::DEFAULT_DCR_RATE_LIMIT_PER_HOUR
+}
+
+/// Declarative YAML/env defaults for MCP OAuth 2.1 & Guarded DCR (`mcp.*` / `MCP_*`).
+///
+/// May be overridden at runtime via `governance_settings` (`/admin/settings`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct McpServerConfig {
+    #[serde(default)]
+    pub dcr_mode: idwick_core::domain::DcrMode,
+    #[serde(default = "default_mcp_dcr_max_active_clients")]
+    pub dcr_max_active_clients: u32,
+    #[serde(default = "default_mcp_dcr_idle_ttl_days")]
+    pub dcr_idle_ttl_days: u32,
+    #[serde(default = "default_mcp_dcr_rate_limit_per_hour")]
+    pub dcr_rate_limit_per_hour: u32,
+    #[serde(default = "default_true")]
+    pub protected_resource_metadata_enabled: bool,
+}
+
+impl Default for McpServerConfig {
+    fn default() -> Self {
+        Self {
+            dcr_mode: idwick_core::domain::DcrMode::Disabled,
+            dcr_max_active_clients: default_mcp_dcr_max_active_clients(),
+            dcr_idle_ttl_days: default_mcp_dcr_idle_ttl_days(),
+            dcr_rate_limit_per_hour: default_mcp_dcr_rate_limit_per_hour(),
+            protected_resource_metadata_enabled:
+                idwick_core::domain::DEFAULT_MCP_PROTECTED_RESOURCE_METADATA_ENABLED,
+        }
+    }
+}
+
+/// Validated hot-reloadable MCP / DCR defaults stored in `RuntimeConfig`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpRuntimeConfig {
+    pub dcr_mode: idwick_core::domain::DcrMode,
+    pub dcr_max_active_clients: u32,
+    pub dcr_idle_ttl_days: u32,
+    pub dcr_rate_limit_per_hour: u32,
+    pub protected_resource_metadata_enabled: bool,
+}
+
+impl Default for McpRuntimeConfig {
+    fn default() -> Self {
+        Self {
+            dcr_mode: idwick_core::domain::DcrMode::Disabled,
+            dcr_max_active_clients: default_mcp_dcr_max_active_clients(),
+            dcr_idle_ttl_days: default_mcp_dcr_idle_ttl_days(),
+            dcr_rate_limit_per_hour: default_mcp_dcr_rate_limit_per_hour(),
+            protected_resource_metadata_enabled:
+                idwick_core::domain::DEFAULT_MCP_PROTECTED_RESOURCE_METADATA_ENABLED,
+        }
+    }
+}
+
+/// Validates declarative `mcp.*` configuration.
+pub fn validate_mcp_config(cfg: &McpServerConfig) -> anyhow::Result<McpRuntimeConfig> {
+    let dcr_max_active_clients =
+        idwick_core::domain::validate_dcr_max_active_clients(cfg.dcr_max_active_clients)
+            .map_err(|err| anyhow::anyhow!("invalid mcp.dcr_max_active_clients: {err}"))?;
+    let dcr_idle_ttl_days = idwick_core::domain::validate_dcr_idle_ttl_days(cfg.dcr_idle_ttl_days)
+        .map_err(|err| anyhow::anyhow!("invalid mcp.dcr_idle_ttl_days: {err}"))?;
+    let dcr_rate_limit_per_hour =
+        idwick_core::domain::validate_dcr_rate_limit_per_hour(cfg.dcr_rate_limit_per_hour)
+            .map_err(|err| anyhow::anyhow!("invalid mcp.dcr_rate_limit_per_hour: {err}"))?;
+    Ok(McpRuntimeConfig {
+        dcr_mode: cfg.dcr_mode,
+        dcr_max_active_clients,
+        dcr_idle_ttl_days,
+        dcr_rate_limit_per_hour,
+        protected_resource_metadata_enabled: cfg.protected_resource_metadata_enabled,
+    })
+}
+
 fn default_outbound_connect_timeout_secs() -> u64 {
     3
 }

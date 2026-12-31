@@ -20,16 +20,20 @@ use anyhow::Context;
 use idwick_core::ExposeSecret;
 use idwick_core::clock::Clock;
 use idwick_core::domain::{
-    AccountDeletionMode, AuditLogEntry, CustomClaimsConfig, DEFAULT_OAUTH_GRANTS,
-    DEFAULT_PAT_MAX_ACTIVE_PER_USER, DEFAULT_PAT_MAX_TTL_DAYS, GRANT_AUTHORIZATION_CODE,
+    AccountDeletionMode, AuditLogEntry, CustomClaimsConfig, DEFAULT_DCR_IDLE_TTL_DAYS,
+    DEFAULT_DCR_MAX_ACTIVE_CLIENTS, DEFAULT_DCR_RATE_LIMIT_PER_HOUR,
+    DEFAULT_MCP_PROTECTED_RESOURCE_METADATA_ENABLED, DEFAULT_OAUTH_GRANTS,
+    DEFAULT_PAT_MAX_ACTIVE_PER_USER, DEFAULT_PAT_MAX_TTL_DAYS, DcrMode, GRANT_AUTHORIZATION_CODE,
     GRANT_CLIENT_CREDENTIALS, OAuthClient, RegistrationMode, SUPPORTED_OAUTH_GRANTS,
     SigningAlgorithm, SmtpTlsMode, StoredEmailSmtpConfig, StoredGovernanceSettings,
     WebhookEndpoint, normalize_allowed_email_domains, normalize_and_validate_email,
-    normalize_and_validate_pat_custom_scopes, validate_custom_claims_config,
-    validate_default_acr_values, validate_default_max_age_secs, validate_pat_max_active_per_user,
-    validate_pat_max_ttl_days, validate_privacy_deletion_grace_period_days,
-    validate_security_alerts_cooldown_secs, validate_security_alerts_revoke_link_ttl_secs,
-    validate_sensitive_action_max_age_secs, validate_webhook_events,
+    normalize_and_validate_pat_custom_scopes, validate_allowed_resources,
+    validate_custom_claims_config, validate_dcr_idle_ttl_days, validate_dcr_max_active_clients,
+    validate_dcr_rate_limit_per_hour, validate_default_acr_values, validate_default_max_age_secs,
+    validate_pat_max_active_per_user, validate_pat_max_ttl_days,
+    validate_privacy_deletion_grace_period_days, validate_security_alerts_cooldown_secs,
+    validate_security_alerts_revoke_link_ttl_secs, validate_sensitive_action_max_age_secs,
+    validate_webhook_events,
 };
 use idwick_core::ids::{AuditLogId, ClientId, WebhookEndpointId};
 use idwick_core::ports::{KeyCipher, Storage};
@@ -121,6 +125,8 @@ pub struct ExportedOAuthClient {
     pub require_pushed_authorization_requests: bool,
     #[serde(default)]
     pub allow_pat_introspection: bool,
+    #[serde(default)]
+    pub allowed_resources: Vec<String>,
     /// Import-only environment variable name containing a client secret for newly created
     /// confidential clients (NEVER exported).
     #[serde(default, skip_serializing)]
@@ -153,6 +159,16 @@ pub struct ExportedGovernanceSettings {
     pub pat_allow_non_expiring: bool,
     #[serde(default)]
     pub pat_custom_scopes: Vec<String>,
+    #[serde(default)]
+    pub mcp_dcr_mode: DcrMode,
+    #[serde(default = "default_mcp_dcr_max_active_clients")]
+    pub mcp_dcr_max_active_clients: u32,
+    #[serde(default = "default_mcp_dcr_idle_ttl_days")]
+    pub mcp_dcr_idle_ttl_days: u32,
+    #[serde(default = "default_mcp_dcr_rate_limit_per_hour")]
+    pub mcp_dcr_rate_limit_per_hour: u32,
+    #[serde(default = "default_mcp_protected_resource_metadata_enabled")]
+    pub mcp_protected_resource_metadata_enabled: bool,
 }
 
 const fn default_pat_max_active_per_user() -> u32 {
@@ -161,6 +177,22 @@ const fn default_pat_max_active_per_user() -> u32 {
 
 const fn default_pat_max_ttl_days() -> u32 {
     DEFAULT_PAT_MAX_TTL_DAYS
+}
+
+const fn default_mcp_dcr_max_active_clients() -> u32 {
+    DEFAULT_DCR_MAX_ACTIVE_CLIENTS
+}
+
+const fn default_mcp_dcr_idle_ttl_days() -> u32 {
+    DEFAULT_DCR_IDLE_TTL_DAYS
+}
+
+const fn default_mcp_dcr_rate_limit_per_hour() -> u32 {
+    DEFAULT_DCR_RATE_LIMIT_PER_HOUR
+}
+
+const fn default_mcp_protected_resource_metadata_enabled() -> bool {
+    DEFAULT_MCP_PROTECTED_RESOURCE_METADATA_ENABLED
 }
 
 /// Non-secret SMTP metadata for declarative export/import.
@@ -341,6 +373,7 @@ impl From<&OAuthClient> for ExportedOAuthClient {
             default_acr_values: c.default_acr_values.clone(),
             require_pushed_authorization_requests: c.require_pushed_authorization_requests,
             allow_pat_introspection: c.allow_pat_introspection,
+            allowed_resources: c.allowed_resources.clone(),
             client_secret_env: None,
         }
     }
@@ -364,6 +397,11 @@ impl From<&StoredGovernanceSettings> for ExportedGovernanceSettings {
             pat_max_ttl_days: g.pat_max_ttl_days,
             pat_allow_non_expiring: g.pat_allow_non_expiring,
             pat_custom_scopes: g.pat_custom_scopes.clone(),
+            mcp_dcr_mode: g.mcp_dcr_mode,
+            mcp_dcr_max_active_clients: g.mcp_dcr_max_active_clients,
+            mcp_dcr_idle_ttl_days: g.mcp_dcr_idle_ttl_days,
+            mcp_dcr_rate_limit_per_hour: g.mcp_dcr_rate_limit_per_hour,
+            mcp_protected_resource_metadata_enabled: g.mcp_protected_resource_metadata_enabled,
         }
     }
 }
@@ -540,6 +578,7 @@ struct ValidatedClientSpec {
     default_acr_values: Vec<String>,
     require_pushed_authorization_requests: bool,
     allow_pat_introspection: bool,
+    allowed_resources: Vec<String>,
     client_secret_env: Option<String>,
 }
 
@@ -796,6 +835,13 @@ fn validate_clients(
                 client_id.as_str()
             );
         }
+        let allowed_resources =
+            validate_allowed_resources(&raw.allowed_resources).map_err(|err| {
+                anyhow::anyhow!(
+                    "oauth client '{}' invalid allowed_resources: {err}",
+                    client_id.as_str()
+                )
+            })?;
 
         let client_secret_env = match raw.client_secret_env.as_deref() {
             Some(var) if raw.is_public => {
@@ -827,6 +873,7 @@ fn validate_clients(
             default_acr_values,
             require_pushed_authorization_requests: raw.require_pushed_authorization_requests,
             allow_pat_introspection: raw.allow_pat_introspection,
+            allowed_resources,
             client_secret_env,
         });
     }
@@ -857,6 +904,14 @@ fn validate_governance(
         .map_err(|err| anyhow::anyhow!("governance_settings: {err}"))?;
     let pat_custom_scopes = normalize_and_validate_pat_custom_scopes(&raw.pat_custom_scopes)
         .map_err(|err| anyhow::anyhow!("governance_settings: {err}"))?;
+    let mcp_dcr_max_active_clients =
+        validate_dcr_max_active_clients(raw.mcp_dcr_max_active_clients)
+            .map_err(|err| anyhow::anyhow!("governance_settings: {err}"))?;
+    let mcp_dcr_idle_ttl_days = validate_dcr_idle_ttl_days(raw.mcp_dcr_idle_ttl_days)
+        .map_err(|err| anyhow::anyhow!("governance_settings: {err}"))?;
+    let mcp_dcr_rate_limit_per_hour =
+        validate_dcr_rate_limit_per_hour(raw.mcp_dcr_rate_limit_per_hour)
+            .map_err(|err| anyhow::anyhow!("governance_settings: {err}"))?;
 
     Ok(ExportedGovernanceSettings {
         registration_mode: raw.registration_mode,
@@ -874,6 +929,11 @@ fn validate_governance(
         pat_max_ttl_days,
         pat_allow_non_expiring: raw.pat_allow_non_expiring,
         pat_custom_scopes,
+        mcp_dcr_mode: raw.mcp_dcr_mode,
+        mcp_dcr_max_active_clients,
+        mcp_dcr_idle_ttl_days,
+        mcp_dcr_rate_limit_per_hour,
+        mcp_protected_resource_metadata_enabled: raw.mcp_protected_resource_metadata_enabled,
     })
 }
 
@@ -999,6 +1059,7 @@ fn client_metadata_matches(existing: &OAuthClient, spec: &ValidatedClientSpec) -
         && existing.require_pushed_authorization_requests
             == spec.require_pushed_authorization_requests
         && existing.allow_pat_introspection == spec.allow_pat_introspection
+        && existing.allowed_resources == spec.allowed_resources
 }
 
 fn governance_matches(
@@ -1022,6 +1083,12 @@ fn governance_matches(
         && existing.pat_max_ttl_days == spec.pat_max_ttl_days
         && existing.pat_allow_non_expiring == spec.pat_allow_non_expiring
         && existing.pat_custom_scopes == spec.pat_custom_scopes
+        && existing.mcp_dcr_mode == spec.mcp_dcr_mode
+        && existing.mcp_dcr_max_active_clients == spec.mcp_dcr_max_active_clients
+        && existing.mcp_dcr_idle_ttl_days == spec.mcp_dcr_idle_ttl_days
+        && existing.mcp_dcr_rate_limit_per_hour == spec.mcp_dcr_rate_limit_per_hour
+        && existing.mcp_protected_resource_metadata_enabled
+            == spec.mcp_protected_resource_metadata_enabled
 }
 
 fn smtp_metadata_matches(existing: &StoredEmailSmtpConfig, spec: &ValidatedSmtpSpec) -> bool {
@@ -1406,6 +1473,9 @@ where
                     require_pushed_authorization_requests: spec
                         .require_pushed_authorization_requests,
                     allow_pat_introspection: spec.allow_pat_introspection,
+                    allowed_resources: spec.allowed_resources.clone(),
+                    dynamically_registered: prev.dynamically_registered,
+                    dcr_expires_at: prev.dcr_expires_at,
                     created_at: prev.created_at,
                     updated_at: now,
                 };
@@ -1447,6 +1517,9 @@ where
                     require_pushed_authorization_requests: spec
                         .require_pushed_authorization_requests,
                     allow_pat_introspection: spec.allow_pat_introspection,
+                    allowed_resources: spec.allowed_resources.clone(),
+                    dynamically_registered: false,
+                    dcr_expires_at: None,
                     created_at: now,
                     updated_at: now,
                 };
@@ -1484,6 +1557,11 @@ where
             pat_max_ttl_days: gov.pat_max_ttl_days,
             pat_allow_non_expiring: gov.pat_allow_non_expiring,
             pat_custom_scopes: gov.pat_custom_scopes.clone(),
+            mcp_dcr_mode: gov.mcp_dcr_mode,
+            mcp_dcr_max_active_clients: gov.mcp_dcr_max_active_clients,
+            mcp_dcr_idle_ttl_days: gov.mcp_dcr_idle_ttl_days,
+            mcp_dcr_rate_limit_per_hour: gov.mcp_dcr_rate_limit_per_hour,
+            mcp_protected_resource_metadata_enabled: gov.mcp_protected_resource_metadata_enabled,
             updated_at: now,
         };
         tx.upsert_governance_settings(&stored)

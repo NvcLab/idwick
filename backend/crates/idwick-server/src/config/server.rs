@@ -499,6 +499,8 @@ pub struct DeclarativeOAuthClientConfig {
     pub require_pushed_authorization_requests: bool,
     #[serde(default)]
     pub allow_pat_introspection: bool,
+    #[serde(default)]
+    pub allowed_resources: Vec<String>,
 }
 
 impl DeclarativeOAuthClientConfig {
@@ -651,6 +653,15 @@ impl DeclarativeOAuthClientConfig {
                         id.as_str()
                     )
                 })?;
+        let allowed_resources = idwick_core::domain::validate_allowed_resources(
+            &self.allowed_resources,
+        )
+        .with_context(|| {
+            format!(
+                "invalid allowed_resources for oauth client '{}'",
+                id.as_str()
+            )
+        })?;
 
         Ok(OAuthClient {
             client_id: id,
@@ -669,6 +680,9 @@ impl DeclarativeOAuthClientConfig {
             default_acr_values,
             require_pushed_authorization_requests: self.require_pushed_authorization_requests,
             allow_pat_introspection: self.allow_pat_introspection,
+            allowed_resources,
+            dynamically_registered: false,
+            dcr_expires_at: None,
             created_at: now,
             updated_at: now,
         })

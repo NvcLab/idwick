@@ -518,6 +518,9 @@ async fn one_click_revoke_is_prefetch_safe_triggers_sse_and_bcl_and_blocks_repla
             default_acr_values: vec![],
             require_pushed_authorization_requests: false,
             allow_pat_introspection: false,
+            allowed_resources: Vec::new(),
+            dynamically_registered: false,
+            dcr_expires_at: None,
             created_at: now,
             updated_at: now,
         })
@@ -696,6 +699,7 @@ async fn one_click_revoke_is_prefetch_safe_triggers_sse_and_bcl_and_blocks_repla
             client_id: client_id.clone(),
             token_hash: SecretString::from(sha256_hex("rt-test-123")),
             scopes: vec!["openid".to_owned(), "offline_access".to_owned()],
+            resource: None,
             expires_at: h.clock.now() + Duration::days(7),
             used_at: None,
             revoked_at: None,

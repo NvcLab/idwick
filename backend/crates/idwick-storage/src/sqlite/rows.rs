@@ -2,17 +2,17 @@ use std::str::FromStr;
 
 use idwick_core::CoreError;
 use idwick_core::domain::{
-    AccountDeletionMode, AuditLogEntry, ClientRoleAssignment, CustomClaimsConfig, OAuthClient,
-    OidcClientSession, OutboxEvent, OutboxStatus, RefreshToken, RegistrationInvite,
-    RegistrationInviteRedemption, RegistrationMode, Session, SigningAlgorithm, SigningKey,
-    SigningKeyStatus, SmtpTlsMode, StoredEmailSmtpConfig, StoredGovernanceSettings, TelegramBot,
-    User, UserAccountStatus, UserAlertPreferences, UserCredential, UserIdentity, UserKnownDevice,
-    UserMfaSettings, UserRole, WebhookEndpoint,
+    AccountDeletionMode, AuditLogEntry, ClientRoleAssignment, CustomClaimsConfig,
+    DcrInitialAccessToken, DcrMode, OAuthClient, OidcClientSession, OutboxEvent, OutboxStatus,
+    RefreshToken, RegistrationInvite, RegistrationInviteRedemption, RegistrationMode, Session,
+    SigningAlgorithm, SigningKey, SigningKeyStatus, SmtpTlsMode, StoredEmailSmtpConfig,
+    StoredGovernanceSettings, TelegramBot, User, UserAccountStatus, UserAlertPreferences,
+    UserCredential, UserIdentity, UserKnownDevice, UserMfaSettings, UserRole, WebhookEndpoint,
 };
 use idwick_core::ids::{
-    AuditLogId, ClientId, ClientSessionId, CredentialId, IdentityId, InviteId, InviteRedemptionId,
-    KeyId, KnownDeviceId, OutboxEventId, RefreshTokenId, SessionId, TelegramBotId, TokenFamilyId,
-    UserId, WebhookEndpointId,
+    AuditLogId, ClientId, ClientSessionId, CredentialId, DcrInitialAccessTokenId, IdentityId,
+    InviteId, InviteRedemptionId, KeyId, KnownDeviceId, OutboxEventId, RefreshTokenId, SessionId,
+    TelegramBotId, TokenFamilyId, UserId, WebhookEndpointId,
 };
 use idwick_core::secrets::{SecretBox, SecretString};
 use serde::Serialize;
@@ -257,6 +257,9 @@ pub(crate) struct OAuthClientRow {
     pub default_acr_values: String,
     pub require_pushed_authorization_requests: bool,
     pub allow_pat_introspection: bool,
+    pub allowed_resources: String,
+    pub dynamically_registered: bool,
+    pub dcr_expires_at: Option<i64>,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -295,6 +298,9 @@ impl TryFrom<OAuthClientRow> for OAuthClient {
             default_acr_values: decode_json(&row.default_acr_values)?,
             require_pushed_authorization_requests: row.require_pushed_authorization_requests,
             allow_pat_introspection: row.allow_pat_introspection,
+            allowed_resources: decode_json(&row.allowed_resources)?,
+            dynamically_registered: row.dynamically_registered,
+            dcr_expires_at: from_db_ts_opt(row.dcr_expires_at)?,
             created_at: from_db_ts(row.created_at)?,
             updated_at: from_db_ts(row.updated_at)?,
         })
@@ -461,6 +467,7 @@ pub(crate) struct RefreshTokenRow {
     pub client_id: String,
     pub token_hash: String,
     pub scopes: String,
+    pub resource: Option<String>,
     pub expires_at: i64,
     pub used_at: Option<i64>,
     pub revoked_at: Option<i64>,
@@ -478,6 +485,7 @@ impl TryFrom<RefreshTokenRow> for RefreshToken {
             client_id: ClientId::new(row.client_id)?,
             token_hash: SecretString::from(row.token_hash),
             scopes: decode_json(&row.scopes)?,
+            resource: row.resource,
             expires_at: from_db_ts(row.expires_at)?,
             used_at: from_db_ts_opt(row.used_at)?,
             revoked_at: from_db_ts_opt(row.revoked_at)?,
@@ -762,6 +770,11 @@ pub(crate) struct GovernanceSettingsRow {
     pub pat_max_ttl_days: i64,
     pub pat_allow_non_expiring: bool,
     pub pat_custom_scopes: String,
+    pub mcp_dcr_mode: String,
+    pub mcp_dcr_max_active_clients: i64,
+    pub mcp_dcr_idle_ttl_days: i64,
+    pub mcp_dcr_rate_limit_per_hour: i64,
+    pub mcp_protected_resource_metadata_enabled: bool,
     pub updated_at: i64,
 }
 
@@ -799,6 +812,21 @@ impl TryFrom<GovernanceSettingsRow> for StoredGovernanceSettings {
         let pat_max_ttl_days = u32::try_from(row.pat_max_ttl_days).map_err(|_| {
             CoreError::Storage("governance_settings.pat_max_ttl_days is negative".into())
         })?;
+        let mcp_dcr_max_active_clients =
+            u32::try_from(row.mcp_dcr_max_active_clients).map_err(|_| {
+                CoreError::Storage(
+                    "governance_settings.mcp_dcr_max_active_clients is negative".into(),
+                )
+            })?;
+        let mcp_dcr_idle_ttl_days = u32::try_from(row.mcp_dcr_idle_ttl_days).map_err(|_| {
+            CoreError::Storage("governance_settings.mcp_dcr_idle_ttl_days is negative".into())
+        })?;
+        let mcp_dcr_rate_limit_per_hour =
+            u32::try_from(row.mcp_dcr_rate_limit_per_hour).map_err(|_| {
+                CoreError::Storage(
+                    "governance_settings.mcp_dcr_rate_limit_per_hour is negative".into(),
+                )
+            })?;
         Ok(Self {
             registration_mode: RegistrationMode::from_str(&row.registration_mode)?,
             allowed_email_domains: decode_json(&row.allowed_email_domains)?,
@@ -817,7 +845,58 @@ impl TryFrom<GovernanceSettingsRow> for StoredGovernanceSettings {
             pat_max_ttl_days,
             pat_allow_non_expiring: row.pat_allow_non_expiring,
             pat_custom_scopes: decode_json(&row.pat_custom_scopes)?,
+            mcp_dcr_mode: DcrMode::from_str(&row.mcp_dcr_mode)?,
+            mcp_dcr_max_active_clients,
+            mcp_dcr_idle_ttl_days,
+            mcp_dcr_rate_limit_per_hour,
+            mcp_protected_resource_metadata_enabled: row.mcp_protected_resource_metadata_enabled,
             updated_at: from_db_ts(row.updated_at)?,
+        })
+    }
+}
+
+#[derive(FromRow)]
+pub(crate) struct DcrInitialAccessTokenRow {
+    pub id: String,
+    pub name: String,
+    pub token_prefix: String,
+    pub token_hash: String,
+    pub created_by: Option<String>,
+    pub max_uses: Option<i64>,
+    pub uses_count: i64,
+    pub expires_at: Option<i64>,
+    pub revoked_at: Option<i64>,
+    pub created_at: i64,
+    pub last_used_at: Option<i64>,
+}
+
+impl TryFrom<DcrInitialAccessTokenRow> for DcrInitialAccessToken {
+    type Error = CoreError;
+
+    fn try_from(row: DcrInitialAccessTokenRow) -> Result<Self, Self::Error> {
+        let max_uses = row
+            .max_uses
+            .map(|v| {
+                i32::try_from(v).map_err(|_| {
+                    CoreError::Storage("dcr_initial_access_tokens.max_uses out of range".into())
+                })
+            })
+            .transpose()?;
+        let uses_count = i32::try_from(row.uses_count).map_err(|_| {
+            CoreError::Storage("dcr_initial_access_tokens.uses_count out of range".into())
+        })?;
+        Ok(Self {
+            id: DcrInitialAccessTokenId::from_uuid(parse_uuid(&row.id)?),
+            name: row.name,
+            token_prefix: row.token_prefix,
+            token_hash: SecretString::from(row.token_hash),
+            created_by: parse_uuid_opt(row.created_by)?.map(UserId::from_uuid),
+            max_uses,
+            uses_count,
+            expires_at: from_db_ts_opt(row.expires_at)?,
+            revoked_at: from_db_ts_opt(row.revoked_at)?,
+            created_at: from_db_ts(row.created_at)?,
+            last_used_at: from_db_ts_opt(row.last_used_at)?,
         })
     }
 }

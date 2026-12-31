@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Bell,
+  Cpu,
   Database,
   KeyRound,
   Loader2,
@@ -21,6 +22,7 @@ import {
   type AdminGovernanceSettingsResponse,
 } from '@/api/generated'
 import { PageSkeleton } from '@/components/feedback/PageSkeleton'
+import { McpDcrSettingsSection } from '@/features/admin/settings/McpDcrSettingsSection'
 import { PageHeader } from '@/components/layout/PagePrimitives'
 import { ProblemAlert } from '@/components/ProblemAlert'
 import {
@@ -1330,6 +1332,10 @@ export function AdminSettingsPage() {
             <KeyRound className="size-3.5" aria-hidden="true" />
             {t('admin.settings.tabs.pat')}
           </TabsTrigger>
+          <TabsTrigger value="mcp">
+            <Cpu className="size-3.5" aria-hidden="true" />
+            {t('admin.settings.tabs.mcp')}
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="registration" className="mt-4">
@@ -1376,6 +1382,16 @@ export function AdminSettingsPage() {
           {current ? (
             <PatSettingsForm
               key={`pat-${current.source}-${current.updated_at ?? 'cfg'}-${settingsQuery.dataUpdatedAt}`}
+              current={current}
+              onError={setActionError}
+            />
+          ) : null}
+        </TabsContent>
+
+        <TabsContent value="mcp" className="mt-4">
+          {current ? (
+            <McpDcrSettingsSection
+              key={`mcp-${current.source}-${current.updated_at ?? 'cfg'}-${settingsQuery.dataUpdatedAt}`}
               current={current}
               onError={setActionError}
             />
