@@ -96,6 +96,7 @@ impl TestHarness {
             custom_claims_config: None,
             default_max_age_secs: None,
             default_acr_values: Vec::new(),
+            require_pushed_authorization_requests: false,
             created_at: now,
             updated_at: now,
         };
@@ -402,6 +403,8 @@ async fn exchange_authorization_code_uses_client_alg_at_hash_and_omits_refresh_w
                     max_age: None,
                     max_age_malformed: false,
                     acr_values: None,
+                    request_uri: None,
+                    has_extra_par_params: false,
                     require_consent: false,
                 },
                 Some(&session_token),

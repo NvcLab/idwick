@@ -134,6 +134,7 @@ async fn make_harness(runtime_cfg: RuntimeConfig) -> TestHarness {
         custom_claims_config: None,
         default_max_age_secs: None,
         default_acr_values: Vec::new(),
+        require_pushed_authorization_requests: false,
         created_at: base_now,
         updated_at: base_now,
     };
@@ -155,6 +156,7 @@ async fn make_harness(runtime_cfg: RuntimeConfig) -> TestHarness {
         custom_claims_config: None,
         default_max_age_secs: None,
         default_acr_values: Vec::new(),
+        require_pushed_authorization_requests: false,
         created_at: base_now,
         updated_at: base_now,
     };
@@ -174,6 +176,7 @@ async fn make_harness(runtime_cfg: RuntimeConfig) -> TestHarness {
         custom_claims_config: None,
         default_max_age_secs: None,
         default_acr_values: Vec::new(),
+        require_pushed_authorization_requests: false,
         created_at: base_now,
         updated_at: base_now,
     };

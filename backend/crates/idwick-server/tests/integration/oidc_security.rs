@@ -149,6 +149,7 @@ async fn make_harness_with_hooks(
         custom_claims_config: None,
         default_max_age_secs: None,
         default_acr_values: Vec::new(),
+        require_pushed_authorization_requests: false,
         created_at: base_now,
         updated_at: base_now,
     };
@@ -176,6 +177,7 @@ async fn make_harness_with_hooks(
         custom_claims_config: None,
         default_max_age_secs: None,
         default_acr_values: Vec::new(),
+        require_pushed_authorization_requests: false,
         created_at: base_now,
         updated_at: base_now,
     };
@@ -1205,6 +1207,7 @@ async fn client_auth_basic_preserves_equals_and_ampersand_and_rejects_ambiguous_
             custom_claims_config: None,
             default_max_age_secs: None,
             default_acr_values: Vec::new(),
+            require_pushed_authorization_requests: false,
             created_at: now,
             updated_at: now,
         })
@@ -1961,6 +1964,7 @@ async fn seed_m2m_client(
         custom_claims_config: None,
         default_max_age_secs: None,
         default_acr_values: Vec::new(),
+        require_pushed_authorization_requests: false,
         created_at: now,
         updated_at: now,
     };

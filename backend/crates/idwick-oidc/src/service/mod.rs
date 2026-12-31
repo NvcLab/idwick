@@ -1,6 +1,7 @@
 mod authorize;
 mod introspect;
 mod logout;
+mod par;
 mod token;
 
 use std::collections::BTreeMap;
@@ -29,6 +30,9 @@ pub use logout::enqueue_backchannel_logout_outbox_events;
 const AUTH_CODE_KEY_PREFIX: &str = "oidc:auth_code:";
 const CONSENT_CHALLENGE_KEY_PREFIX: &str = "oidc:consent:";
 const CONSENT_CHALLENGE_TTL_SECS: u64 = 300;
+const PAR_KEY_PREFIX: &str = "par:";
+/// RFC 9126 §2.2 prefix for Pushed Authorization Request `request_uri` values.
+pub const PAR_REQUEST_URI_PREFIX: &str = "urn:ietf:params:oauth:request_uri:";
 
 /// Per-request metadata (client IP and user-agent) used for `AuthPolicy` and synchronous `audit_logs`.
 #[derive(Debug, Clone, Default)]
@@ -67,7 +71,9 @@ pub struct DiscoveryDocument {
     pub revocation_endpoint: String,
     pub introspection_endpoint: String,
     pub device_authorization_endpoint: String,
+    pub pushed_authorization_request_endpoint: String,
     pub end_session_endpoint: String,
+    pub require_pushed_authorization_requests: bool,
     pub response_types_supported: Vec<String>,
     pub subject_types_supported: Vec<String>,
     pub id_token_signing_alg_values_supported: Vec<String>,
@@ -102,8 +108,39 @@ pub struct AuthorizeRequest {
     pub max_age_malformed: bool,
     /// Optional OIDC Core 1.0 space-separated `acr_values` parameter.
     pub acr_values: Option<String>,
+    /// Optional RFC 9126 Pushed Authorization Request URI (`urn:ietf:params:oauth:request_uri:...`).
+    pub request_uri: Option<String>,
+    /// Set by the HTTP layer when any extra/overriding authorization query parameter (e.g.
+    /// `redirect_uri`, `scope`, `state`, `nonce`, `code_challenge`, `code_challenge_method`,
+    /// `response_type`, `acr_values`, `max_age`, `prompt`, `resource`) was present alongside
+    /// `request_uri`, even if empty.
+    pub has_extra_par_params: bool,
     /// When `true`, pauses after authentication and policy evaluation to require explicit user consent.
     pub require_consent: bool,
+}
+
+/// Parameters for `POST /oauth/par` (RFC 9126 Pushed Authorization Requests).
+#[derive(Debug, Clone, Default)]
+pub struct ParRequest {
+    pub response_type: String,
+    pub redirect_uri: String,
+    pub scope: String,
+    pub state: Option<String>,
+    pub nonce: Option<String>,
+    pub code_challenge: Option<String>,
+    pub code_challenge_method: Option<String>,
+    pub prompt: Option<String>,
+    pub max_age: Option<u64>,
+    pub max_age_malformed: bool,
+    pub acr_values: Option<String>,
+    pub request_uri: Option<String>,
+}
+
+/// Response payload for `POST /oauth/par` (RFC 9126 §2.2, HTTP `201 Created`).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ParResponse {
+    pub request_uri: String,
+    pub expires_in: i64,
 }
 
 /// Public metadata for a pending OIDC consent challenge displayed on `/consent`.
@@ -326,6 +363,24 @@ pub struct LogoutOutcome {
     pub enqueued_outbox_events: usize,
 }
 
+/// Ephemeral payload persisted in `CacheStore` under `par:<sha256(opaque)>`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct ParRecord {
+    client_id: String,
+    response_type: String,
+    redirect_uri: String,
+    scope: String,
+    state: Option<String>,
+    nonce: Option<String>,
+    code_challenge: String,
+    code_challenge_method: String,
+    prompt: Option<String>,
+    max_age: Option<u64>,
+    acr_values: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    expires_at: OffsetDateTime,
+}
+
 /// Ephemeral payload persisted in `CacheStore` under `oidc:auth_code:<sha256(code)>`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct AuthCodeRecord {
@@ -454,7 +509,9 @@ impl OidcService {
             revocation_endpoint: cfg.endpoint("/oauth/revoke"),
             introspection_endpoint: cfg.endpoint("/oauth/introspect"),
             device_authorization_endpoint: cfg.endpoint("/oauth/device_authorization"),
+            pushed_authorization_request_endpoint: cfg.endpoint("/oauth/par"),
             end_session_endpoint: cfg.endpoint("/oauth/logout"),
+            require_pushed_authorization_requests: cfg.require_pushed_authorization_requests,
             response_types_supported: vec!["code".to_owned()],
             subject_types_supported: vec!["public".to_owned()],
             id_token_signing_alg_values_supported: SigningAlgorithm::ALL

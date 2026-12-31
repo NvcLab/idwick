@@ -210,6 +210,7 @@ pub(crate) struct OAuthClientRow {
     pub custom_claims_config: Option<Json<CustomClaimsConfig>>,
     pub default_max_age_secs: Option<i32>,
     pub default_acr_values: Vec<String>,
+    pub require_pushed_authorization_requests: bool,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
 }
@@ -241,6 +242,7 @@ impl TryFrom<OAuthClientRow> for OAuthClient {
             custom_claims_config: row.custom_claims_config.map(|j| j.0),
             default_max_age_secs,
             default_acr_values: row.default_acr_values,
+            require_pushed_authorization_requests: row.require_pushed_authorization_requests,
             created_at: row.created_at,
             updated_at: row.updated_at,
         })

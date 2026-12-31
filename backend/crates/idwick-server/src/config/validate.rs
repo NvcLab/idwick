@@ -228,6 +228,8 @@ impl AppConfig {
             .context("oidc.device_code_ttl_secs out of range")?;
         let device_poll_interval = i64::try_from(self.oidc.device_poll_interval_secs)
             .context("oidc.device_poll_interval_secs out of range")?;
+        let par_ttl = i64::try_from(self.oidc.par_ttl_seconds)
+            .context("oidc.par_ttl_seconds out of range")?;
 
         let oidc = OidcConfig::new(
             &self.oidc.issuer,
@@ -241,6 +243,12 @@ impl AppConfig {
                 time::Duration::seconds(device_code_ttl),
                 time::Duration::seconds(device_poll_interval),
                 self.oidc.device_verification_url.clone(),
+            )
+        })
+        .and_then(|cfg| {
+            cfg.with_par_config(
+                time::Duration::seconds(par_ttl),
+                self.oidc.require_pushed_authorization_requests,
             )
         })
         .map_err(|err| anyhow::anyhow!("{err}"))?;

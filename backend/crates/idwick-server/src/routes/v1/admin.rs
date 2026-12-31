@@ -408,6 +408,7 @@ pub async fn create_client(
         custom_claims_config,
         default_max_age_secs,
         default_acr_values,
+        require_pushed_authorization_requests: req.require_pushed_authorization_requests,
         created_at: now,
         updated_at: now,
     };
@@ -566,6 +567,9 @@ pub async fn update_client(
     if let Some(acr_values) = req.default_acr_values {
         client.default_acr_values = idwick_core::domain::validate_default_acr_values(&acr_values)
             .map_err(|err| ApiProblem::from_core_error(&err))?;
+    }
+    if let Some(req_par) = req.require_pushed_authorization_requests {
+        client.require_pushed_authorization_requests = req_par;
     }
     client.updated_at = now;
 

@@ -452,6 +452,7 @@ async fn totp_enrollment_login_replay_rejection_lockout_and_oidc_amr() {
             custom_claims_config: None,
             default_max_age_secs: None,
             default_acr_values: Vec::new(),
+            require_pushed_authorization_requests: false,
             created_at: now,
             updated_at: now,
         })

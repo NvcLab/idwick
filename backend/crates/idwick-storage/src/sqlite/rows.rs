@@ -255,6 +255,7 @@ pub(crate) struct OAuthClientRow {
     pub custom_claims_config: Option<String>,
     pub default_max_age_secs: Option<i64>,
     pub default_acr_values: String,
+    pub require_pushed_authorization_requests: bool,
     pub created_at: i64,
     pub updated_at: i64,
 }
@@ -291,6 +292,7 @@ impl TryFrom<OAuthClientRow> for OAuthClient {
             custom_claims_config,
             default_max_age_secs,
             default_acr_values: decode_json(&row.default_acr_values)?,
+            require_pushed_authorization_requests: row.require_pushed_authorization_requests,
             created_at: from_db_ts(row.created_at)?,
             updated_at: from_db_ts(row.updated_at)?,
         })

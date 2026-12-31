@@ -17,7 +17,8 @@ use crate::validation::{
 use super::{
     AUTH_CODE_KEY_PREFIX, AuthCodeRecord, AuthorizeOutcome, AuthorizeRequest,
     CONSENT_CHALLENGE_KEY_PREFIX, CONSENT_CHALLENGE_TTL_SECS, ConsentChallengeInfo,
-    ConsentChallengeRecord, ConsentDecision, OidcService, RequestContext,
+    ConsentChallengeRecord, ConsentDecision, OidcService, PAR_KEY_PREFIX, PAR_REQUEST_URI_PREFIX,
+    ParRecord, RequestContext,
 };
 
 impl OidcService {
@@ -71,6 +72,85 @@ impl OidcService {
 
             tx.commit().await?;
             (client, user)
+        };
+
+        let mut par_key_to_consume: Option<String> = None;
+        let req = if let Some(ref raw_request_uri) = req.request_uri {
+            if req.has_extra_par_params
+                || !req.response_type.is_empty()
+                || !req.redirect_uri.is_empty()
+                || !req.scope.is_empty()
+                || req.state.is_some()
+                || req.nonce.is_some()
+                || req.code_challenge.is_some()
+                || req.code_challenge_method.is_some()
+                || req.prompt.is_some()
+                || req.max_age.is_some()
+                || req.max_age_malformed
+                || req.acr_values.is_some()
+            {
+                return Err(OidcError::InvalidRequest(
+                    "authorization parameters must not be supplied alongside request_uri".into(),
+                ));
+            }
+
+            let opaque = raw_request_uri
+                .strip_prefix(PAR_REQUEST_URI_PREFIX)
+                .filter(|s| {
+                    !s.is_empty()
+                        && s.len() <= 256
+                        && !s
+                            .bytes()
+                            .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+                })
+                .ok_or_else(|| OidcError::InvalidRequest("invalid request_uri".into()))?;
+            let par_key = format!("{PAR_KEY_PREFIX}{}", sha256_hex(opaque));
+
+            let raw_record = self.cache.get(&par_key).await?.ok_or_else(|| {
+                OidcError::InvalidRequest("request_uri is invalid or expired".into())
+            })?;
+            let record: ParRecord = serde_json::from_str(&raw_record)
+                .map_err(|_| OidcError::ServerError("corrupted PAR record in cache".into()))?;
+
+            if record.expires_at <= now {
+                let _ = self.cache.delete(&par_key).await;
+                return Err(OidcError::InvalidRequest(
+                    "request_uri is invalid or expired".into(),
+                ));
+            }
+            if record.client_id != client.client_id.as_str() {
+                return Err(OidcError::InvalidRequest(
+                    "request_uri does not belong to client_id".into(),
+                ));
+            }
+
+            par_key_to_consume = Some(par_key);
+            AuthorizeRequest {
+                response_type: record.response_type,
+                client_id: record.client_id,
+                redirect_uri: record.redirect_uri,
+                scope: record.scope,
+                state: record.state,
+                nonce: record.nonce,
+                code_challenge: Some(record.code_challenge),
+                code_challenge_method: Some(record.code_challenge_method),
+                prompt: record.prompt,
+                max_age: record.max_age,
+                max_age_malformed: false,
+                acr_values: record.acr_values,
+                request_uri: None,
+                has_extra_par_params: false,
+                require_consent: req.require_consent,
+            }
+        } else {
+            if cfg.require_pushed_authorization_requests
+                || client.require_pushed_authorization_requests
+            {
+                return Err(OidcError::InvalidRequest(
+                    "pushed authorization request (PAR) is required".into(),
+                ));
+            }
+            req
         };
 
         // Exact redirect_uri match BEFORE any redirectable error response.
@@ -160,6 +240,12 @@ impl OidcService {
         )) = authenticated_user
         else {
             if prompt_none {
+                self.consume_par_if_present(
+                    par_key_to_consume.as_deref(),
+                    client.client_id.as_str(),
+                    now,
+                )
+                .await?;
                 return Ok(error_redirect(&OidcError::LoginRequired(
                     "authentication required".into(),
                 )));
@@ -202,6 +288,12 @@ impl OidcService {
 
         if stale || insufficient_acr {
             if prompt_none {
+                self.consume_par_if_present(
+                    par_key_to_consume.as_deref(),
+                    client.client_id.as_str(),
+                    now,
+                )
+                .await?;
                 if stale && !insufficient_acr {
                     return Ok(error_redirect(&OidcError::LoginRequired(
                         "fresh authentication required".into(),
@@ -221,6 +313,15 @@ impl OidcService {
                 max_age: effective_max_age,
             });
         }
+
+        // Atomically consume the PAR entry via GETDEL before proceeding to policy/consent/code issuance.
+        // Under concurrent requests with the same request_uri, only one caller succeeds.
+        self.consume_par_if_present(
+            par_key_to_consume.as_deref(),
+            client.client_id.as_str(),
+            now,
+        )
+        .await?;
 
         let mut scopes = scopes;
         let impersonation_expires_at = if impersonated_by.is_some() {
@@ -317,6 +418,29 @@ impl OidcService {
             )
             .await?;
         Ok(AuthorizeOutcome::Redirect(target))
+    }
+
+    async fn consume_par_if_present(
+        &self,
+        par_key: Option<&str>,
+        expected_client_id: &str,
+        now: OffsetDateTime,
+    ) -> Result<(), OidcError> {
+        let Some(key) = par_key else {
+            return Ok(());
+        };
+        let raw =
+            self.cache.get_del(key).await?.ok_or_else(|| {
+                OidcError::InvalidRequest("request_uri is invalid or expired".into())
+            })?;
+        let record: ParRecord = serde_json::from_str(&raw)
+            .map_err(|_| OidcError::ServerError("corrupted PAR record in cache".into()))?;
+        if record.expires_at <= now || record.client_id != expected_client_id {
+            return Err(OidcError::InvalidRequest(
+                "request_uri is invalid or expired".into(),
+            ));
+        }
+        Ok(())
     }
 
     /// Reads metadata for an active consent challenge bound to `user_id` without consuming it.

@@ -72,6 +72,10 @@ oidc:
   device_poll_interval_secs: 5
   # Optional custom user verification URL for RFC 8628 (defaults to `{issuer}/device` when null).
   device_verification_url: null
+  # RFC 9126 Pushed Authorization Request (PAR) lifetime in seconds (allowed range: 30..=300).
+  par_ttl_seconds: 60
+  # When true, every OAuth client must initiate authorization via POST /oauth/par (RFC 9126).
+  require_pushed_authorization_requests: false
   session_ttl_secs: 604800
   session_cookie_name: "idwick_session"
   csrf_cookie_name: "idwick_csrf"

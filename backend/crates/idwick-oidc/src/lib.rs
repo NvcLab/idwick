@@ -16,8 +16,9 @@ pub use policy::AccountStatusAuthPolicy;
 
 pub use config::{
     DEFAULT_ACCESS_TOKEN_TTL_SECS, DEFAULT_AUTH_CODE_TTL_SECS, DEFAULT_DEVICE_CODE_TTL_SECS,
-    DEFAULT_DEVICE_POLL_INTERVAL_SECS, DEFAULT_ID_TOKEN_TTL_SECS, DEFAULT_REFRESH_TOKEN_TTL_SECS,
-    OidcConfig, normalize_issuer,
+    DEFAULT_DEVICE_POLL_INTERVAL_SECS, DEFAULT_ID_TOKEN_TTL_SECS, DEFAULT_PAR_TTL_SECS,
+    DEFAULT_REFRESH_TOKEN_TTL_SECS, MAX_PAR_TTL_SECS, MIN_PAR_TTL_SECS, OidcConfig,
+    normalize_issuer,
 };
 pub use device::{
     DeviceAuthorizationRequest, DeviceAuthorizationResponse, DeviceCodeGrantRequest,
@@ -29,8 +30,9 @@ pub use service::{
     AuthorizationCodeGrantRequest, AuthorizeOutcome, AuthorizeRequest, ClientAuth,
     ClientCredentialsGrantRequest, ConsentChallengeInfo, ConsentDecision, DiscoveryDocument,
     IntrospectCaller, IntrospectRequest, IntrospectResponse, LogoutOutcome, LogoutRequest,
-    OidcService, RefreshTokenGrantRequest, RequestContext, RevokeRequest, TokenResponse,
-    UserInfoResponse, enqueue_backchannel_logout_outbox_events,
+    OidcService, PAR_REQUEST_URI_PREFIX, ParRequest, ParResponse, RefreshTokenGrantRequest,
+    RequestContext, RevokeRequest, TokenResponse, UserInfoResponse,
+    enqueue_backchannel_logout_outbox_events,
 };
 pub use tokens::{
     AccessTokenClaims, ActorClaim, BACKCHANNEL_LOGOUT_EVENT_KEY, IdTokenClaims,

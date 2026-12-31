@@ -335,6 +335,7 @@ async fn backchannel_logout_token_conforms_to_spec_and_never_blocks_logout() {
         custom_claims_config: None,
         default_max_age_secs: None,
         default_acr_values: Vec::new(),
+        require_pushed_authorization_requests: false,
         created_at: now,
         updated_at: now,
     })

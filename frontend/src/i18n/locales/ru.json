@@ -1080,6 +1080,7 @@
       "allowedScopes": "Разрешённые scopes (через пробел или запятую)",
       "backchannelLogoutUri": "Back-Channel Logout URI (опционально)",
       "backchannelLogoutSessionRequired": "Требовать идентификатор сессии (sid) в Back-Channel Logout токенах",
+      "requirePushedAuthorizationRequests": "Требовать Pushed Authorization Requests (PAR, RFC 9126)",
       "defaultMaxAgeSecs": "Default max_age (сек., опционально)",
       "defaultMaxAgePlaceholder": "напр. 300",
       "defaultAcrValues": "Требование ACR по умолчанию",

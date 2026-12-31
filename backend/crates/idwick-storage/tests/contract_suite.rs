@@ -170,6 +170,7 @@ async fn sqlite_storage_passes_contract_suite() {
         custom_claims_config: None,
         default_max_age_secs: None,
         default_acr_values: Vec::new(),
+        require_pushed_authorization_requests: false,
         created_at: now,
         updated_at: now,
     };
@@ -227,6 +228,7 @@ async fn postgres_storage_passes_contract_suite_and_advisory_locks() {
         custom_claims_config: None,
         default_max_age_secs: None,
         default_acr_values: Vec::new(),
+        require_pushed_authorization_requests: false,
         created_at: now,
         updated_at: now,
     };

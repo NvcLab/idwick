@@ -144,6 +144,7 @@ async fn setup_harness() -> GovHarness {
         custom_claims_config: None,
         default_max_age_secs: None,
         default_acr_values: Vec::new(),
+        require_pushed_authorization_requests: false,
         created_at: now,
         updated_at: now,
     })

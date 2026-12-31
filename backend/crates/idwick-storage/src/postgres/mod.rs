@@ -323,6 +323,7 @@ impl Storage for PostgresStorage {
                 .bind(client.custom_claims_config.as_ref().map(sqlx::types::Json))
                 .bind(default_max_age_i32)
                 .bind(&client.default_acr_values)
+                .bind(client.require_pushed_authorization_requests)
                 .bind(client.created_at)
                 .bind(client.updated_at)
                 .fetch_one(&mut *tx)

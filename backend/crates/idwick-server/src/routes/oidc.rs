@@ -1,11 +1,12 @@
 use std::net::{IpAddr, SocketAddr};
 
 use axum::Json;
+use axum::body::Body;
 use axum::extract::rejection::{FormRejection, QueryRejection};
 use axum::extract::{ConnectInfo, Form, FromRequestParts, OriginalUri, Query, State};
 use axum::http::header::{
-    AUTHORIZATION, CACHE_CONTROL, LOCATION, PRAGMA, RETRY_AFTER, SET_COOKIE, USER_AGENT,
-    WWW_AUTHENTICATE,
+    AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, ETAG, IF_NONE_MATCH, LOCATION, PRAGMA, RETRY_AFTER,
+    SET_COOKIE, USER_AGENT, WWW_AUTHENTICATE,
 };
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
@@ -13,11 +14,12 @@ use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use idwick_core::secrets::SecretString;
+use idwick_crypto::sha256_hex;
 use idwick_oidc::{
     AuthorizationCodeGrantRequest, AuthorizeOutcome, AuthorizeRequest, ClientAuth,
     ClientCredentialsGrantRequest, DeviceAuthorizationRequest, DeviceCodeGrantRequest,
-    IntrospectCaller, IntrospectRequest, LogoutRequest, OidcError, RefreshTokenGrantRequest,
-    RequestContext, RevokeRequest,
+    IntrospectCaller, IntrospectRequest, LogoutRequest, OidcError, ParRequest,
+    RefreshTokenGrantRequest, RequestContext, RevokeRequest,
 };
 use serde::{Deserialize, Serialize};
 use url::form_urlencoded;
@@ -26,6 +28,7 @@ use crate::http::client_ip::extract_client_ip;
 use crate::http::rate_limit::RateLimitBucket;
 use crate::http::session::{clear_csrf_cookie, clear_session_cookie, extract_cookie};
 use crate::observability::{OidcAuthorizeOutcome, OidcGrantType, OidcTokenOutcome};
+use crate::routes::jwks::if_none_match_matches;
 use crate::state::AppState;
 
 const DISCOVERY_CACHE_CONTROL: &str = "public, max-age=3600";
@@ -301,24 +304,74 @@ fn extract_bearer_token(headers: &HeaderMap) -> Result<SecretString, OidcError> 
     Ok(SecretString::from(token.to_owned()))
 }
 
-/// `GET /.well-known/openid-configuration`
-pub async fn discovery(State(state): State<AppState>) -> Response {
+fn discovery_response(state: &AppState, request_headers: &HeaderMap) -> Response {
     let runtime = state.runtime_config.load();
     let doc = state.oidc.discovery(&runtime.oidc);
-    let mut response = (StatusCode::OK, Json(doc)).into_response();
-    response.headers_mut().insert(
-        CACHE_CONTROL,
-        HeaderValue::from_static(DISCOVERY_CACHE_CONTROL),
-    );
+    let serialized = match serde_json::to_string(&doc) {
+        Ok(json) => json,
+        Err(err) => {
+            tracing::error!(error = %err, "failed to serialize OIDC discovery document");
+            return oauth2_error_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "server_error",
+                "failed to serialize discovery metadata",
+            );
+        }
+    };
+
+    let etag = format!("\"{}\"", sha256_hex(&serialized));
+    let Ok(etag_header) = HeaderValue::from_str(&etag) else {
+        tracing::error!("computed discovery ETag is not a valid HTTP header value");
+        return oauth2_error_response(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "server_error",
+            "failed to compute discovery etag",
+        );
+    };
+    let cache_control = HeaderValue::from_static(DISCOVERY_CACHE_CONTROL);
+
+    if request_headers
+        .get_all(IF_NONE_MATCH)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .any(|raw| if_none_match_matches(raw, &etag))
+    {
+        let mut response = Response::new(Body::empty());
+        *response.status_mut() = StatusCode::NOT_MODIFIED;
+        response.headers_mut().insert(ETAG, etag_header);
+        response.headers_mut().insert(CACHE_CONTROL, cache_control);
+        return response;
+    }
+
+    let mut response = Response::new(Body::from(serialized));
+    *response.status_mut() = StatusCode::OK;
+    response
+        .headers_mut()
+        .insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
+    response.headers_mut().insert(CACHE_CONTROL, cache_control);
+    response.headers_mut().insert(ETAG, etag_header);
     response
 }
 
-#[derive(Debug, Deserialize)]
-pub struct AuthorizeQuery {
+/// `GET /.well-known/openid-configuration` (OIDC Discovery 1.0)
+pub async fn discovery(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    discovery_response(&state, &headers)
+}
+
+/// `GET /.well-known/oauth-authorization-server` (RFC 8414 OAuth 2.0 Authorization Server Metadata)
+pub async fn oauth_authorization_server_metadata(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+) -> Response {
+    discovery_response(&state, &headers)
+}
+
+#[derive(Deserialize)]
+pub struct ParForm {
+    pub client_id: Option<String>,
+    pub client_secret: Option<String>,
     #[serde(default)]
     pub response_type: String,
-    #[serde(default)]
-    pub client_id: String,
     #[serde(default)]
     pub redirect_uri: String,
     #[serde(default)]
@@ -330,6 +383,102 @@ pub struct AuthorizeQuery {
     pub prompt: Option<String>,
     pub max_age: Option<String>,
     pub acr_values: Option<String>,
+    pub request_uri: Option<String>,
+}
+
+/// `POST /oauth/par` (RFC 9126 Pushed Authorization Requests)
+pub async fn pushed_authorization_request(
+    State(state): State<AppState>,
+    OptionalPeerIp(peer_ip): OptionalPeerIp,
+    headers: HeaderMap,
+    form: Result<Form<ParForm>, FormRejection>,
+) -> Response {
+    let (client_ip, _ctx) = extract_request_context(&state, peer_ip, &headers);
+    if let Err(resp) = enforce_rate_limit(&state, RateLimitBucket::Auth, client_ip).await {
+        return resp;
+    }
+
+    let Form(payload) = match form {
+        Ok(f) => f,
+        Err(_) => {
+            return oauth2_error_response(
+                StatusCode::BAD_REQUEST,
+                "invalid_request",
+                "expected application/x-www-form-urlencoded pushed authorization request body",
+            );
+        }
+    };
+
+    let client_auth = match extract_client_auth(
+        &headers,
+        payload.client_id.as_deref(),
+        payload.client_secret.as_deref(),
+    ) {
+        Ok(auth) => auth,
+        Err(err) => return map_oidc_error(&err),
+    };
+
+    let (max_age, max_age_malformed) = match payload.max_age.as_deref().map(str::trim) {
+        None | Some("") => (None, false),
+        Some(raw) => match raw.parse::<u64>() {
+            Ok(secs) => (Some(secs), false),
+            Err(_) => (None, true),
+        },
+    };
+
+    let runtime = state.runtime_config.load();
+    match state
+        .oidc
+        .push_authorization_request(
+            &runtime.oidc,
+            &client_auth,
+            ParRequest {
+                response_type: payload.response_type,
+                redirect_uri: payload.redirect_uri,
+                scope: payload.scope,
+                state: payload.state,
+                nonce: payload.nonce,
+                code_challenge: payload.code_challenge,
+                code_challenge_method: payload.code_challenge_method,
+                prompt: payload.prompt,
+                max_age,
+                max_age_malformed,
+                acr_values: payload.acr_values,
+                request_uri: payload.request_uri,
+            },
+        )
+        .await
+    {
+        Ok(resp) => {
+            let mut response = (StatusCode::CREATED, Json(resp)).into_response();
+            response
+                .headers_mut()
+                .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            response
+                .headers_mut()
+                .insert(PRAGMA, HeaderValue::from_static("no-cache"));
+            response
+        }
+        Err(err) => map_oidc_error(&err),
+    }
+}
+
+#[derive(Debug, Deserialize)]
+pub struct AuthorizeQuery {
+    pub response_type: Option<String>,
+    #[serde(default)]
+    pub client_id: String,
+    pub redirect_uri: Option<String>,
+    pub scope: Option<String>,
+    pub state: Option<String>,
+    pub nonce: Option<String>,
+    pub code_challenge: Option<String>,
+    pub code_challenge_method: Option<String>,
+    pub prompt: Option<String>,
+    pub max_age: Option<String>,
+    pub acr_values: Option<String>,
+    pub request_uri: Option<String>,
+    pub resource: Option<String>,
 }
 
 /// `GET /oauth/authorize`
@@ -370,11 +519,24 @@ pub async fn authorize(
         },
     };
 
+    let has_extra_par_params = params.request_uri.is_some()
+        && (params.response_type.is_some()
+            || params.redirect_uri.is_some()
+            || params.scope.is_some()
+            || params.state.is_some()
+            || params.nonce.is_some()
+            || params.code_challenge.is_some()
+            || params.code_challenge_method.is_some()
+            || params.prompt.is_some()
+            || params.max_age.is_some()
+            || params.acr_values.is_some()
+            || params.resource.is_some());
+
     let req = AuthorizeRequest {
-        response_type: params.response_type,
+        response_type: params.response_type.unwrap_or_default(),
         client_id: params.client_id,
-        redirect_uri: params.redirect_uri,
-        scope: params.scope,
+        redirect_uri: params.redirect_uri.unwrap_or_default(),
+        scope: params.scope.unwrap_or_default(),
         state: params.state,
         nonce: params.nonce,
         code_challenge: params.code_challenge,
@@ -383,6 +545,8 @@ pub async fn authorize(
         max_age,
         max_age_malformed,
         acr_values: params.acr_values,
+        request_uri: params.request_uri,
+        has_extra_par_params,
         require_consent: runtime.serve_ui,
     };
 

@@ -1080,6 +1080,7 @@
       "allowedScopes": "Allowed Scopes (space or comma separated)",
       "backchannelLogoutUri": "Back-Channel Logout URI (optional)",
       "backchannelLogoutSessionRequired": "Require session ID (sid) in Back-Channel Logout tokens",
+      "requirePushedAuthorizationRequests": "Require Pushed Authorization Requests (PAR, RFC 9126)",
       "defaultMaxAgeSecs": "Default max_age (seconds, optional)",
       "defaultMaxAgePlaceholder": "e.g. 300",
       "defaultAcrValues": "Default ACR Requirement",

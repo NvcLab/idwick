@@ -394,6 +394,7 @@ impl Storage for SqliteStorage {
                 )
                 .bind(default_max_age_i64)
                 .bind(encode_json(&client.default_acr_values)?)
+                .bind(client.require_pushed_authorization_requests)
                 .bind(to_db_ts(client.created_at)?)
                 .bind(to_db_ts(client.updated_at)?)
                 .fetch_one(&mut *tx)

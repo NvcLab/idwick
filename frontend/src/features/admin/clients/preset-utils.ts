@@ -15,6 +15,7 @@ export interface PresetFormInitialValues {
   allowed_scopes: string
   backchannel_logout_uri: string
   backchannel_logout_session_required: boolean
+  require_pushed_authorization_requests: boolean
   default_max_age_secs: string
   default_acr_value: 'none' | 'urn:idwick:aal:1' | 'urn:idwick:aal:2'
 }
@@ -187,6 +188,7 @@ export function buildClientFormValuesFromRenderedPreset(
     allowed_scopes: rendered.allowed_scopes.join(' '),
     backchannel_logout_uri: '',
     backchannel_logout_session_required: false,
+    require_pushed_authorization_requests: false,
     default_max_age_secs: '',
     default_acr_value: 'none',
   }

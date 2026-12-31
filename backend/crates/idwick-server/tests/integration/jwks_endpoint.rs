@@ -263,6 +263,8 @@ fn config_fails_fast_when_master_encryption_key_missing_or_invalid() {
             device_code_ttl_secs: 600,
             device_poll_interval_secs: 5,
             device_verification_url: None,
+            par_ttl_seconds: 60,
+            require_pushed_authorization_requests: false,
             session_ttl_secs: 604_800,
             session_cookie_name: "idwick_session".into(),
             csrf_cookie_name: "idwick_csrf".into(),
