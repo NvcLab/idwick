@@ -452,3 +452,369 @@ async fn keys_rotate_for_es256_and_rs256_rotates_target_alg_and_writes_audit_log
         initial_rs256_kid.as_str()
     );
 }
+
+fn parse_dotenv_pairs(content: &str) -> Vec<(String, String)> {
+    content
+        .lines()
+        .filter_map(|line| {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                return None;
+            }
+            let (k, v) = trimmed.split_once('=')?;
+            let unquoted = v
+                .trim()
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .unwrap_or_else(|| v.trim());
+            Some((k.trim().to_owned(), unquoted.to_owned()))
+        })
+        .collect()
+}
+
+#[test]
+fn cli_init_non_interactive_and_extended_doctor_on_sqlite() {
+    let bin = env!("CARGO_BIN_EXE_idwick");
+    let tmp = std::env::temp_dir().join(format!("idwick-cli-init-e2e-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(&tmp).unwrap();
+
+    let config_path = tmp.join("config.yml");
+    let env_path = tmp.join(".env");
+    let db_path = tmp.join("data").join("idwick.db");
+    let db_url = format!("sqlite://{}", db_path.display());
+
+    let init_out = Command::new(bin)
+        .args([
+            "--config",
+            config_path.to_str().unwrap(),
+            "init",
+            "--non-interactive",
+            "--backend",
+            "sqlite",
+            "--issuer",
+            "http://127.0.0.1:8080",
+            "--database-url",
+            &db_url,
+            "--env-file",
+            env_path.to_str().unwrap(),
+        ])
+        .env_clear()
+        .output()
+        .unwrap();
+
+    assert!(
+        init_out.status.success(),
+        "idwick init failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&init_out.stdout),
+        String::from_utf8_lossy(&init_out.stderr)
+    );
+    assert!(config_path.is_file());
+    assert!(env_path.is_file());
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&env_path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, ".env file must have 0600 permissions");
+    }
+
+    let env_body = std::fs::read_to_string(&env_path).unwrap();
+    let env_pairs = parse_dotenv_pairs(&env_body);
+    let combined_init = format!(
+        "{}{}",
+        String::from_utf8_lossy(&init_out.stdout),
+        String::from_utf8_lossy(&init_out.stderr)
+    );
+
+    for secret_key in ["MASTER_ENCRYPTION_KEY", "COOKIE_SECRET", "CSRF_SECRET"] {
+        let secret_val = env_pairs
+            .iter()
+            .find(|(k, _)| k == secret_key)
+            .map(|(_, v)| v.as_str())
+            .expect("generated secret key missing from .env");
+        assert!(secret_val.len() >= 32);
+        assert!(
+            !combined_init.contains(secret_val),
+            "idwick init must never echo {secret_key} to stdout/stderr"
+        );
+    }
+
+    // Re-running without --force must fail
+    let second_init = Command::new(bin)
+        .args([
+            "--config",
+            config_path.to_str().unwrap(),
+            "init",
+            "--non-interactive",
+            "--env-file",
+            env_path.to_str().unwrap(),
+        ])
+        .env_clear()
+        .output()
+        .unwrap();
+    assert!(!second_init.status.success());
+
+    // Run extended `idwick doctor --json` with the generated config.yml + .env
+    let mut doctor_cmd = Command::new(bin);
+    doctor_cmd
+        .args([
+            "--config",
+            config_path.to_str().unwrap(),
+            "doctor",
+            "--json",
+        ])
+        .env_clear();
+    for (k, v) in &env_pairs {
+        doctor_cmd.env(k, v);
+    }
+    let doctor_out = doctor_cmd.output().unwrap();
+    assert!(
+        doctor_out.status.success(),
+        "idwick doctor --json failed: stdout={} stderr={}",
+        String::from_utf8_lossy(&doctor_out.stdout),
+        String::from_utf8_lossy(&doctor_out.stderr)
+    );
+
+    let report: serde_json::Value = serde_json::from_slice(&doctor_out.stdout).unwrap();
+    assert_eq!(report["failures"], 0);
+    let check_names: Vec<&str> = report["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|c| c["name"].as_str())
+        .collect();
+    for expected in [
+        "config",
+        "posture.issuer_https",
+        "posture.topology",
+        "storage.sqlite_dir",
+        "storage",
+        "crypto.kek",
+        "crypto.jwks",
+        "cache",
+        "smtp",
+        "geoip",
+    ] {
+        assert!(
+            check_names.contains(&expected),
+            "missing expected doctor check '{expected}' in {check_names:?}"
+        );
+    }
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[test]
+fn cli_client_create_and_list_on_sqlite_wal() {
+    let bin = env!("CARGO_BIN_EXE_idwick");
+    let tmp = std::env::temp_dir().join(format!("idwick-cli-client-e2e-{}", uuid::Uuid::now_v7()));
+    std::fs::create_dir_all(&tmp).unwrap();
+
+    let db_path = tmp.join("idwick.db");
+    let db_url = format!("sqlite://{}", db_path.display());
+    let kek = generate_master_key(KekFormat::Hex).unwrap();
+
+    // Create a confidential client
+    let create_conf = Command::new(bin)
+        .args([
+            "client",
+            "create",
+            "--client-id",
+            "my-backend",
+            "--name",
+            "My Backend",
+            "--confidential",
+            "--redirect-uri",
+            "https://app.example.com/callback",
+            "--scope",
+            "openid",
+            "--scope",
+            "email",
+            "--grant",
+            "authorization_code",
+            "--grant",
+            "refresh_token",
+        ])
+        .env_clear()
+        .env("DATABASE_URL", &db_url)
+        .env("CACHE_BACKEND", "memory")
+        .env("OIDC_ISSUER", "https://auth.example.com")
+        .env(
+            "MASTER_ENCRYPTION_KEY",
+            idwick_core::ExposeSecret::expose_secret(&kek),
+        )
+        .output()
+        .unwrap();
+
+    assert!(
+        create_conf.status.success(),
+        "client create failed: stderr={}",
+        String::from_utf8_lossy(&create_conf.stderr)
+    );
+    let conf_stdout = String::from_utf8(create_conf.stdout).unwrap();
+    assert!(conf_stdout.contains("OIDC_ISSUER=https://auth.example.com"));
+    assert!(conf_stdout.contains("OIDC_CLIENT_ID=my-backend"));
+    assert!(conf_stdout.contains("OIDC_CLIENT_SECRET="));
+    assert!(conf_stdout.contains("OIDC_REDIRECT_URI=https://app.example.com/callback"));
+
+    // Create a public preset client (opencloud)
+    let create_pub = Command::new(bin)
+        .args([
+            "client",
+            "create",
+            "--preset",
+            "opencloud",
+            "--app-url",
+            "https://files.example.com",
+        ])
+        .env_clear()
+        .env("DATABASE_URL", &db_url)
+        .env("CACHE_BACKEND", "memory")
+        .env("OIDC_ISSUER", "https://auth.example.com")
+        .env(
+            "MASTER_ENCRYPTION_KEY",
+            idwick_core::ExposeSecret::expose_secret(&kek),
+        )
+        .output()
+        .unwrap();
+    assert!(
+        create_pub.status.success(),
+        "preset client create failed: stderr={}",
+        String::from_utf8_lossy(&create_pub.stderr)
+    );
+    let pub_stdout = String::from_utf8(create_pub.stdout).unwrap();
+    assert!(pub_stdout.contains("OIDC_CLIENT_ID=opencloud-web"));
+    assert!(!pub_stdout.contains("OIDC_CLIENT_SECRET="));
+
+    // List clients as table
+    let list_table = Command::new(bin)
+        .args(["client", "list"])
+        .env_clear()
+        .env("DATABASE_URL", &db_url)
+        .env("CACHE_BACKEND", "memory")
+        .env("OIDC_ISSUER", "https://auth.example.com")
+        .env(
+            "MASTER_ENCRYPTION_KEY",
+            idwick_core::ExposeSecret::expose_secret(&kek),
+        )
+        .output()
+        .unwrap();
+    assert!(list_table.status.success());
+    let table_stdout = String::from_utf8(list_table.stdout).unwrap();
+    assert!(table_stdout.contains("my-backend"));
+    assert!(table_stdout.contains("opencloud-web"));
+    assert!(table_stdout.contains("confidential"));
+    assert!(table_stdout.contains("public"));
+
+    // List clients as JSON (must never contain secret hashes)
+    let list_json = Command::new(bin)
+        .args(["client", "list", "--json"])
+        .env_clear()
+        .env("DATABASE_URL", &db_url)
+        .env("CACHE_BACKEND", "memory")
+        .env("OIDC_ISSUER", "https://auth.example.com")
+        .env(
+            "MASTER_ENCRYPTION_KEY",
+            idwick_core::ExposeSecret::expose_secret(&kek),
+        )
+        .output()
+        .unwrap();
+    assert!(list_json.status.success());
+    let json_stdout = String::from_utf8(list_json.stdout).unwrap();
+    assert!(!json_stdout.contains("client_secret_hash"));
+    let parsed: Vec<serde_json::Value> = serde_json::from_str(&json_stdout).unwrap();
+    assert_eq!(parsed.len(), 2);
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+#[tokio::test]
+async fn cli_token_inspect_local_and_verified_against_jwks() {
+    use axum::routing::get;
+    use axum::{Json, Router};
+    use idwick_core::ids::KeyId;
+    use idwick_crypto::{JwkSet, SigningAlgorithm, generate_ed25519_keypair, sign_jwt};
+    use serde_json::json;
+
+    let bin = env!("CARGO_BIN_EXE_idwick");
+    let kid = KeyId::new("cli-inspect-kid").unwrap();
+    let (pub_jwk, priv_key) = generate_ed25519_keypair(&kid).unwrap();
+
+    // Start a tiny local HTTP server exposing /.well-known/jwks.json
+    let jwks = JwkSet {
+        keys: vec![pub_jwk],
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let issuer = format!("http://{addr}");
+    let app = Router::new().route(
+        "/.well-known/jwks.json",
+        get(move || {
+            let body = jwks.clone();
+            async move { Json(body) }
+        }),
+    );
+    let server = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+
+    let now_ts = time::OffsetDateTime::now_utc().unix_timestamp();
+    let claims = json!({
+        "sub": "user-42",
+        "iss": issuer,
+        "aud": "my-app",
+        "scope": "openid profile",
+        "iat": now_ts - 10,
+        "exp": now_ts + 600,
+    });
+    let jwt = sign_jwt(&kid, SigningAlgorithm::EdDsa, &priv_key, &claims).unwrap();
+
+    // 1. Local unverified inspect
+    let local_out = Command::new(bin)
+        .args(["token", "inspect", &jwt, "--json"])
+        .output()
+        .unwrap();
+    assert!(
+        local_out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&local_out.stderr)
+    );
+    let local_json: serde_json::Value = serde_json::from_slice(&local_out.stdout).unwrap();
+    assert_eq!(local_json["signature_status"], "unverified");
+    assert_eq!(local_json["sub"], "user-42");
+    assert_eq!(local_json["scope"], "openid profile");
+    assert_eq!(local_json["expiration_status"], "valid");
+    assert!(
+        !String::from_utf8_lossy(&local_out.stdout).contains(&jwt),
+        "raw JWT must not be echoed in output"
+    );
+
+    // 2. Verified inspect against local JWKS via --issuer
+    let bin_path = bin.to_owned();
+    let jwt_clone = jwt.clone();
+    let issuer_clone = issuer.clone();
+    let verified_out = tokio::task::spawn_blocking(move || {
+        Command::new(bin_path)
+            .args([
+                "token",
+                "inspect",
+                &jwt_clone,
+                "--issuer",
+                &issuer_clone,
+                "--json",
+            ])
+            .output()
+            .unwrap()
+    })
+    .await
+    .unwrap();
+    assert!(
+        verified_out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&verified_out.stderr)
+    );
+    let verified_json: serde_json::Value = serde_json::from_slice(&verified_out.stdout).unwrap();
+    assert_eq!(verified_json["signature_status"], "verified");
+
+    server.abort();
+}

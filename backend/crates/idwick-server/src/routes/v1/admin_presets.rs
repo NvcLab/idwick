@@ -107,7 +107,7 @@ pub struct RenderAdminClientPresetResponse {
     pub notes: Vec<String>,
 }
 
-fn canonical_presets() -> Vec<AdminClientPresetDto> {
+pub(crate) fn canonical_presets() -> Vec<AdminClientPresetDto> {
     let auth_code_refresh = vec!["authorization_code".to_owned(), "refresh_token".to_owned()];
     let basic_scopes = vec![
         "openid".to_owned(),

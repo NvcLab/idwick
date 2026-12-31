@@ -1719,11 +1719,7 @@ impl StagedSecretsFile {
     }
 }
 
-fn stage_secrets_file(
-    path: &Path,
-    secrets: &GeneratedSecretsOutput,
-) -> anyhow::Result<StagedSecretsFile> {
-    let payload = secrets.to_pretty_json()?;
+fn stage_text_file_0600(path: &Path, payload: &str) -> anyhow::Result<StagedSecretsFile> {
     let parent = path
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -1791,6 +1787,19 @@ fn stage_secrets_file(
         dest_path: path.to_path_buf(),
         armed: true,
     })
+}
+
+fn stage_secrets_file(
+    path: &Path,
+    secrets: &GeneratedSecretsOutput,
+) -> anyhow::Result<StagedSecretsFile> {
+    let payload = secrets.to_pretty_json()?;
+    stage_text_file_0600(path, &payload)
+}
+
+/// Atomically writes secret text content (e.g., `.env`) to `path` with `0o600` file permissions on Unix.
+pub fn write_text_file_atomic_0600(path: &Path, content: &str) -> anyhow::Result<()> {
+    stage_text_file_0600(path, content)?.commit_rename()
 }
 
 /// Atomically writes generated secrets to `path` with `0o600` file permissions on Unix.
