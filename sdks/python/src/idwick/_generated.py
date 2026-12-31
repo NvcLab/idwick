@@ -2,19 +2,13 @@
 #   filename:  idwick-openapi.json
 
 from __future__ import annotations
-
-from enum import StrEnum
-from typing import Annotated, Any
 from uuid import UUID
-
-from pydantic import AwareDatetime, BaseModel, Field, RootModel
+from pydantic import AwareDatetime, BaseModel, Field, conint
+from typing import Any
+from enum import StrEnum
 
 
 class ActiveImpersonationBannerDto(BaseModel):
-    """
-    Banner metadata embedded in `GET /api/v1/profile` when the current session is an impersonation session.
-    """
-
     actor_display_name: str | None = None
     actor_email: str | None = None
     actor_user_id: UUID
@@ -24,19 +18,11 @@ class ActiveImpersonationBannerDto(BaseModel):
 
 
 class ActiveSupportCodeSummaryDto(BaseModel):
-    """
-    Metadata for an active unused user-generated support code (never exposes raw code after creation).
-    """
-
-    duration_minutes: Annotated[int, Field(ge=0)]
+    duration_minutes: conint(ge=0)
     expires_at: AwareDatetime
 
 
 class ActiveSupportSessionDto(BaseModel):
-    """
-    Active impersonation session visible to the target user in `/profile` (with kill switch).
-    """
-
     actor_display_name: str | None = None
     actor_email: str | None = None
     actor_user_id: UUID
@@ -47,10 +33,6 @@ class ActiveSupportSessionDto(BaseModel):
 
 
 class AdminDcrTokenDto(BaseModel):
-    """
-    Metadata for a single RFC 7591 DCR Initial Access Token (never exposes token hash).
-    """
-
     created_at: AwareDatetime
     created_by: UUID | None = None
     expires_at: AwareDatetime | None = None
@@ -59,28 +41,18 @@ class AdminDcrTokenDto(BaseModel):
     max_uses: int | None = None
     name: str
     revoked_at: AwareDatetime | None = None
-    status: Annotated[
-        str,
-        Field(description='Derived status: `"active" | "used" | "expired" | "revoked"`.'),
-    ]
+    status: str = Field(
+        ..., description='Derived status: `"active" | "used" | "expired" | "revoked"`.'
+    )
     token_prefix: str
     uses_count: int
 
 
 class AdminDcrTokensListResponse(BaseModel):
-    """
-    Response body for `GET /api/v1/admin/dcr/tokens`.
-    """
-
     tokens: list[AdminDcrTokenDto]
 
 
 class AdminEmailSmtpConfigResponse(BaseModel):
-    """
-    Admin view of the effective SMTP configuration (`GET /api/v1/admin/email/smtp`).
-    Never exposes plaintext SMTP passwords.
-    """
-
     enabled: bool
     from_address: str
     from_name: str | None = None
@@ -88,166 +60,103 @@ class AdminEmailSmtpConfigResponse(BaseModel):
     host: str
     magic_link_enabled: bool
     otp_enabled: bool
-    port: Annotated[int, Field(ge=0)]
-    source: Annotated[
-        str,
-        Field(
-            description='Effective configuration source: `"database"`, `"config"`, `"dev_log"`, or `"none"`.'
-        ),
-    ]
-    timeout_secs: Annotated[int, Field(ge=0)]
-    tls_mode: Annotated[
-        str,
-        Field(description='Transport security mode: `"starttls"`, `"smtps"`, or `"none"`.'),
-    ]
+    port: conint(ge=0)
+    source: str = Field(
+        ...,
+        description='Effective configuration source: `"database"`, `"config"`, `"dev_log"`, or `"none"`.',
+    )
+    timeout_secs: conint(ge=0)
+    tls_mode: str = Field(
+        ..., description='Transport security mode: `"starttls"`, `"smtps"`, or `"none"`.'
+    )
     updated_at: AwareDatetime | None = None
     username: str | None = None
 
 
 class AdminExecuteDeletionResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/admin/users/{id}/deletion/execute`.
-    """
-
     deleted: bool
 
 
 class AdminGovernanceSettingsResponse(BaseModel):
-    """
-    Effective governance settings returned by `GET`/`PUT`/`DELETE /api/v1/admin/settings/governance`.
-    """
-
-    allow_existing_users_outside_domains: Annotated[
-        bool,
-        Field(
-            description="Whether existing users outside `allowed_email_domains` may still sign in."
-        ),
-    ]
-    allowed_email_domains: Annotated[
-        list[str],
-        Field(
-            description="Normalized lowercase exact email domains permitted for open registration (empty = unrestricted)."
-        ),
-    ]
-    mcp_dcr_idle_ttl_days: Annotated[
-        int,
-        Field(
-            description="Idle TTL in days before dynamically registered OAuth clients expire (`1..=365`).",
-            ge=0,
-        ),
-    ]
-    mcp_dcr_max_active_clients: Annotated[
-        int,
-        Field(
-            description="Global cap on active dynamically registered OAuth clients (`1..=10000`).",
-            ge=0,
-        ),
-    ]
-    mcp_dcr_mode: Annotated[
-        str,
-        Field(
-            description='Guarded MCP Dynamic Client Registration mode: `"disabled" | "initial_access_token" | "open"`.'
-        ),
-    ]
-    mcp_dcr_rate_limit_per_hour: Annotated[
-        int,
-        Field(
-            description="Per-IP hourly rate limit for `POST /oauth/register` (`1..=1000`).",
-            ge=0,
-        ),
-    ]
-    mcp_protected_resource_metadata_enabled: Annotated[
-        bool,
-        Field(
-            description="Whether `GET /.well-known/oauth-protected-resource` (RFC 9728) is enabled."
-        ),
-    ]
-    pat_allow_non_expiring: Annotated[
-        bool,
-        Field(description="Whether users may create non-expiring PATs (default `false`)."),
-    ]
-    pat_custom_scopes: Annotated[
-        list[str],
-        Field(
-            description="Admin-configured custom API scopes beyond built-in scopes (`^[a-z0-9:._-]{1,64}$`)."
-        ),
-    ]
-    pat_enabled: Annotated[
-        bool,
-        Field(description="Whether user Personal Access Tokens (PATs) are globally enabled."),
-    ]
-    pat_max_active_per_user: Annotated[
-        int,
-        Field(description="Maximum number of active PATs per user (`1..=500`).", ge=0),
-    ]
-    pat_max_ttl_days: Annotated[
-        int,
-        Field(description="Maximum lifetime in days for expiring PATs (`1..=3650`).", ge=0),
-    ]
-    privacy_account_deletion_mode: Annotated[
-        str,
-        Field(
-            description='Self-service account deletion mode: `"disabled" | "grace_period" | "immediate"`.'
-        ),
-    ]
-    privacy_data_export_enabled: Annotated[
-        bool,
-        Field(
-            description="Whether GDPR personal data export (`GET /api/v1/profile/export`) is enabled."
-        ),
-    ]
-    privacy_deletion_grace_period_days: Annotated[
-        int,
-        Field(
-            description="Grace period in days before scheduled account deletion executes (`1..=90`).",
-            ge=0,
-        ),
-    ]
-    registration_mode: Annotated[
-        str,
-        Field(description='Active registration mode: `"open" | "invite_only" | "closed"`.'),
-    ]
-    security_alerts_cooldown_secs: Annotated[
-        int,
-        Field(
-            description="Per-user cooldown (in seconds) between consecutive new-login alerts (`0..=86400`).",
-            ge=0,
-        ),
-    ]
-    security_alerts_enabled: Annotated[
-        bool,
-        Field(
-            description="Whether new-device / new-IP login security alerts are globally enabled."
-        ),
-    ]
-    security_alerts_revoke_link_ttl_secs: Annotated[
-        int,
-        Field(
-            description="Lifetime (in seconds) of single-use one-click session revoke links (`300..=604800`).",
-            ge=0,
-        ),
-    ]
-    sensitive_action_max_age_secs: Annotated[
-        int,
-        Field(
-            description="Maximum elapsed seconds since active authentication for sensitive `/profile` actions (`0` disables).",
-            ge=0,
-        ),
-    ]
-    source: Annotated[
-        str,
-        Field(
-            description='Active source: `"database"` when an admin runtime override exists, or `"config"` when\nYAML/env defaults are active.'
-        ),
-    ]
+    allow_existing_users_outside_domains: bool = Field(
+        ..., description="Whether existing users outside `allowed_email_domains` may still sign in."
+    )
+    allowed_email_domains: list[str] = Field(
+        ...,
+        description="Normalized lowercase exact email domains permitted for open registration (empty = unrestricted).",
+    )
+    mcp_dcr_idle_ttl_days: conint(ge=0) = Field(
+        ...,
+        description="Idle TTL in days before dynamically registered OAuth clients expire (`1..=365`).",
+    )
+    mcp_dcr_max_active_clients: conint(ge=0) = Field(
+        ..., description="Global cap on active dynamically registered OAuth clients (`1..=10000`)."
+    )
+    mcp_dcr_mode: str = Field(
+        ...,
+        description='Guarded MCP Dynamic Client Registration mode: `"disabled" | "initial_access_token" | "open"`.',
+    )
+    mcp_dcr_rate_limit_per_hour: conint(ge=0) = Field(
+        ..., description="Per-IP hourly rate limit for `POST /oauth/register` (`1..=1000`)."
+    )
+    mcp_protected_resource_metadata_enabled: bool = Field(
+        ...,
+        description="Whether `GET /.well-known/oauth-protected-resource` (RFC 9728) is enabled.",
+    )
+    pat_allow_non_expiring: bool = Field(
+        ..., description="Whether users may create non-expiring PATs (default `false`)."
+    )
+    pat_custom_scopes: list[str] = Field(
+        ...,
+        description="Admin-configured custom API scopes beyond built-in scopes (`^[a-z0-9:._-]{1,64}$`).",
+    )
+    pat_enabled: bool = Field(
+        ..., description="Whether user Personal Access Tokens (PATs) are globally enabled."
+    )
+    pat_max_active_per_user: conint(ge=0) = Field(
+        ..., description="Maximum number of active PATs per user (`1..=500`)."
+    )
+    pat_max_ttl_days: conint(ge=0) = Field(
+        ..., description="Maximum lifetime in days for expiring PATs (`1..=3650`)."
+    )
+    privacy_account_deletion_mode: str = Field(
+        ...,
+        description='Self-service account deletion mode: `"disabled" | "grace_period" | "immediate"`.',
+    )
+    privacy_data_export_enabled: bool = Field(
+        ...,
+        description="Whether GDPR personal data export (`GET /api/v1/profile/export`) is enabled.",
+    )
+    privacy_deletion_grace_period_days: conint(ge=0) = Field(
+        ...,
+        description="Grace period in days before scheduled account deletion executes (`1..=90`).",
+    )
+    registration_mode: str = Field(
+        ..., description='Active registration mode: `"open" | "invite_only" | "closed"`.'
+    )
+    security_alerts_cooldown_secs: conint(ge=0) = Field(
+        ...,
+        description="Per-user cooldown (in seconds) between consecutive new-login alerts (`0..=86400`).",
+    )
+    security_alerts_enabled: bool = Field(
+        ..., description="Whether new-device / new-IP login security alerts are globally enabled."
+    )
+    security_alerts_revoke_link_ttl_secs: conint(ge=0) = Field(
+        ...,
+        description="Lifetime (in seconds) of single-use one-click session revoke links (`300..=604800`).",
+    )
+    sensitive_action_max_age_secs: conint(ge=0) = Field(
+        ...,
+        description="Maximum elapsed seconds since active authentication for sensitive `/profile` actions (`0` disables).",
+    )
+    source: str = Field(
+        ...,
+        description='Active source: `"database"` when an admin runtime override exists, or `"config"` when\nYAML/env defaults are active.',
+    )
     updated_at: AwareDatetime | None = None
 
 
 class AdminInviteDto(BaseModel):
-    """
-    Admin view of a registration invite (never contains the raw invite code or its hash).
-    """
-
     bound_email: str | None = None
     code_prefix: str
     created_at: AwareDatetime
@@ -262,21 +171,13 @@ class AdminInviteDto(BaseModel):
 
 
 class AdminInviteListResponse(BaseModel):
-    """
-    Paginated response for `GET /api/v1/admin/invites`.
-    """
-
     items: list[AdminInviteDto]
-    limit: Annotated[int, Field(ge=0)]
-    offset: Annotated[int, Field(ge=0)]
-    total: Annotated[int, Field(ge=0)]
+    limit: conint(ge=0)
+    offset: conint(ge=0)
+    total: conint(ge=0)
 
 
 class AdminMcpBundleDto(BaseModel):
-    """
-    Admin representation of a Unified MCP Gateway access bundle.
-    """
-
     allow_tools: list[str]
     allowed_roles: list[str]
     allowed_user_ids: list[UUID]
@@ -297,25 +198,18 @@ class AdminMcpBundlesListResponse(BaseModel):
 
 
 class AdminMcpServerDto(BaseModel):
-    """
-    Sanitized representation of a registered upstream MCP server (never exposes secrets).
-    """
-
     allowed_roles: list[str]
     allowed_tools: list[str]
-    auth_type: Annotated[
-        str,
-        Field(
-            description='Upstream auth mode: `"none" | "bearer_static" | "header_static" | "oauth_delegated"`.'
-        ),
-    ]
+    auth_type: str = Field(
+        ...,
+        description='Upstream auth mode: `"none" | "bearer_static" | "header_static" | "oauth_delegated"`.',
+    )
     created_at: AwareDatetime
     denied_tools: list[str]
     enabled: bool
-    has_credentials: Annotated[
-        bool,
-        Field(description="Whether encrypted credentials are stored in the AES-256-GCM vault."),
-    ]
+    has_credentials: bool = Field(
+        ..., description="Whether encrypted credentials are stored in the AES-256-GCM vault."
+    )
     id: UUID
     name: str
     slug: str
@@ -329,27 +223,19 @@ class AdminMcpServersListResponse(BaseModel):
 
 
 class AdminOutboxCountsDto(BaseModel):
-    """
-    Outbox status counts summary.
-    """
-
-    dead_letter: Annotated[int, Field(ge=0)]
-    delivered: Annotated[int, Field(ge=0)]
-    pending: Annotated[int, Field(ge=0)]
-    processing: Annotated[int, Field(ge=0)]
+    dead_letter: conint(ge=0)
+    delivered: conint(ge=0)
+    pending: conint(ge=0)
+    processing: conint(ge=0)
 
 
 class AdminOutboxEventDto(BaseModel):
-    """
-    Outbox event representation returned by `GET /api/v1/admin/outbox`.
-    """
-
-    attempts: Annotated[int, Field(ge=0)]
+    attempts: conint(ge=0)
     created_at: AwareDatetime
     delivered_at: AwareDatetime | None = None
     id: UUID
     last_error: str | None = None
-    max_attempts: Annotated[int, Field(ge=0)]
+    max_attempts: conint(ge=0)
     next_attempt_at: AwareDatetime
     payload: Any
     status: str
@@ -357,67 +243,40 @@ class AdminOutboxEventDto(BaseModel):
 
 
 class AdminOutboxListResponse(BaseModel):
-    """
-    Response for `GET /api/v1/admin/outbox`.
-    """
-
     counts: AdminOutboxCountsDto
     events: list[AdminOutboxEventDto]
-    total: Annotated[int, Field(ge=0)]
+    total: conint(ge=0)
 
 
 class AdminRevokeUserSessionsResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/admin/users/{id}/revoke-sessions`.
-    """
-
-    revoked_count: Annotated[int, Field(ge=0)]
+    revoked_count: conint(ge=0)
     user_id: UUID
 
 
 class AdminSuspendUserRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/admin/users/{id}/suspend`.
-    """
-
-    duration_secs: Annotated[
-        int | None,
-        Field(
-            description="Optional temporary suspension duration in seconds (cannot be combined with `permanent = true` or `expires_at`).",
-            ge=0,
-        ),
-    ] = None
-    expires_at: Annotated[
-        str | None,
-        Field(
-            description="Optional RFC 3339 expiration timestamp for temporary suspension (cannot be combined with `permanent = true` or `duration_secs`)."
-        ),
-    ] = None
-    permanent: Annotated[
-        bool | None,
-        Field(
-            description='When `true`, permanently bans the user (`status = "banned"`, no expiration).'
-        ),
-    ] = None
-    reason: Annotated[
-        str | None,
-        Field(
-            description="Optional moderation reason (max 500 characters; admin/audit-only unless `show_reason_to_user` is `true`)."
-        ),
-    ] = None
-    show_reason_to_user: Annotated[
-        bool | None,
-        Field(
-            description="Whether `reason` may be disclosed to the blocked user on sign-in (defaults to `false`)."
-        ),
-    ] = None
+    duration_secs: conint(ge=0) | None = Field(
+        None,
+        description="Optional temporary suspension duration in seconds (cannot be combined with `permanent = true` or `expires_at`).",
+    )
+    expires_at: str | None = Field(
+        None,
+        description="Optional RFC 3339 expiration timestamp for temporary suspension (cannot be combined with `permanent = true` or `duration_secs`).",
+    )
+    permanent: bool | None = Field(
+        None,
+        description='When `true`, permanently bans the user (`status = "banned"`, no expiration).',
+    )
+    reason: str | None = Field(
+        None,
+        description="Optional moderation reason (max 500 characters; admin/audit-only unless `show_reason_to_user` is `true`).",
+    )
+    show_reason_to_user: bool | None = Field(
+        None,
+        description="Whether `reason` may be disclosed to the blocked user on sign-in (defaults to `false`).",
+    )
 
 
 class AdminTelegramBotDto(BaseModel):
-    """
-    Admin representation of a registered Telegram bot (never exposes bot tokens or ciphertext).
-    """
-
     bot_id: str
     bot_username: str
     created_at: AwareDatetime
@@ -427,18 +286,10 @@ class AdminTelegramBotDto(BaseModel):
 
 
 class AdminTelegramBotsListResponse(BaseModel):
-    """
-    Response body for `GET /api/v1/admin/telegram-bots`.
-    """
-
     bots: list[AdminTelegramBotDto]
 
 
 class AdminUserSummaryDto(BaseModel):
-    """
-    Summary user DTO returned in paginated admin listings and moderation responses.
-    """
-
     avatar_url: str | None = None
     created_at: AwareDatetime
     deletion_requested_at: AwareDatetime | None = None
@@ -458,21 +309,13 @@ class AdminUserSummaryDto(BaseModel):
 
 
 class AdminUsersListResponse(BaseModel):
-    """
-    Response body for `GET /api/v1/admin/users`.
-    """
-
-    limit: Annotated[int, Field(ge=0)]
-    offset: Annotated[int, Field(ge=0)]
-    total: Annotated[int, Field(ge=0)]
+    limit: conint(ge=0)
+    offset: conint(ge=0)
+    total: conint(ge=0)
     users: list[AdminUserSummaryDto]
 
 
 class AdminWebhookEndpointDto(BaseModel):
-    """
-    Metadata for a registered webhook endpoint (never exposes `signing_secret`).
-    """
-
     created_at: AwareDatetime
     enabled: bool
     events: list[str]
@@ -483,118 +326,71 @@ class AdminWebhookEndpointDto(BaseModel):
 
 
 class AdminWebhooksListResponse(BaseModel):
-    """
-    Response for `GET /api/v1/admin/webhooks`.
-    """
-
     supported_events: list[str]
     webhooks: list[AdminWebhookEndpointDto]
 
 
 class AntiAbusePayloadDto(BaseModel):
-    """
-    Optional anti-abuse verification proof attached to public auth requests.
-    """
-
-    pow_challenge: Annotated[
-        str | None, Field(description="Issued SHA-256 Proof-of-Work challenge.")
-    ] = None
-    pow_nonce: Annotated[
-        str | None, Field(description="Client-computed SHA-256 Proof-of-Work nonce.")
-    ] = None
-    token: Annotated[
-        str | None,
-        Field(description="CAPTCHA token returned by Cloudflare Turnstile or hCaptcha."),
-    ] = None
+    pow_challenge: str | None = Field(None, description="Issued SHA-256 Proof-of-Work challenge.")
+    pow_nonce: str | None = Field(None, description="Client-computed SHA-256 Proof-of-Work nonce.")
+    token: str | None = Field(
+        None, description="CAPTCHA token returned by Cloudflare Turnstile or hCaptcha."
+    )
 
 
 class AntiAbuseUiConfigDto(BaseModel):
-    """
-    Public anti-abuse configuration advertised via `GET /api/v1/ui/config` (never includes secrets).
-    """
-
-    provider: Annotated[
-        str,
-        Field(description='Active provider: `"none"`, `"turnstile"`, `"hcaptcha"`, or `"pow"`.'),
-    ]
-    site_key: Annotated[
-        str | None,
-        Field(description="Public site key for Turnstile / hCaptcha (never the secret key)."),
-    ] = None
+    provider: str = Field(
+        ..., description='Active provider: `"none"`, `"turnstile"`, `"hcaptcha"`, or `"pow"`.'
+    )
+    site_key: str | None = Field(
+        None, description="Public site key for Turnstile / hCaptcha (never the secret key)."
+    )
 
 
 class ApiProblem(BaseModel):
-    """
-    RFC 9457 Problem Details payload returned for all `/api/v1/*` errors.
-    """
-
-    code: Annotated[
-        str,
-        Field(
-            description="Stable machine-readable error code for headless clients and UI localization."
-        ),
-    ]
-    detail: Annotated[
-        str,
-        Field(description="Human-readable explanation specific to this occurrence of the problem."),
-    ]
-    instance: Annotated[
-        str | None,
-        Field(
-            description="Optional URI reference identifying the specific occurrence of the problem."
-        ),
-    ] = None
-    max_age_secs: Annotated[
-        int | None,
-        Field(
-            description='Optional maximum auth age in seconds returned when `code == "step_up_required"`.',
-            ge=0,
-        ),
-    ] = None
-    required_acr: Annotated[
-        str | None,
-        Field(
-            description='Optional required OIDC ACR URN returned when `code == "step_up_required"`.'
-        ),
-    ] = None
-    scheduled_deletion_at: Annotated[
-        AwareDatetime | None,
-        Field(
-            description="Optional RFC 3339 timestamp when a pending account deletion is scheduled to execute."
-        ),
-    ] = None
-    status: Annotated[
-        int, Field(description="HTTP status code generated by the origin server.", ge=0)
-    ]
-    suspended_reason: Annotated[
-        str | None,
-        Field(
-            description="Optional public moderation reason (ONLY populated when an admin explicitly enabled `show_reason_to_user`)."
-        ),
-    ] = None
-    suspended_until: Annotated[
-        AwareDatetime | None,
-        Field(
-            description="Optional RFC 3339 timestamp until which a temporary account suspension remains in effect."
-        ),
-    ] = None
-    title: Annotated[str, Field(description="Short, human-readable summary of the problem type.")]
-    type: Annotated[str, Field(description="URI reference identifying the problem type.")]
+    code: str = Field(
+        ...,
+        description="Stable machine-readable error code for headless clients and UI localization.",
+    )
+    detail: str = Field(
+        ..., description="Human-readable explanation specific to this occurrence of the problem."
+    )
+    instance: str | None = Field(
+        None,
+        description="Optional URI reference identifying the specific occurrence of the problem.",
+    )
+    max_age_secs: conint(ge=0) | None = Field(
+        None,
+        description='Optional maximum auth age in seconds returned when `code == "step_up_required"`.',
+    )
+    required_acr: str | None = Field(
+        None,
+        description='Optional required OIDC ACR URN returned when `code == "step_up_required"`.',
+    )
+    scheduled_deletion_at: AwareDatetime | None = Field(
+        None,
+        description="Optional RFC 3339 timestamp when a pending account deletion is scheduled to execute.",
+    )
+    status: conint(ge=0) = Field(
+        ..., description="HTTP status code generated by the origin server."
+    )
+    suspended_reason: str | None = Field(
+        None,
+        description="Optional public moderation reason (ONLY populated when an admin explicitly enabled `show_reason_to_user`).",
+    )
+    suspended_until: AwareDatetime | None = Field(
+        None,
+        description="Optional RFC 3339 timestamp until which a temporary account suspension remains in effect.",
+    )
+    title: str = Field(..., description="Short, human-readable summary of the problem type.")
+    type: str = Field(..., description="URI reference identifying the problem type.")
 
 
 class ApproveImpersonationRequestBody(BaseModel):
-    """
-    Request body for `POST /api/v1/profile/impersonation/requests/{request_id}/approve`.
-    """
-
     verification_code: str
 
 
 class AuditLogEntryDto(BaseModel):
-    """
-    Audit log record DTO returned by `GET /api/v1/admin/audit-logs`.
-    """
-
     created_at: AwareDatetime
     event_type: str
     id: UUID
@@ -605,104 +401,67 @@ class AuditLogEntryDto(BaseModel):
 
 
 class AuditLogsListResponse(BaseModel):
-    """
-    Response body for `GET /api/v1/admin/audit-logs`.
-    """
-
     entries: list[AuditLogEntryDto]
-    limit: Annotated[int, Field(ge=0)]
-    offset: Annotated[int, Field(ge=0)]
-    total: Annotated[int, Field(ge=0)]
+    limit: conint(ge=0)
+    offset: conint(ge=0)
+    total: conint(ge=0)
 
 
 class CapabilitiesResponse(BaseModel):
-    """
-    Public runtime capabilities and active feature flags returned by `GET /api/v1/meta/capabilities`.
-    """
-
-    available_scopes: Annotated[
-        list[str],
-        Field(
-            description="Available API/PAT scopes (built-in scopes plus configured custom scopes)."
-        ),
-    ]
-    email_verification_enabled: Annotated[
-        bool,
-        Field(
-            description="Whether email verification is enabled and backed by an active email sender."
-        ),
-    ]
-    geoip_enabled: Annotated[
-        bool,
-        Field(description="Whether offline GeoIP enrichment is loaded and active."),
-    ]
-    mcp_dcr_mode: Annotated[
-        str,
-        Field(
-            description='Active MCP Dynamic Client Registration mode: `"disabled" | "initial_access_token" | "open"`.'
-        ),
-    ]
-    mcp_gateway_enabled: Annotated[
-        bool,
-        Field(description="Whether the optional Unified MCP Gateway (`POST /mcp`) is enabled."),
-    ]
-    mcp_protected_resource_metadata_enabled: Annotated[
-        bool,
-        Field(
-            description="Whether RFC 9728 Protected Resource Metadata (`/.well-known/oauth-protected-resource`) is enabled."
-        ),
-    ]
-    par_enabled: Annotated[
-        bool,
-        Field(
-            description="Whether RFC 9126 Pushed Authorization Requests (`POST /oauth/par`) are enabled."
-        ),
-    ]
-    passkeys_enabled: Annotated[
-        bool, Field(description="Whether WebAuthn / Passkey authentication is enabled.")
-    ]
-    pat_allow_non_expiring: Annotated[
-        bool,
-        Field(description="Whether non-expiring Personal Access Tokens are permitted."),
-    ]
-    pat_enabled: Annotated[
-        bool,
-        Field(description="Whether user Personal Access Tokens (PATs) are enabled."),
-    ]
-    pat_max_ttl_days: Annotated[
-        int,
-        Field(description="Maximum allowed Personal Access Token lifetime in days.", ge=0),
-    ]
-    registration_mode: Annotated[
-        str,
-        Field(
-            description='Effective registration governance mode: `"open" | "invite_only" | "closed"`.'
-        ),
-    ]
-    require_pushed_authorization_requests: Annotated[
-        bool,
-        Field(description="Whether PAR is globally required for all authorization requests."),
-    ]
-    totp_enabled: Annotated[
-        bool, Field(description="Whether TOTP (authenticator app) 2FA is enabled.")
-    ]
+    available_scopes: list[str] = Field(
+        ..., description="Available API/PAT scopes (built-in scopes plus configured custom scopes)."
+    )
+    email_verification_enabled: bool = Field(
+        ...,
+        description="Whether email verification is enabled and backed by an active email sender.",
+    )
+    geoip_enabled: bool = Field(
+        ..., description="Whether offline GeoIP enrichment is loaded and active."
+    )
+    mcp_dcr_mode: str = Field(
+        ...,
+        description='Active MCP Dynamic Client Registration mode: `"disabled" | "initial_access_token" | "open"`.',
+    )
+    mcp_gateway_enabled: bool = Field(
+        ..., description="Whether the optional Unified MCP Gateway (`POST /mcp`) is enabled."
+    )
+    mcp_protected_resource_metadata_enabled: bool = Field(
+        ...,
+        description="Whether RFC 9728 Protected Resource Metadata (`/.well-known/oauth-protected-resource`) is enabled.",
+    )
+    par_enabled: bool = Field(
+        ...,
+        description="Whether RFC 9126 Pushed Authorization Requests (`POST /oauth/par`) are enabled.",
+    )
+    passkeys_enabled: bool = Field(
+        ..., description="Whether WebAuthn / Passkey authentication is enabled."
+    )
+    pat_allow_non_expiring: bool = Field(
+        ..., description="Whether non-expiring Personal Access Tokens are permitted."
+    )
+    pat_enabled: bool = Field(
+        ..., description="Whether user Personal Access Tokens (PATs) are enabled."
+    )
+    pat_max_ttl_days: conint(ge=0) = Field(
+        ..., description="Maximum allowed Personal Access Token lifetime in days."
+    )
+    registration_mode: str = Field(
+        ...,
+        description='Effective registration governance mode: `"open" | "invite_only" | "closed"`.',
+    )
+    require_pushed_authorization_requests: bool = Field(
+        ..., description="Whether PAR is globally required for all authorization requests."
+    )
+    totp_enabled: bool = Field(..., description="Whether TOTP (authenticator app) 2FA is enabled.")
 
 
 class ClaimTargetDto(StrEnum):
-    """
-    OIDC surface targeted by a custom claim mapping.
-    """
-
     id_token = "id_token"
     access_token = "access_token"
     userinfo = "userinfo"
 
 
 class ClientRoleAssignmentOverviewDto(BaseModel):
-    """
-    Enriched client role assignment row returned by `GET /api/v1/admin/clients/{client_id}/roles`.
-    """
-
     created_at: AwareDatetime
     display_name: str | None = None
     email: str | None = None
@@ -713,19 +472,11 @@ class ClientRoleAssignmentOverviewDto(BaseModel):
 
 
 class ConfirmEmailIdentityLinkRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/profile/identities/email/confirm`.
-    """
-
     challenge_id: str
     code: str
 
 
 class ConsentChallengeResponse(BaseModel):
-    """
-    Pending OIDC consent challenge details returned by `GET /api/v1/oidc/consent/{challenge}`.
-    """
-
     client_id: str
     client_name: str
     redirect_uri: str
@@ -735,69 +486,39 @@ class ConsentChallengeResponse(BaseModel):
 
 
 class ConsentDecisionRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/oidc/consent/{challenge}`.
-    """
-
-    decision: Annotated[str, Field(description='User decision: `"approve"` or `"deny"`.')]
+    decision: str = Field(..., description='User decision: `"approve"` or `"deny"`.')
 
 
 class ConsentDecisionResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/oidc/consent/{challenge}`.
-    """
-
-    redirect_to: Annotated[
-        str,
-        Field(
-            description="Validated OAuth2/OIDC `redirect_uri` carrying either `code` or `error=access_denied`."
-        ),
-    ]
+    redirect_to: str = Field(
+        ...,
+        description="Validated OAuth2/OIDC `redirect_uri` carrying either `code` or `error=access_denied`.",
+    )
 
 
 class CreateAdminDcrTokenRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/admin/dcr/tokens`.
-    """
-
-    max_uses: Annotated[
-        int | None,
-        Field(
-            description="Optional maximum number of registrations permitted with this token (`1..=1000`, `null` = unlimited)."
-        ),
-    ] = None
-    name: Annotated[str, Field(description="Human-readable label (1..=100 chars).")]
-    ttl_seconds: Annotated[
-        int | None,
-        Field(
-            description="Optional lifetime in seconds (`60..=31536000`, `null` = non-expiring).",
-            ge=0,
-        ),
-    ] = None
+    max_uses: int | None = Field(
+        None,
+        description="Optional maximum number of registrations permitted with this token (`1..=1000`, `null` = unlimited).",
+    )
+    name: str = Field(..., description="Human-readable label (1..=100 chars).")
+    ttl_seconds: conint(ge=0) | None = Field(
+        None, description="Optional lifetime in seconds (`60..=31536000`, `null` = non-expiring)."
+    )
 
 
 class CreateAdminDcrTokenResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/admin/dcr/tokens` (plaintext `token` returned ONCE).
-    """
-
     id: UUID
     metadata: AdminDcrTokenDto
-    token: Annotated[
-        str,
-        Field(
-            description="Plaintext RFC 7591 Bearer Initial Access Token (`idw_dcr_...`), returned ONCE."
-        ),
-    ]
+    token: str = Field(
+        ...,
+        description="Plaintext RFC 7591 Bearer Initial Access Token (`idw_dcr_...`), returned ONCE.",
+    )
 
 
 class CreateAdminInviteRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/admin/invites`.
-    """
-
     bound_email: str | None = None
-    expires_in_secs: Annotated[int | None, Field(ge=0)] = None
+    expires_in_secs: conint(ge=0) | None = None
     locale: str | None = None
     max_uses: int | None = None
     note: str | None = None
@@ -805,10 +526,6 @@ class CreateAdminInviteRequest(BaseModel):
 
 
 class CreateAdminInviteResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/admin/invites` (raw `code` and `invite_url` are returned ONCE).
-    """
-
     code: str
     email_queued: bool
     invite: AdminInviteDto
@@ -831,30 +548,23 @@ class CreateAdminMcpBundleRequest(BaseModel):
 class CreateAdminMcpServerRequest(BaseModel):
     allowed_roles: list[str] | None = None
     allowed_tools: list[str] | None = None
-    auth_type: Annotated[
-        str | None,
-        Field(
-            description='`"none" | "bearer_static" | "header_static" | "oauth_delegated"` (default `"none"`).'
-        ),
-    ] = None
-    bearer_token: Annotated[
-        str | None,
-        Field(
-            description='Static Bearer token when `auth_type = "bearer_static"` (encrypted at rest; never returned).'
-        ),
-    ] = None
+    auth_type: str | None = Field(
+        None,
+        description='`"none" | "bearer_static" | "header_static" | "oauth_delegated"` (default `"none"`).',
+    )
+    bearer_token: str | None = Field(
+        None,
+        description='Static Bearer token when `auth_type = "bearer_static"` (encrypted at rest; never returned).',
+    )
     denied_tools: list[str] | None = None
     enabled: bool | None = None
-    header_name: Annotated[
-        str | None,
-        Field(description='Custom HTTP header name when `auth_type = "header_static"`.'),
-    ] = None
-    header_value: Annotated[
-        str | None,
-        Field(
-            description='Custom HTTP header value when `auth_type = "header_static"` (encrypted at rest; never returned).'
-        ),
-    ] = None
+    header_name: str | None = Field(
+        None, description='Custom HTTP header name when `auth_type = "header_static"`.'
+    )
+    header_value: str | None = Field(
+        None,
+        description='Custom HTTP header value when `auth_type = "header_static"` (encrypted at rest; never returned).',
+    )
     name: str
     slug: str
     timeout_secs: int | None = None
@@ -862,10 +572,6 @@ class CreateAdminMcpServerRequest(BaseModel):
 
 
 class CreateAdminTelegramBotRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/admin/telegram-bots`.
-    """
-
     bot_id: str
     bot_token: str
     bot_username: str
@@ -873,62 +579,37 @@ class CreateAdminTelegramBotRequest(BaseModel):
 
 
 class CreateAdminWebhookRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/admin/webhooks`.
-    """
-
     enabled: bool | None = None
     events: list[str]
     url: str
 
 
 class CreateAdminWebhookResponse(BaseModel):
-    """
-    Response for `POST /api/v1/admin/webhooks` (includes one-time plaintext `signing_secret`).
-    """
-
-    signing_secret: Annotated[
-        str,
-        Field(
-            description="One-time plaintext HMAC-SHA256 signing secret. Never returned again after creation."
-        ),
-    ]
+    signing_secret: str = Field(
+        ...,
+        description="One-time plaintext HMAC-SHA256 signing secret. Never returned again after creation.",
+    )
     webhook: AdminWebhookEndpointDto
 
 
 class CreateImpersonationRequestBody(BaseModel):
-    """
-    Request body for `POST /api/v1/admin/impersonation/requests` (`admin_request` mode).
-    """
-
-    duration_minutes: Annotated[int | None, Field(ge=0)] = None
+    duration_minutes: conint(ge=0) | None = None
     reason: str
     target_user_id: UUID
 
 
 class CreateImpersonationRequestResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/admin/impersonation/requests`.
-    """
-
-    duration_minutes: Annotated[int, Field(ge=0)]
+    duration_minutes: conint(ge=0)
     expires_at: AwareDatetime
     request_id: str
     verification_code: str
 
 
 class CreatePersonalAccessTokenRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/profile/tokens`.
-    """
-
-    expires_in_days: Annotated[
-        int | None,
-        Field(
-            description="Token lifetime in days (`1..=max_ttl_days`). Omit (`null`) only when\n`allow_non_expiring` is enabled by the server administrator.",
-            ge=0,
-        ),
-    ] = None
+    expires_in_days: conint(ge=0) | None = Field(
+        None,
+        description="Token lifetime in days (`1..=max_ttl_days`). Omit (`null`) only when\n`allow_non_expiring` is enabled by the server administrator.",
+    )
     name: str
     scopes: list[str]
 
@@ -938,10 +619,6 @@ class Type(StrEnum):
 
 
 class CustomClaimSourceDto1(BaseModel):
-    """
-    Safe allowlisted user attribute source for a custom claim mapping.
-    """
-
     type: Type
 
 
@@ -950,10 +627,6 @@ class Type1(StrEnum):
 
 
 class CustomClaimSourceDto2(BaseModel):
-    """
-    Safe allowlisted user attribute source for a custom claim mapping.
-    """
-
     type: Type1
 
 
@@ -962,10 +635,6 @@ class Type2(StrEnum):
 
 
 class CustomClaimSourceDto3(BaseModel):
-    """
-    Safe allowlisted user attribute source for a custom claim mapping.
-    """
-
     type: Type2
 
 
@@ -974,10 +643,6 @@ class Type3(StrEnum):
 
 
 class CustomClaimSourceDto4(BaseModel):
-    """
-    Safe allowlisted user attribute source for a custom claim mapping.
-    """
-
     type: Type3
 
 
@@ -986,10 +651,6 @@ class Type4(StrEnum):
 
 
 class CustomClaimSourceDto5(BaseModel):
-    """
-    Safe allowlisted user attribute source for a custom claim mapping.
-    """
-
     type: Type4
 
 
@@ -998,10 +659,6 @@ class Type5(StrEnum):
 
 
 class CustomClaimSourceDto6(BaseModel):
-    """
-    Safe allowlisted user attribute source for a custom claim mapping.
-    """
-
     type: Type5
 
 
@@ -1010,10 +667,6 @@ class Type6(StrEnum):
 
 
 class CustomClaimSourceDto7(BaseModel):
-    """
-    Safe allowlisted user attribute source for a custom claim mapping.
-    """
-
     type: Type6
 
 
@@ -1022,89 +675,37 @@ class Type7(StrEnum):
 
 
 class CustomClaimSourceDto8(BaseModel):
-    """
-    Safe allowlisted user attribute source for a custom claim mapping.
-    """
-
     key: str
     type: Type7
 
 
-class CustomClaimSourceDto(
-    RootModel[
-        CustomClaimSourceDto1
-        | CustomClaimSourceDto2
-        | CustomClaimSourceDto3
-        | CustomClaimSourceDto4
-        | CustomClaimSourceDto5
-        | CustomClaimSourceDto6
-        | CustomClaimSourceDto7
-        | CustomClaimSourceDto8
-    ]
-):
-    root: Annotated[
-        CustomClaimSourceDto1
-        | CustomClaimSourceDto2
-        | CustomClaimSourceDto3
-        | CustomClaimSourceDto4
-        | CustomClaimSourceDto5
-        | CustomClaimSourceDto6
-        | CustomClaimSourceDto7
-        | CustomClaimSourceDto8,
-        Field(description="Safe allowlisted user attribute source for a custom claim mapping."),
-    ]
-
-
 class DeleteAccountRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/profile/delete`.
-    """
-
-    confirm: Annotated[
-        str,
-        Field(description='Explicit confirmation string — must match `"DELETE"` exactly.'),
-    ]
+    confirm: str = Field(
+        ..., description='Explicit confirmation string — must match `"DELETE"` exactly.'
+    )
 
 
 class DeleteAccountResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/profile/delete`.
-    """
-
-    deleted: Annotated[
-        bool,
-        Field(
-            description="`true` when the account was permanently deleted immediately; `false` when scheduled."
-        ),
-    ]
-    mode: Annotated[
-        str,
-        Field(
-            description='Active deletion mode that was executed: `"immediate"` or `"grace_period"`.'
-        ),
-    ]
-    scheduled_deletion_at: Annotated[
-        AwareDatetime | None,
-        Field(
-            description='Scheduled permanent deletion timestamp (UTC) when `mode == "grace_period"`.'
-        ),
-    ] = None
+    deleted: bool = Field(
+        ...,
+        description="`true` when the account was permanently deleted immediately; `false` when scheduled.",
+    )
+    mode: str = Field(
+        ...,
+        description='Active deletion mode that was executed: `"immediate"` or `"grace_period"`.',
+    )
+    scheduled_deletion_at: AwareDatetime | None = Field(
+        None,
+        description='Scheduled permanent deletion timestamp (UTC) when `mode == "grace_period"`.',
+    )
 
 
 class DeleteAdminClientResponse(BaseModel):
-    """
-    Response body for `DELETE /api/v1/admin/clients/{client_id}`.
-    """
-
     client_id: str
     deleted: bool
 
 
 class DeleteAdminEmailSmtpResponse(BaseModel):
-    """
-    Response body for `DELETE /api/v1/admin/email/smtp`.
-    """
-
     deleted: bool
 
 
@@ -1117,28 +718,16 @@ class DeleteAdminMcpServerResponse(BaseModel):
 
 
 class DeleteAdminTelegramBotResponse(BaseModel):
-    """
-    Response body for `DELETE /api/v1/admin/telegram-bots/{bot_id}`.
-    """
-
     bot_id: str
     deleted: bool
 
 
 class DeleteAdminWebhookResponse(BaseModel):
-    """
-    Response for `DELETE /api/v1/admin/webhooks/{id}`.
-    """
-
     deleted: bool
     id: UUID
 
 
 class DeletePasskeyResponse(BaseModel):
-    """
-    Response body for `DELETE /api/v1/profile/passkeys/{id}`.
-    """
-
     credential_id: UUID
     deleted: bool
 
@@ -1148,32 +737,17 @@ class DeleteProfileMcpConnectionResponse(BaseModel):
 
 
 class DeviceDecisionRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/oidc/device`.
-
-    Custom `Debug` redacts `user_code` so codes never leak into logs.
-    """
-
-    decision: Annotated[str, Field(description='User decision: `"approve"` or `"deny"`.')]
-    user_code: Annotated[
-        str,
-        Field(description="User code displayed on the device (normalized server-side)."),
-    ]
+    decision: str = Field(..., description='User decision: `"approve"` or `"deny"`.')
+    user_code: str = Field(
+        ..., description="User code displayed on the device (normalized server-side)."
+    )
 
 
 class DeviceDecisionResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/oidc/device`.
-    """
-
-    status: Annotated[str, Field(description='Resolution status: `"approved"` or `"denied"`.')]
+    status: str = Field(..., description='Resolution status: `"approved"` or `"denied"`.')
 
 
 class DeviceTypeDto(StrEnum):
-    """
-    Coarse device category parsed locally from a session's `User-Agent`.
-    """
-
     desktop = "desktop"
     mobile = "mobile"
     tablet = "tablet"
@@ -1182,160 +756,94 @@ class DeviceTypeDto(StrEnum):
 
 
 class DeviceVerificationInfoResponse(BaseModel):
-    """
-    Pending RFC 8628 device authorization details returned by `GET /api/v1/oidc/device`.
-
-    Custom `Debug` redacts `user_code` so codes never leak into logs.
-    """
-
     client_id: str
     client_name: str
     expires_at: AwareDatetime
     scopes: list[str]
-    user_code: Annotated[str, Field(description="Canonical normalized `XXXX-XXXX` user code.")]
+    user_code: str = Field(..., description="Canonical normalized `XXXX-XXXX` user code.")
     user_display_name: str | None = None
     user_email: str | None = None
 
 
 class DirectImpersonationStartRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/admin/impersonation/start` (`admin_only` mode).
-    """
-
-    duration_minutes: Annotated[int | None, Field(ge=0)] = None
+    duration_minutes: conint(ge=0) | None = None
     reason: str
     target_user_id: UUID
 
 
 class EmailActionAcceptedResponse(BaseModel):
-    """
-    Uniform anti-enumeration `202 Accepted` response returned by email start endpoints.
-    """
-
-    expires_in_secs: Annotated[int, Field(ge=0)]
+    expires_in_secs: conint(ge=0)
     status: str
 
 
 class EmailAuthStartRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/auth/email/magic-link/start` and `POST /api/v1/auth/email/otp/start`.
-    """
-
     email: str
-    invite_code: Annotated[
-        str | None,
-        Field(
-            description="Optional registration invite code (only its SHA-256 hash is persisted in the challenge)."
-        ),
-    ] = None
-    locale: Annotated[
-        str | None,
-        Field(description="Optional locale hint (`en`, `ru`) for the outgoing email template."),
-    ] = None
-    return_to: Annotated[
-        str | None,
-        Field(
-            description="Optional relative path (e.g. `/oauth/authorize?...`) to continue after sign-in."
-        ),
-    ] = None
+    invite_code: str | None = Field(
+        None,
+        description="Optional registration invite code (only its SHA-256 hash is persisted in the challenge).",
+    )
+    locale: str | None = Field(
+        None, description="Optional locale hint (`en`, `ru`) for the outgoing email template."
+    )
+    return_to: str | None = Field(
+        None,
+        description="Optional relative path (e.g. `/oauth/authorize?...`) to continue after sign-in.",
+    )
 
 
 class EmailMagicLinkVerifyRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/auth/email/magic-link/verify`.
-    """
-
-    invite_code: Annotated[
-        str | None,
-        Field(
-            description="Optional fallback registration invite code if not supplied at magic-link start."
-        ),
-    ] = None
-    return_to: Annotated[
-        str | None,
-        Field(
-            description="Optional relative path (e.g. `/oauth/authorize?...`) overriding any stored `return_to`."
-        ),
-    ] = None
+    invite_code: str | None = Field(
+        None,
+        description="Optional fallback registration invite code if not supplied at magic-link start.",
+    )
+    return_to: str | None = Field(
+        None,
+        description="Optional relative path (e.g. `/oauth/authorize?...`) overriding any stored `return_to`.",
+    )
     token: str
 
 
 class EmailOtpVerifyRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/auth/email/otp/verify`.
-    """
-
     code: str
     email: str
-    invite_code: Annotated[
-        str | None,
-        Field(
-            description="Optional fallback registration invite code if not supplied at OTP start."
-        ),
-    ] = None
-    return_to: Annotated[
-        str | None,
-        Field(
-            description="Optional relative path (e.g. `/oauth/authorize?...`) overriding any stored `return_to`."
-        ),
-    ] = None
+    invite_code: str | None = Field(
+        None, description="Optional fallback registration invite code if not supplied at OTP start."
+    )
+    return_to: str | None = Field(
+        None,
+        description="Optional relative path (e.g. `/oauth/authorize?...`) overriding any stored `return_to`.",
+    )
 
 
 class EmailVerifyConfirmRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/email/verify/confirm`.
-    """
-
     token: str
 
 
 class EmailVerifyConfirmResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/email/verify/confirm`.
-    """
-
     email: str
     verified: bool
 
 
 class EmailVerifyStartRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/profile/email/verify/start`.
-    """
-
-    email: Annotated[
-        str | None,
-        Field(
-            description="Optional email address to verify (defaults to the authenticated user's current `email`)."
-        ),
-    ] = None
+    email: str | None = Field(
+        None,
+        description="Optional email address to verify (defaults to the authenticated user's current `email`).",
+    )
 
 
 class ExportedAlertPreferencesDto(BaseModel):
-    """
-    Allowlisted login security alert preferences entry.
-    """
-
     new_login_email: bool
     new_login_telegram: bool
     updated_at: AwareDatetime
 
 
 class ExportedClientRoleDto(BaseModel):
-    """
-    Allowlisted per-client role assignment entry.
-    """
-
     client_id: str
     created_at: AwareDatetime
     role: str
 
 
 class ExportedCredentialSummaryDto(BaseModel):
-    """
-    Allowlisted credential metadata summary (NEVER contains secret hashes, keys, or raw bytes).
-    """
-
     created_at: AwareDatetime
     id: UUID
     kind: str
@@ -1344,20 +852,12 @@ class ExportedCredentialSummaryDto(BaseModel):
 
 
 class ExportedIdentityDto(BaseModel):
-    """
-    Allowlisted linked identity entry inside `PersonalDataExportResponse`.
-    """
-
     linked_at: AwareDatetime
     provider: str
     provider_user_id: str
 
 
 class ExportedKnownDeviceDto(BaseModel):
-    """
-    Allowlisted known device entry (NEVER contains `device_fingerprint_hash`).
-    """
-
     device_summary: str
     first_seen_at: AwareDatetime
     ip_prefix: str
@@ -1365,20 +865,11 @@ class ExportedKnownDeviceDto(BaseModel):
 
 
 class ExportedMfaSummaryDto(BaseModel):
-    """
-    Allowlisted MFA summary (NEVER contains TOTP secret or backup code hashes).
-    """
-
-    backup_codes_remaining: Annotated[int, Field(ge=0)]
+    backup_codes_remaining: conint(ge=0)
     totp_enabled: bool
 
 
 class ExportedPersonalAccessTokenDto(BaseModel):
-    """
-    Strictly allowlisted non-secret Personal Access Token metadata in GDPR export.
-    Never includes `token_hash` or plaintext token values.
-    """
-
     created_at: AwareDatetime
     expires_at: AwareDatetime | None = None
     id: UUID
@@ -1391,10 +882,6 @@ class ExportedPersonalAccessTokenDto(BaseModel):
 
 
 class ExportedProfileDto(BaseModel):
-    """
-    Strict allowlisted profile snapshot inside `PersonalDataExportResponse`.
-    """
-
     avatar_url: str | None = None
     created_at: AwareDatetime
     deletion_requested_at: AwareDatetime | None = None
@@ -1413,10 +900,6 @@ class ExportedProfileDto(BaseModel):
 
 
 class ExportedSessionDto(BaseModel):
-    """
-    Allowlisted session history entry (NEVER contains `session_hash`).
-    """
-
     acr: str
     amr: list[str]
     created_at: AwareDatetime
@@ -1431,66 +914,37 @@ class ExportedSessionDto(BaseModel):
 
 
 class GenerateSupportCodeRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/profile/impersonation/support-code`.
-    """
-
-    duration_minutes: Annotated[int | None, Field(ge=0)] = None
+    duration_minutes: conint(ge=0) | None = None
 
 
 class GenerateSupportCodeResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/profile/impersonation/support-code` (raw code returned ONCE).
-    """
-
     code: str
-    duration_minutes: Annotated[int, Field(ge=0)]
+    duration_minutes: conint(ge=0)
     expires_at: AwareDatetime
 
 
 class GrantUserClientRoleRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/admin/users/{id}/roles`.
-    """
-
     client_id: str
     role: str
 
 
 class ImpersonationDecisionResponse(BaseModel):
-    """
-    Response body for approve/deny impersonation request endpoints.
-    """
-
     status: str
 
 
 class ImpersonationRequestStatusResponse(BaseModel):
-    """
-    Response body for `GET /api/v1/admin/impersonation/requests/{request_id}`.
-    """
-
     expires_at: AwareDatetime | None = None
     request_id: str
-    status: Annotated[
-        str,
-        Field(description='One of `"pending"`, `"approved"`, `"denied"`, or `"expired"`.'),
-    ]
+    status: str = Field(
+        ..., description='One of `"pending"`, `"approved"`, `"denied"`, or `"expired"`.'
+    )
 
 
 class ImpersonationRevokedResponse(BaseModel):
-    """
-    Response body for `DELETE /api/v1/profile/impersonation/support-code` and session terminate kill switch.
-    """
-
     revoked: bool
 
 
 class ImpersonationStartedResponse(BaseModel):
-    """
-    Response body when an impersonation session starts.
-    """
-
     actor_user_id: UUID
     expires_at: AwareDatetime
     reason: str
@@ -1499,19 +953,11 @@ class ImpersonationStartedResponse(BaseModel):
 
 
 class ImpersonationStoppedResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/auth/impersonation/stop`.
-    """
-
     restored_admin_session: bool
     stopped: bool
 
 
 class InternalPublicUserDto(BaseModel):
-    """
-    Minimal public profile fields returned by `POST /internal/users/batch`.
-    """
-
     avatar_url: str | None = None
     display_name: str | None = None
     id: UUID
@@ -1519,79 +965,43 @@ class InternalPublicUserDto(BaseModel):
 
 
 class InternalTelegramMiniAppRequest(BaseModel):
-    """
-    Request body for `POST /internal/auth/telegram-miniapp`.
-    """
-
-    bot_id: Annotated[
-        str,
-        Field(
-            description="Registered Telegram bot identifier matching the bot that issued `init_data`."
-        ),
-    ]
-    init_data: Annotated[
-        str,
-        Field(description="Raw URL-encoded `window.Telegram.WebApp.initData` query string."),
-    ]
-    invite_code: Annotated[
-        str | None,
-        Field(description="Optional registration invite code for new Telegram users."),
-    ] = None
+    bot_id: str = Field(
+        ...,
+        description="Registered Telegram bot identifier matching the bot that issued `init_data`.",
+    )
+    init_data: str = Field(
+        ..., description="Raw URL-encoded `window.Telegram.WebApp.initData` query string."
+    )
+    invite_code: str | None = Field(
+        None, description="Optional registration invite code for new Telegram users."
+    )
 
 
 class InternalUsersBatchRequest(BaseModel):
-    """
-    Request body for `POST /internal/users/batch`.
-    """
-
-    user_ids: Annotated[
-        list[UUID], Field(description="List of user UUIDs to resolve (min 1, max 100).")
-    ]
+    user_ids: list[UUID] = Field(..., description="List of user UUIDs to resolve (min 1, max 100).")
 
 
 class InternalUsersBatchResponse(BaseModel):
-    """
-    Response body for `POST /internal/users/batch`.
-    """
-
     users: list[InternalPublicUserDto]
 
 
 class LanguageOptionDto(BaseModel):
-    """
-    Supported UI language option returned by `GET /api/v1/ui/config`.
-    """
-
     code: str
     label: str
 
 
 class LinkIdentityStartRequest(BaseModel):
-    """
-    Optional request body for `POST /api/v1/profile/identities/{provider}/link`.
-    """
-
-    return_to: Annotated[
-        str | None,
-        Field(
-            description="Optional relative path (defaults to `/profile`) to redirect to after linking completes."
-        ),
-    ] = None
+    return_to: str | None = Field(
+        None,
+        description="Optional relative path (defaults to `/profile`) to redirect to after linking completes.",
+    )
 
 
 class LinkIdentityStartResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/profile/identities/{provider}/link`.
-    """
-
     authorization_url: str
 
 
 class LinkedIdentityDto(BaseModel):
-    """
-    Linked external identity summary exposed inside `ProfileResponse`.
-    """
-
     id: UUID
     linked_at: AwareDatetime
     provider: str
@@ -1599,10 +1009,6 @@ class LinkedIdentityDto(BaseModel):
 
 
 class LoginCallbackQuery(BaseModel):
-    """
-    Query or `application/x-www-form-urlencoded` body parameters for `/api/v1/auth/{provider}/callback`.
-    """
-
     code: str | None = None
     error: str | None = None
     error_description: str | None = None
@@ -1610,89 +1016,53 @@ class LoginCallbackQuery(BaseModel):
 
 
 class LogoutResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/auth/logout`.
-    """
-
     logged_out: bool
 
 
 class MfaChallengeInfoRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/auth/mfa/challenge/info`.
-    """
-
     mfa_challenge: str
 
 
 class MfaChallengeInfoResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/auth/mfa/challenge/info`.
-    """
-
-    expires_in_secs: Annotated[int, Field(ge=0)]
+    expires_in_secs: conint(ge=0)
     mfa_methods: list[str]
     redirect_to: str | None = None
 
 
 class MfaDisableTotpRequest(BaseModel):
-    """
-    Request body for `DELETE /api/v1/profile/mfa/totp`.
-    """
-
     backup_code: str | None = None
     code: str | None = None
 
 
 class MfaEmailSendRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/auth/mfa/email/send`.
-    """
-
     locale: str | None = None
     mfa_challenge: str
 
 
 class MfaEmailSendResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/auth/mfa/email/send`.
-    """
-
-    expires_in_secs: Annotated[int, Field(ge=0)]
+    expires_in_secs: conint(ge=0)
     sent: bool
 
 
 class MfaRegenerateBackupCodesRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/profile/mfa/backup-codes/regenerate`.
-    """
-
     backup_code: str | None = None
     code: str | None = None
     password: str | None = None
 
 
 class MfaRegenerateBackupCodesResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/profile/mfa/backup-codes/regenerate`.
-    """
-
     backup_codes: list[str]
-    backup_codes_remaining: Annotated[int, Field(ge=0)]
+    backup_codes_remaining: conint(ge=0)
 
 
 class MfaStatusResponse(BaseModel):
-    """
-    Current user MFA (2FA) status returned by `GET /api/v1/profile/mfa`.
-    """
-
-    backup_codes_remaining: Annotated[int, Field(ge=0)]
+    backup_codes_remaining: conint(ge=0)
     can_enable_email_otp: bool
     can_enable_webauthn: bool
     email_otp_enabled: bool
     enabled: bool
     has_verified_email: bool
-    passkey_count: Annotated[int, Field(ge=0)]
+    passkey_count: conint(ge=0)
     require_mfa_after_passkey: bool
     require_mfa_on_magic_link: bool
     totp_enabled: bool
@@ -1700,77 +1070,45 @@ class MfaStatusResponse(BaseModel):
 
 
 class MfaTotpEnrollConfirmRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/profile/mfa/totp/enroll/confirm`.
-    """
-
     code: str
     enrollment_token: str
 
 
 class MfaTotpEnrollConfirmResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/profile/mfa/totp/enroll/confirm`.
-    """
-
-    backup_codes: Annotated[
-        list[str],
-        Field(
-            description="Single-use backup codes returned in plaintext exactly once upon enrollment."
-        ),
-    ]
+    backup_codes: list[str] = Field(
+        ...,
+        description="Single-use backup codes returned in plaintext exactly once upon enrollment.",
+    )
     mfa: MfaStatusResponse
 
 
 class MfaTotpEnrollStartResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/profile/mfa/totp/enroll/start`.
-    """
-
     enrollment_token: str
-    expires_in_secs: Annotated[int, Field(ge=0)]
+    expires_in_secs: conint(ge=0)
     otpauth_uri: str
     secret: str
 
 
 class MfaVerifyRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/auth/mfa/verify`.
-    """
-
     code: str | None = None
     credential: Any | None = None
-    method: Annotated[
-        str,
-        Field(
-            description='Second factor method: `"totp"`, `"email_otp"`, `"webauthn"`, or `"backup_code"`.'
-        ),
-    ]
+    method: str = Field(
+        ...,
+        description='Second factor method: `"totp"`, `"email_otp"`, `"webauthn"`, or `"backup_code"`.',
+    )
     mfa_challenge: str
 
 
 class MfaWebAuthnStartRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/auth/mfa/webauthn/start`.
-    """
-
     mfa_challenge: str
 
 
 class MfaWebAuthnStartResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/auth/mfa/webauthn/start`.
-    """
-
-    expires_in_secs: Annotated[int, Field(ge=0)]
+    expires_in_secs: conint(ge=0)
     options: Any
 
 
 class PasskeyDto(BaseModel):
-    """
-    Non-secret metadata for a registered Passkey (never exposes raw credential blobs).
-    """
-
     backup_eligible: bool
     backup_state: bool
     created_at: AwareDatetime
@@ -1781,166 +1119,97 @@ class PasskeyDto(BaseModel):
 
 
 class PasskeyLoginFinishRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/auth/passkey/login/finish`.
-    """
-
     challenge_id: str
-    credential: Annotated[
-        dict[str, Any],
-        Field(
-            description="WebAuthn `PublicKeyCredential` assertion JSON returned by `navigator.credentials.get()`."
-        ),
-    ]
-    return_to: Annotated[
-        str | None,
-        Field(
-            description="Optional relative path (e.g. `/oauth/authorize?...`) overriding any `return_to` passed at `login/start`."
-        ),
-    ] = None
+    credential: dict[str, Any] = Field(
+        ...,
+        description="WebAuthn `PublicKeyCredential` assertion JSON returned by `navigator.credentials.get()`.",
+    )
+    return_to: str | None = Field(
+        None,
+        description="Optional relative path (e.g. `/oauth/authorize?...`) overriding any `return_to` passed at `login/start`.",
+    )
 
 
 class PasskeyLoginStartRequest(BaseModel):
-    """
-    Optional request body for `POST /api/v1/auth/passkey/login/start`.
-    """
-
-    return_to: Annotated[
-        str | None,
-        Field(
-            description="Optional relative path (e.g. `/oauth/authorize?...`) to continue after sign-in."
-        ),
-    ] = None
-    username: Annotated[
-        str | None,
-        Field(
-            description="Optional username hint for non-discoverable passkey sign-in; omitted for discoverable / Conditional UI login."
-        ),
-    ] = None
+    return_to: str | None = Field(
+        None,
+        description="Optional relative path (e.g. `/oauth/authorize?...`) to continue after sign-in.",
+    )
+    username: str | None = Field(
+        None,
+        description="Optional username hint for non-discoverable passkey sign-in; omitted for discoverable / Conditional UI login.",
+    )
 
 
 class PasskeyLoginStartResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/auth/passkey/login/start`.
-    """
-
     challenge_id: str
-    expires_in_secs: Annotated[int, Field(ge=0)]
-    options: Annotated[
-        dict[str, Any],
-        Field(
-            description="WebAuthn `PublicKeyCredentialRequestOptions` envelope (`{ publicKey: ... }`) for `navigator.credentials.get()`."
-        ),
-    ]
+    expires_in_secs: conint(ge=0)
+    options: dict[str, Any] = Field(
+        ...,
+        description="WebAuthn `PublicKeyCredentialRequestOptions` envelope (`{ publicKey: ... }`) for `navigator.credentials.get()`.",
+    )
 
 
 class PasskeyRegisterFinishRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/profile/passkeys/register/finish`.
-    """
-
     challenge_id: str
-    credential: Annotated[
-        dict[str, Any],
-        Field(
-            description="WebAuthn `RegisterPublicKeyCredential` JSON payload returned by `navigator.credentials.create()`."
-        ),
-    ]
-    label: Annotated[
-        str | None,
-        Field(
-            description="Optional friendly label overriding any label provided at `register/start` (1..=64 printable chars)."
-        ),
-    ] = None
+    credential: dict[str, Any] = Field(
+        ...,
+        description="WebAuthn `RegisterPublicKeyCredential` JSON payload returned by `navigator.credentials.create()`.",
+    )
+    label: str | None = Field(
+        None,
+        description="Optional friendly label overriding any label provided at `register/start` (1..=64 printable chars).",
+    )
 
 
 class PasskeyRegisterStartRequest(BaseModel):
-    """
-    Optional request body for `POST /api/v1/profile/passkeys/register/start`.
-    """
-
-    label: Annotated[
-        str | None,
-        Field(
-            description="Optional friendly label for this passkey (1..=64 printable characters)."
-        ),
-    ] = None
+    label: str | None = Field(
+        None, description="Optional friendly label for this passkey (1..=64 printable characters)."
+    )
 
 
 class PasskeyRegisterStartResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/profile/passkeys/register/start`.
-    """
-
     challenge_id: str
-    expires_in_secs: Annotated[int, Field(ge=0)]
-    options: Annotated[
-        dict[str, Any],
-        Field(
-            description="WebAuthn `PublicKeyCredentialCreationOptions` envelope (`{ publicKey: ... }`) for `navigator.credentials.create()`."
-        ),
-    ]
+    expires_in_secs: conint(ge=0)
+    options: dict[str, Any] = Field(
+        ...,
+        description="WebAuthn `PublicKeyCredentialCreationOptions` envelope (`{ publicKey: ... }`) for `navigator.credentials.create()`.",
+    )
 
 
 class PasskeysListResponse(BaseModel):
-    """
-    Response body for `GET /api/v1/profile/passkeys`.
-    """
-
     passkeys: list[PasskeyDto]
 
 
 class PasswordLoginRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/auth/password/login`.
-    """
-
     email: str
     password: str
     return_to: str | None = None
 
 
 class PasswordRegisterRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/auth/password/register`.
-    """
-
     anti_abuse: AntiAbusePayloadDto | None = None
     display_name: str | None = None
     email: str
-    invite_code: Annotated[
-        str | None,
-        Field(
-            description="Optional registration invite code (required in `invite_only` mode; bypasses domain allowlist)."
-        ),
-    ] = None
+    invite_code: str | None = Field(
+        None,
+        description="Optional registration invite code (required in `invite_only` mode; bypasses domain allowlist).",
+    )
     locale: str | None = None
     password: str
     return_to: str | None = None
 
 
 class PasswordResetFinishRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/auth/password/reset/finish`.
-    """
-
     new_password: str
     token: str
 
 
 class PasswordResetFinishResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/auth/password/reset/finish`.
-    """
-
     reset: bool
 
 
 class PasswordResetStartRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/auth/password/reset/start`.
-    """
-
     anti_abuse: AntiAbusePayloadDto | None = None
     email: str
     locale: str | None = None
@@ -1948,22 +1217,11 @@ class PasswordResetStartRequest(BaseModel):
 
 
 class PasswordResetStartResponse(BaseModel):
-    """
-    Uniform anti-enumeration response body for `POST /api/v1/auth/password/reset/start`.
-    """
-
-    expires_in_secs: Annotated[int, Field(ge=0)]
+    expires_in_secs: conint(ge=0)
     status: str
 
 
 class PatchProfileRequest(BaseModel):
-    """
-    Request body for `PATCH /api/v1/profile`.
-
-    Nullable string fields use tri-state semantics: omit to leave unchanged, pass `null` to clear,
-    or pass a string to update. `preferences` replaces the entire JSON object (`<= 4096` bytes).
-    """
-
     avatar_url: str | None = None
     display_name: str | None = None
     locale: str | None = None
@@ -1973,26 +1231,16 @@ class PatchProfileRequest(BaseModel):
 
 
 class PendingImpersonationRequestDto(BaseModel):
-    """
-    Pending admin impersonation request visible to the target user in `/profile`.
-    """
-
     actor_display_name: str | None = None
     actor_email: str | None = None
     actor_user_id: UUID
-    duration_minutes: Annotated[int, Field(ge=0)]
+    duration_minutes: conint(ge=0)
     expires_at: AwareDatetime
     reason: str
     request_id: str
 
 
 class PersonalAccessTokenDto(BaseModel):
-    """
-    Non-secret Personal Access Token metadata returned by profile and admin APIs.
-
-    Never contains `token_hash` or the plaintext token secret.
-    """
-
     created_at: AwareDatetime
     expires_at: AwareDatetime | None = None
     id: UUID
@@ -2002,59 +1250,42 @@ class PersonalAccessTokenDto(BaseModel):
     name: str
     revoked_at: AwareDatetime | None = None
     scopes: list[str]
-    status: Annotated[str, Field(description='Derived status: `"active" | "expired" | "revoked"`.')]
+    status: str = Field(..., description='Derived status: `"active" | "expired" | "revoked"`.')
     token_prefix: str
 
 
 class ExportLimits(BaseModel):
-    """
-    Export cap and truncation metadata inside `PersonalDataExportResponse`.
-    """
-
     activity_truncated: bool | None = None
     known_devices_truncated: bool | None = None
-    max_activity_entries: Annotated[int | None, Field(ge=0)] = None
-    max_known_devices: Annotated[int | None, Field(ge=0)] = None
-    max_sessions: Annotated[int | None, Field(ge=0)] = None
+    max_activity_entries: conint(ge=0) | None = None
+    max_known_devices: conint(ge=0) | None = None
+    max_sessions: conint(ge=0) | None = None
     sessions_truncated: bool | None = None
     truncated: bool | None = None
 
 
 class PlatformWorkspaceSummaryDto(BaseModel):
-    """
-    Platform-wide operational summary returned strictly to non-impersonated administrators.
-    """
-
-    active_invites_total: Annotated[int, Field(ge=0)]
-    audit_events_total: Annotated[int, Field(ge=0)]
-    clients_total: Annotated[int, Field(ge=0)]
+    active_invites_total: conint(ge=0)
+    audit_events_total: conint(ge=0)
+    clients_total: conint(ge=0)
     impersonation_mode: str
-    recent_audit: Annotated[
-        list[AuditLogEntryDto],
-        Field(description="Up to 8 most recent platform audit log entries."),
-    ]
+    recent_audit: list[AuditLogEntryDto] = Field(
+        ..., description="Up to 8 most recent platform audit log entries."
+    )
     registration_mode: str
     step_up_enabled: bool
-    telegram_bots_total: Annotated[int, Field(ge=0)]
-    users_total: Annotated[int, Field(ge=0)]
-    webhooks_total: Annotated[int, Field(ge=0)]
+    telegram_bots_total: conint(ge=0)
+    users_total: conint(ge=0)
+    webhooks_total: conint(ge=0)
 
 
 class PowChallengeResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/auth/anti-abuse/pow/challenge`.
-    """
-
     challenge: str
-    difficulty_bits: Annotated[int, Field(ge=0)]
-    expires_in_secs: Annotated[int, Field(ge=0)]
+    difficulty_bits: conint(ge=0)
+    expires_in_secs: conint(ge=0)
 
 
 class PresetOptionalRedirectUriDto(BaseModel):
-    """
-    Optional additional redirect URI that can be toggled when creating a client from a preset.
-    """
-
     default_enabled: bool
     id: str
     label: str
@@ -2062,14 +1293,9 @@ class PresetOptionalRedirectUriDto(BaseModel):
 
 
 class ProfileActivityEntryDto(BaseModel):
-    """
-    Sanitized personal security activity log entry returned by `GET /api/v1/profile/activity`.
-    """
-
-    category: Annotated[
-        str,
-        Field(description='Event category: `"auth" | "security" | "sessions" | "account"`.'),
-    ]
+    category: str = Field(
+        ..., description='Event category: `"auth" | "security" | "sessions" | "account"`.'
+    )
     device_summary: str | None = None
     event_type: str
     id: UUID
@@ -2082,21 +1308,13 @@ class ProfileActivityEntryDto(BaseModel):
 
 
 class ProfileActivityListResponse(BaseModel):
-    """
-    Paginated response for `GET /api/v1/profile/activity`.
-    """
-
     items: list[ProfileActivityEntryDto]
-    limit: Annotated[int, Field(ge=0)]
-    offset: Annotated[int, Field(ge=0)]
-    total: Annotated[int, Field(ge=0)]
+    limit: conint(ge=0)
+    offset: conint(ge=0)
+    total: conint(ge=0)
 
 
 class ProfileAlertPreferencesResponse(BaseModel):
-    """
-    Response body for `GET` and `PATCH /api/v1/profile/alerts`.
-    """
-
     alerts_globally_enabled: bool
     has_telegram_identity: bool
     has_verified_email: bool
@@ -2106,10 +1324,6 @@ class ProfileAlertPreferencesResponse(BaseModel):
 
 
 class ProfileImpersonationStatusResponse(BaseModel):
-    """
-    Response body for `GET /api/v1/profile/impersonation`.
-    """
-
     active_sessions: list[ActiveSupportSessionDto]
     active_support_code: ActiveSupportCodeSummaryDto | None = None
     mode: str
@@ -2117,30 +1331,22 @@ class ProfileImpersonationStatusResponse(BaseModel):
 
 
 class ProfileMcpConnectionDto(BaseModel):
-    """
-    Sanitized status of an available MCP server and the current user's delegated OAuth connection.
-    """
-
-    auth_type: Annotated[
-        str,
-        Field(description='`"none" | "bearer_static" | "header_static" | "oauth_delegated"`.'),
-    ]
-    connected: Annotated[
-        bool,
-        Field(
-            description="`true` when the current user has stored delegated OAuth credentials for this server."
-        ),
-    ]
+    auth_type: str = Field(
+        ..., description='`"none" | "bearer_static" | "header_static" | "oauth_delegated"`.'
+    )
+    connected: bool = Field(
+        ...,
+        description="`true` when the current user has stored delegated OAuth credentials for this server.",
+    )
     connected_at: AwareDatetime | None = None
     expires_at: AwareDatetime | None = None
     external_account_label: str | None = None
     name: str
     server_id: UUID
     slug: str
-    supports_user_connection: Annotated[
-        bool,
-        Field(description="`true` when this server accepts per-user delegated OAuth credentials."),
-    ]
+    supports_user_connection: bool = Field(
+        ..., description="`true` when this server accepts per-user delegated OAuth credentials."
+    )
     updated_at: AwareDatetime | None = None
 
 
@@ -2149,60 +1355,35 @@ class ProfileMcpConnectionsListResponse(BaseModel):
 
 
 class ProfilePasswordDeleteRequest(BaseModel):
-    """
-    Request body for `DELETE /api/v1/profile/password`.
-    """
-
     current_password: str
 
 
 class ProfilePasswordDeleteResponse(BaseModel):
-    """
-    Response body for `DELETE /api/v1/profile/password`.
-    """
-
     has_password: bool
 
 
 class ProfilePasswordRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/profile/password` (set or change password).
-    """
-
-    current_password: Annotated[
-        str | None,
-        Field(description="Required when the user already has a password credential set."),
-    ] = None
+    current_password: str | None = Field(
+        None, description="Required when the user already has a password credential set."
+    )
     new_password: str
 
 
 class ProfilePasswordResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/profile/password`.
-    """
-
     has_password: bool
-    revoked_other_sessions: Annotated[int, Field(ge=0)]
+    revoked_other_sessions: conint(ge=0)
 
 
 class ProfilePersonalAccessTokensResponse(BaseModel):
-    """
-    Response body for `GET /api/v1/profile/tokens`.
-    """
-
     allow_non_expiring: bool
     available_scopes: list[str]
     enabled: bool
-    max_active_per_user: Annotated[int, Field(ge=0)]
-    max_ttl_days: Annotated[int, Field(ge=0)]
+    max_active_per_user: conint(ge=0)
+    max_ttl_days: conint(ge=0)
     tokens: list[PersonalAccessTokenDto]
 
 
 class ProfileResponse(BaseModel):
-    """
-    Authenticated user profile DTO returned by `GET /api/v1/profile` and `PATCH /api/v1/profile`.
-    """
-
     avatar_url: str | None = None
     created_at: AwareDatetime
     deletion_requested_at: AwareDatetime | None = None
@@ -2224,10 +1405,6 @@ class ProfileResponse(BaseModel):
 
 
 class ProviderInfoDto(BaseModel):
-    """
-    Public discovery metadata for an enabled authentication provider.
-    """
-
     display_name: str
     id: str
     kind: str
@@ -2235,59 +1412,35 @@ class ProviderInfoDto(BaseModel):
 
 
 class ProvidersListResponse(BaseModel):
-    """
-    Response body for `GET /api/v1/auth/providers`.
-    """
-
     passkeys_enabled: bool
     providers: list[ProviderInfoDto]
 
 
 class RedeemSupportCodeRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/admin/impersonation/redeem-code` (`user_code` mode).
-    """
-
     code: str
     reason: str
 
 
 class RenderAdminClientPresetRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/admin/clients/presets/{preset_id}/render`.
-    """
-
-    app_url: Annotated[
-        str,
-        Field(
-            description="Base URL of the protected application (HTTPS origin, or loopback HTTP for local development)."
-        ),
-    ]
-    client_id: Annotated[
-        str | None,
-        Field(
-            description="Optional client ID override (defaults to the preset's `suggested_client_id`)."
-        ),
-    ] = None
-    client_secret: Annotated[
-        str | None,
-        Field(
-            description="Optional plaintext client secret to interpolate into generated setup snippets.\nNever logged or persisted by the server."
-        ),
-    ] = None
-    enabled_optional_redirects: Annotated[
-        list[str] | None,
-        Field(
-            description="Optional list of `PresetOptionalRedirectUriDto.id` values to include.\nWhen omitted, optional redirects with `default_enabled: true` are included."
-        ),
-    ] = None
+    app_url: str = Field(
+        ...,
+        description="Base URL of the protected application (HTTPS origin, or loopback HTTP for local development).",
+    )
+    client_id: str | None = Field(
+        None,
+        description="Optional client ID override (defaults to the preset's `suggested_client_id`).",
+    )
+    client_secret: str | None = Field(
+        None,
+        description="Optional plaintext client secret to interpolate into generated setup snippets.\nNever logged or persisted by the server.",
+    )
+    enabled_optional_redirects: list[str] | None = Field(
+        None,
+        description="Optional list of `PresetOptionalRedirectUriDto.id` values to include.\nWhen omitted, optional redirects with `default_enabled: true` are included.",
+    )
 
 
 class RenderedPresetSnippetDto(BaseModel):
-    """
-    A single rendered copy-paste configuration snippet for an application preset.
-    """
-
     content: str
     filename: str | None = None
     id: str
@@ -2296,124 +1449,69 @@ class RenderedPresetSnippetDto(BaseModel):
 
 
 class RevokeAdminDcrTokenResponse(BaseModel):
-    """
-    Response body for `DELETE /api/v1/admin/dcr/tokens/{token_id}`.
-    """
-
     id: UUID
     revoked: bool
 
 
 class RevokeAdminInviteResponse(BaseModel):
-    """
-    Response body for `DELETE /api/v1/admin/invites/{id}`.
-    """
-
     invite: AdminInviteDto
 
 
 class RevokeAllPersonalAccessTokensResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/profile/tokens/revoke-all`.
-    """
-
-    revoked_count: Annotated[int, Field(ge=0)]
+    revoked_count: conint(ge=0)
 
 
 class RevokeOtherSessionsResponse(BaseModel):
-    """
-    Response body for `DELETE /api/v1/sessions`.
-    """
-
-    revoked_count: Annotated[int, Field(ge=0)]
+    revoked_count: conint(ge=0)
 
 
 class RevokePersonalAccessTokenResponse(BaseModel):
-    """
-    Response body for `DELETE /api/v1/profile/tokens/{id}` and
-    `DELETE /api/v1/admin/users/{id}/tokens/{token_id}`.
-    """
-
     id: UUID
     revoked: bool
 
 
 class RevokeSessionByTokenRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/auth/sessions/revoke-by-token`.
-    """
-
-    revoke_all_other_sessions: Annotated[
-        bool | None,
-        Field(
-            description="When `true`, revokes all active SSO sessions and refresh tokens for the account instead of\nonly the session referenced by the alert."
-        ),
-    ] = None
-    token: Annotated[
-        str,
-        Field(
-            description="Single-use opaque revoke token delivered via login alert Email or Telegram message."
-        ),
-    ]
+    revoke_all_other_sessions: bool | None = Field(
+        None,
+        description="When `true`, revokes all active SSO sessions and refresh tokens for the account instead of\nonly the session referenced by the alert.",
+    )
+    token: str = Field(
+        ...,
+        description="Single-use opaque revoke token delivered via login alert Email or Telegram message.",
+    )
 
 
 class RevokeSessionByTokenResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/auth/sessions/revoke-by-token`.
-    """
-
     revoked: bool
-    revoked_sessions_count: Annotated[int, Field(ge=0)]
+    revoked_sessions_count: conint(ge=0)
 
 
 class RevokeSessionResponse(BaseModel):
-    """
-    Response body for `DELETE /api/v1/sessions/{id}`.
-    """
-
     revoked: bool
     session_id: UUID
 
 
 class RevokeUserClientRoleResponse(BaseModel):
-    """
-    Response body for `DELETE /api/v1/admin/users/{id}/roles/{client_id}/{role}`.
-    """
-
     revoked: bool
 
 
 class RotateClientSecretResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/admin/clients/{client_id}/rotate-secret`.
-    """
-
     client_id: str
-    client_secret: Annotated[
-        str, Field(description="Newly generated plaintext client secret returned ONCE.")
-    ]
+    client_secret: str = Field(
+        ..., description="Newly generated plaintext client secret returned ONCE."
+    )
     rotated_at: AwareDatetime
 
 
 class RotateWebhookSecretResponse(BaseModel):
-    """
-    Response for `POST /api/v1/admin/webhooks/{id}/rotate-secret`.
-    """
-
-    signing_secret: Annotated[
-        str,
-        Field(
-            description="One-time plaintext HMAC-SHA256 signing secret. Never returned again after rotation."
-        ),
-    ]
+    signing_secret: str = Field(
+        ...,
+        description="One-time plaintext HMAC-SHA256 signing secret. Never returned again after rotation.",
+    )
     webhook: AdminWebhookEndpointDto
 
 
 class SessionDto(BaseModel):
-    """
-    Active SSO session representation (never exposes `session_hash`).
-    """
-
     acr: str
     amr: list[str]
     auth_time: AwareDatetime
@@ -2432,64 +1530,36 @@ class SessionDto(BaseModel):
 
 
 class SessionsListResponse(BaseModel):
-    """
-    Response body for `GET /api/v1/sessions`.
-    """
-
     sessions: list[SessionDto]
 
 
 class StartEmailIdentityLinkRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/profile/identities/email/start`.
-    """
-
-    email: Annotated[
-        str,
-        Field(
-            description='Email address to link as an `"email"` login identity on the authenticated account.'
-        ),
-    ]
-    locale: Annotated[
-        str | None,
-        Field(description="Optional BCP-47 locale hint for the OTP email template."),
-    ] = None
+    email: str = Field(
+        ...,
+        description='Email address to link as an `"email"` login identity on the authenticated account.',
+    )
+    locale: str | None = Field(
+        None, description="Optional BCP-47 locale hint for the OTP email template."
+    )
 
 
 class StartEmailIdentityLinkResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/profile/identities/email/start`.
-    """
-
-    challenge_id: Annotated[
-        str,
-        Field(description="Opaque challenge identifier to submit alongside the 6-digit OTP code."),
-    ]
-    expires_in_secs: Annotated[int, Field(description="Challenge lifetime in seconds.", ge=0)]
+    challenge_id: str = Field(
+        ..., description="Opaque challenge identifier to submit alongside the 6-digit OTP code."
+    )
+    expires_in_secs: conint(ge=0) = Field(..., description="Challenge lifetime in seconds.")
 
 
 class StepUpEmailOtpStartRequest(BaseModel):
-    """
-    Optional request body for `POST /api/v1/auth/step-up/email-otp/start`.
-    """
-
     locale: str | None = None
 
 
 class StepUpEmailOtpStartResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/auth/step-up/email-otp/start`.
-    """
-
     challenge_id: str
-    expires_in_secs: Annotated[int, Field(ge=0)]
+    expires_in_secs: conint(ge=0)
 
 
 class StepUpMethodsResponse(BaseModel):
-    """
-    Response body for `GET /api/v1/auth/step-up/methods`.
-    """
-
     auth_time: AwareDatetime
     can_enroll_aal2: bool
     can_enroll_passkey: bool
@@ -2499,48 +1569,30 @@ class StepUpMethodsResponse(BaseModel):
     oauth_reauth_providers: list[str]
     passkey_available: bool
     password_available: bool
-    sensitive_action_max_age_secs: Annotated[int, Field(ge=0)]
+    sensitive_action_max_age_secs: conint(ge=0)
     step_up_at: AwareDatetime | None = None
     telegram_reauth_available: bool
     totp_available: bool
 
 
 class StepUpPasskeyStartResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/auth/step-up/passkey/start`.
-    """
-
     challenge_id: str
-    expires_in_secs: Annotated[int, Field(ge=0)]
+    expires_in_secs: conint(ge=0)
     options: Any
 
 
 class StepUpReauthRequest(BaseModel):
-    """
-    Optional request body for `POST /api/v1/auth/step-up/reauth/{provider}`.
-    """
-
-    return_to: Annotated[
-        str | None,
-        Field(
-            description='Relative path to redirect to after re-authentication completes (defaults to `"/profile"`).'
-        ),
-    ] = None
+    return_to: str | None = Field(
+        None,
+        description='Relative path to redirect to after re-authentication completes (defaults to `"/profile"`).',
+    )
 
 
 class StepUpReauthStartResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/auth/step-up/reauth/{provider}`.
-    """
-
     authorization_url: str
 
 
 class StepUpVerifyResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/auth/step-up/verify` (and JSON OAuth re-auth callback).
-    """
-
     acr: str
     amr: list[str]
     auth_time: AwareDatetime
@@ -2548,13 +1600,9 @@ class StepUpVerifyResponse(BaseModel):
 
 
 class TelegramAuthResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/auth/telegram/widget` and `POST /api/v1/auth/telegram/otp/verify`.
-    """
-
     created: bool
     mfa_challenge: str | None = None
-    mfa_expires_in_secs: Annotated[int | None, Field(ge=0)] = None
+    mfa_expires_in_secs: conint(ge=0) | None = None
     mfa_methods: list[str] | None = None
     mfa_required: bool | None = None
     redirect_to: str | None = None
@@ -2563,101 +1611,63 @@ class TelegramAuthResponse(BaseModel):
 
 
 class TelegramLoginWidgetRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/auth/telegram/widget`.
-    """
-
     auth_date: int
-    bot_id: Annotated[
-        str | None,
-        Field(
-            description="Optional registered bot ID (defaults to `providers.telegram.default_widget_bot_id` or first enabled bot)."
-        ),
-    ] = None
+    bot_id: str | None = Field(
+        None,
+        description="Optional registered bot ID (defaults to `providers.telegram.default_widget_bot_id` or first enabled bot).",
+    )
     first_name: str
     hash: str
     id: int
-    invite_code: Annotated[
-        str | None,
-        Field(description="Optional registration invite code for new Telegram users."),
-    ] = None
+    invite_code: str | None = Field(
+        None, description="Optional registration invite code for new Telegram users."
+    )
     last_name: str | None = None
     photo_url: str | None = None
-    return_to: Annotated[
-        str | None,
-        Field(
-            description="Optional relative path (e.g. `/oauth/authorize?...`) to continue after sign-in."
-        ),
-    ] = None
+    return_to: str | None = Field(
+        None,
+        description="Optional relative path (e.g. `/oauth/authorize?...`) to continue after sign-in.",
+    )
     username: str | None = None
 
 
 class TelegramOtpStartRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/auth/telegram/otp/start`.
-    """
-
-    bot_id: Annotated[
-        str | None,
-        Field(
-            description="Optional registered bot ID (defaults to `default_widget_bot_id` or first enabled bot)."
-        ),
-    ] = None
-    invite_code: Annotated[
-        str | None,
-        Field(
-            description="Optional registration invite code (only its SHA-256 hash is stored in the OTP challenge)."
-        ),
-    ] = None
-    telegram_user_id: Annotated[
-        int | None,
-        Field(
-            description="Numeric Telegram user/chat ID (the user must have previously sent `/start` to the bot)."
-        ),
-    ] = None
-    telegram_username: Annotated[
-        str | None,
-        Field(
-            description="Optional Telegram `@username` (resolved against known/linked Telegram accounts when numeric ID is omitted)."
-        ),
-    ] = None
+    bot_id: str | None = Field(
+        None,
+        description="Optional registered bot ID (defaults to `default_widget_bot_id` or first enabled bot).",
+    )
+    invite_code: str | None = Field(
+        None,
+        description="Optional registration invite code (only its SHA-256 hash is stored in the OTP challenge).",
+    )
+    telegram_user_id: int | None = Field(
+        None,
+        description="Numeric Telegram user/chat ID (the user must have previously sent `/start` to the bot).",
+    )
+    telegram_username: str | None = Field(
+        None,
+        description="Optional Telegram `@username` (resolved against known/linked Telegram accounts when numeric ID is omitted).",
+    )
 
 
 class TelegramOtpStartResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/auth/telegram/otp/start`.
-    """
-
     challenge_id: str
-    expires_in_secs: Annotated[int, Field(ge=0)]
+    expires_in_secs: conint(ge=0)
 
 
 class TelegramOtpVerifyRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/auth/telegram/otp/verify`.
-    """
-
     challenge_id: str
     code: str
-    invite_code: Annotated[
-        str | None,
-        Field(
-            description="Optional fallback registration invite code if not provided at OTP start."
-        ),
-    ] = None
-    return_to: Annotated[
-        str | None,
-        Field(
-            description="Optional relative path (e.g. `/oauth/authorize?...`) to continue after sign-in."
-        ),
-    ] = None
+    invite_code: str | None = Field(
+        None, description="Optional fallback registration invite code if not provided at OTP start."
+    )
+    return_to: str | None = Field(
+        None,
+        description="Optional relative path (e.g. `/oauth/authorize?...`) to continue after sign-in.",
+    )
 
 
 class TelegramUiConfigDto(BaseModel):
-    """
-    Public Telegram authentication capabilities advertised via `GET /api/v1/ui/config`.
-    """
-
     enabled: bool
     oidc_enabled: bool
     otp_enabled: bool
@@ -2666,86 +1676,58 @@ class TelegramUiConfigDto(BaseModel):
 
 
 class TestAdminEmailSmtpRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/admin/email/smtp/test`.
-    """
-
     locale: str | None = None
     to: str
 
 
 class TestAdminEmailSmtpResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/admin/email/smtp/test`.
-    """
-
     sent: bool
     to: str
 
 
 class TestAdminMcpServerResponse(BaseModel):
     error: str | None = None
-    latency_ms: Annotated[int, Field(ge=0)]
+    latency_ms: conint(ge=0)
     ok: bool
-    tool_count: Annotated[int, Field(ge=0)]
+    tool_count: conint(ge=0)
 
 
 class TestAdminWebhookResponse(BaseModel):
-    """
-    Response for `POST /api/v1/admin/webhooks/{id}/test`.
-    """
-
     enqueued: bool
     outbox_event_id: UUID
 
 
 class UiConfigResponse(BaseModel):
-    """
-    Public branding and runtime metadata returned by `GET /api/v1/ui/config`.
-    """
-
-    account_deletion_mode: Annotated[
-        str,
-        Field(
-            description='Self-service account deletion mode: `"disabled" | "grace_period" | "immediate"`.'
-        ),
-    ]
+    account_deletion_mode: str = Field(
+        ...,
+        description='Self-service account deletion mode: `"disabled" | "grace_period" | "immediate"`.',
+    )
     anti_abuse: AntiAbuseUiConfigDto
     brand_name: str
     csrf_cookie_name: str
-    data_export_enabled: Annotated[
-        bool,
-        Field(
-            description="Whether signed-in users may download an allowlisted JSON personal data export."
-        ),
-    ]
+    data_export_enabled: bool = Field(
+        ...,
+        description="Whether signed-in users may download an allowlisted JSON personal data export.",
+    )
     default_theme: str
-    deletion_grace_period_days: Annotated[
-        int,
-        Field(
-            description="Grace period in days before scheduled account deletion executes (`1..=90`).",
-            ge=0,
-        ),
-    ]
+    deletion_grace_period_days: conint(ge=0) = Field(
+        ...,
+        description="Grace period in days before scheduled account deletion executes (`1..=90`).",
+    )
     email_magic_link_enabled: bool
     email_otp_enabled: bool
     email_verification_enabled: bool
-    environment: Annotated[
-        str | None,
-        Field(
-            description='Server-authoritative deployment environment: `"production" | "staging" | "development"`.'
-        ),
-    ] = None
-    impersonation_mode: Annotated[
-        str,
-        Field(
-            description='Active admin impersonation mode: `"disabled" | "admin_request" | "user_code" | "admin_only"`.'
-        ),
-    ]
-    invite_required: Annotated[
-        bool,
-        Field(description='Convenience flag (`true` when `registration_mode == "invite_only"`).'),
-    ]
+    environment: str | None = Field(
+        None,
+        description='Server-authoritative deployment environment: `"production" | "staging" | "development"`.',
+    )
+    impersonation_mode: str = Field(
+        ...,
+        description='Active admin impersonation mode: `"disabled" | "admin_request" | "user_code" | "admin_only"`.',
+    )
+    invite_required: bool = Field(
+        ..., description='Convenience flag (`true` when `registration_mode == "invite_only"`).'
+    )
     issuer: str
     languages: list[LanguageOptionDto]
     logo_url: str | None = None
@@ -2754,18 +1736,13 @@ class UiConfigResponse(BaseModel):
     password_enabled: bool
     password_registration_enabled: bool
     primary_color: str
-    registration_mode: Annotated[
-        str,
-        Field(description='Active registration policy mode: `"open" | "invite_only" | "closed"`.'),
-    ]
+    registration_mode: str = Field(
+        ..., description='Active registration policy mode: `"open" | "invite_only" | "closed"`.'
+    )
     telegram: TelegramUiConfigDto | None = None
 
 
 class UnlinkIdentityResponse(BaseModel):
-    """
-    Response body for `DELETE /api/v1/profile/identities/{identity_id}`.
-    """
-
     identity_id: UUID
     unlinked: bool
 
@@ -2801,304 +1778,182 @@ class UpdateAdminMcpServerRequest(BaseModel):
 
 
 class UpdateAdminTelegramBotRequest(BaseModel):
-    """
-    Request body for `PATCH /api/v1/admin/telegram-bots/{bot_id}`.
-    """
-
     bot_token: str | None = None
     bot_username: str | None = None
     enabled: bool | None = None
 
 
 class UpdateAdminWebhookRequest(BaseModel):
-    """
-    Request body for `PATCH /api/v1/admin/webhooks/{id}`.
-    """
-
     enabled: bool | None = None
     events: list[str] | None = None
     url: str | None = None
 
 
 class UpdateMfaPreferencesRequest(BaseModel):
-    """
-    Request body for `PATCH /api/v1/profile/mfa/preferences`.
-    """
-
     email_otp_enabled: bool | None = None
     require_mfa_after_passkey: bool | None = None
     require_mfa_on_magic_link: bool | None = None
-    verification_code: Annotated[
-        str | None,
-        Field(
-            description="Optional TOTP code, backup code, or password required when disabling the last active 2FA factor."
-        ),
-    ] = None
+    verification_code: str | None = Field(
+        None,
+        description="Optional TOTP code, backup code, or password required when disabling the last active 2FA factor.",
+    )
     webauthn_enabled: bool | None = None
 
 
 class UpdateMfaPreferencesResponse(BaseModel):
-    """
-    Response body for `PATCH /api/v1/profile/mfa/preferences`.
-    """
-
-    backup_codes: Annotated[
-        list[str] | None,
-        Field(
-            description="Returned only once if initial backup codes were generated when enabling the first 2FA factor."
-        ),
-    ] = None
+    backup_codes: list[str] | None = Field(
+        None,
+        description="Returned only once if initial backup codes were generated when enabling the first 2FA factor.",
+    )
     mfa: MfaStatusResponse
 
 
 class UpdatePasskeyLabelRequest(BaseModel):
-    """
-    Request body for `PATCH /api/v1/profile/passkeys/{id}`.
-    """
-
-    label: Annotated[
-        str,
-        Field(description="New friendly label for the passkey (1..=64 printable characters)."),
-    ]
+    label: str = Field(
+        ..., description="New friendly label for the passkey (1..=64 printable characters)."
+    )
 
 
 class UpdateProfileAlertPreferencesRequest(BaseModel):
-    """
-    Request body for `PATCH /api/v1/profile/alerts`.
-    """
-
     new_login_email: bool | None = None
     new_login_telegram: bool | None = None
 
 
 class UpdateUserRoleRequest(BaseModel):
-    """
-    Request body for `PATCH /api/v1/admin/users/{id}/role`.
-    """
-
-    role: Annotated[str, Field(description='Target role: `"user"` or `"admin"`.')]
+    role: str = Field(..., description='Target role: `"user"` or `"admin"`.')
 
 
 class UpdateUserRoleResponse(BaseModel):
-    """
-    Response body for `PATCH /api/v1/admin/users/{id}/role`.
-    """
-
     user: AdminUserSummaryDto
 
 
 class UpsertAdminEmailSmtpRequest(BaseModel):
-    """
-    Request body for `PUT /api/v1/admin/email/smtp`.
-    """
-
-    clear_password: Annotated[
-        bool | None,
-        Field(
-            description="Set to `true` to remove the stored SMTP password (e.g. for unauthenticated local Mailpit)."
-        ),
-    ] = None
+    clear_password: bool | None = Field(
+        None,
+        description="Set to `true` to remove the stored SMTP password (e.g. for unauthenticated local Mailpit).",
+    )
     enabled: bool
     from_address: str
     from_name: str | None = None
     host: str
     magic_link_enabled: bool | None = None
     otp_enabled: bool | None = None
-    password: Annotated[
-        str | None,
-        Field(
-            description='Optional SMTP password. Omit to keep the existing encrypted password; pass `""` with `clear_password: true` to clear.'
-        ),
-    ] = None
-    port: Annotated[int, Field(ge=0)]
-    timeout_secs: Annotated[int | None, Field(ge=0)] = None
-    tls_mode: Annotated[
-        str,
-        Field(description='Transport security mode: `"starttls"`, `"smtps"`, or `"none"`.'),
-    ]
+    password: str | None = Field(
+        None,
+        description='Optional SMTP password. Omit to keep the existing encrypted password; pass `""` with `clear_password: true` to clear.',
+    )
+    port: conint(ge=0)
+    timeout_secs: conint(ge=0) | None = None
+    tls_mode: str = Field(
+        ..., description='Transport security mode: `"starttls"`, `"smtps"`, or `"none"`.'
+    )
     username: str | None = None
 
 
 class UpsertAdminGovernanceSettingsRequest(BaseModel):
-    """
-    Request body for `PUT /api/v1/admin/settings/governance`.
-    """
-
-    allow_existing_users_outside_domains: Annotated[
-        bool | None,
-        Field(
-            description="Whether existing users outside `allowed_email_domains` may still sign in (default `true`)."
-        ),
-    ] = None
-    allowed_email_domains: Annotated[
-        list[str] | None,
-        Field(
-            description="Exact email domains permitted for open registration (empty = unrestricted)."
-        ),
-    ] = None
-    mcp_dcr_idle_ttl_days: Annotated[
-        int | None,
-        Field(
-            description="Optional override for idle TTL in days for DCR clients (`1..=365`).",
-            ge=0,
-        ),
-    ] = None
-    mcp_dcr_max_active_clients: Annotated[
-        int | None,
-        Field(
-            description="Optional override for global active DCR client cap (`1..=10000`).",
-            ge=0,
-        ),
-    ] = None
-    mcp_dcr_mode: Annotated[
-        str | None,
-        Field(
-            description='Optional override for guarded MCP DCR mode: `"disabled" | "initial_access_token" | "open"`.'
-        ),
-    ] = None
-    mcp_dcr_rate_limit_per_hour: Annotated[
-        int | None,
-        Field(
-            description="Optional override for per-IP hourly DCR rate limit (`1..=1000`).",
-            ge=0,
-        ),
-    ] = None
-    mcp_protected_resource_metadata_enabled: Annotated[
-        bool | None,
-        Field(
-            description="Optional override enabling or disabling RFC 9728 Protected Resource Metadata."
-        ),
-    ] = None
-    pat_allow_non_expiring: Annotated[
-        bool | None,
-        Field(description="Optional override allowing or disallowing non-expiring PATs."),
-    ] = None
-    pat_custom_scopes: Annotated[
-        list[str] | None,
-        Field(
-            description="Optional override for admin-configured custom PAT scopes (`^[a-z0-9:._-]{1,64}$`)."
-        ),
-    ] = None
-    pat_enabled: Annotated[
-        bool | None,
-        Field(
-            description="Optional override enabling or disabling Personal Access Tokens globally."
-        ),
-    ] = None
-    pat_max_active_per_user: Annotated[
-        int | None,
-        Field(
-            description="Optional override for maximum active PATs per user (`1..=500`).",
-            ge=0,
-        ),
-    ] = None
-    pat_max_ttl_days: Annotated[
-        int | None,
-        Field(
-            description="Optional override for maximum PAT TTL in days (`1..=3650`).",
-            ge=0,
-        ),
-    ] = None
-    privacy_account_deletion_mode: Annotated[
-        str | None,
-        Field(
-            description='Optional override for self-service account deletion mode: `"disabled" | "grace_period" | "immediate"`.\nWhen omitted, preserves the current effective value.'
-        ),
-    ] = None
-    privacy_data_export_enabled: Annotated[
-        bool | None,
-        Field(
-            description="Optional override enabling or disabling GDPR personal data export.\nWhen omitted, preserves the current effective value."
-        ),
-    ] = None
-    privacy_deletion_grace_period_days: Annotated[
-        int | None,
-        Field(
-            description="Optional override for account deletion grace period in days (`1..=90`).\nWhen omitted, preserves the current effective value.",
-            ge=0,
-        ),
-    ] = None
-    registration_mode: Annotated[
-        str,
-        Field(description='Registration mode: `"open" | "invite_only" | "closed"`.'),
-    ]
-    security_alerts_cooldown_secs: Annotated[
-        int | None,
-        Field(
-            description="Optional override for per-user alert cooldown in seconds (`0..=86400`).\nWhen omitted, preserves the current effective value.",
-            ge=0,
-        ),
-    ] = None
-    security_alerts_enabled: Annotated[
-        bool | None,
-        Field(
-            description="Optional override enabling or disabling new-device/new-IP login security alerts globally.\nWhen omitted, preserves the current effective value."
-        ),
-    ] = None
-    security_alerts_revoke_link_ttl_secs: Annotated[
-        int | None,
-        Field(
-            description="Optional override for single-use revoke link TTL in seconds (`300..=604800`).\nWhen omitted, preserves the current effective value.",
-            ge=0,
-        ),
-    ] = None
-    sensitive_action_max_age_secs: Annotated[
-        int | None,
-        Field(
-            description="Optional override for built-in `/profile` sensitive-action re-auth max age in seconds (`0` disables, max `86400`).\nWhen omitted, preserves the current effective value.",
-            ge=0,
-        ),
-    ] = None
+    allow_existing_users_outside_domains: bool | None = Field(
+        None,
+        description="Whether existing users outside `allowed_email_domains` may still sign in (default `true`).",
+    )
+    allowed_email_domains: list[str] | None = Field(
+        None,
+        description="Exact email domains permitted for open registration (empty = unrestricted).",
+    )
+    mcp_dcr_idle_ttl_days: conint(ge=0) | None = Field(
+        None, description="Optional override for idle TTL in days for DCR clients (`1..=365`)."
+    )
+    mcp_dcr_max_active_clients: conint(ge=0) | None = Field(
+        None, description="Optional override for global active DCR client cap (`1..=10000`)."
+    )
+    mcp_dcr_mode: str | None = Field(
+        None,
+        description='Optional override for guarded MCP DCR mode: `"disabled" | "initial_access_token" | "open"`.',
+    )
+    mcp_dcr_rate_limit_per_hour: conint(ge=0) | None = Field(
+        None, description="Optional override for per-IP hourly DCR rate limit (`1..=1000`)."
+    )
+    mcp_protected_resource_metadata_enabled: bool | None = Field(
+        None,
+        description="Optional override enabling or disabling RFC 9728 Protected Resource Metadata.",
+    )
+    pat_allow_non_expiring: bool | None = Field(
+        None, description="Optional override allowing or disallowing non-expiring PATs."
+    )
+    pat_custom_scopes: list[str] | None = Field(
+        None,
+        description="Optional override for admin-configured custom PAT scopes (`^[a-z0-9:._-]{1,64}$`).",
+    )
+    pat_enabled: bool | None = Field(
+        None, description="Optional override enabling or disabling Personal Access Tokens globally."
+    )
+    pat_max_active_per_user: conint(ge=0) | None = Field(
+        None, description="Optional override for maximum active PATs per user (`1..=500`)."
+    )
+    pat_max_ttl_days: conint(ge=0) | None = Field(
+        None, description="Optional override for maximum PAT TTL in days (`1..=3650`)."
+    )
+    privacy_account_deletion_mode: str | None = Field(
+        None,
+        description='Optional override for self-service account deletion mode: `"disabled" | "grace_period" | "immediate"`.\nWhen omitted, preserves the current effective value.',
+    )
+    privacy_data_export_enabled: bool | None = Field(
+        None,
+        description="Optional override enabling or disabling GDPR personal data export.\nWhen omitted, preserves the current effective value.",
+    )
+    privacy_deletion_grace_period_days: conint(ge=0) | None = Field(
+        None,
+        description="Optional override for account deletion grace period in days (`1..=90`).\nWhen omitted, preserves the current effective value.",
+    )
+    registration_mode: str = Field(
+        ..., description='Registration mode: `"open" | "invite_only" | "closed"`.'
+    )
+    security_alerts_cooldown_secs: conint(ge=0) | None = Field(
+        None,
+        description="Optional override for per-user alert cooldown in seconds (`0..=86400`).\nWhen omitted, preserves the current effective value.",
+    )
+    security_alerts_enabled: bool | None = Field(
+        None,
+        description="Optional override enabling or disabling new-device/new-IP login security alerts globally.\nWhen omitted, preserves the current effective value.",
+    )
+    security_alerts_revoke_link_ttl_secs: conint(ge=0) | None = Field(
+        None,
+        description="Optional override for single-use revoke link TTL in seconds (`300..=604800`).\nWhen omitted, preserves the current effective value.",
+    )
+    sensitive_action_max_age_secs: conint(ge=0) | None = Field(
+        None,
+        description="Optional override for built-in `/profile` sensitive-action re-auth max age in seconds (`0` disables, max `86400`).\nWhen omitted, preserves the current effective value.",
+    )
 
 
 class UpsertProfileMcpConnectionRequest(BaseModel):
-    """
-    Request payload to store or update the current user's delegated OAuth credentials for an MCP server.
-    """
-
-    access_token: Annotated[
-        str,
-        Field(description="Upstream OAuth 2.0 access token (encrypted at rest; never returned)."),
-    ]
-    client_id: Annotated[
-        str | None,
-        Field(description="Optional OAuth client ID used during transparent refresh."),
-    ] = None
-    client_secret: Annotated[
-        str | None,
-        Field(
-            description="Optional OAuth client secret used during transparent refresh (encrypted at rest; never returned)."
-        ),
-    ] = None
-    expires_at: Annotated[
-        AwareDatetime | None,
-        Field(description="Optional RFC 3339 expiry timestamp of `access_token`."),
-    ] = None
-    external_account_label: Annotated[
-        str | None,
-        Field(
-            description='Optional human-readable label for the linked external account (e.g. `"alice@github"`).'
-        ),
-    ] = None
-    refresh_token: Annotated[
-        str | None,
-        Field(
-            description="Optional upstream OAuth 2.0 refresh token (encrypted at rest; never returned)."
-        ),
-    ] = None
-    token_url: Annotated[
-        str | None,
-        Field(
-            description="Optional upstream OAuth 2.0 token endpoint URL for transparent refresh (SSRF-validated)."
-        ),
-    ] = None
+    access_token: str = Field(
+        ..., description="Upstream OAuth 2.0 access token (encrypted at rest; never returned)."
+    )
+    client_id: str | None = Field(
+        None, description="Optional OAuth client ID used during transparent refresh."
+    )
+    client_secret: str | None = Field(
+        None,
+        description="Optional OAuth client secret used during transparent refresh (encrypted at rest; never returned).",
+    )
+    expires_at: AwareDatetime | None = Field(
+        None, description="Optional RFC 3339 expiry timestamp of `access_token`."
+    )
+    external_account_label: str | None = Field(
+        None,
+        description='Optional human-readable label for the linked external account (e.g. `"alice@github"`).',
+    )
+    refresh_token: str | None = Field(
+        None,
+        description="Optional upstream OAuth 2.0 refresh token (encrypted at rest; never returned).",
+    )
+    token_url: str | None = Field(
+        None,
+        description="Optional upstream OAuth 2.0 token endpoint URL for transparent refresh (SSRF-validated).",
+    )
 
 
 class UserClientRoleDto(BaseModel):
-    """
-    Per-client role assignment returned by Admin RBAC endpoints.
-    """
-
     client_id: str
     created_at: AwareDatetime
     granted_by: UUID | None = None
@@ -3107,69 +1962,46 @@ class UserClientRoleDto(BaseModel):
 
 
 class ValidateInviteRequest(BaseModel):
-    """
-    Request body for public `POST /api/v1/auth/invite/validate`.
-    """
-
     code: str
 
 
 class ValidateInviteResponse(BaseModel):
-    """
-    Response body for public `POST /api/v1/auth/invite/validate`.
-
-    Intentionally omits `bound_email` and any failure reason to prevent enumeration.
-    """
-
     email_bound: bool
     valid: bool
 
 
 class AccountWorkspaceSummaryDto(BaseModel):
-    """
-    Personal account security posture and recent activity summary.
-    """
-
-    active_sessions_count: Annotated[int, Field(ge=0)]
-    connected_identities_count: Annotated[int, Field(ge=0)]
+    active_sessions_count: conint(ge=0)
+    connected_identities_count: conint(ge=0)
     email_verified: bool
     has_password: bool
     mfa_enabled: bool
-    passkeys_count: Annotated[int, Field(ge=0)]
-    recent_activity: Annotated[
-        list[ProfileActivityEntryDto],
-        Field(description="Up to 5 most recent sanitized personal security events."),
-    ]
-    recommendations: Annotated[
-        list[str],
-        Field(
-            description='Machine-readable recommendation codes (localized by the UI):\n`"verify_email" | "enable_mfa" | "add_passkey" | "review_sessions" | "add_backup_method"`.'
-        ),
-    ]
-    security_score: Annotated[
-        int, Field(description="Deterministic 0..=100 security posture score.", ge=0)
-    ]
+    passkeys_count: conint(ge=0)
+    recent_activity: list[ProfileActivityEntryDto] = Field(
+        ..., description="Up to 5 most recent sanitized personal security events."
+    )
+    recommendations: list[str] = Field(
+        ...,
+        description='Machine-readable recommendation codes (localized by the UI):\n`"verify_email" | "enable_mfa" | "add_passkey" | "review_sessions" | "add_backup_method"`.',
+    )
+    security_score: conint(ge=0) = Field(
+        ..., description="Deterministic 0..=100 security posture score."
+    )
 
 
 class AdminClientPresetDto(BaseModel):
-    """
-    Canonical preset definition returned by `GET /api/v1/admin/clients/presets`.
-    """
-
     allowed_grants: list[str]
     allowed_scopes: list[str]
-    category: Annotated[
-        str,
-        Field(
-            description='Category tag (`"observability" | "git" | "files" | "media" | "docs" | "containers" | "proxy"`).'
-        ),
-    ]
+    category: str = Field(
+        ...,
+        description='Category tag (`"observability" | "git" | "files" | "media" | "docs" | "containers" | "proxy"`).',
+    )
     description: str
     docs_url: str
     example_app_url: str
     id: str
     is_public: bool
-    kind: Annotated[str, Field(description='Preset kind (`"oidc_client"` or `"forward_auth"`).')]
+    kind: str = Field(..., description='Preset kind (`"oidc_client"` or `"forward_auth"`).')
     name: str
     notes: list[str]
     optional_redirect_uris: list[PresetOptionalRedirectUriDto]
@@ -3180,28 +2012,16 @@ class AdminClientPresetDto(BaseModel):
 
 
 class AdminClientPresetsResponse(BaseModel):
-    """
-    Response body for `GET /api/v1/admin/clients/presets`.
-    """
-
     issuer: str
     presets: list[AdminClientPresetDto]
 
 
 class AdminClientRolesResponse(BaseModel):
-    """
-    Response body for `GET /api/v1/admin/clients/{client_id}/roles`.
-    """
-
     assignments: list[ClientRoleAssignmentOverviewDto]
     client_id: str
 
 
 class AdminSessionDto(BaseModel):
-    """
-    Admin view of a user session (includes `revoked_at`, never exposes `session_hash`).
-    """
-
     acr: str
     amr: list[str]
     auth_time: AwareDatetime
@@ -3220,10 +2040,6 @@ class AdminSessionDto(BaseModel):
 
 
 class AdminUserDetailResponse(BaseModel):
-    """
-    Detailed user view returned by `GET /api/v1/admin/users/{id}`.
-    """
-
     deletion_requested_at: AwareDatetime | None = None
     scheduled_deletion_at: AwareDatetime | None = None
     sessions: list[AdminSessionDto]
@@ -3237,31 +2053,18 @@ class AdminUserDetailResponse(BaseModel):
 
 
 class AdminUserPersonalAccessTokensResponse(BaseModel):
-    """
-    Response body for `GET /api/v1/admin/users/{id}/tokens`.
-    """
-
     tokens: list[PersonalAccessTokenDto]
 
 
 class AdminUserRolesResponse(BaseModel):
-    """
-    Response body for `GET /api/v1/admin/users/{id}/roles`.
-    """
-
     roles: list[UserClientRoleDto]
     user_id: UUID
 
 
 class AuthCallbackResponse(BaseModel):
-    """
-    Response body returned by `GET /api/v1/auth/{provider}/callback` when `Accept: application/json`
-    is requested and no `return_to` redirect target was specified.
-    """
-
     created: bool
     mfa_challenge: str | None = None
-    mfa_expires_in_secs: Annotated[int | None, Field(ge=0)] = None
+    mfa_expires_in_secs: conint(ge=0) | None = None
     mfa_methods: list[str] | None = None
     mfa_required: bool | None = None
     session_id: UUID | None = None
@@ -3269,48 +2072,39 @@ class AuthCallbackResponse(BaseModel):
 
 
 class CreatePersonalAccessTokenResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/profile/tokens` (returns `plaintext_token` ONCE).
-    """
-
-    plaintext_token: Annotated[
-        str,
-        Field(
-            description="Full `idw_pat_<...>` secret returned ONCE upon creation and never stored in plaintext."
-        ),
-    ]
+    plaintext_token: str = Field(
+        ...,
+        description="Full `idw_pat_<...>` secret returned ONCE upon creation and never stored in plaintext.",
+    )
     token: PersonalAccessTokenDto
 
 
 class CustomClaimMappingDto(BaseModel):
-    """
-    Single custom claim mapping rule.
-    """
-
     claim: str
     required_scope: str | None = None
-    source: CustomClaimSourceDto
+    source: (
+        CustomClaimSourceDto1
+        | CustomClaimSourceDto2
+        | CustomClaimSourceDto3
+        | CustomClaimSourceDto4
+        | CustomClaimSourceDto5
+        | CustomClaimSourceDto6
+        | CustomClaimSourceDto7
+        | CustomClaimSourceDto8
+    ) = Field(..., description="Safe allowlisted user attribute source for a custom claim mapping.")
     targets: list[ClaimTargetDto]
 
 
 class CustomClaimsConfigDto(BaseModel):
-    """
-    Declarative per-client RBAC and custom claims configuration.
-    """
-
     include_global_role: bool | None = None
     include_roles_without_scope: bool | None = None
     mappings: list[CustomClaimMappingDto] | None = None
 
 
 class EmailAuthResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/auth/email/magic-link/verify` and `POST /api/v1/auth/email/otp/verify`.
-    """
-
     created: bool
     mfa_challenge: str | None = None
-    mfa_expires_in_secs: Annotated[int | None, Field(ge=0)] = None
+    mfa_expires_in_secs: conint(ge=0) | None = None
     mfa_methods: list[str] | None = None
     mfa_required: bool | None = None
     redirect_to: str | None = None
@@ -3319,10 +2113,6 @@ class EmailAuthResponse(BaseModel):
 
 
 class InternalTelegramMiniAppResponse(BaseModel):
-    """
-    Response body for `POST /internal/auth/telegram-miniapp`.
-    """
-
     created: bool
     session_expires_at: AwareDatetime
     session_id: UUID
@@ -3331,10 +2121,6 @@ class InternalTelegramMiniAppResponse(BaseModel):
 
 
 class MfaVerifyResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/auth/mfa/verify`.
-    """
-
     amr: list[str]
     redirect_to: str | None = None
     session_id: UUID
@@ -3342,12 +2128,8 @@ class MfaVerifyResponse(BaseModel):
 
 
 class PasskeyAuthResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/auth/passkey/login/finish`.
-    """
-
     mfa_challenge: str | None = None
-    mfa_expires_in_secs: Annotated[int | None, Field(ge=0)] = None
+    mfa_expires_in_secs: conint(ge=0) | None = None
     mfa_methods: list[str] | None = None
     mfa_required: bool | None = None
     redirect_to: str | None = None
@@ -3356,12 +2138,8 @@ class PasskeyAuthResponse(BaseModel):
 
 
 class PasswordLoginResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/auth/password/login`.
-    """
-
     mfa_challenge: str | None = None
-    mfa_expires_in_secs: Annotated[int | None, Field(ge=0)] = None
+    mfa_expires_in_secs: conint(ge=0) | None = None
     mfa_methods: list[str] | None = None
     mfa_required: bool | None = None
     redirect_to: str | None = None
@@ -3369,36 +2147,23 @@ class PasswordLoginResponse(BaseModel):
 
 
 class PasswordRegisterResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/auth/password/register`.
-    """
-
     email_verification_sent: bool
     redirect_to: str | None = None
-    status: Annotated[
-        str,
-        Field(
-            description='`"authenticated"` when a session cookie was issued, or `"verification_required"` when\nemail verification is required before signing in.'
-        ),
-    ]
+    status: str = Field(
+        ...,
+        description='`"authenticated"` when a session cookie was issued, or `"verification_required"` when\nemail verification is required before signing in.',
+    )
     user: ProfileResponse | None = None
 
 
 class PersonalDataExportResponse(BaseModel):
-    """
-    Strictly allowlisted GDPR personal data export payload (`GET /api/v1/profile/export`).
-    """
-
     activity: list[ProfileActivityEntryDto]
     alert_preferences: ExportedAlertPreferencesDto
     client_roles: list[ExportedClientRoleDto]
     credentials_summary: list[ExportedCredentialSummaryDto]
-    export_limits: Annotated[
-        ExportLimits | None,
-        Field(
-            description="Export cap and truncation metadata inside `PersonalDataExportResponse`."
-        ),
-    ] = None
+    export_limits: ExportLimits | None = Field(
+        None, description="Export cap and truncation metadata inside `PersonalDataExportResponse`."
+    )
     exported_at: AwareDatetime
     identities: list[ExportedIdentityDto]
     known_devices: list[ExportedKnownDeviceDto]
@@ -3410,10 +2175,6 @@ class PersonalDataExportResponse(BaseModel):
 
 
 class RenderAdminClientPresetResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/admin/clients/presets/{preset_id}/render`.
-    """
-
     allowed_grants: list[str]
     allowed_scopes: list[str]
     app_origin: str
@@ -3431,34 +2192,22 @@ class RenderAdminClientPresetResponse(BaseModel):
 
 
 class StepUpVerifyRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/auth/step-up/verify`.
-    """
-
     challenge_id: str | None = None
     code: str | None = None
     credential: Any | None = None
-    method: Annotated[
-        str,
-        Field(
-            description='Verification method: `"password"`, `"totp"`, `"passkey"`, `"email_otp"`, or `"telegram_widget"`.'
-        ),
-    ]
+    method: str = Field(
+        ...,
+        description='Verification method: `"password"`, `"totp"`, `"passkey"`, `"email_otp"`, or `"telegram_widget"`.',
+    )
     password: str | None = None
-    required_acr: Annotated[
-        str | None,
-        Field(
-            description='Optional requested ACR URN (e.g. `"urn:idwick:aal:2"`). When supplied, rejects methods that\ncannot satisfy the requested assurance level.'
-        ),
-    ] = None
+    required_acr: str | None = Field(
+        None,
+        description='Optional requested ACR URN (e.g. `"urn:idwick:aal:2"`). When supplied, rejects methods that\ncannot satisfy the requested assurance level.',
+    )
     telegram_widget: TelegramLoginWidgetRequest | None = None
 
 
 class UpdateAdminClientRequest(BaseModel):
-    """
-    Request body for `PATCH /api/v1/admin/clients/{client_id}`.
-    """
-
     allow_pat_introspection: bool | None = None
     allowed_grants: list[str] | None = None
     allowed_resources: list[str] | None = None
@@ -3467,7 +2216,7 @@ class UpdateAdminClientRequest(BaseModel):
     backchannel_logout_uri: str | None = None
     custom_claims_config: CustomClaimsConfigDto | None = None
     default_acr_values: list[str] | None = None
-    default_max_age_secs: Annotated[int | None, Field(ge=0)] = None
+    default_max_age_secs: conint(ge=0) | None = None
     name: str | None = None
     post_logout_redirect_uris: list[str] | None = None
     redirect_uris: list[str] | None = None
@@ -3476,25 +2225,15 @@ class UpdateAdminClientRequest(BaseModel):
 
 
 class WorkspaceSummaryResponse(BaseModel):
-    """
-    Unified workspace overview payload for `GET /api/v1/workspace/summary`.
-    """
-
     account: AccountWorkspaceSummaryDto
-    environment: Annotated[
-        str,
-        Field(
-            description='Server-authoritative deployment environment: `"production" | "staging" | "development"`.'
-        ),
-    ]
+    environment: str = Field(
+        ...,
+        description='Server-authoritative deployment environment: `"production" | "staging" | "development"`.',
+    )
     platform: PlatformWorkspaceSummaryDto | None = None
 
 
 class AdminClientDto(BaseModel):
-    """
-    OAuth2/OIDC client representation returned by Admin API endpoints (never exposes secret hash).
-    """
-
     allow_pat_introspection: bool
     allowed_grants: list[str]
     allowed_resources: list[str] | None = None
@@ -3506,7 +2245,7 @@ class AdminClientDto(BaseModel):
     custom_claims_config: CustomClaimsConfigDto | None = None
     dcr_expires_at: AwareDatetime | None = None
     default_acr_values: list[str]
-    default_max_age_secs: Annotated[int | None, Field(ge=0)] = None
+    default_max_age_secs: conint(ge=0) | None = None
     dynamically_registered: bool | None = None
     has_secret: bool
     is_public: bool
@@ -3519,18 +2258,10 @@ class AdminClientDto(BaseModel):
 
 
 class AdminClientsListResponse(BaseModel):
-    """
-    Response body for `GET /api/v1/admin/clients`.
-    """
-
     clients: list[AdminClientDto]
 
 
 class CreateAdminClientRequest(BaseModel):
-    """
-    Request body for `POST /api/v1/admin/clients`.
-    """
-
     allow_pat_introspection: bool | None = None
     allowed_grants: list[str] | None = None
     allowed_resources: list[str] | None = None
@@ -3540,7 +2271,7 @@ class CreateAdminClientRequest(BaseModel):
     client_id: str
     custom_claims_config: CustomClaimsConfigDto | None = None
     default_acr_values: list[str] | None = None
-    default_max_age_secs: Annotated[int | None, Field(ge=0)] = None
+    default_max_age_secs: conint(ge=0) | None = None
     is_public: bool | None = None
     name: str | None = None
     post_logout_redirect_uris: list[str] | None = None
@@ -3550,14 +2281,8 @@ class CreateAdminClientRequest(BaseModel):
 
 
 class CreateAdminClientResponse(BaseModel):
-    """
-    Response body for `POST /api/v1/admin/clients` (plaintext `client_secret` returned ONCE).
-    """
-
     client: AdminClientDto
-    client_secret: Annotated[
-        str | None,
-        Field(
-            description="Plaintext client secret returned only on initial creation of confidential clients."
-        ),
-    ] = None
+    client_secret: str | None = Field(
+        None,
+        description="Plaintext client secret returned only on initial creation of confidential clients.",
+    )
