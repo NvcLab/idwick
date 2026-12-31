@@ -1,6 +1,6 @@
 # idwick roadmap
 
-> **Status:** `v0.8.0` released (`v0.x` WIP). Milestones toward `v1.0.0`.
+> **Status:** `v0.9.0` released (`v0.x` WIP). Milestones toward `v1.0.0`.
 > Scope may adjust during dogfooding while keeping the core small (~18 MB RSS) and auditable.
 
 ---
@@ -63,11 +63,13 @@
 - [x] **Ops CLI (`rotate-kek` and `config export`/`import`):** zero-downtime `idwick keys rotate-kek` across all 6 KEK-encrypted stores (signing keys, Telegram bots, SMTP password, webhook secrets, TOTP seeds, and active/dead-letter Outbox payloads) with `idwick doctor` posture checks, plus declarative non-secret `idwick config export` / `import` (fail-closed secrets, `client_secret_env`, `--generate-missing-secrets`, `--dry-run`, `--prune`).
 - [x] **Optional offline MaxMind `.mmdb` GeoIP:** safe pure-Rust `maxminddb::Reader::open_readfile` (zero `unsafe`, zero `mmap`, zero outbound network calls) with `GEOIP_MMDB_PATH` fail-fast validation, localized EN/RU read-time enrichment on `/sessions`, `/profile/activity`, `/profile/export`, `/admin/users/{id}`, and Email/Telegram login alerts, and `idwick doctor` metadata checks.
 
-## `v0.9` — OAuth 2.1, PATs, and MCP auth (next)
+## `v0.9` — OAuth 2.1, PATs, MCP Auth & Unified MCP Gateway (released as `v0.9.0`)
 
-- **Pushed Authorization Requests (PAR, RFC 9126):** server-side `POST /oauth/par` so authorization parameters cannot be tampered with in the browser URL.
-- **Personal Access Tokens (PATs):** scoped, expiring user API keys in `/profile`, validated via `/oauth/introspect`.
-- **MCP OAuth 2.1 and Dynamic Client Registration (RFC 7591):** `/.well-known/oauth-protected-resource` + guarded `/oauth/register` so `idwick` can serve as an OAuth 2.1 Authorization Server for self-hosted MCP servers and agent tools.
+- [x] **Pushed Authorization Requests (PAR, RFC 9126) and RFC 8414 Discovery:** server-side `POST /oauth/par` with single-use `GETDEL` consumption on `/oauth/authorize`, per-client & global `require_pushed_authorization_requests`, and `GET /.well-known/oauth-authorization-server`.
+- [x] **Personal Access Tokens (PATs):** scoped, expiring user API tokens (`idw_pat_...`) in `/profile` and `UserInspectorDialog`, validated via `/oauth/introspect` (opt-in `allow_pat_introspection` per confidential client) and revocable via `/oauth/revoke`.
+- [x] **MCP OAuth 2.1 & Guarded DCR:** RFC 8707 `resource` indicators (`aud` binding), RFC 9728 `/.well-known/oauth-protected-resource`, `mcp-server` Admin preset, and guarded RFC 7591 `POST /oauth/register` (`disabled` / `initial_access_token` / `open` with privilege ceiling).
+- [x] **Optional Unified MCP Gateway (`idwick-mcp-gateway`):** Streamable HTTP `POST /mcp` proxy, external MCP server registry & AES-256-GCM credential vault, SSRF protection, tool-level RBAC & Access Bundles, per-user delegated OAuth connectors, rate-limit & AAL2 step-up guardrails, and `/admin/mcp` + `/profile/mcp` UI.
+- [x] **DX, CLI & UX Ergonomics:** `GET /api/v1/meta/capabilities`, actionable RFC 7807 OIDC error hints, `idwick init` / extended `doctor` / `client` / `token inspect` CLI, universal `?` `<FieldHelp />` tooltips, OIDC scope checkboxes & URI list builder, Admin Audit/SMTP/Readiness UX, and full v0.9 + `AuthFlow` + TS middleware parity across `@idwick/sdk`, `idwick[fastapi]`, and `idwick-sdk` (+ `examples/mcp-resource-server/`).
 
 ## `v1.0` — Stable release
 
