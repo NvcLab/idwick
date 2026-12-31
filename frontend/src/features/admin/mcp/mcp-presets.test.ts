@@ -80,7 +80,8 @@ describe('buildMcpEndpointUrl & buildMcpClientSnippets', () => {
     }
     assert.equal(windsurf.mcpServers.idwick.serverUrl, 'https://auth.example.com/mcp')
 
-    assert.ok(snippets.generic.code.includes('https://auth.example.com/mcp'))
+    const genericLines = snippets.generic.code.split('\n')
+    assert.equal(genericLines[0], 'curl -X POST "https://auth.example.com/mcp" \\')
     assert.ok(snippets.generic.code.includes('tools/list'))
   })
 
