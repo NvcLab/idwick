@@ -7,18 +7,18 @@ use time::OffsetDateTime;
 
 use crate::CoreError;
 use crate::domain::{
-    AuditLogEntry, ClientRoleAssignment, DcrInitialAccessToken, InviteStatus, McpServer,
-    OAuthClient, OidcClientSession, OutboxEvent, OutboxStatus, OutboxStatusCounts,
+    AuditLogEntry, ClientRoleAssignment, DcrInitialAccessToken, InviteStatus, McpAccessBundle,
+    McpServer, OAuthClient, OidcClientSession, OutboxEvent, OutboxStatus, OutboxStatusCounts,
     PersonalAccessToken, RefreshToken, RegistrationInvite, RegistrationInviteRedemption,
     RetentionCleanupReport, Session, SigningKey, SigningKeyStatus, StoredEmailSmtpConfig,
     StoredGovernanceSettings, TelegramBot, User, UserAccountStatus, UserAlertPreferences,
-    UserCredential, UserIdentity, UserKnownDevice, UserMfaBackupCode, UserMfaSettings, UserRole,
-    WebhookEndpoint,
+    UserCredential, UserIdentity, UserKnownDevice, UserMcpConnection, UserMfaBackupCode,
+    UserMfaSettings, UserRole, WebhookEndpoint,
 };
 use crate::ids::{
     ClientId, ClientSessionId, CredentialId, DcrInitialAccessTokenId, IdentityId, InviteId, KeyId,
-    McpServerId, OutboxEventId, PersonalAccessTokenId, RefreshTokenId, SessionId, TelegramBotId,
-    TokenFamilyId, UserId, WebhookEndpointId,
+    McpAccessBundleId, McpServerId, OutboxEventId, PersonalAccessTokenId, RefreshTokenId,
+    SessionId, TelegramBotId, TokenFamilyId, UserId, WebhookEndpointId,
 };
 use crate::secrets::{SecretBox, SecretString};
 
@@ -784,6 +784,51 @@ pub trait McpServerRepo: Send {
     async fn delete_mcp_server(&mut self, id: McpServerId) -> Result<bool, CoreError>;
 }
 
+/// Repository for Unified MCP Gateway access bundles (`mcp_access_bundles`).
+#[async_trait]
+pub trait McpAccessBundleRepo: Send {
+    async fn create_mcp_access_bundle(&mut self, bundle: &McpAccessBundle)
+    -> Result<(), CoreError>;
+    async fn find_mcp_access_bundle_by_id(
+        &mut self,
+        id: McpAccessBundleId,
+    ) -> Result<Option<McpAccessBundle>, CoreError>;
+    async fn find_mcp_access_bundle_by_slug(
+        &mut self,
+        slug: &str,
+    ) -> Result<Option<McpAccessBundle>, CoreError>;
+    async fn list_mcp_access_bundles(&mut self) -> Result<Vec<McpAccessBundle>, CoreError>;
+    async fn update_mcp_access_bundle(
+        &mut self,
+        bundle: &McpAccessBundle,
+    ) -> Result<bool, CoreError>;
+    async fn delete_mcp_access_bundle(&mut self, id: McpAccessBundleId) -> Result<bool, CoreError>;
+}
+
+/// Repository for per-user delegated OAuth connections to `oauth_delegated` MCP servers
+/// (`user_mcp_connections`).
+#[async_trait]
+pub trait UserMcpConnectionRepo: Send {
+    async fn upsert_user_mcp_connection(
+        &mut self,
+        conn: &UserMcpConnection,
+    ) -> Result<(), CoreError>;
+    async fn find_user_mcp_connection(
+        &mut self,
+        user_id: UserId,
+        mcp_server_id: McpServerId,
+    ) -> Result<Option<UserMcpConnection>, CoreError>;
+    async fn list_user_mcp_connections(
+        &mut self,
+        user_id: UserId,
+    ) -> Result<Vec<UserMcpConnection>, CoreError>;
+    async fn delete_user_mcp_connection(
+        &mut self,
+        user_id: UserId,
+        mcp_server_id: McpServerId,
+    ) -> Result<bool, CoreError>;
+}
+
 /// Transactional unit of work ensuring multi-table mutations commit atomically.
 #[async_trait]
 pub trait UnitOfWork:
@@ -804,6 +849,8 @@ pub trait UnitOfWork:
     + PersonalAccessTokenRepo
     + DcrInitialAccessTokenRepo
     + McpServerRepo
+    + McpAccessBundleRepo
+    + UserMcpConnectionRepo
     + MfaRepo
     + UserClientRoleRepo
     + OidcClientSessionRepo

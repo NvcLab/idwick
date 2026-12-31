@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
 
 use crate::CoreError;
-use crate::ids::McpServerId;
+use crate::ids::{McpAccessBundleId, McpServerId, UserId, UserMcpConnectionId};
 use crate::secrets::SecretString;
 
 /// Maximum byte length of an MCP gateway server slug (`^[a-z0-9][a-z0-9_-]{0,31}$`).
@@ -35,6 +35,16 @@ pub const MAX_MCP_GATEWAY_MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
 pub const MAX_MCP_CREDENTIAL_SECRET_LEN: usize = 4096;
 /// Maximum length of a custom static HTTP header name (bytes).
 pub const MAX_MCP_CREDENTIAL_HEADER_NAME_LEN: usize = 128;
+/// Maximum character length of an MCP access bundle description.
+pub const MAX_MCP_BUNDLE_DESCRIPTION_LEN: usize = 512;
+/// Maximum character length of a user MCP connection external account label.
+pub const MAX_MCP_EXTERNAL_ACCOUNT_LABEL_LEN: usize = 128;
+/// Default per-user per-tool MCP gateway rate limit (calls per minute).
+pub const DEFAULT_MCP_GATEWAY_TOOL_RATE_LIMIT_PER_MINUTE: u32 = 60;
+/// Default per-user aggregate MCP gateway rate limit (calls per minute).
+pub const DEFAULT_MCP_GATEWAY_USER_RATE_LIMIT_PER_MINUTE: u32 = 120;
+/// Maximum configurable MCP gateway per-minute rate limit.
+pub const MAX_MCP_GATEWAY_RATE_LIMIT_PER_MINUTE: u32 = 10_000;
 
 /// Authentication mode used by the Unified MCP Gateway when calling an upstream MCP server.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -165,6 +175,93 @@ impl fmt::Debug for McpUpstreamCredentials {
                 .field("header_value", &"[REDACTED]")
                 .finish(),
         }
+    }
+}
+
+/// Persisted Unified MCP Gateway access bundle (`mcp_access_bundles`) granting or restricting
+/// tool access by caller role or explicit user ID, with optional step-up (AAL2) guardrails.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct McpAccessBundle {
+    pub id: McpAccessBundleId,
+    pub slug: String,
+    pub name: String,
+    pub description: Option<String>,
+    pub enabled: bool,
+    pub server_ids: Vec<McpServerId>,
+    pub allowed_roles: Vec<String>,
+    pub allowed_user_ids: Vec<UserId>,
+    pub allow_tools: Vec<String>,
+    pub deny_tools: Vec<String>,
+    pub step_up_tools: Vec<String>,
+    pub created_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
+}
+
+/// Persisted per-user delegated OAuth connection to an `oauth_delegated` MCP server
+/// (`user_mcp_connections`).
+///
+/// `encrypted_credentials` is encrypted at rest via `KeyCipher` (AES-256-GCM + versioned KEK)
+/// and is always redacted in `Debug` output.
+#[derive(Clone, PartialEq, Eq)]
+pub struct UserMcpConnection {
+    pub id: UserMcpConnectionId,
+    pub user_id: UserId,
+    pub mcp_server_id: McpServerId,
+    pub kek_version: i16,
+    pub encrypted_credentials: Vec<u8>,
+    pub external_account_label: Option<String>,
+    pub expires_at: Option<OffsetDateTime>,
+    pub created_at: OffsetDateTime,
+    pub updated_at: OffsetDateTime,
+}
+
+impl fmt::Debug for UserMcpConnection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("UserMcpConnection")
+            .field("id", &self.id)
+            .field("user_id", &self.user_id)
+            .field("mcp_server_id", &self.mcp_server_id)
+            .field("kek_version", &self.kek_version)
+            .field("encrypted_credentials", &"[REDACTED]")
+            .field("external_account_label", &self.external_account_label)
+            .field("expires_at", &self.expires_at)
+            .field("created_at", &self.created_at)
+            .field("updated_at", &self.updated_at)
+            .finish()
+    }
+}
+
+/// Decrypted per-user OAuth credential payload stored inside
+/// `UserMcpConnection::encrypted_credentials`.
+///
+/// Intentionally does NOT derive `Serialize` so plaintext OAuth tokens can never be
+/// accidentally serialized into HTTP responses or audit metadata.
+#[derive(Clone)]
+pub struct UserMcpOAuthCredentials {
+    pub access_token: SecretString,
+    pub refresh_token: Option<SecretString>,
+    pub token_url: Option<String>,
+    pub client_id: Option<String>,
+    pub client_secret: Option<SecretString>,
+    pub expires_at: Option<OffsetDateTime>,
+}
+
+impl fmt::Debug for UserMcpOAuthCredentials {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("UserMcpOAuthCredentials")
+            .field("access_token", &"[REDACTED]")
+            .field(
+                "refresh_token",
+                &self.refresh_token.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("token_url", &self.token_url)
+            .field("client_id", &self.client_id)
+            .field(
+                "client_secret",
+                &self.client_secret.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("expires_at", &self.expires_at)
+            .finish()
     }
 }
 
@@ -301,6 +398,53 @@ pub fn validate_mcp_credential_secret(raw: &str, field: &str) -> Result<String, 
         )));
     }
     Ok(raw.to_owned())
+}
+
+/// Validates an optional MCP access bundle description (`<= 512` chars, no control chars).
+pub fn validate_mcp_bundle_description(raw: Option<&str>) -> Result<Option<String>, CoreError> {
+    let Some(val) = raw else {
+        return Ok(None);
+    };
+    let trimmed = val.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.chars().count() > MAX_MCP_BUNDLE_DESCRIPTION_LEN {
+        return Err(CoreError::InvalidInput(format!(
+            "description must be at most {MAX_MCP_BUNDLE_DESCRIPTION_LEN} characters"
+        )));
+    }
+    if trimmed
+        .chars()
+        .any(|c| c.is_control() && c != '\n' && c != '\t')
+    {
+        return Err(CoreError::InvalidInput(
+            "description must not contain control characters".into(),
+        ));
+    }
+    Ok(Some(trimmed.to_owned()))
+}
+
+/// Validates an optional external account label on a `UserMcpConnection` (`<= 128` chars).
+pub fn validate_mcp_external_account_label(raw: Option<&str>) -> Result<Option<String>, CoreError> {
+    let Some(val) = raw else {
+        return Ok(None);
+    };
+    let trimmed = val.trim();
+    if trimmed.is_empty() {
+        return Ok(None);
+    }
+    if trimmed.chars().count() > MAX_MCP_EXTERNAL_ACCOUNT_LABEL_LEN {
+        return Err(CoreError::InvalidInput(format!(
+            "external_account_label must be at most {MAX_MCP_EXTERNAL_ACCOUNT_LABEL_LEN} characters"
+        )));
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err(CoreError::InvalidInput(
+            "external_account_label must not contain control characters".into(),
+        ));
+    }
+    Ok(Some(trimmed.to_owned()))
 }
 
 #[cfg(test)]

@@ -177,6 +177,26 @@ class AdminInviteListResponse(BaseModel):
     total: conint(ge=0)
 
 
+class AdminMcpBundleDto(BaseModel):
+    allow_tools: list[str]
+    allowed_roles: list[str]
+    allowed_user_ids: list[UUID]
+    created_at: AwareDatetime
+    deny_tools: list[str]
+    description: str | None = None
+    enabled: bool
+    id: UUID
+    name: str
+    server_ids: list[UUID]
+    slug: str
+    step_up_tools: list[str]
+    updated_at: AwareDatetime
+
+
+class AdminMcpBundlesListResponse(BaseModel):
+    items: list[AdminMcpBundleDto]
+
+
 class AdminMcpServerDto(BaseModel):
     allowed_roles: list[str]
     allowed_tools: list[str]
@@ -512,6 +532,19 @@ class CreateAdminInviteResponse(BaseModel):
     invite_url: str
 
 
+class CreateAdminMcpBundleRequest(BaseModel):
+    allow_tools: list[str] | None = None
+    allowed_roles: list[str] | None = None
+    allowed_user_ids: list[UUID] | None = None
+    deny_tools: list[str] | None = None
+    description: str | None = None
+    enabled: bool | None = None
+    name: str
+    server_ids: list[UUID] | None = None
+    slug: str
+    step_up_tools: list[str] | None = None
+
+
 class CreateAdminMcpServerRequest(BaseModel):
     allowed_roles: list[str] | None = None
     allowed_tools: list[str] | None = None
@@ -676,6 +709,10 @@ class DeleteAdminEmailSmtpResponse(BaseModel):
     deleted: bool
 
 
+class DeleteAdminMcpBundleResponse(BaseModel):
+    deleted: bool
+
+
 class DeleteAdminMcpServerResponse(BaseModel):
     deleted: bool
 
@@ -693,6 +730,10 @@ class DeleteAdminWebhookResponse(BaseModel):
 class DeletePasskeyResponse(BaseModel):
     credential_id: UUID
     deleted: bool
+
+
+class DeleteProfileMcpConnectionResponse(BaseModel):
+    disconnected: bool
 
 
 class DeviceDecisionRequest(BaseModel):
@@ -1289,6 +1330,30 @@ class ProfileImpersonationStatusResponse(BaseModel):
     pending_requests: list[PendingImpersonationRequestDto]
 
 
+class ProfileMcpConnectionDto(BaseModel):
+    auth_type: str = Field(
+        ..., description='`"none" | "bearer_static" | "header_static" | "oauth_delegated"`.'
+    )
+    connected: bool = Field(
+        ...,
+        description="`true` when the current user has stored delegated OAuth credentials for this server.",
+    )
+    connected_at: AwareDatetime | None = None
+    expires_at: AwareDatetime | None = None
+    external_account_label: str | None = None
+    name: str
+    server_id: UUID
+    slug: str
+    supports_user_connection: bool = Field(
+        ..., description="`true` when this server accepts per-user delegated OAuth credentials."
+    )
+    updated_at: AwareDatetime | None = None
+
+
+class ProfileMcpConnectionsListResponse(BaseModel):
+    items: list[ProfileMcpConnectionDto]
+
+
 class ProfilePasswordDeleteRequest(BaseModel):
     current_password: str
 
@@ -1682,6 +1747,20 @@ class UnlinkIdentityResponse(BaseModel):
     unlinked: bool
 
 
+class UpdateAdminMcpBundleRequest(BaseModel):
+    allow_tools: list[str] | None = None
+    allowed_roles: list[str] | None = None
+    allowed_user_ids: list[UUID] | None = None
+    clear_description: bool | None = None
+    deny_tools: list[str] | None = None
+    description: str | None = None
+    enabled: bool | None = None
+    name: str | None = None
+    server_ids: list[UUID] | None = None
+    slug: str | None = None
+    step_up_tools: list[str] | None = None
+
+
 class UpdateAdminMcpServerRequest(BaseModel):
     allowed_roles: list[str] | None = None
     allowed_tools: list[str] | None = None
@@ -1843,6 +1922,34 @@ class UpsertAdminGovernanceSettingsRequest(BaseModel):
     sensitive_action_max_age_secs: conint(ge=0) | None = Field(
         None,
         description="Optional override for built-in `/profile` sensitive-action re-auth max age in seconds (`0` disables, max `86400`).\nWhen omitted, preserves the current effective value.",
+    )
+
+
+class UpsertProfileMcpConnectionRequest(BaseModel):
+    access_token: str = Field(
+        ..., description="Upstream OAuth 2.0 access token (encrypted at rest; never returned)."
+    )
+    client_id: str | None = Field(
+        None, description="Optional OAuth client ID used during transparent refresh."
+    )
+    client_secret: str | None = Field(
+        None,
+        description="Optional OAuth client secret used during transparent refresh (encrypted at rest; never returned).",
+    )
+    expires_at: AwareDatetime | None = Field(
+        None, description="Optional RFC 3339 expiry timestamp of `access_token`."
+    )
+    external_account_label: str | None = Field(
+        None,
+        description='Optional human-readable label for the linked external account (e.g. `"alice@github"`).',
+    )
+    refresh_token: str | None = Field(
+        None,
+        description="Optional upstream OAuth 2.0 refresh token (encrypted at rest; never returned).",
+    )
+    token_url: str | None = Field(
+        None,
+        description="Optional upstream OAuth 2.0 token endpoint URL for transparent refresh (SSRF-validated).",
     )
 
 

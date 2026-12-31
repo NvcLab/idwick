@@ -718,11 +718,14 @@ pub async fn test_mcp_server(
         default_timeout_secs: runtime.mcp_gateway.default_timeout_secs,
         max_response_bytes: runtime.mcp_gateway.max_response_bytes,
         tools_cache_ttl_secs: DEFAULT_TOOLS_CACHE_TTL_SECS,
+        tool_rate_limit_per_minute: runtime.mcp_gateway.tool_rate_limit_per_minute,
+        user_rate_limit_per_minute: runtime.mcp_gateway.user_rate_limit_per_minute,
     };
     let gateway = McpGatewayService::new(
         state.storage.clone(),
         state.cache.clone(),
         state.key_manager.cipher_arc(),
+        state.clock.clone(),
         gw_config,
     );
     let outcome = gateway.test_upstream(&server).await;

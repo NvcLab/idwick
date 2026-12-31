@@ -13,6 +13,8 @@ pub const JSONRPC_INVALID_PARAMS: i32 = -32602;
 pub const JSONRPC_INTERNAL_ERROR: i32 = -32603;
 pub const JSONRPC_ACCESS_DENIED: i32 = -32001;
 pub const JSONRPC_UPSTREAM_ERROR: i32 = -32002;
+pub const JSONRPC_RATE_LIMITED: i32 = -32003;
+pub const JSONRPC_STEP_UP_REQUIRED: i32 = -32004;
 
 /// Inbound JSON-RPC 2.0 request or notification.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -66,6 +68,20 @@ impl JsonRpcResponse {
                 code,
                 message: message.into(),
                 data: None,
+            }),
+        }
+    }
+
+    #[must_use]
+    pub fn err_with_data(id: Value, code: i32, message: impl Into<String>, data: Value) -> Self {
+        Self {
+            jsonrpc: JSONRPC_VERSION.to_owned(),
+            id,
+            result: None,
+            error: Some(JsonRpcError {
+                code,
+                message: message.into(),
+                data: Some(data),
             }),
         }
     }

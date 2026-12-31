@@ -138,6 +138,16 @@ define_uuid_v7_id!(
     McpServerId
 );
 
+define_uuid_v7_id!(
+    /// Strongly typed Unified MCP Gateway access bundle identifier backed by UUIDv7.
+    McpAccessBundleId
+);
+
+define_uuid_v7_id!(
+    /// Strongly typed per-user delegated MCP OAuth connection identifier backed by UUIDv7.
+    UserMcpConnectionId
+);
+
 /// Maximum allowed byte length of a `ClientId`.
 pub const MAX_CLIENT_ID_LEN: usize = 256;
 

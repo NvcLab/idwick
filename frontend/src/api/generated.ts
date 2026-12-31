@@ -437,6 +437,30 @@ export interface AdminInviteListResponse {
 }
 
 /**
+ * Admin representation of a Unified MCP Gateway access bundle.
+ */
+export interface AdminMcpBundleDto {
+  allow_tools: string[];
+  allowed_roles: string[];
+  allowed_user_ids: string[];
+  created_at: string;
+  deny_tools: string[];
+  /** @nullable */
+  description?: string | null;
+  enabled: boolean;
+  id: string;
+  name: string;
+  server_ids: string[];
+  slug: string;
+  step_up_tools: string[];
+  updated_at: string;
+}
+
+export interface AdminMcpBundlesListResponse {
+  items: AdminMcpBundleDto[];
+}
+
+/**
  * Sanitized representation of a registered upstream MCP server (never exposes secrets).
  */
 export interface AdminMcpServerDto {
@@ -1096,6 +1120,27 @@ export interface CreateAdminInviteResponse {
   invite_url: string;
 }
 
+export interface CreateAdminMcpBundleRequest {
+  /** @nullable */
+  allow_tools?: string[] | null;
+  /** @nullable */
+  allowed_roles?: string[] | null;
+  /** @nullable */
+  allowed_user_ids?: string[] | null;
+  /** @nullable */
+  deny_tools?: string[] | null;
+  /** @nullable */
+  description?: string | null;
+  /** @nullable */
+  enabled?: boolean | null;
+  name: string;
+  /** @nullable */
+  server_ids?: string[] | null;
+  slug: string;
+  /** @nullable */
+  step_up_tools?: string[] | null;
+}
+
 export interface CreateAdminMcpServerRequest {
   /** @nullable */
   allowed_roles?: string[] | null;
@@ -1247,6 +1292,10 @@ export interface DeleteAdminEmailSmtpResponse {
   deleted: boolean;
 }
 
+export interface DeleteAdminMcpBundleResponse {
+  deleted: boolean;
+}
+
 export interface DeleteAdminMcpServerResponse {
   deleted: boolean;
 }
@@ -1273,6 +1322,10 @@ export interface DeleteAdminWebhookResponse {
 export interface DeletePasskeyResponse {
   credential_id: string;
   deleted: boolean;
+}
+
+export interface DeleteProfileMcpConnectionResponse {
+  disconnected: boolean;
 }
 
 /**
@@ -2283,6 +2336,33 @@ export interface ProfileImpersonationStatusResponse {
 }
 
 /**
+ * Sanitized status of an available MCP server and the current user's delegated OAuth connection.
+ */
+export interface ProfileMcpConnectionDto {
+  /** `"none" | "bearer_static" | "header_static" | "oauth_delegated"`. */
+  auth_type: string;
+  /** `true` when the current user has stored delegated OAuth credentials for this server. */
+  connected: boolean;
+  /** @nullable */
+  connected_at?: string | null;
+  /** @nullable */
+  expires_at?: string | null;
+  /** @nullable */
+  external_account_label?: string | null;
+  name: string;
+  server_id: string;
+  slug: string;
+  /** `true` when this server accepts per-user delegated OAuth credentials. */
+  supports_user_connection: boolean;
+  /** @nullable */
+  updated_at?: string | null;
+}
+
+export interface ProfileMcpConnectionsListResponse {
+  items: ProfileMcpConnectionDto[];
+}
+
+/**
  * Request body for `DELETE /api/v1/profile/password`.
  */
 export interface ProfilePasswordDeleteRequest {
@@ -2905,6 +2985,30 @@ export interface UpdateAdminClientRequest {
   signing_algorithm?: string | null;
 }
 
+export interface UpdateAdminMcpBundleRequest {
+  /** @nullable */
+  allow_tools?: string[] | null;
+  /** @nullable */
+  allowed_roles?: string[] | null;
+  /** @nullable */
+  allowed_user_ids?: string[] | null;
+  clear_description?: boolean;
+  /** @nullable */
+  deny_tools?: string[] | null;
+  /** @nullable */
+  description?: string | null;
+  /** @nullable */
+  enabled?: boolean | null;
+  /** @nullable */
+  name?: string | null;
+  /** @nullable */
+  server_ids?: string[] | null;
+  /** @nullable */
+  slug?: string | null;
+  /** @nullable */
+  step_up_tools?: string[] | null;
+}
+
 export interface UpdateAdminMcpServerRequest {
   /** @nullable */
   allowed_roles?: string[] | null;
@@ -3165,6 +3269,44 @@ export interface UpsertAdminGovernanceSettingsRequest {
      * @nullable
      */
   sensitive_action_max_age_secs?: number | null;
+}
+
+/**
+ * Request payload to store or update the current user's delegated OAuth credentials for an MCP server.
+ */
+export interface UpsertProfileMcpConnectionRequest {
+  /** Upstream OAuth 2.0 access token (encrypted at rest; never returned). */
+  access_token: string;
+  /**
+     * Optional OAuth client ID used during transparent refresh.
+     * @nullable
+     */
+  client_id?: string | null;
+  /**
+     * Optional OAuth client secret used during transparent refresh (encrypted at rest; never returned).
+     * @nullable
+     */
+  client_secret?: string | null;
+  /**
+     * Optional RFC 3339 expiry timestamp of `access_token`.
+     * @nullable
+     */
+  expires_at?: string | null;
+  /**
+     * Optional human-readable label for the linked external account (e.g. `"alice@github"`).
+     * @nullable
+     */
+  external_account_label?: string | null;
+  /**
+     * Optional upstream OAuth 2.0 refresh token (encrypted at rest; never returned).
+     * @nullable
+     */
+  refresh_token?: string | null;
+  /**
+     * Optional upstream OAuth 2.0 token endpoint URL for transparent refresh (SSRF-validated).
+     * @nullable
+     */
+  token_url?: string | null;
 }
 
 /**
@@ -5238,6 +5380,288 @@ export const revokeAdminInvite = async (id: string, options?: Parameters<typeof 
     method: 'DELETE'
 
 
+  }
+);}
+
+
+
+export type listMcpBundlesResponse200 = {
+  data: AdminMcpBundlesListResponse
+  status: 200
+}
+
+export type listMcpBundlesResponse401 = {
+  data: ApiProblem
+  status: 401
+}
+
+export type listMcpBundlesResponse403 = {
+  data: ApiProblem
+  status: 403
+}
+
+export type listMcpBundlesResponseSuccess = (listMcpBundlesResponse200) & {
+  headers: Headers;
+};
+export type listMcpBundlesResponseError = (listMcpBundlesResponse401 | listMcpBundlesResponse403) & {
+  headers: Headers;
+};
+
+export type listMcpBundlesResponse = (listMcpBundlesResponseSuccess | listMcpBundlesResponseError)
+
+export const getListMcpBundlesUrl = () => {
+
+
+
+
+  return `/api/v1/admin/mcp-bundles`
+}
+
+/**
+ * @summary Lists all MCP access bundles.
+ */
+export const listMcpBundles = async ( options?: Parameters<typeof customFetch>[1]): Promise<listMcpBundlesResponse> => {
+
+  return customFetch<listMcpBundlesResponse>(getListMcpBundlesUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+export type createMcpBundleResponse201 = {
+  data: AdminMcpBundleDto
+  status: 201
+}
+
+export type createMcpBundleResponse400 = {
+  data: ApiProblem
+  status: 400
+}
+
+export type createMcpBundleResponse401 = {
+  data: ApiProblem
+  status: 401
+}
+
+export type createMcpBundleResponse403 = {
+  data: ApiProblem
+  status: 403
+}
+
+export type createMcpBundleResponse409 = {
+  data: ApiProblem
+  status: 409
+}
+
+export type createMcpBundleResponseSuccess = (createMcpBundleResponse201) & {
+  headers: Headers;
+};
+export type createMcpBundleResponseError = (createMcpBundleResponse400 | createMcpBundleResponse401 | createMcpBundleResponse403 | createMcpBundleResponse409) & {
+  headers: Headers;
+};
+
+export type createMcpBundleResponse = (createMcpBundleResponseSuccess | createMcpBundleResponseError)
+
+export const getCreateMcpBundleUrl = () => {
+
+
+
+
+  return `/api/v1/admin/mcp-bundles`
+}
+
+/**
+ * @summary Creates a new MCP access bundle.
+ */
+export const createMcpBundle = async (createAdminMcpBundleRequest: CreateAdminMcpBundleRequest, options?: Parameters<typeof customFetch>[1]): Promise<createMcpBundleResponse> => {
+
+  return customFetch<createMcpBundleResponse>(getCreateMcpBundleUrl(),
+  {
+    ...options,
+    ...jsonRequestOptions('POST', createAdminMcpBundleRequest, options?.headers)
+  }
+);}
+
+
+
+export type getMcpBundleResponse200 = {
+  data: AdminMcpBundleDto
+  status: 200
+}
+
+export type getMcpBundleResponse400 = {
+  data: ApiProblem
+  status: 400
+}
+
+export type getMcpBundleResponse401 = {
+  data: ApiProblem
+  status: 401
+}
+
+export type getMcpBundleResponse403 = {
+  data: ApiProblem
+  status: 403
+}
+
+export type getMcpBundleResponse404 = {
+  data: ApiProblem
+  status: 404
+}
+
+export type getMcpBundleResponseSuccess = (getMcpBundleResponse200) & {
+  headers: Headers;
+};
+export type getMcpBundleResponseError = (getMcpBundleResponse400 | getMcpBundleResponse401 | getMcpBundleResponse403 | getMcpBundleResponse404) & {
+  headers: Headers;
+};
+
+export type getMcpBundleResponse = (getMcpBundleResponseSuccess | getMcpBundleResponseError)
+
+export const getGetMcpBundleUrl = (id: string,) => {
+
+
+
+
+  return `/api/v1/admin/mcp-bundles/${id}`
+}
+
+/**
+ * @summary Returns a single MCP access bundle by ID.
+ */
+export const getMcpBundle = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<getMcpBundleResponse> => {
+
+  return customFetch<getMcpBundleResponse>(getGetMcpBundleUrl(id),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+export type deleteMcpBundleResponse200 = {
+  data: DeleteAdminMcpBundleResponse
+  status: 200
+}
+
+export type deleteMcpBundleResponse400 = {
+  data: ApiProblem
+  status: 400
+}
+
+export type deleteMcpBundleResponse401 = {
+  data: ApiProblem
+  status: 401
+}
+
+export type deleteMcpBundleResponse403 = {
+  data: ApiProblem
+  status: 403
+}
+
+export type deleteMcpBundleResponse404 = {
+  data: ApiProblem
+  status: 404
+}
+
+export type deleteMcpBundleResponseSuccess = (deleteMcpBundleResponse200) & {
+  headers: Headers;
+};
+export type deleteMcpBundleResponseError = (deleteMcpBundleResponse400 | deleteMcpBundleResponse401 | deleteMcpBundleResponse403 | deleteMcpBundleResponse404) & {
+  headers: Headers;
+};
+
+export type deleteMcpBundleResponse = (deleteMcpBundleResponseSuccess | deleteMcpBundleResponseError)
+
+export const getDeleteMcpBundleUrl = (id: string,) => {
+
+
+
+
+  return `/api/v1/admin/mcp-bundles/${id}`
+}
+
+/**
+ * @summary Deletes an MCP access bundle.
+ */
+export const deleteMcpBundle = async (id: string, options?: Parameters<typeof customFetch>[1]): Promise<deleteMcpBundleResponse> => {
+
+  return customFetch<deleteMcpBundleResponse>(getDeleteMcpBundleUrl(id),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+export type updateMcpBundleResponse200 = {
+  data: AdminMcpBundleDto
+  status: 200
+}
+
+export type updateMcpBundleResponse400 = {
+  data: ApiProblem
+  status: 400
+}
+
+export type updateMcpBundleResponse401 = {
+  data: ApiProblem
+  status: 401
+}
+
+export type updateMcpBundleResponse403 = {
+  data: ApiProblem
+  status: 403
+}
+
+export type updateMcpBundleResponse404 = {
+  data: ApiProblem
+  status: 404
+}
+
+export type updateMcpBundleResponse409 = {
+  data: ApiProblem
+  status: 409
+}
+
+export type updateMcpBundleResponseSuccess = (updateMcpBundleResponse200) & {
+  headers: Headers;
+};
+export type updateMcpBundleResponseError = (updateMcpBundleResponse400 | updateMcpBundleResponse401 | updateMcpBundleResponse403 | updateMcpBundleResponse404 | updateMcpBundleResponse409) & {
+  headers: Headers;
+};
+
+export type updateMcpBundleResponse = (updateMcpBundleResponseSuccess | updateMcpBundleResponseError)
+
+export const getUpdateMcpBundleUrl = (id: string,) => {
+
+
+
+
+  return `/api/v1/admin/mcp-bundles/${id}`
+}
+
+/**
+ * @summary Updates an existing MCP access bundle.
+ */
+export const updateMcpBundle = async (id: string,
+    updateAdminMcpBundleRequest: UpdateAdminMcpBundleRequest, options?: Parameters<typeof customFetch>[1]): Promise<updateMcpBundleResponse> => {
+
+  return customFetch<updateMcpBundleResponse>(getUpdateMcpBundleUrl(id),
+  {
+    ...options,
+    ...jsonRequestOptions('PATCH', updateAdminMcpBundleRequest, options?.headers)
   }
 );}
 
@@ -10550,6 +10974,164 @@ export const getRevokeUserSupportCodeUrl = () => {
 export const revokeUserSupportCode = async ( options?: Parameters<typeof customFetch>[1]): Promise<revokeUserSupportCodeResponse> => {
 
   return customFetch<revokeUserSupportCodeResponse>(getRevokeUserSupportCodeUrl(),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+export type listProfileMcpConnectionsResponse200 = {
+  data: ProfileMcpConnectionsListResponse
+  status: 200
+}
+
+export type listProfileMcpConnectionsResponse401 = {
+  data: ApiProblem
+  status: 401
+}
+
+export type listProfileMcpConnectionsResponseSuccess = (listProfileMcpConnectionsResponse200) & {
+  headers: Headers;
+};
+export type listProfileMcpConnectionsResponseError = (listProfileMcpConnectionsResponse401) & {
+  headers: Headers;
+};
+
+export type listProfileMcpConnectionsResponse = (listProfileMcpConnectionsResponseSuccess | listProfileMcpConnectionsResponseError)
+
+export const getListProfileMcpConnectionsUrl = () => {
+
+
+
+
+  return `/api/v1/profile/mcp-connections`
+}
+
+/**
+ * @summary Lists enabled MCP servers available to the authenticated user and their delegated OAuth connection status.
+ */
+export const listProfileMcpConnections = async ( options?: Parameters<typeof customFetch>[1]): Promise<listProfileMcpConnectionsResponse> => {
+
+  return customFetch<listProfileMcpConnectionsResponse>(getListProfileMcpConnectionsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+export type upsertProfileMcpConnectionResponse200 = {
+  data: ProfileMcpConnectionDto
+  status: 200
+}
+
+export type upsertProfileMcpConnectionResponse400 = {
+  data: ApiProblem
+  status: 400
+}
+
+export type upsertProfileMcpConnectionResponse401 = {
+  data: ApiProblem
+  status: 401
+}
+
+export type upsertProfileMcpConnectionResponse403 = {
+  data: ApiProblem
+  status: 403
+}
+
+export type upsertProfileMcpConnectionResponse404 = {
+  data: ApiProblem
+  status: 404
+}
+
+export type upsertProfileMcpConnectionResponseSuccess = (upsertProfileMcpConnectionResponse200) & {
+  headers: Headers;
+};
+export type upsertProfileMcpConnectionResponseError = (upsertProfileMcpConnectionResponse400 | upsertProfileMcpConnectionResponse401 | upsertProfileMcpConnectionResponse403 | upsertProfileMcpConnectionResponse404) & {
+  headers: Headers;
+};
+
+export type upsertProfileMcpConnectionResponse = (upsertProfileMcpConnectionResponseSuccess | upsertProfileMcpConnectionResponseError)
+
+export const getUpsertProfileMcpConnectionUrl = (serverId: string,) => {
+
+
+
+
+  return `/api/v1/profile/mcp-connections/${serverId}`
+}
+
+/**
+ * @summary Stores or updates the authenticated user's delegated OAuth credentials for an `oauth_delegated` MCP server.
+ */
+export const upsertProfileMcpConnection = async (serverId: string,
+    upsertProfileMcpConnectionRequest: UpsertProfileMcpConnectionRequest, options?: Parameters<typeof customFetch>[1]): Promise<upsertProfileMcpConnectionResponse> => {
+
+  return customFetch<upsertProfileMcpConnectionResponse>(getUpsertProfileMcpConnectionUrl(serverId),
+  {
+    ...options,
+    ...jsonRequestOptions('PUT', upsertProfileMcpConnectionRequest, options?.headers)
+  }
+);}
+
+
+
+export type deleteProfileMcpConnectionResponse200 = {
+  data: DeleteProfileMcpConnectionResponse
+  status: 200
+}
+
+export type deleteProfileMcpConnectionResponse400 = {
+  data: ApiProblem
+  status: 400
+}
+
+export type deleteProfileMcpConnectionResponse401 = {
+  data: ApiProblem
+  status: 401
+}
+
+export type deleteProfileMcpConnectionResponse403 = {
+  data: ApiProblem
+  status: 403
+}
+
+export type deleteProfileMcpConnectionResponse404 = {
+  data: ApiProblem
+  status: 404
+}
+
+export type deleteProfileMcpConnectionResponseSuccess = (deleteProfileMcpConnectionResponse200) & {
+  headers: Headers;
+};
+export type deleteProfileMcpConnectionResponseError = (deleteProfileMcpConnectionResponse400 | deleteProfileMcpConnectionResponse401 | deleteProfileMcpConnectionResponse403 | deleteProfileMcpConnectionResponse404) & {
+  headers: Headers;
+};
+
+export type deleteProfileMcpConnectionResponse = (deleteProfileMcpConnectionResponseSuccess | deleteProfileMcpConnectionResponseError)
+
+export const getDeleteProfileMcpConnectionUrl = (serverId: string,) => {
+
+
+
+
+  return `/api/v1/profile/mcp-connections/${serverId}`
+}
+
+/**
+ * @summary Disconnects and immediately deletes the authenticated user's stored OAuth tokens for an MCP server.
+ */
+export const deleteProfileMcpConnection = async (serverId: string, options?: Parameters<typeof customFetch>[1]): Promise<deleteProfileMcpConnectionResponse> => {
+
+  return customFetch<deleteProfileMcpConnectionResponse>(getDeleteProfileMcpConnectionUrl(serverId),
   {
     ...options,
     method: 'DELETE'
