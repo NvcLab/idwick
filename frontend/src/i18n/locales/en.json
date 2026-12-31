@@ -49,7 +49,9 @@
       "revealedAnnouncement": "Secret value revealed",
       "hiddenAnnouncement": "Secret value hidden",
       "copiedAnnouncement": "Copied to clipboard"
-    }
+    },
+    "add": "Add",
+    "remove": "Remove"
   },
   "nav": {
     "workspaceAccount": "Account",
@@ -233,7 +235,12 @@
     "invalid_confirmation": "Type DELETE exactly to confirm account deletion.",
     "last_admin_cannot_delete": "Cannot delete the last remaining active administrator.",
     "account_not_pending_deletion": "This account does not have a pending deletion request.",
-    "cannot_delete_self": "Administrators cannot execute deletion on their own account via the admin endpoint."
+    "cannot_delete_self": "Administrators cannot execute deletion on their own account via the admin endpoint.",
+    "pat_disabled": "Personal access tokens are disabled by server policy.",
+    "pat_expiration_required": "An expiration date is required for personal access tokens.",
+    "invalid_pat_ttl": "The requested token lifetime exceeds the server maximum.",
+    "pat_limit_reached": "You have reached the maximum number of active personal access tokens.",
+    "pat_not_found": "Personal access token not found."
   },
   "stepUp": {
     "title": "Verify your identity",
@@ -769,6 +776,49 @@
       "setSuccess": "Password set successfully.",
       "changedSuccess": "Password updated and other sessions revoked.",
       "removedSuccess": "Password removed."
+    },
+    "tokens": {
+      "tabLabel": "Access tokens",
+      "title": "Personal access tokens",
+      "description": "Generate scoped tokens for CLI tools, scripts, and authorized backend integrations.",
+      "createButton": "Create token",
+      "revokeAll": "Revoke all",
+      "revoke": "Revoke",
+      "disabledTitle": "Personal access tokens are disabled",
+      "disabledDesc": "Your administrator has disabled creating new personal access tokens. You can still revoke any existing tokens below.",
+      "emptyTitle": "No personal access tokens yet",
+      "emptyDesc": "Create a scoped token to authenticate scripts or CLI tools without sharing your password.",
+      "status": {
+        "active": "Active",
+        "expired": "Expired",
+        "revoked": "Revoked"
+      },
+      "expiresAt": "Expires {{date}}",
+      "neverExpires": "Never expires",
+      "lastUsed": "Last used {{time}}",
+      "neverUsed": "Never used",
+      "createTitle": "Create personal access token",
+      "createDesc": "Choose a descriptive name, expiration, and the minimum scopes required.",
+      "nameLabel": "Token name",
+      "namePlaceholder": "e.g. CI deployment script",
+      "expiryLabel": "Expiration",
+      "expiryDays": "{{days}} days",
+      "scopesLabel": "Scopes",
+      "scopesHint": "Select one or more scopes from the server's configured catalog.",
+      "scopesRequired": "Select at least one scope.",
+      "createSubmit": "Generate token",
+      "createdToast": "Personal access token created.",
+      "revealTitle": "Copy your personal access token",
+      "revealDesc": "Token \"{{name}}\" has been created.",
+      "revealWarningTitle": "Save this token now",
+      "revealWarningDesc": "For your security, this token is shown only once and cannot be retrieved later.",
+      "tokenSecretLabel": "Personal access token",
+      "revokeTitle": "Revoke personal access token",
+      "revokeConfirm": "Revoke \"{{name}}\"? Any tool or integration using this token will immediately stop working.",
+      "revokedToast": "Personal access token revoked.",
+      "revokeAllTitle": "Revoke all personal access tokens",
+      "revokeAllConfirm": "Revoke all {{count}} active personal access tokens? This cannot be undone.",
+      "revokedAllToast": "Revoked {{count}} personal access tokens."
     }
   },
   "admin": {
@@ -823,7 +873,8 @@
         "registration": "Registration",
         "security": "Security & Step-Up",
         "alerts": "Alerts",
-        "privacy": "Privacy"
+        "privacy": "Privacy",
+        "pat": "Access tokens"
       },
       "alerts": {
         "enabledLabel": "Enable new-device / new-IP login alerts",
@@ -891,6 +942,21 @@
         "allowExistingHint": "When enabled, already-registered accounts can always sign in even if their email domain is not in the allowlist.",
         "saved": "Registration governance settings saved.",
         "resetSuccess": "Database override removed; restored config file / env defaults."
+      },
+      "pat": {
+        "enabledLabel": "Enable Personal Access Tokens (PATs)",
+        "enabledHint": "Allow users to generate scoped personal access tokens for API and CLI integrations.",
+        "maxActiveLabel": "Max active tokens per user",
+        "maxActiveInvalid": "Enter a whole number between 1 and 500.",
+        "maxTtlLabel": "Maximum token lifetime (days)",
+        "maxTtlInvalid": "Enter a whole number between 1 and 3650.",
+        "allowNonExpiringLabel": "Allow non-expiring tokens",
+        "allowNonExpiringHint": "Disabled by default. When enabled, users can create tokens without an expiration date.",
+        "customScopesLabel": "Custom API scopes",
+        "customScopesHint": "Built-in scopes (openid, profile, email, roles) are always available. Add custom API scopes matching ^[a-z0-9:._-]{1,64}$.",
+        "customScopePlaceholder": "e.g. api:read or billing:write",
+        "scopeInvalid": "Scope must be 1–64 lowercase letters, digits, or : . _ -",
+        "saved": "Personal access token settings saved."
       }
     },
     "invites": {
@@ -1112,7 +1178,8 @@
         "invalidRedirectUri": "Each line must be a valid http(s) URL or RFC 8252 reverse-DNS URI (e.g. app.immich:///oauth-callback) without wildcards, fragments, or credentials.",
         "scopesRequired": "Specify at least one allowed scope.",
         "invalidMaxAge": "Enter a non-negative integer in seconds."
-      }
+      },
+      "allowPatIntrospection": "Allow Personal Access Token (PAT) introspection and revocation"
     },
     "users": {
       "title": "Users & Sessions",
@@ -1206,7 +1273,14 @@
       "grantRoleButton": "Grant",
       "revokeClientRole": "Revoke role",
       "clientRoleGranted": "Client role granted.",
-      "clientRoleRevoked": "Client role revoked."
+      "clientRoleRevoked": "Client role revoked.",
+      "tokens": {
+        "title": "Personal access tokens",
+        "empty": "This user has no personal access tokens.",
+        "revokeTitle": "Revoke personal access token",
+        "revokeConfirm": "Revoke token \"{{name}}\"? Any client or script using it will immediately lose access.",
+        "revokedToast": "Personal access token revoked."
+      }
     },
     "audit": {
       "title": "Audit Logs",

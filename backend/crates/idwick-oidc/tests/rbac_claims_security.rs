@@ -118,6 +118,7 @@ async fn seed_client(
         default_max_age_secs: None,
         default_acr_values: Vec::new(),
         require_pushed_authorization_requests: false,
+        allow_pat_introspection: false,
         created_at: now,
         updated_at: now,
     };
@@ -716,6 +717,7 @@ async fn rbac_enricher_skips_storage_when_client_preloaded_and_roles_not_request
         default_max_age_secs: None,
         default_acr_values: Vec::new(),
         require_pushed_authorization_requests: false,
+        allow_pat_introspection: false,
         created_at: now,
         updated_at: now,
     };

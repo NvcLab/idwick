@@ -9,27 +9,30 @@ use idwick_core::clock::{Clock, SystemClock};
 use idwick_core::domain::{
     AuditLogEntry, AuthAssuranceLevel, ClientRoleAssignment, MAX_INVITE_NOTE_LEN,
     MAX_INVITE_PREFIX_LEN, MAX_OUTBOX_ERROR_LEN, MIN_INVITE_PREFIX_LEN, OAuthClient,
-    OidcClientSession, OutboxEvent, OutboxStatus, OutboxStatusCounts, RefreshToken,
-    RegistrationInvite, RegistrationInviteRedemption, RetentionCleanupReport, Session, SigningKey,
-    SigningKeyStatus, StoredEmailSmtpConfig, StoredGovernanceSettings, TelegramBot, User,
-    UserAccountStatus, UserAlertPreferences, UserCredential, UserIdentity, UserKnownDevice,
-    UserMfaBackupCode, UserMfaSettings, UserRole, WebhookEndpoint, validate_client_role,
-    validate_custom_claims_config, validate_default_acr_values, validate_default_max_age_secs,
-    validate_known_device_fields, validate_privacy_deletion_grace_period_days,
-    validate_security_alerts_cooldown_secs, validate_security_alerts_revoke_link_ttl_secs,
-    validate_sensitive_action_max_age_secs, validate_suspended_reason, validate_user_preferences,
+    OidcClientSession, OutboxEvent, OutboxStatus, OutboxStatusCounts, PersonalAccessToken,
+    RefreshToken, RegistrationInvite, RegistrationInviteRedemption, RetentionCleanupReport,
+    Session, SigningKey, SigningKeyStatus, StoredEmailSmtpConfig, StoredGovernanceSettings,
+    TelegramBot, User, UserAccountStatus, UserAlertPreferences, UserCredential, UserIdentity,
+    UserKnownDevice, UserMfaBackupCode, UserMfaSettings, UserRole, WebhookEndpoint,
+    normalize_and_validate_pat_custom_scopes, validate_client_role, validate_custom_claims_config,
+    validate_default_acr_values, validate_default_max_age_secs, validate_known_device_fields,
+    validate_pat_max_active_per_user, validate_pat_max_ttl_days, validate_pat_name,
+    validate_privacy_deletion_grace_period_days, validate_security_alerts_cooldown_secs,
+    validate_security_alerts_revoke_link_ttl_secs, validate_sensitive_action_max_age_secs,
+    validate_suspended_reason, validate_user_preferences,
 };
 use idwick_core::ids::{
     AuditLogId, ClientId, ClientSessionId, CredentialId, IdentityId, InviteId, InviteRedemptionId,
-    KeyId, KnownDeviceId, MfaBackupCodeId, OutboxEventId, RefreshTokenId, SessionId, TelegramBotId,
-    TokenFamilyId, UserId, WebhookEndpointId,
+    KeyId, KnownDeviceId, MfaBackupCodeId, OutboxEventId, PersonalAccessTokenId, RefreshTokenId,
+    SessionId, TelegramBotId, TokenFamilyId, UserId, WebhookEndpointId,
 };
 use idwick_core::ports::{
     AlertPreferencesRepo, AuditLogFilter, AuditLogRepo, CacheStore, CredentialRepo,
     EmailSmtpConfigRepo, GovernanceSettingsRepo, IdentityRepo, InviteListFilter, InviteRepo,
     KnownDeviceRepo, MfaRepo, OAuthClientRepo, OidcClientSessionRepo, OutboxListFilter, OutboxRepo,
-    Paginated, RateLimitOutcome, RefreshTokenRepo, SessionRepo, SigningKeyRepo, Storage,
-    TelegramBotRepo, UnitOfWork, UserClientRoleRepo, UserListFilter, UserRepo, WebhookEndpointRepo,
+    Paginated, PersonalAccessTokenRepo, RateLimitOutcome, RefreshTokenRepo, SessionRepo,
+    SigningKeyRepo, Storage, TelegramBotRepo, UnitOfWork, UserClientRoleRepo, UserListFilter,
+    UserRepo, WebhookEndpointRepo,
 };
 use idwick_core::secrets::ExposeSecret;
 use std::str::FromStr;
@@ -53,6 +56,7 @@ struct MemoryDb {
     registration_invite_redemptions: HashMap<InviteRedemptionId, RegistrationInviteRedemption>,
     known_devices: HashMap<KnownDeviceId, UserKnownDevice>,
     alert_preferences: HashMap<UserId, UserAlertPreferences>,
+    personal_access_tokens: HashMap<PersonalAccessTokenId, PersonalAccessToken>,
     mfa_settings: HashMap<UserId, UserMfaSettings>,
     mfa_backup_codes: HashMap<MfaBackupCodeId, UserMfaBackupCode>,
     user_client_roles: HashMap<(UserId, ClientId, String), ClientRoleAssignment>,
@@ -529,6 +533,9 @@ impl UserRepo for MemoryUnitOfWork {
                 .retain(|_, row| row.user_id != id);
             self.staging
                 .oidc_client_sessions
+                .retain(|_, row| row.user_id != id);
+            self.staging
+                .personal_access_tokens
                 .retain(|_, row| row.user_id != id);
             self.staging.mfa_settings.remove(&id);
             self.staging
@@ -1550,8 +1557,14 @@ impl GovernanceSettingsRepo for MemoryUnitOfWork {
         )?;
         validate_security_alerts_cooldown_secs(settings.security_alerts_cooldown_secs)?;
         validate_privacy_deletion_grace_period_days(settings.privacy_deletion_grace_period_days)?;
-        self.staging.governance_settings = Some(settings.clone());
-        Ok(settings.clone())
+        validate_pat_max_active_per_user(settings.pat_max_active_per_user)?;
+        validate_pat_max_ttl_days(settings.pat_max_ttl_days)?;
+        let normalized_scopes =
+            normalize_and_validate_pat_custom_scopes(&settings.pat_custom_scopes)?;
+        let mut stored = settings.clone();
+        stored.pat_custom_scopes = normalized_scopes;
+        self.staging.governance_settings = Some(stored.clone());
+        Ok(stored)
     }
 
     async fn delete_governance_settings(&mut self) -> Result<bool, CoreError> {
@@ -1637,6 +1650,146 @@ impl AlertPreferencesRepo for MemoryUnitOfWork {
             .alert_preferences
             .insert(prefs.user_id, prefs.clone());
         Ok(prefs.clone())
+    }
+}
+
+#[async_trait]
+impl PersonalAccessTokenRepo for MemoryUnitOfWork {
+    async fn create_pat(&mut self, token: &PersonalAccessToken) -> Result<(), CoreError> {
+        validate_pat_name(&token.name)?;
+        if !self.staging.users.contains_key(&token.user_id) {
+            return Err(CoreError::NotFound(format!(
+                "user {} not found",
+                token.user_id
+            )));
+        }
+        if self.staging.personal_access_tokens.contains_key(&token.id) {
+            return Err(CoreError::Conflict(
+                "personal access token id already exists".into(),
+            ));
+        }
+        if self
+            .staging
+            .personal_access_tokens
+            .values()
+            .any(|existing| existing.token_hash.expose_secret() == token.token_hash.expose_secret())
+        {
+            return Err(CoreError::Conflict(
+                "personal access token hash already exists".into(),
+            ));
+        }
+        self.staging
+            .personal_access_tokens
+            .insert(token.id, token.clone());
+        Ok(())
+    }
+
+    async fn find_pat_by_id(
+        &mut self,
+        id: PersonalAccessTokenId,
+    ) -> Result<Option<PersonalAccessToken>, CoreError> {
+        Ok(self.staging.personal_access_tokens.get(&id).cloned())
+    }
+
+    async fn find_pat_by_hash(
+        &mut self,
+        token_hash: &str,
+    ) -> Result<Option<PersonalAccessToken>, CoreError> {
+        Ok(self
+            .staging
+            .personal_access_tokens
+            .values()
+            .find(|t| t.token_hash.expose_secret() == token_hash)
+            .cloned())
+    }
+
+    async fn list_pats_for_user(
+        &mut self,
+        user_id: UserId,
+    ) -> Result<Vec<PersonalAccessToken>, CoreError> {
+        let mut items: Vec<PersonalAccessToken> = self
+            .staging
+            .personal_access_tokens
+            .values()
+            .filter(|t| t.user_id == user_id)
+            .cloned()
+            .collect();
+        items.sort_by_key(|t| std::cmp::Reverse((t.created_at, t.id)));
+        Ok(items)
+    }
+
+    async fn count_active_pats_for_user(
+        &mut self,
+        user_id: UserId,
+        now: OffsetDateTime,
+    ) -> Result<u64, CoreError> {
+        let count = self
+            .staging
+            .personal_access_tokens
+            .values()
+            .filter(|t| t.user_id == user_id && t.is_active(now))
+            .count();
+        Ok(u64::try_from(count).unwrap_or(0))
+    }
+
+    async fn touch_pat_last_used(
+        &mut self,
+        id: PersonalAccessTokenId,
+        now: OffsetDateTime,
+        ip_address: Option<&str>,
+    ) -> Result<(), CoreError> {
+        if let Some(token) = self.staging.personal_access_tokens.get_mut(&id) {
+            token.last_used_at = Some(now);
+            if let Some(ip) = ip_address {
+                token.last_used_ip = Some(ip.to_owned());
+            }
+        }
+        Ok(())
+    }
+
+    async fn revoke_pat(
+        &mut self,
+        id: PersonalAccessTokenId,
+        user_id: UserId,
+        revoked_at: OffsetDateTime,
+    ) -> Result<bool, CoreError> {
+        if let Some(token) = self.staging.personal_access_tokens.get_mut(&id)
+            && token.user_id == user_id
+            && token.revoked_at.is_none()
+        {
+            token.revoked_at = Some(revoked_at);
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    async fn revoke_pat_by_id(
+        &mut self,
+        id: PersonalAccessTokenId,
+        revoked_at: OffsetDateTime,
+    ) -> Result<bool, CoreError> {
+        if let Some(token) = self.staging.personal_access_tokens.get_mut(&id)
+            && token.revoked_at.is_none()
+        {
+            token.revoked_at = Some(revoked_at);
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    async fn revoke_all_pats_for_user(
+        &mut self,
+        user_id: UserId,
+        revoked_at: OffsetDateTime,
+    ) -> Result<u64, CoreError> {
+        let mut count = 0_u64;
+        for token in self.staging.personal_access_tokens.values_mut() {
+            if token.user_id == user_id && token.revoked_at.is_none() {
+                token.revoked_at = Some(revoked_at);
+                count = count.saturating_add(1);
+            }
+        }
+        Ok(count)
     }
 }
 
@@ -2526,6 +2679,15 @@ impl Storage for MemoryStorage {
         let expired_outbox_events =
             u64::try_from(outbox_before - db.outbox_events.len()).unwrap_or(0);
 
+        let pats_before = db.personal_access_tokens.len();
+        db.personal_access_tokens.retain(|_, t| {
+            let revoked_old = t.revoked_at.is_some_and(|r| r < audit_cutoff);
+            let expired_old = t.expires_at.is_some_and(|e| e < audit_cutoff);
+            !revoked_old && !expired_old
+        });
+        let expired_personal_access_tokens =
+            u64::try_from(pats_before - db.personal_access_tokens.len()).unwrap_or(0);
+
         for user in db.users.values_mut() {
             if user.is_suspension_expired(now) {
                 user.status = UserAccountStatus::Active;
@@ -2543,6 +2705,7 @@ impl Storage for MemoryStorage {
             expired_refresh_tokens,
             expired_audit_logs,
             expired_outbox_events,
+            expired_personal_access_tokens,
         })
     }
 

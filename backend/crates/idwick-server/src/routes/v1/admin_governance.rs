@@ -9,9 +9,10 @@ use axum::extract::rejection::JsonRejection;
 use axum::http::HeaderMap;
 use idwick_core::domain::{
     AccountDeletionMode, AuditLogEntry, RegistrationMode, StoredGovernanceSettings,
-    normalize_allowed_email_domains, validate_privacy_deletion_grace_period_days,
-    validate_security_alerts_cooldown_secs, validate_security_alerts_revoke_link_ttl_secs,
-    validate_sensitive_action_max_age_secs,
+    normalize_allowed_email_domains, normalize_and_validate_pat_custom_scopes,
+    validate_pat_max_active_per_user, validate_pat_max_ttl_days,
+    validate_privacy_deletion_grace_period_days, validate_security_alerts_cooldown_secs,
+    validate_security_alerts_revoke_link_ttl_secs, validate_sensitive_action_max_age_secs,
 };
 use idwick_core::ids::AuditLogId;
 use serde::{Deserialize, Serialize};
@@ -54,6 +55,16 @@ pub struct AdminGovernanceSettingsResponse {
     pub privacy_account_deletion_mode: String,
     /// Grace period in days before scheduled account deletion executes (`1..=90`).
     pub privacy_deletion_grace_period_days: u32,
+    /// Whether user Personal Access Tokens (PATs) are globally enabled.
+    pub pat_enabled: bool,
+    /// Maximum number of active PATs per user (`1..=500`).
+    pub pat_max_active_per_user: u32,
+    /// Maximum lifetime in days for expiring PATs (`1..=3650`).
+    pub pat_max_ttl_days: u32,
+    /// Whether users may create non-expiring PATs (default `false`).
+    pub pat_allow_non_expiring: bool,
+    /// Admin-configured custom API scopes beyond built-in scopes (`^[a-z0-9:._-]{1,64}$`).
+    pub pat_custom_scopes: Vec<String>,
     #[serde(
         skip_serializing_if = "Option::is_none",
         with = "time::serde::rfc3339::option"
@@ -75,6 +86,11 @@ impl From<EffectiveRegistrationPolicy> for AdminGovernanceSettingsResponse {
             privacy_data_export_enabled: policy.privacy_data_export_enabled,
             privacy_account_deletion_mode: policy.privacy_account_deletion_mode.as_str().to_owned(),
             privacy_deletion_grace_period_days: policy.privacy_deletion_grace_period_days,
+            pat_enabled: policy.pat_enabled,
+            pat_max_active_per_user: policy.pat_max_active_per_user,
+            pat_max_ttl_days: policy.pat_max_ttl_days,
+            pat_allow_non_expiring: policy.pat_allow_non_expiring,
+            pat_custom_scopes: policy.pat_custom_scopes,
             updated_at: policy.updated_at,
         }
     }
@@ -119,6 +135,21 @@ pub struct UpsertAdminGovernanceSettingsRequest {
     /// When omitted, preserves the current effective value.
     #[serde(default)]
     pub privacy_deletion_grace_period_days: Option<u32>,
+    /// Optional override enabling or disabling Personal Access Tokens globally.
+    #[serde(default)]
+    pub pat_enabled: Option<bool>,
+    /// Optional override for maximum active PATs per user (`1..=500`).
+    #[serde(default)]
+    pub pat_max_active_per_user: Option<u32>,
+    /// Optional override for maximum PAT TTL in days (`1..=3650`).
+    #[serde(default)]
+    pub pat_max_ttl_days: Option<u32>,
+    /// Optional override allowing or disallowing non-expiring PATs.
+    #[serde(default)]
+    pub pat_allow_non_expiring: Option<bool>,
+    /// Optional override for admin-configured custom PAT scopes (`^[a-z0-9:._-]{1,64}$`).
+    #[serde(default)]
+    pub pat_custom_scopes: Option<Vec<String>>,
 }
 
 const fn default_true() -> bool {
@@ -223,6 +254,26 @@ pub async fn upsert_admin_governance_settings(
             .map_err(|err| ApiProblem::from_core_error(&err))?,
         None => current_policy.privacy_deletion_grace_period_days,
     };
+    let pat_enabled = req.pat_enabled.unwrap_or(current_policy.pat_enabled);
+    let pat_max_active_per_user = match req.pat_max_active_per_user {
+        Some(limit) => validate_pat_max_active_per_user(limit)
+            .map_err(|err| ApiProblem::from_core_error(&err))?,
+        None => current_policy.pat_max_active_per_user,
+    };
+    let pat_max_ttl_days = match req.pat_max_ttl_days {
+        Some(days) => {
+            validate_pat_max_ttl_days(days).map_err(|err| ApiProblem::from_core_error(&err))?
+        }
+        None => current_policy.pat_max_ttl_days,
+    };
+    let pat_allow_non_expiring = req
+        .pat_allow_non_expiring
+        .unwrap_or(current_policy.pat_allow_non_expiring);
+    let pat_custom_scopes = match req.pat_custom_scopes.as_deref() {
+        Some(scopes) => normalize_and_validate_pat_custom_scopes(scopes)
+            .map_err(|err| ApiProblem::from_core_error(&err))?,
+        None => current_policy.pat_custom_scopes,
+    };
 
     let stored = StoredGovernanceSettings {
         registration_mode,
@@ -235,6 +286,11 @@ pub async fn upsert_admin_governance_settings(
         privacy_data_export_enabled,
         privacy_account_deletion_mode,
         privacy_deletion_grace_period_days,
+        pat_enabled,
+        pat_max_active_per_user,
+        pat_max_ttl_days,
+        pat_allow_non_expiring,
+        pat_custom_scopes,
         updated_at: now,
     };
 
@@ -260,6 +316,11 @@ pub async fn upsert_admin_governance_settings(
             "privacy_data_export_enabled": saved.privacy_data_export_enabled,
             "privacy_account_deletion_mode": saved.privacy_account_deletion_mode.as_str(),
             "privacy_deletion_grace_period_days": saved.privacy_deletion_grace_period_days,
+            "pat_enabled": saved.pat_enabled,
+            "pat_max_active_per_user": saved.pat_max_active_per_user,
+            "pat_max_ttl_days": saved.pat_max_ttl_days,
+            "pat_allow_non_expiring": saved.pat_allow_non_expiring,
+            "pat_custom_scopes_count": saved.pat_custom_scopes.len(),
         }),
         created_at: now,
     })
@@ -282,6 +343,11 @@ pub async fn upsert_admin_governance_settings(
         privacy_data_export_enabled: saved.privacy_data_export_enabled,
         privacy_account_deletion_mode: saved.privacy_account_deletion_mode.as_str().to_owned(),
         privacy_deletion_grace_period_days: saved.privacy_deletion_grace_period_days,
+        pat_enabled: saved.pat_enabled,
+        pat_max_active_per_user: saved.pat_max_active_per_user,
+        pat_max_ttl_days: saved.pat_max_ttl_days,
+        pat_allow_non_expiring: saved.pat_allow_non_expiring,
+        pat_custom_scopes: saved.pat_custom_scopes,
         updated_at: Some(saved.updated_at),
     }))
 }

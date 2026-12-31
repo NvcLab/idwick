@@ -298,6 +298,10 @@ pub struct IntrospectResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sub: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub username: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub aud: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub iss: Option<String>,
@@ -322,6 +326,8 @@ impl IntrospectResponse {
             iat: None,
             nbf: None,
             sub: None,
+            username: None,
+            email: None,
             aud: None,
             iss: None,
             jti: None,

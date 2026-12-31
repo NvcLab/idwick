@@ -1021,7 +1021,7 @@ pub async fn introspect(
     headers: HeaderMap,
     form: Result<Form<IntrospectForm>, FormRejection>,
 ) -> Response {
-    let (client_ip, _) = extract_request_context(&state, peer_ip, &headers);
+    let (client_ip, ctx) = extract_request_context(&state, peer_ip, &headers);
     if let Err(resp) = enforce_rate_limit(&state, RateLimitBucket::Token, client_ip).await {
         return resp;
     }
@@ -1094,15 +1094,28 @@ pub async fn introspect(
     };
 
     let runtime = state.runtime_config.load();
+    let pat_enabled = if token
+        .trim()
+        .starts_with(idwick_core::domain::PAT_TOKEN_PREFIX)
+    {
+        match crate::http::registration::resolve_effective_registration_policy(&state).await {
+            Ok(policy) => policy.pat_enabled,
+            Err(_) => runtime.pat.enabled,
+        }
+    } else {
+        true
+    };
     match state
         .oidc
-        .introspect_token(
+        .introspect_token_with_context(
             &runtime.oidc,
             caller,
             IntrospectRequest {
                 token: SecretString::from(token),
                 token_type_hint: payload.token_type_hint,
             },
+            &ctx,
+            pat_enabled,
         )
         .await
     {

@@ -142,6 +142,7 @@ async fn setup_harness(mode: AccountDeletionMode, grace_days: u32) -> PrivacyHar
             default_max_age_secs: None,
             default_acr_values: vec![],
             require_pushed_authorization_requests: false,
+            allow_pat_introspection: false,
             created_at: now,
             updated_at: now,
         }])

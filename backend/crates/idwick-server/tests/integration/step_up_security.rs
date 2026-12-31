@@ -234,6 +234,7 @@ async fn seed_client(
         default_max_age_secs,
         default_acr_values,
         require_pushed_authorization_requests: false,
+        allow_pat_introspection: false,
         created_at: now,
         updated_at: now,
     };

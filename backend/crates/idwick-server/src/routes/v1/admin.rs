@@ -392,6 +392,12 @@ pub async fn create_client(
     let default_acr_values =
         idwick_core::domain::validate_default_acr_values(&req.default_acr_values)
             .map_err(|err| ApiProblem::from_core_error(&err))?;
+    if req.is_public && req.allow_pat_introspection {
+        return Err(ApiProblem::bad_request(
+            "invalid_client_config",
+            "public clients cannot enable allow_pat_introspection",
+        ));
+    }
 
     let domain_client = OAuthClient {
         client_id: client_id.clone(),
@@ -409,6 +415,7 @@ pub async fn create_client(
         default_max_age_secs,
         default_acr_values,
         require_pushed_authorization_requests: req.require_pushed_authorization_requests,
+        allow_pat_introspection: req.allow_pat_introspection,
         created_at: now,
         updated_at: now,
     };
@@ -570,6 +577,15 @@ pub async fn update_client(
     }
     if let Some(req_par) = req.require_pushed_authorization_requests {
         client.require_pushed_authorization_requests = req_par;
+    }
+    if let Some(allow_pat) = req.allow_pat_introspection {
+        if client.is_public && allow_pat {
+            return Err(ApiProblem::bad_request(
+                "invalid_client_config",
+                "public clients cannot enable allow_pat_introspection",
+            ));
+        }
+        client.allow_pat_introspection = allow_pat;
     }
     client.updated_at = now;
 

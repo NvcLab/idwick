@@ -1,6 +1,17 @@
 import { useState, type FormEvent } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Bell, Database, Loader2, Plus, RotateCcw, Save, Shield, ShieldCheck, X } from 'lucide-react'
+import {
+  Bell,
+  Database,
+  KeyRound,
+  Loader2,
+  Plus,
+  RotateCcw,
+  Save,
+  Shield,
+  ShieldCheck,
+  X,
+} from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 import { normalizeApiError, type NormalizedApiError } from '@/api/client'
 import {
@@ -948,6 +959,308 @@ function PrivacySettingsForm({
   )
 }
 
+const PAT_SCOPE_PATTERN = /^[a-z0-9:._-]{1,64}$/
+
+function PatSettingsForm({
+  current,
+  onError,
+}: {
+  current: AdminGovernanceSettingsResponse
+  onError: (err: NormalizedApiError | null) => void
+}) {
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+
+  const [enabled, setEnabled] = useState(current.pat_enabled)
+  const [maxActive, setMaxActive] = useState(String(current.pat_max_active_per_user))
+  const [maxTtlDays, setMaxTtlDays] = useState(String(current.pat_max_ttl_days))
+  const [allowNonExpiring, setAllowNonExpiring] = useState(current.pat_allow_non_expiring)
+  const [customScopes, setCustomScopes] = useState<string[]>(current.pat_custom_scopes)
+  const [scopeInput, setScopeInput] = useState('')
+  const [scopeInputError, setScopeInputError] = useState<string | null>(null)
+  const [resetDialogOpen, setResetDialogOpen] = useState(false)
+
+  const parsedMaxActive = /^\d+$/.test(maxActive.trim()) ? Number(maxActive.trim()) : NaN
+  const isMaxActiveValid =
+    Number.isInteger(parsedMaxActive) && parsedMaxActive >= 1 && parsedMaxActive <= 500
+  const parsedMaxTtl = /^\d+$/.test(maxTtlDays.trim()) ? Number(maxTtlDays.trim()) : NaN
+  const isMaxTtlValid =
+    Number.isInteger(parsedMaxTtl) && parsedMaxTtl >= 1 && parsedMaxTtl <= 3650
+
+  const addCustomScope = () => {
+    const trimmed = scopeInput.trim()
+    if (!trimmed) return
+    if (!PAT_SCOPE_PATTERN.test(trimmed)) {
+      setScopeInputError(t('admin.settings.pat.scopeInvalid'))
+      return
+    }
+    setScopeInputError(null)
+    if (!customScopes.includes(trimmed)) {
+      setCustomScopes((prev) => [...prev, trimmed])
+    }
+    setScopeInput('')
+  }
+
+  const removeCustomScope = (scope: string) => {
+    setCustomScopes((prev) => prev.filter((item) => item !== scope))
+  }
+
+  const saveMutation = useMutation({
+    mutationFn: async () => {
+      const res = await upsertAdminGovernanceSettings({
+        registration_mode: current.registration_mode,
+        allowed_email_domains: current.allowed_email_domains,
+        allow_existing_users_outside_domains: current.allow_existing_users_outside_domains,
+        sensitive_action_max_age_secs: current.sensitive_action_max_age_secs,
+        security_alerts_enabled: current.security_alerts_enabled,
+        security_alerts_revoke_link_ttl_secs: current.security_alerts_revoke_link_ttl_secs,
+        security_alerts_cooldown_secs: current.security_alerts_cooldown_secs,
+        privacy_data_export_enabled: current.privacy_data_export_enabled,
+        privacy_account_deletion_mode: current.privacy_account_deletion_mode,
+        privacy_deletion_grace_period_days: current.privacy_deletion_grace_period_days,
+        pat_enabled: enabled,
+        pat_max_active_per_user: parsedMaxActive,
+        pat_max_ttl_days: parsedMaxTtl,
+        pat_allow_non_expiring: allowNonExpiring,
+        pat_custom_scopes: customScopes,
+      })
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
+      }
+      return res.data
+    },
+    onSuccess: (saved) => {
+      onError(null)
+      queryClient.setQueryData(ADMIN_GOVERNANCE_SETTINGS_QUERY_KEY, saved)
+      void queryClient.invalidateQueries({ queryKey: UI_CONFIG_QUERY_KEY })
+      toast.success(t('admin.settings.pat.saved'))
+    },
+    onError: (err) => onError(normalizeApiError(err)),
+  })
+
+  const resetMutation = useMutation({
+    mutationFn: async () => {
+      const res = await deleteAdminGovernanceSettings()
+      if (res.status !== 200) {
+        throw normalizeApiError(res.data, res.status)
+      }
+      return res.data
+    },
+    onSuccess: (reverted) => {
+      onError(null)
+      setResetDialogOpen(false)
+      queryClient.setQueryData(ADMIN_GOVERNANCE_SETTINGS_QUERY_KEY, reverted)
+      void queryClient.invalidateQueries({ queryKey: UI_CONFIG_QUERY_KEY })
+      toast.success(t('admin.settings.registration.resetSuccess'))
+    },
+    onError: (err) => {
+      setResetDialogOpen(false)
+      onError(normalizeApiError(err))
+    },
+  })
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault()
+    if (!isMaxActiveValid || !isMaxTtlValid) return
+    saveMutation.mutate()
+  }
+
+  return (
+    <>
+      <form
+        onSubmit={handleSubmit}
+        className="rounded-xl border bg-card p-5 sm:p-6 flex flex-col gap-5"
+      >
+        <div className="flex items-start justify-between gap-4">
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="governance-pat-enabled" className="cursor-pointer">
+              {t('admin.settings.pat.enabledLabel')}
+            </Label>
+            <p className="text-xs text-muted-foreground">
+              {t('admin.settings.pat.enabledHint')}
+            </p>
+          </div>
+          <Switch
+            id="governance-pat-enabled"
+            checked={enabled}
+            onCheckedChange={setEnabled}
+          />
+        </div>
+
+        <Separator />
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="governance-pat-max-active">
+              {t('admin.settings.pat.maxActiveLabel')}
+            </Label>
+            <Input
+              id="governance-pat-max-active"
+              type="number"
+              min={1}
+              max={500}
+              step={1}
+              value={maxActive}
+              onChange={(e) => setMaxActive(e.target.value)}
+              className="font-mono"
+            />
+            {!isMaxActiveValid ? (
+              <p className="text-xs text-destructive" role="alert">
+                {t('admin.settings.pat.maxActiveInvalid')}
+              </p>
+            ) : null}
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="governance-pat-max-ttl">
+              {t('admin.settings.pat.maxTtlLabel')}
+            </Label>
+            <Input
+              id="governance-pat-max-ttl"
+              type="number"
+              min={1}
+              max={3650}
+              step={1}
+              value={maxTtlDays}
+              onChange={(e) => setMaxTtlDays(e.target.value)}
+              className="font-mono"
+            />
+            {!isMaxTtlValid ? (
+              <p className="text-xs text-destructive" role="alert">
+                {t('admin.settings.pat.maxTtlInvalid')}
+              </p>
+            ) : null}
+          </div>
+        </div>
+
+        <Separator />
+
+        <div className="flex items-start justify-between gap-4">
+          <div className="flex flex-col gap-1">
+            <Label htmlFor="governance-pat-non-expiring" className="cursor-pointer">
+              {t('admin.settings.pat.allowNonExpiringLabel')}
+            </Label>
+            <p className="text-xs text-muted-foreground">
+              {t('admin.settings.pat.allowNonExpiringHint')}
+            </p>
+          </div>
+          <Switch
+            id="governance-pat-non-expiring"
+            checked={allowNonExpiring}
+            onCheckedChange={setAllowNonExpiring}
+          />
+        </div>
+
+        <Separator />
+
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="governance-pat-custom-scope">
+            {t('admin.settings.pat.customScopesLabel')}
+          </Label>
+          <p className="text-xs text-muted-foreground">
+            {t('admin.settings.pat.customScopesHint')}
+          </p>
+          <div className="flex items-center gap-2">
+            <Input
+              id="governance-pat-custom-scope"
+              placeholder={t('admin.settings.pat.customScopePlaceholder')}
+              value={scopeInput}
+              onChange={(e) => {
+                setScopeInput(e.target.value)
+                if (scopeInputError) setScopeInputError(null)
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  addCustomScope()
+                }
+              }}
+              className="font-mono text-xs"
+            />
+            <Button type="button" variant="outline" size="sm" onClick={addCustomScope}>
+              <Plus className="size-3.5" aria-hidden="true" />
+              {t('common.add')}
+            </Button>
+          </div>
+          {scopeInputError ? (
+            <p className="text-xs text-destructive" role="alert">
+              {scopeInputError}
+            </p>
+          ) : null}
+          {customScopes.length > 0 ? (
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {customScopes.map((scope) => (
+                <Badge key={scope} variant="secondary" className="gap-1 font-mono text-xs pe-1">
+                  <span translate="no">{scope}</span>
+                  <button
+                    type="button"
+                    onClick={() => removeCustomScope(scope)}
+                    aria-label={t('common.remove')}
+                    className="rounded-full p-0.5 hover:bg-muted-foreground/20"
+                  >
+                    <X className="size-3" aria-hidden="true" />
+                  </button>
+                </Badge>
+              ))}
+            </div>
+          ) : null}
+        </div>
+
+        <Separator />
+
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={current.source !== 'database' || resetMutation.isPending}
+            onClick={() => setResetDialogOpen(true)}
+          >
+            <RotateCcw className="size-3.5" aria-hidden="true" />
+            {t('admin.settings.resetToConfig')}
+          </Button>
+
+          <Button
+            type="submit"
+            disabled={!isMaxActiveValid || !isMaxTtlValid || saveMutation.isPending}
+          >
+            {saveMutation.isPending ? (
+              <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+            ) : (
+              <Save className="size-4" aria-hidden="true" />
+            )}
+            {t('common.save')}
+          </Button>
+        </div>
+      </form>
+
+      <AlertDialog open={resetDialogOpen} onOpenChange={setResetDialogOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('admin.settings.resetConfirmTitle')}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {t('admin.settings.resetConfirmDesc')}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
+            <AlertDialogAction
+              variant="destructive"
+              onClick={() => resetMutation.mutate()}
+              disabled={resetMutation.isPending}
+            >
+              {resetMutation.isPending ? (
+                <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+              ) : null}
+              {t('admin.settings.resetToConfig')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  )
+}
+
 export function AdminSettingsPage() {
   const { t } = useTranslation()
   const [actionError, setActionError] = useState<NormalizedApiError | null>(null)
@@ -1013,6 +1326,10 @@ export function AdminSettingsPage() {
             <Database className="size-3.5" aria-hidden="true" />
             {t('admin.settings.tabs.privacy')}
           </TabsTrigger>
+          <TabsTrigger value="tokens">
+            <KeyRound className="size-3.5" aria-hidden="true" />
+            {t('admin.settings.tabs.pat')}
+          </TabsTrigger>
         </TabsList>
 
         <TabsContent value="registration" className="mt-4">
@@ -1049,6 +1366,16 @@ export function AdminSettingsPage() {
           {current ? (
             <PrivacySettingsForm
               key={`privacy-${current.source}-${current.updated_at ?? 'cfg'}-${settingsQuery.dataUpdatedAt}`}
+              current={current}
+              onError={setActionError}
+            />
+          ) : null}
+        </TabsContent>
+
+        <TabsContent value="tokens" className="mt-4">
+          {current ? (
+            <PatSettingsForm
+              key={`pat-${current.source}-${current.updated_at ?? 'cfg'}-${settingsQuery.dataUpdatedAt}`}
               current={current}
               onError={setActionError}
             />

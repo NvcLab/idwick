@@ -33,6 +33,11 @@ pub struct EffectiveRegistrationPolicy {
     pub privacy_data_export_enabled: bool,
     pub privacy_account_deletion_mode: AccountDeletionMode,
     pub privacy_deletion_grace_period_days: u32,
+    pub pat_enabled: bool,
+    pub pat_max_active_per_user: u32,
+    pub pat_max_ttl_days: u32,
+    pub pat_allow_non_expiring: bool,
+    pub pat_custom_scopes: Vec<String>,
     pub updated_at: Option<OffsetDateTime>,
 }
 
@@ -58,6 +63,11 @@ pub async fn resolve_effective_registration_policy_in_tx(
             privacy_data_export_enabled: db.privacy_data_export_enabled,
             privacy_account_deletion_mode: db.privacy_account_deletion_mode,
             privacy_deletion_grace_period_days: db.privacy_deletion_grace_period_days,
+            pat_enabled: db.pat_enabled,
+            pat_max_active_per_user: db.pat_max_active_per_user,
+            pat_max_ttl_days: db.pat_max_ttl_days,
+            pat_allow_non_expiring: db.pat_allow_non_expiring,
+            pat_custom_scopes: db.pat_custom_scopes,
             updated_at: Some(db.updated_at),
         });
     }
@@ -77,6 +87,11 @@ pub async fn resolve_effective_registration_policy_in_tx(
         privacy_data_export_enabled: runtime.privacy.data_export_enabled,
         privacy_account_deletion_mode: runtime.privacy.account_deletion_mode,
         privacy_deletion_grace_period_days: runtime.privacy.deletion_grace_period_days,
+        pat_enabled: runtime.pat.enabled,
+        pat_max_active_per_user: runtime.pat.max_active_per_user,
+        pat_max_ttl_days: runtime.pat.max_ttl_days,
+        pat_allow_non_expiring: runtime.pat.allow_non_expiring,
+        pat_custom_scopes: runtime.pat.custom_scopes.clone(),
         updated_at: None,
     })
 }

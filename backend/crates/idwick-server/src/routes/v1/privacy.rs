@@ -191,6 +191,35 @@ pub struct ExportLimitsSummaryDto {
     pub truncated: bool,
 }
 
+/// Strictly allowlisted non-secret Personal Access Token metadata in GDPR export.
+/// Never includes `token_hash` or plaintext token values.
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct ExportedPersonalAccessTokenDto {
+    pub id: Uuid,
+    pub name: String,
+    pub token_prefix: String,
+    pub scopes: Vec<String>,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        with = "time::serde::rfc3339::option"
+    )]
+    pub expires_at: Option<OffsetDateTime>,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        with = "time::serde::rfc3339::option"
+    )]
+    pub last_used_at: Option<OffsetDateTime>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_used_ip: Option<String>,
+    #[serde(with = "time::serde::rfc3339")]
+    pub created_at: OffsetDateTime,
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        with = "time::serde::rfc3339::option"
+    )]
+    pub revoked_at: Option<OffsetDateTime>,
+}
+
 /// Strictly allowlisted GDPR personal data export payload (`GET /api/v1/profile/export`).
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
 pub struct PersonalDataExportResponse {
@@ -205,6 +234,8 @@ pub struct PersonalDataExportResponse {
     pub client_roles: Vec<ExportedClientRoleDto>,
     pub known_devices: Vec<ExportedKnownDeviceDto>,
     pub alert_preferences: ExportedAlertPreferencesDto,
+    #[serde(default)]
+    pub personal_access_tokens: Vec<ExportedPersonalAccessTokenDto>,
     pub activity: Vec<ProfileActivityEntryDto>,
     #[serde(default)]
     #[schema(inline)]
@@ -572,6 +603,10 @@ pub async fn export_profile_data(
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?
         .unwrap_or_else(|| UserAlertPreferences::default_for_user(user_id, user.created_at));
+    let personal_access_tokens = tx
+        .list_pats_for_user(user_id)
+        .await
+        .map_err(|err| ApiProblem::from_core_error(&err))?;
     let activity_page = tx
         .list_user_activity_logs(
             user_id,
@@ -708,6 +743,20 @@ pub async fn export_profile_data(
             new_login_telegram: alert_prefs.new_login_telegram,
             updated_at: alert_prefs.updated_at,
         },
+        personal_access_tokens: personal_access_tokens
+            .into_iter()
+            .map(|t| ExportedPersonalAccessTokenDto {
+                id: t.id.as_uuid(),
+                name: t.name,
+                token_prefix: t.token_prefix,
+                scopes: t.scopes,
+                expires_at: t.expires_at,
+                last_used_at: t.last_used_at,
+                last_used_ip: t.last_used_ip,
+                created_at: t.created_at,
+                revoked_at: t.revoked_at,
+            })
+            .collect(),
         activity: activity_page
             .items
             .into_iter()

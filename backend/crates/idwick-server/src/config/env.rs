@@ -807,6 +807,34 @@ impl AppConfig {
             })?;
             figment = figment.merge(("privacy.deletion_grace_period_days", parsed));
         }
+        if let Some(v) = non_empty_env("PAT_ENABLED") {
+            let parsed = parse_bool_env("PAT_ENABLED", &v)?;
+            figment = figment.merge(("pat.enabled", parsed));
+        }
+        if let Some(v) = non_empty_env("PAT_MAX_ACTIVE_PER_USER") {
+            let parsed = v
+                .parse::<u32>()
+                .with_context(|| format!("invalid PAT_MAX_ACTIVE_PER_USER value: '{v}'"))?;
+            figment = figment.merge(("pat.max_active_per_user", parsed));
+        }
+        if let Some(v) = non_empty_env("PAT_MAX_TTL_DAYS") {
+            let parsed = v
+                .parse::<u32>()
+                .with_context(|| format!("invalid PAT_MAX_TTL_DAYS value: '{v}'"))?;
+            figment = figment.merge(("pat.max_ttl_days", parsed));
+        }
+        if let Some(v) = non_empty_env("PAT_ALLOW_NON_EXPIRING") {
+            let parsed = parse_bool_env("PAT_ALLOW_NON_EXPIRING", &v)?;
+            figment = figment.merge(("pat.allow_non_expiring", parsed));
+        }
+        if let Some(v) = non_empty_env("PAT_CUSTOM_SCOPES") {
+            let scopes: Vec<String> = v
+                .split(',')
+                .map(|s| s.trim().to_owned())
+                .filter(|s| !s.is_empty())
+                .collect();
+            figment = figment.merge(("pat.custom_scopes", scopes));
+        }
 
         let mut config: Self = figment
             .extract()

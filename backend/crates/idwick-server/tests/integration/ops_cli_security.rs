@@ -760,6 +760,7 @@ async fn run_config_export_import_suite(storage: Arc<dyn Storage>) {
             default_max_age_secs: Some(300),
             default_acr_values: vec!["urn:idwick:aal:2".to_owned()],
             require_pushed_authorization_requests: false,
+            allow_pat_introspection: false,
             created_at: now,
             updated_at: now,
         })
@@ -792,6 +793,7 @@ async fn run_config_export_import_suite(storage: Arc<dyn Storage>) {
             default_max_age_secs: None,
             default_acr_values: vec![],
             require_pushed_authorization_requests: false,
+            allow_pat_introspection: false,
             created_at: now,
             updated_at: now,
         })
@@ -809,6 +811,11 @@ async fn run_config_export_import_suite(storage: Arc<dyn Storage>) {
             privacy_data_export_enabled: true,
             privacy_account_deletion_mode: AccountDeletionMode::GracePeriod,
             privacy_deletion_grace_period_days: 14,
+            pat_enabled: true,
+            pat_max_active_per_user: 50,
+            pat_max_ttl_days: 365,
+            pat_allow_non_expiring: false,
+            pat_custom_scopes: vec!["api:read".to_owned()],
             updated_at: now,
         })
         .await

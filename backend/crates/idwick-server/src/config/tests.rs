@@ -52,6 +52,7 @@ fn declarative_oauth_client_validation_enforces_secret_invariants() {
         default_max_age_secs: None,
         default_acr_values: Vec::new(),
         require_pushed_authorization_requests: false,
+        allow_pat_introspection: false,
     };
     let domain = valid_public.to_domain(OffsetDateTime::UNIX_EPOCH).unwrap();
     assert_eq!(
@@ -106,6 +107,7 @@ fn declarative_oauth_client_validates_grants_and_signing_algorithm() {
         default_max_age_secs: None,
         default_acr_values: Vec::new(),
         require_pushed_authorization_requests: false,
+        allow_pat_introspection: false,
     };
     let domain = valid_m2m.to_domain(OffsetDateTime::UNIX_EPOCH).unwrap();
     assert_eq!(domain.allowed_grants, vec!["client_credentials"]);

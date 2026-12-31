@@ -8,7 +8,7 @@ use time::OffsetDateTime;
 use crate::CoreError;
 use crate::domain::{
     AuditLogEntry, ClientRoleAssignment, InviteStatus, OAuthClient, OidcClientSession, OutboxEvent,
-    OutboxStatus, OutboxStatusCounts, RefreshToken, RegistrationInvite,
+    OutboxStatus, OutboxStatusCounts, PersonalAccessToken, RefreshToken, RegistrationInvite,
     RegistrationInviteRedemption, RetentionCleanupReport, Session, SigningKey, SigningKeyStatus,
     StoredEmailSmtpConfig, StoredGovernanceSettings, TelegramBot, User, UserAccountStatus,
     UserAlertPreferences, UserCredential, UserIdentity, UserKnownDevice, UserMfaBackupCode,
@@ -16,7 +16,8 @@ use crate::domain::{
 };
 use crate::ids::{
     ClientId, ClientSessionId, CredentialId, IdentityId, InviteId, KeyId, OutboxEventId,
-    RefreshTokenId, SessionId, TelegramBotId, TokenFamilyId, UserId, WebhookEndpointId,
+    PersonalAccessTokenId, RefreshTokenId, SessionId, TelegramBotId, TokenFamilyId, UserId,
+    WebhookEndpointId,
 };
 use crate::secrets::{SecretBox, SecretString};
 
@@ -686,6 +687,50 @@ pub trait AlertPreferencesRepo: Send {
     ) -> Result<UserAlertPreferences, CoreError>;
 }
 
+#[async_trait]
+pub trait PersonalAccessTokenRepo: Send {
+    async fn create_pat(&mut self, token: &PersonalAccessToken) -> Result<(), CoreError>;
+    async fn find_pat_by_id(
+        &mut self,
+        id: PersonalAccessTokenId,
+    ) -> Result<Option<PersonalAccessToken>, CoreError>;
+    async fn find_pat_by_hash(
+        &mut self,
+        token_hash: &str,
+    ) -> Result<Option<PersonalAccessToken>, CoreError>;
+    async fn list_pats_for_user(
+        &mut self,
+        user_id: UserId,
+    ) -> Result<Vec<PersonalAccessToken>, CoreError>;
+    async fn count_active_pats_for_user(
+        &mut self,
+        user_id: UserId,
+        now: OffsetDateTime,
+    ) -> Result<u64, CoreError>;
+    async fn touch_pat_last_used(
+        &mut self,
+        id: PersonalAccessTokenId,
+        now: OffsetDateTime,
+        ip_address: Option<&str>,
+    ) -> Result<(), CoreError>;
+    async fn revoke_pat(
+        &mut self,
+        id: PersonalAccessTokenId,
+        user_id: UserId,
+        revoked_at: OffsetDateTime,
+    ) -> Result<bool, CoreError>;
+    async fn revoke_pat_by_id(
+        &mut self,
+        id: PersonalAccessTokenId,
+        revoked_at: OffsetDateTime,
+    ) -> Result<bool, CoreError>;
+    async fn revoke_all_pats_for_user(
+        &mut self,
+        user_id: UserId,
+        revoked_at: OffsetDateTime,
+    ) -> Result<u64, CoreError>;
+}
+
 /// Transactional unit of work ensuring multi-table mutations commit atomically.
 #[async_trait]
 pub trait UnitOfWork:
@@ -703,6 +748,7 @@ pub trait UnitOfWork:
     + InviteRepo
     + KnownDeviceRepo
     + AlertPreferencesRepo
+    + PersonalAccessTokenRepo
     + MfaRepo
     + UserClientRoleRepo
     + OidcClientSessionRepo

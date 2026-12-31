@@ -73,6 +73,9 @@ const SECURITY_ACTIVITY_EVENTS: &[&str] = &[
     "impersonation.denied",
     "impersonation.started",
     "impersonation.ended",
+    "pat.created",
+    "pat.revoked",
+    "pat.revoked_all",
 ];
 
 const SESSIONS_ACTIVITY_EVENTS: &[&str] = &["session.revoked", "session.revoked_others"];
@@ -125,6 +128,9 @@ pub(crate) const ALL_USER_ACTIVITY_EVENTS: &[&str] = &[
     "impersonation.denied",
     "impersonation.started",
     "impersonation.ended",
+    "pat.created",
+    "pat.revoked",
+    "pat.revoked_all",
     // sessions
     "session.revoked",
     "session.revoked_others",

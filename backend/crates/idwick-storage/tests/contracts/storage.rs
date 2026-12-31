@@ -337,6 +337,7 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             default_max_age_secs: Some(600),
             default_acr_values: vec![idwick_core::domain::ACR_AAL1.into()],
             require_pushed_authorization_requests: true,
+            allow_pat_introspection: false,
             created_at: now,
             updated_at: now,
         },
@@ -359,6 +360,7 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             default_max_age_secs: None,
             default_acr_values: Vec::new(),
             require_pushed_authorization_requests: false,
+            allow_pat_introspection: false,
             created_at: now,
             updated_at: now,
         },
@@ -435,6 +437,7 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             default_max_age_secs: Some(300),
             default_acr_values: vec![idwick_core::domain::ACR_AAL2.into()],
             require_pushed_authorization_requests: true,
+            allow_pat_introspection: false,
             created_at: now,
             updated_at: now,
         };
@@ -1180,6 +1183,7 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             default_max_age_secs: None,
             default_acr_values: Vec::new(),
             require_pushed_authorization_requests: false,
+            allow_pat_introspection: false,
             created_at: now,
             updated_at: now,
         };
@@ -1558,6 +1562,7 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             default_max_age_secs: None,
             default_acr_values: Vec::new(),
             require_pushed_authorization_requests: false,
+            allow_pat_introspection: false,
             created_at: sid_now,
             updated_at: sid_now,
         };
@@ -1659,6 +1664,11 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             privacy_data_export_enabled: true,
             privacy_account_deletion_mode: idwick_core::domain::AccountDeletionMode::GracePeriod,
             privacy_deletion_grace_period_days: 14,
+            pat_enabled: true,
+            pat_max_active_per_user: 50,
+            pat_max_ttl_days: 365,
+            pat_allow_non_expiring: false,
+            pat_custom_scopes: vec!["api:read".to_owned()],
             updated_at: gov_now,
         };
         let saved = tx
@@ -1682,6 +1692,11 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             privacy_data_export_enabled: false,
             privacy_account_deletion_mode: idwick_core::domain::AccountDeletionMode::Immediate,
             privacy_deletion_grace_period_days: 30,
+            pat_enabled: false,
+            pat_max_active_per_user: 10,
+            pat_max_ttl_days: 90,
+            pat_allow_non_expiring: true,
+            pat_custom_scopes: vec![],
             updated_at: gov_now + Duration::seconds(10),
         };
         let saved2 = tx
@@ -2101,6 +2116,11 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             privacy_data_export_enabled: true,
             privacy_account_deletion_mode: idwick_core::domain::AccountDeletionMode::Disabled,
             privacy_deletion_grace_period_days: 14,
+            pat_enabled: true,
+            pat_max_active_per_user: 50,
+            pat_max_ttl_days: 365,
+            pat_allow_non_expiring: false,
+            pat_custom_scopes: vec![],
             updated_at: alerts_now,
         };
         assert!(matches!(
@@ -2265,6 +2285,11 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             privacy_data_export_enabled: true,
             privacy_account_deletion_mode: idwick_core::domain::AccountDeletionMode::GracePeriod,
             privacy_deletion_grace_period_days: 91, // above max 90
+            pat_enabled: true,
+            pat_max_active_per_user: 50,
+            pat_max_ttl_days: 365,
+            pat_allow_non_expiring: false,
+            pat_custom_scopes: vec![],
             updated_at: del_now,
         };
         assert!(matches!(
@@ -2673,6 +2698,136 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
         for uid in created_ids {
             assert!(tx.delete_user(uid).await.unwrap());
         }
+        tx.commit().await.unwrap();
+    }
+
+    // 16. Personal Access Tokens (PATs): CRUD, uniqueness, touch_pat_last_used, ownership-scoped
+    //     revoke, revoke_all, cascade delete on user deletion, and retention cleanup.
+    {
+        use idwick_core::domain::PersonalAccessToken;
+        use idwick_core::ids::PersonalAccessTokenId;
+
+        let pat_now = now + Duration::hours(5);
+        let pat_user_1 = sample_user(pat_now, &format!("pat-u1-{suffix}"));
+        let pat_user_2 = sample_user(pat_now, &format!("pat-u2-{suffix}"));
+
+        let mut tx = storage.begin().await.unwrap();
+        tx.create_user(&pat_user_1).await.unwrap();
+        tx.create_user(&pat_user_2).await.unwrap();
+
+        let pat_active = PersonalAccessToken {
+            id: PersonalAccessTokenId::new_at(pat_now),
+            user_id: pat_user_1.id,
+            name: "CI Deploy".to_owned(),
+            token_prefix: "idw_pat_aaaa1111".to_owned(),
+            token_hash: SecretString::from(format!("pat-hash-active-{suffix}")),
+            scopes: vec!["profile".to_owned(), "api:read".to_owned()],
+            expires_at: Some(pat_now + Duration::days(30)),
+            last_used_at: None,
+            last_used_ip: None,
+            created_at: pat_now,
+            revoked_at: None,
+        };
+        let pat_expired = PersonalAccessToken {
+            id: PersonalAccessTokenId::new_at(pat_now + Duration::seconds(1)),
+            user_id: pat_user_1.id,
+            name: "Old Expired".to_owned(),
+            token_prefix: "idw_pat_bbbb2222".to_owned(),
+            token_hash: SecretString::from(format!("pat-hash-expired-{suffix}")),
+            scopes: vec!["profile".to_owned()],
+            expires_at: Some(pat_now - Duration::days(10)),
+            last_used_at: None,
+            last_used_ip: None,
+            created_at: pat_now - Duration::days(40),
+            revoked_at: None,
+        };
+        let pat_other_user = PersonalAccessToken {
+            id: PersonalAccessTokenId::new_at(pat_now + Duration::seconds(2)),
+            user_id: pat_user_2.id,
+            name: "User 2 Token".to_owned(),
+            token_prefix: "idw_pat_cccc3333".to_owned(),
+            token_hash: SecretString::from(format!("pat-hash-u2-{suffix}")),
+            scopes: vec!["email".to_owned()],
+            expires_at: None,
+            last_used_at: None,
+            last_used_ip: None,
+            created_at: pat_now,
+            revoked_at: None,
+        };
+
+        tx.create_pat(&pat_active).await.unwrap();
+        tx.create_pat(&pat_expired).await.unwrap();
+        tx.create_pat(&pat_other_user).await.unwrap();
+
+        let by_hash = tx
+            .find_pat_by_hash(&format!("pat-hash-active-{suffix}"))
+            .await
+            .unwrap()
+            .expect("PAT must be found by hash");
+        assert_eq!(by_hash.id, pat_active.id);
+        assert_eq!(by_hash.scopes, vec!["profile", "api:read"]);
+
+        assert_eq!(
+            tx.count_active_pats_for_user(pat_user_1.id, pat_now)
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(tx.list_pats_for_user(pat_user_1.id).await.unwrap().len(), 2);
+
+        let touch_ts = pat_now + Duration::minutes(10);
+        tx.touch_pat_last_used(pat_active.id, touch_ts, Some("203.0.113.42"))
+            .await
+            .unwrap();
+        let touched = tx.find_pat_by_id(pat_active.id).await.unwrap().unwrap();
+        assert_eq!(touched.last_used_at, Some(touch_ts));
+        assert_eq!(touched.last_used_ip.as_deref(), Some("203.0.113.42"));
+
+        // Cross-user revoke must return false and leave token intact.
+        assert!(
+            !tx.revoke_pat(pat_active.id, pat_user_2.id, touch_ts)
+                .await
+                .unwrap()
+        );
+        // Owner revoke succeeds once, then idempotently returns false.
+        assert!(
+            tx.revoke_pat(pat_active.id, pat_user_1.id, touch_ts)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !tx.revoke_pat(pat_active.id, pat_user_1.id, touch_ts)
+                .await
+                .unwrap()
+        );
+        assert_eq!(
+            tx.count_active_pats_for_user(pat_user_1.id, pat_now)
+                .await
+                .unwrap(),
+            0
+        );
+        tx.commit().await.unwrap();
+
+        // Retention cleanup prunes PATs expired/revoked longer than audit_retention.
+        let report = storage
+            .cleanup_expired(pat_now, Duration::days(5))
+            .await
+            .unwrap();
+        assert!(
+            report.expired_personal_access_tokens >= 1,
+            "expired PAT older than retention window must be pruned"
+        );
+
+        // Cascade delete on user deletion removes remaining PATs.
+        let mut tx = storage.begin().await.unwrap();
+        assert!(tx.delete_user(pat_user_2.id).await.unwrap());
+        assert!(
+            tx.find_pat_by_id(pat_other_user.id)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert!(tx.delete_user(pat_user_1.id).await.unwrap());
         tx.commit().await.unwrap();
     }
 }

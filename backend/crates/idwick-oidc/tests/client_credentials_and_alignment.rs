@@ -97,6 +97,7 @@ impl TestHarness {
             default_max_age_secs: None,
             default_acr_values: Vec::new(),
             require_pushed_authorization_requests: false,
+            allow_pat_introspection: false,
             created_at: now,
             updated_at: now,
         };

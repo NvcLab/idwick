@@ -159,6 +159,7 @@ async fn setup_harness(backchannel_logout_uri: Option<String>) -> KickoutHarness
         default_max_age_secs: None,
         default_acr_values: Vec::new(),
         require_pushed_authorization_requests: false,
+        allow_pat_introspection: false,
         created_at: now,
         updated_at: now,
     })

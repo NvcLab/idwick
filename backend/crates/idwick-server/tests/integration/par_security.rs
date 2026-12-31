@@ -141,6 +141,7 @@ async fn make_par_harness(global_require_par: bool, par_ttl_secs: i64) -> ParTes
         default_max_age_secs: None,
         default_acr_values: Vec::new(),
         require_pushed_authorization_requests: false,
+        allow_pat_introspection: false,
         created_at: base_now,
         updated_at: base_now,
     };
@@ -161,6 +162,7 @@ async fn make_par_harness(global_require_par: bool, par_ttl_secs: i64) -> ParTes
         default_max_age_secs: None,
         default_acr_values: Vec::new(),
         require_pushed_authorization_requests: false,
+        allow_pat_introspection: false,
         created_at: base_now,
         updated_at: base_now,
     };
@@ -181,6 +183,7 @@ async fn make_par_harness(global_require_par: bool, par_ttl_secs: i64) -> ParTes
         default_max_age_secs: None,
         default_acr_values: Vec::new(),
         require_pushed_authorization_requests: true,
+        allow_pat_introspection: false,
         created_at: base_now,
         updated_at: base_now,
     };
@@ -201,6 +204,7 @@ async fn make_par_harness(global_require_par: bool, par_ttl_secs: i64) -> ParTes
         default_max_age_secs: None,
         default_acr_values: Vec::new(),
         require_pushed_authorization_requests: false,
+        allow_pat_introspection: false,
         created_at: base_now,
         updated_at: base_now,
     };

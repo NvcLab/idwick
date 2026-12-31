@@ -497,6 +497,8 @@ pub struct DeclarativeOAuthClientConfig {
     pub default_acr_values: Vec<String>,
     #[serde(default)]
     pub require_pushed_authorization_requests: bool,
+    #[serde(default)]
+    pub allow_pat_introspection: bool,
 }
 
 impl DeclarativeOAuthClientConfig {
@@ -605,6 +607,13 @@ impl DeclarativeOAuthClientConfig {
             );
         }
 
+        if self.is_public && self.allow_pat_introspection {
+            anyhow::bail!(
+                "public oauth client '{}' cannot enable allow_pat_introspection",
+                id.as_str()
+            );
+        }
+
         let signing_algorithm = match self.signing_algorithm.as_deref() {
             Some(raw) => raw
                 .parse::<idwick_core::domain::SigningAlgorithm>()
@@ -659,6 +668,7 @@ impl DeclarativeOAuthClientConfig {
             default_max_age_secs,
             default_acr_values,
             require_pushed_authorization_requests: self.require_pushed_authorization_requests,
+            allow_pat_introspection: self.allow_pat_introspection,
             created_at: now,
             updated_at: now,
         })
