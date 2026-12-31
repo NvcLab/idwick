@@ -336,6 +336,7 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             custom_claims_config: None,
             default_max_age_secs: Some(600),
             default_acr_values: vec![idwick_core::domain::ACR_AAL1.into()],
+            require_pushed_authorization_requests: true,
             created_at: now,
             updated_at: now,
         },
@@ -357,6 +358,7 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             custom_claims_config: None,
             default_max_age_secs: None,
             default_acr_values: Vec::new(),
+            require_pushed_authorization_requests: false,
             created_at: now,
             updated_at: now,
         },
@@ -401,6 +403,7 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             fetched.default_acr_values,
             vec![idwick_core::domain::ACR_AAL1]
         );
+        assert!(fetched.require_pushed_authorization_requests);
         assert_eq!(fetched.created_at, now);
 
         let fetched_conf = tx
@@ -431,6 +434,7 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             custom_claims_config: None,
             default_max_age_secs: Some(300),
             default_acr_values: vec![idwick_core::domain::ACR_AAL2.into()],
+            require_pushed_authorization_requests: true,
             created_at: now,
             updated_at: now,
         };
@@ -442,12 +446,14 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             created.default_acr_values,
             vec![idwick_core::domain::ACR_AAL2]
         );
+        assert!(created.require_pushed_authorization_requests);
 
         crud_client.allowed_grants =
             vec![GRANT_CLIENT_CREDENTIALS.into(), GRANT_DEVICE_CODE.into()];
         crud_client.signing_algorithm = SigningAlgorithm::Es256;
         crud_client.default_max_age_secs = None;
         crud_client.default_acr_values = Vec::new();
+        crud_client.require_pushed_authorization_requests = false;
         crud_client.updated_at = now + Duration::seconds(120);
         let updated = tx.update_oauth_client(&crud_client).await.unwrap();
         assert_eq!(
@@ -457,12 +463,15 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
         assert_eq!(updated.signing_algorithm, SigningAlgorithm::Es256);
         assert_eq!(updated.default_max_age_secs, None);
         assert!(updated.default_acr_values.is_empty());
+        assert!(!updated.require_pushed_authorization_requests);
 
         crud_client.allowed_grants = default_grants.clone();
         crud_client.signing_algorithm = SigningAlgorithm::EdDsa;
+        crud_client.require_pushed_authorization_requests = true;
         crud_client.updated_at = now + Duration::seconds(180);
         let upserted = tx.upsert_oauth_client(&crud_client).await.unwrap();
         assert_eq!(upserted.allowed_grants, default_grants);
+        assert!(upserted.require_pushed_authorization_requests);
         assert_eq!(upserted.signing_algorithm, SigningAlgorithm::EdDsa);
 
         let refetched = tx
@@ -1170,6 +1179,7 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             custom_claims_config: Some(claims_cfg.clone()),
             default_max_age_secs: None,
             default_acr_values: Vec::new(),
+            require_pushed_authorization_requests: false,
             created_at: now,
             updated_at: now,
         };
@@ -1547,6 +1557,7 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
             custom_claims_config: None,
             default_max_age_secs: None,
             default_acr_values: Vec::new(),
+            require_pushed_authorization_requests: false,
             created_at: sid_now,
             updated_at: sid_now,
         };

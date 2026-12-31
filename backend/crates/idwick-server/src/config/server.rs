@@ -337,6 +337,10 @@ pub(super) const fn default_device_poll_interval_secs() -> u64 {
     DEFAULT_DEVICE_POLL_INTERVAL_SECS as u64
 }
 
+pub(super) const fn default_par_ttl_seconds() -> u64 {
+    idwick_oidc::DEFAULT_PAR_TTL_SECS as u64
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct OidcServerConfig {
     pub issuer: String,
@@ -350,6 +354,10 @@ pub struct OidcServerConfig {
     pub device_poll_interval_secs: u64,
     #[serde(default)]
     pub device_verification_url: Option<String>,
+    #[serde(default = "default_par_ttl_seconds")]
+    pub par_ttl_seconds: u64,
+    #[serde(default)]
+    pub require_pushed_authorization_requests: bool,
     pub session_ttl_secs: u64,
     pub session_cookie_name: String,
     pub csrf_cookie_name: String,
@@ -487,6 +495,8 @@ pub struct DeclarativeOAuthClientConfig {
     pub default_max_age_secs: Option<u64>,
     #[serde(default)]
     pub default_acr_values: Vec<String>,
+    #[serde(default)]
+    pub require_pushed_authorization_requests: bool,
 }
 
 impl DeclarativeOAuthClientConfig {
@@ -648,6 +658,7 @@ impl DeclarativeOAuthClientConfig {
             custom_claims_config: self.custom_claims_config.clone(),
             default_max_age_secs,
             default_acr_values,
+            require_pushed_authorization_requests: self.require_pushed_authorization_requests,
             created_at: now,
             updated_at: now,
         })

@@ -643,6 +643,7 @@ async fn password_reset_getdel_replay_rejected_and_revokes_all_sessions_and_refr
             custom_claims_config: None,
             default_max_age_secs: None,
             default_acr_values: Vec::new(),
+            require_pushed_authorization_requests: false,
             created_at: now,
             updated_at: now,
         })
@@ -991,6 +992,7 @@ async fn password_reset_and_change_revoke_refresh_tokens_and_enqueue_backchannel
             custom_claims_config: None,
             default_max_age_secs: None,
             default_acr_values: Vec::new(),
+            require_pushed_authorization_requests: false,
             created_at: now,
             updated_at: now,
         })

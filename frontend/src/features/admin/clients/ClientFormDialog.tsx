@@ -52,6 +52,7 @@ const clientFormSchema = z
     allowed_scopes: z.string().trim().min(1, 'scopesRequired'),
     backchannel_logout_uri: z.string().optional(),
     backchannel_logout_session_required: z.boolean(),
+    require_pushed_authorization_requests: z.boolean(),
     default_max_age_secs: z
       .string()
       .optional()
@@ -116,6 +117,7 @@ export function ClientFormDialog({
       allowed_scopes: 'openid profile email',
       backchannel_logout_uri: '',
       backchannel_logout_session_required: false,
+      require_pushed_authorization_requests: false,
       default_max_age_secs: '',
       default_acr_value: 'none',
     },
@@ -145,6 +147,7 @@ export function ClientFormDialog({
         allowed_scopes: editingClient.allowed_scopes.join(' '),
         backchannel_logout_uri: editingClient.backchannel_logout_uri ?? '',
         backchannel_logout_session_required: editingClient.backchannel_logout_session_required,
+        require_pushed_authorization_requests: editingClient.require_pushed_authorization_requests,
         default_max_age_secs:
           editingClient.default_max_age_secs !== null &&
           editingClient.default_max_age_secs !== undefined
@@ -169,6 +172,8 @@ export function ClientFormDialog({
         backchannel_logout_uri: initialValues?.backchannel_logout_uri ?? '',
         backchannel_logout_session_required:
           initialValues?.backchannel_logout_session_required ?? false,
+        require_pushed_authorization_requests:
+          initialValues?.require_pushed_authorization_requests ?? false,
         default_max_age_secs: initialValues?.default_max_age_secs ?? '',
         default_acr_value: initialValues?.default_acr_value ?? 'none',
       })
@@ -461,6 +466,21 @@ export function ClientFormDialog({
             />
             <Label htmlFor="backchannel_logout_session_required" className="text-xs font-normal">
               {t('admin.clients.backchannelLogoutSessionRequired')}
+            </Label>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <input
+              id="require_pushed_authorization_requests"
+              type="checkbox"
+              className="h-4 w-4 rounded border-input accent-primary"
+              {...form.register('require_pushed_authorization_requests')}
+            />
+            <Label
+              htmlFor="require_pushed_authorization_requests"
+              className="text-xs font-normal"
+            >
+              {t('admin.clients.requirePushedAuthorizationRequests')}
             </Label>
           </div>
 

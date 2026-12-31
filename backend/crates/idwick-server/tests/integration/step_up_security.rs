@@ -233,6 +233,7 @@ async fn seed_client(
         custom_claims_config: None,
         default_max_age_secs,
         default_acr_values,
+        require_pushed_authorization_requests: false,
         created_at: now,
         updated_at: now,
     };

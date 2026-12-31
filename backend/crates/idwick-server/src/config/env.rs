@@ -13,7 +13,7 @@ use serde::Serialize;
 
 use super::server::{
     default_device_code_ttl_secs, default_device_poll_interval_secs, default_otel_service_name,
-    default_otel_traces_sampler_arg,
+    default_otel_traces_sampler_arg, default_par_ttl_seconds,
 };
 use super::{
     AppConfig, BrandingConfig, CacheBackend, CacheConfig, DEFAULT_SESSION_TTL_SECS,
@@ -114,6 +114,8 @@ impl Default for DefaultConfig {
                 device_code_ttl_secs: default_device_code_ttl_secs(),
                 device_poll_interval_secs: default_device_poll_interval_secs(),
                 device_verification_url: None,
+                par_ttl_seconds: default_par_ttl_seconds(),
+                require_pushed_authorization_requests: false,
                 session_ttl_secs: DEFAULT_SESSION_TTL_SECS,
                 session_cookie_name: "idwick_session".to_owned(),
                 csrf_cookie_name: "idwick_csrf".to_owned(),
@@ -456,6 +458,16 @@ impl AppConfig {
         }
         if let Some(issuer) = non_empty_env("OIDC_ISSUER") {
             figment = figment.merge(("oidc.issuer", issuer));
+        }
+        if let Some(par_ttl) = non_empty_env("OIDC_PAR_TTL_SECONDS") {
+            let parsed = par_ttl
+                .parse::<u64>()
+                .with_context(|| format!("invalid OIDC_PAR_TTL_SECONDS value: '{par_ttl}'"))?;
+            figment = figment.merge(("oidc.par_ttl_seconds", parsed));
+        }
+        if let Some(req_par) = non_empty_env("OIDC_REQUIRE_PUSHED_AUTHORIZATION_REQUESTS") {
+            let parsed = parse_bool_env("OIDC_REQUIRE_PUSHED_AUTHORIZATION_REQUESTS", &req_par)?;
+            figment = figment.merge(("oidc.require_pushed_authorization_requests", parsed));
         }
         if let Some(trusted_proxies) = non_empty_env("TRUSTED_PROXIES") {
             let cidrs: Vec<String> = trusted_proxies

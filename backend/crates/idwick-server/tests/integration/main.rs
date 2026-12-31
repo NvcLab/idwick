@@ -22,6 +22,7 @@ mod observability;
 mod oidc_security;
 mod ops_cli_security;
 mod outbox_webhooks_security;
+mod par_security;
 #[cfg(feature = "provider-password")]
 mod password_security;
 #[cfg(feature = "provider-password")]

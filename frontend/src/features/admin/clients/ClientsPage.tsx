@@ -147,6 +147,7 @@ export function ClientsPage() {
         allowed_scopes: parseScopes(values.allowed_scopes),
         backchannel_logout_uri: values.backchannel_logout_uri?.trim() || null,
         backchannel_logout_session_required: values.backchannel_logout_session_required,
+        require_pushed_authorization_requests: values.require_pushed_authorization_requests,
         default_max_age_secs: values.default_max_age_secs?.trim()
           ? Number(values.default_max_age_secs.trim())
           : null,
@@ -206,6 +207,7 @@ export function ClientsPage() {
         allowed_scopes: parseScopes(values.allowed_scopes),
         backchannel_logout_uri: values.backchannel_logout_uri?.trim() || null,
         backchannel_logout_session_required: values.backchannel_logout_session_required,
+        require_pushed_authorization_requests: values.require_pushed_authorization_requests,
         default_max_age_secs: values.default_max_age_secs?.trim()
           ? Number(values.default_max_age_secs.trim())
           : null,

@@ -1807,6 +1807,7 @@ class UpdateAdminClientRequest(BaseModel):
     name: str | None = None
     post_logout_redirect_uris: list[str] | None = None
     redirect_uris: list[str] | None = None
+    require_pushed_authorization_requests: bool | None = None
     signing_algorithm: str | None = None
 
 
@@ -1834,6 +1835,7 @@ class AdminClientDto(BaseModel):
     name: str
     post_logout_redirect_uris: list[str]
     redirect_uris: list[str]
+    require_pushed_authorization_requests: bool
     signing_algorithm: str
     updated_at: AwareDatetime
 
@@ -1855,6 +1857,7 @@ class CreateAdminClientRequest(BaseModel):
     name: str | None = None
     post_logout_redirect_uris: list[str] | None = None
     redirect_uris: list[str] | None = None
+    require_pushed_authorization_requests: bool | None = None
     signing_algorithm: str | None = None
 
 

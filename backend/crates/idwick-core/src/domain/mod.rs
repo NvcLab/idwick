@@ -1056,6 +1056,7 @@ pub struct OAuthClient {
     pub custom_claims_config: Option<CustomClaimsConfig>,
     pub default_max_age_secs: Option<u64>,
     pub default_acr_values: Vec<String>,
+    pub require_pushed_authorization_requests: bool,
     pub created_at: OffsetDateTime,
     pub updated_at: OffsetDateTime,
 }

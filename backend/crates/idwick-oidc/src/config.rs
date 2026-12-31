@@ -10,6 +10,7 @@ pub const DEFAULT_REFRESH_TOKEN_TTL_SECS: i64 = 30 * 24 * 60 * 60; // 30 days
 pub const DEFAULT_AUTH_CODE_TTL_SECS: i64 = 60; // 60 seconds
 pub const DEFAULT_DEVICE_CODE_TTL_SECS: i64 = 600; // 10 minutes
 pub const DEFAULT_DEVICE_POLL_INTERVAL_SECS: i64 = 5; // 5 seconds
+pub const DEFAULT_PAR_TTL_SECS: i64 = 60; // 60 seconds (RFC 9126)
 
 /// Safe upper bounds on OIDC lifetimes to prevent `OffsetDateTime` overflow panics.
 pub const MAX_ACCESS_OR_ID_TOKEN_TTL_SECS: i64 = 365 * 24 * 60 * 60; // 1 year
@@ -17,6 +18,8 @@ pub const MAX_REFRESH_TOKEN_TTL_SECS: i64 = 10 * 365 * 24 * 60 * 60; // 10 years
 pub const MAX_AUTH_CODE_TTL_SECS: i64 = 3_600; // 1 hour
 pub const MAX_DEVICE_CODE_TTL_SECS: i64 = 3_600; // 1 hour
 pub const MAX_DEVICE_POLL_INTERVAL_SECS: i64 = 60; // 60 seconds
+pub const MIN_PAR_TTL_SECS: i64 = 30; // 30 seconds
+pub const MAX_PAR_TTL_SECS: i64 = 300; // 5 minutes
 
 /// Runtime OIDC provider configuration (hot-reloadable via `ArcSwap<RuntimeConfig>`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,6 +33,8 @@ pub struct OidcConfig {
     pub device_code_ttl: Duration,
     pub device_poll_interval: Duration,
     pub device_verification_url: String,
+    pub par_ttl: Duration,
+    pub require_pushed_authorization_requests: bool,
 }
 
 impl OidcConfig {
@@ -71,7 +76,27 @@ impl OidcConfig {
             device_code_ttl: Duration::seconds(DEFAULT_DEVICE_CODE_TTL_SECS),
             device_poll_interval: Duration::seconds(DEFAULT_DEVICE_POLL_INTERVAL_SECS),
             device_verification_url,
+            par_ttl: Duration::seconds(DEFAULT_PAR_TTL_SECS),
+            require_pushed_authorization_requests: false,
         })
+    }
+
+    /// Configures RFC 9126 Pushed Authorization Requests (PAR) TTL and global enforcement.
+    pub fn with_par_config(
+        mut self,
+        par_ttl: Duration,
+        require_pushed_authorization_requests: bool,
+    ) -> Result<Self, OidcError> {
+        if par_ttl < Duration::seconds(MIN_PAR_TTL_SECS)
+            || par_ttl > Duration::seconds(MAX_PAR_TTL_SECS)
+        {
+            return Err(OidcError::InvalidRequest(format!(
+                "OIDC par_ttl must be between {MIN_PAR_TTL_SECS} and {MAX_PAR_TTL_SECS} seconds"
+            )));
+        }
+        self.par_ttl = par_ttl;
+        self.require_pushed_authorization_requests = require_pushed_authorization_requests;
+        Ok(self)
     }
 
     /// Configures RFC 8628 Device Authorization Grant lifetimes and verification URL with bounds validation.

@@ -115,6 +115,8 @@ pub struct ExportedOAuthClient {
     pub default_max_age_secs: Option<u64>,
     #[serde(default)]
     pub default_acr_values: Vec<String>,
+    #[serde(default)]
+    pub require_pushed_authorization_requests: bool,
     /// Import-only environment variable name containing a client secret for newly created
     /// confidential clients (NEVER exported).
     #[serde(default, skip_serializing)]
@@ -315,6 +317,7 @@ impl From<&OAuthClient> for ExportedOAuthClient {
             custom_claims_config: c.custom_claims_config.clone(),
             default_max_age_secs: c.default_max_age_secs,
             default_acr_values: c.default_acr_values.clone(),
+            require_pushed_authorization_requests: c.require_pushed_authorization_requests,
             client_secret_env: None,
         }
     }
@@ -507,6 +510,7 @@ struct ValidatedClientSpec {
     custom_claims_config: Option<CustomClaimsConfig>,
     default_max_age_secs: Option<u64>,
     default_acr_values: Vec<String>,
+    require_pushed_authorization_requests: bool,
     client_secret_env: Option<String>,
 }
 
@@ -785,6 +789,7 @@ fn validate_clients(
             custom_claims_config: raw.custom_claims_config.clone(),
             default_max_age_secs,
             default_acr_values,
+            require_pushed_authorization_requests: raw.require_pushed_authorization_requests,
             client_secret_env,
         });
     }
@@ -943,6 +948,8 @@ fn client_metadata_matches(existing: &OAuthClient, spec: &ValidatedClientSpec) -
         && existing.custom_claims_config == spec.custom_claims_config
         && existing.default_max_age_secs == spec.default_max_age_secs
         && existing.default_acr_values == spec.default_acr_values
+        && existing.require_pushed_authorization_requests
+            == spec.require_pushed_authorization_requests
 }
 
 fn governance_matches(
@@ -1342,6 +1349,8 @@ where
                     custom_claims_config: spec.custom_claims_config.clone(),
                     default_max_age_secs: spec.default_max_age_secs,
                     default_acr_values: spec.default_acr_values.clone(),
+                    require_pushed_authorization_requests: spec
+                        .require_pushed_authorization_requests,
                     created_at: prev.created_at,
                     updated_at: now,
                 };
@@ -1380,6 +1389,8 @@ where
                     custom_claims_config: spec.custom_claims_config.clone(),
                     default_max_age_secs: spec.default_max_age_secs,
                     default_acr_values: spec.default_acr_values.clone(),
+                    require_pushed_authorization_requests: spec
+                        .require_pushed_authorization_requests,
                     created_at: now,
                     updated_at: now,
                 };

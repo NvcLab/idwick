@@ -172,6 +172,7 @@ export interface AdminClientDto {
   name: string;
   post_logout_redirect_uris: string[];
   redirect_uris: string[];
+  require_pushed_authorization_requests: boolean;
   signing_algorithm: string;
   updated_at: string;
 }
@@ -853,6 +854,7 @@ export interface CreateAdminClientRequest {
   name?: string;
   post_logout_redirect_uris?: string[];
   redirect_uris?: string[];
+  require_pushed_authorization_requests?: boolean;
   /** @nullable */
   signing_algorithm?: string | null;
 }
@@ -2563,6 +2565,8 @@ export interface UpdateAdminClientRequest {
   post_logout_redirect_uris?: string[] | null;
   /** @nullable */
   redirect_uris?: string[] | null;
+  /** @nullable */
+  require_pushed_authorization_requests?: boolean | null;
   /** @nullable */
   signing_algorithm?: string | null;
 }
