@@ -15,14 +15,20 @@ use idwick_crypto::{AesGcmCipher, KekFormat, KeyManager, SigningAlgorithm, gener
 use idwick_oidc::OidcService;
 use idwick_providers::DevMockProvider;
 use idwick_server::cli::{
-    ConfigExportFormat, ConfigImportOptions, DEFAULT_KEK_ROTATE_BATCH_SIZE, DEV_SANDBOX_CLIENT_ID,
-    KekRotateOptions, change_user_role_cli, export_config_cli, format_import_report,
-    format_kek_doctor_status, format_kek_rotate_report, import_config_cli, inspect_kek_state,
-    rotate_kek_cli, seed_dev_sandbox, serialize_config, validate_dev_mode_safety,
+    CliCreateClientInput, ConfigExportFormat, ConfigImportOptions, DEFAULT_INIT_ISSUER,
+    DEFAULT_KEK_ROTATE_BATCH_SIZE, DEV_SANDBOX_CLIENT_ID, DoctorCheck, DoctorReport, DoctorStatus,
+    InitOptions, InitStorageBackend, KekRotateOptions, SignatureStatus, change_user_role_cli,
+    check_cache_health, check_geoip_status, check_kek_and_jwks_health, check_production_posture,
+    check_smtp_readiness, check_sqlite_directory_permissions, create_oauth_client_cli,
+    export_config_cli, format_client_create_env_snippet, format_client_list_table,
+    format_doctor_report, format_import_report, format_init_summary, format_kek_rotate_report,
+    format_token_inspect_report, import_config_cli, inspect_jwt_local, inspect_jwt_with_issuer,
+    list_oauth_clients_cli, load_db_smtp_config_for_doctor, prompt_init_options, rotate_kek_cli,
+    run_init_wizard, seed_dev_sandbox, serialize_config, validate_dev_mode_safety,
     write_secrets_file_atomic,
 };
 use idwick_server::config::{AppConfig, DatabaseBackend, ResolvedCacheBackend};
-use idwick_server::geoip::{build_geoip_lookup, format_geoip_doctor_metadata};
+use idwick_server::geoip::build_geoip_lookup;
 use idwick_server::http::rate_limit::HybridRateLimiter;
 use idwick_server::observability::{
     Metrics, MetricsEventBus, build_metrics_router, init_otlp, init_sentry, init_tracing,
@@ -63,8 +69,46 @@ enum Command {
         #[arg(long)]
         allow_unsafe_dev_bind: bool,
     },
-    /// Run pre-flight diagnostics (config, KEK, database, cache).
-    Doctor,
+    /// Interactive or non-interactive setup wizard generating config.yml and a 0600 .env file.
+    Init {
+        /// Skip interactive prompts and use CLI flags / defaults directly.
+        #[arg(long)]
+        non_interactive: bool,
+        /// Storage backend (`sqlite` WAL quickstart or `postgres`).
+        #[arg(long, value_enum, default_value_t = CliInitBackend::Sqlite)]
+        backend: CliInitBackend,
+        /// Public OIDC issuer URL (e.g. `http://127.0.0.1:8080` or `https://auth.example.com`).
+        #[arg(long, default_value = DEFAULT_INIT_ISSUER)]
+        issuer: String,
+        /// Explicit DATABASE_URL override (optional).
+        #[arg(long)]
+        database_url: Option<String>,
+        /// Explicit VALKEY_URL override (optional, used with postgres).
+        #[arg(long)]
+        valkey_url: Option<String>,
+        /// Output path for the generated `.env` secrets file (written atomically with mode 0600).
+        #[arg(long, default_value = ".env")]
+        env_file: PathBuf,
+        /// Overwrite existing config.yml and .env files if present.
+        #[arg(long)]
+        force: bool,
+    },
+    /// Run pre-flight diagnostics (config, posture, storage, KEK/JWKS, cache, SMTP, GeoIP).
+    Doctor {
+        /// Print structured machine-readable JSON diagnostics report to stdout.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Manage OAuth2/OIDC clients directly against storage.
+    Client {
+        #[command(subcommand)]
+        action: ClientCommand,
+    },
+    /// Inspect and optionally verify OIDC/OAuth2 JWT tokens.
+    Token {
+        #[command(subcommand)]
+        action: TokenCommand,
+    },
     /// Manage asymmetric OIDC signing keys and Key Encryption Keys (KEK).
     Keys {
         #[command(subcommand)]
@@ -82,6 +126,84 @@ enum Command {
     },
     /// Print the OpenAPI 3.1 schema document as JSON to stdout (no database/Valkey required).
     Openapi,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum CliInitBackend {
+    /// Embedded SQLite WAL quickstart (single-instance).
+    Sqlite,
+    /// PostgreSQL + Valkey (production multi-replica).
+    Postgres,
+}
+
+impl From<CliInitBackend> for InitStorageBackend {
+    fn from(value: CliInitBackend) -> Self {
+        match value {
+            CliInitBackend::Sqlite => Self::Sqlite,
+            CliInitBackend::Postgres => Self::Postgres,
+        }
+    }
+}
+
+#[derive(Debug, Subcommand)]
+enum ClientCommand {
+    /// List registered OAuth2/OIDC clients.
+    List {
+        /// Print machine-readable JSON array to stdout.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Create a new OAuth2/OIDC client with transactional audit logging and print a `.env` snippet.
+    Create {
+        /// Unique OAuth client_id (defaults to preset's suggested ID when --preset is passed).
+        #[arg(long)]
+        client_id: Option<String>,
+        /// Human-readable display name (defaults to preset name or client_id).
+        #[arg(long)]
+        name: Option<String>,
+        /// Create a public PKCE client (no client secret).
+        #[arg(long, conflicts_with = "confidential")]
+        public: bool,
+        /// Create a confidential client with a generated CSPRNG client secret.
+        #[arg(long, conflicts_with = "public")]
+        confidential: bool,
+        /// Allowed exact redirect URI (repeatable; no wildcards).
+        #[arg(long = "redirect-uri")]
+        redirect_uris: Vec<String>,
+        /// Allowed OAuth/OIDC scope (repeatable).
+        #[arg(long = "scope")]
+        scopes: Vec<String>,
+        /// Allowed OAuth grant type (repeatable, e.g. authorization_code, refresh_token, client_credentials).
+        #[arg(long = "grant")]
+        grants: Vec<String>,
+        /// Optional integration preset (grafana, forgejo, nextcloud, opencloud, immich, outline, portainer).
+        #[arg(long)]
+        preset: Option<String>,
+        /// Base application URL used to expand redirect URI templates when --preset is passed.
+        #[arg(long)]
+        app_url: Option<String>,
+        /// ID token signing algorithm (`eddsa`, `es256`, or `rs256`).
+        #[arg(long, value_enum)]
+        signing_alg: Option<CliSigningAlgorithm>,
+        /// Print machine-readable JSON result (includes one-time client_secret for confidential clients).
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+enum TokenCommand {
+    /// Decode a JWT locally and optionally verify its signature against an issuer's JWKS.
+    Inspect {
+        /// Compact JWT string to inspect.
+        jwt: String,
+        /// Optional OIDC issuer URL; when provided, fetches JWKS and verifies the JWT signature.
+        #[arg(long)]
+        issuer: Option<String>,
+        /// Print machine-readable JSON report to stdout.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -217,7 +339,73 @@ async fn main() -> anyhow::Result<()> {
             dev,
             allow_unsafe_dev_bind,
         } => run_server(cli.config.as_deref(), dev, allow_unsafe_dev_bind).await,
-        Command::Doctor => run_doctor(cli.config.as_deref()).await,
+        Command::Init {
+            non_interactive,
+            backend,
+            issuer,
+            database_url,
+            valkey_url,
+            env_file,
+            force,
+        } => run_init(
+            non_interactive,
+            InitOptions {
+                backend: backend.into(),
+                issuer,
+                database_url,
+                valkey_url,
+                config_path: cli.config.unwrap_or_else(|| PathBuf::from("config.yml")),
+                env_path: env_file,
+                force,
+            },
+        ),
+        Command::Doctor { json } => run_doctor(cli.config.as_deref(), json).await,
+        Command::Client {
+            action: ClientCommand::List { json },
+        } => run_client_list(cli.config.as_deref(), json).await,
+        Command::Client {
+            action:
+                ClientCommand::Create {
+                    client_id,
+                    name,
+                    public,
+                    confidential,
+                    redirect_uris,
+                    scopes,
+                    grants,
+                    preset,
+                    app_url,
+                    signing_alg,
+                    json,
+                },
+        } => {
+            let is_public = if public {
+                Some(true)
+            } else if confidential {
+                Some(false)
+            } else {
+                None
+            };
+            run_client_create(
+                cli.config.as_deref(),
+                CliCreateClientInput {
+                    client_id,
+                    name,
+                    is_public,
+                    redirect_uris,
+                    scopes,
+                    grants,
+                    preset,
+                    app_url,
+                    signing_algorithm: signing_alg.map(SigningAlgorithm::from),
+                },
+                json,
+            )
+            .await
+        }
+        Command::Token {
+            action: TokenCommand::Inspect { jwt, issuer, json },
+        } => run_token_inspect(&jwt, issuer.as_deref(), json).await,
         Command::Keys {
             action: KeysCommand::GenerateKek { format },
         } => run_keys_generate_kek(format),
@@ -449,7 +637,27 @@ impl CacheHandle {
     }
 }
 
-async fn run_doctor(config_path: Option<&std::path::Path>) -> anyhow::Result<()> {
+fn run_init(non_interactive: bool, defaults: InitOptions) -> anyhow::Result<()> {
+    let opts = if non_interactive {
+        defaults
+    } else {
+        let stdin = std::io::stdin();
+        let stdout = std::io::stdout();
+        let mut reader = stdin.lock();
+        let mut writer = stdout.lock();
+        prompt_init_options(&mut reader, &mut writer, defaults)?
+    };
+    let result = run_init_wizard(&opts)?;
+    println!("{}", format_init_summary(&result));
+    Ok(())
+}
+
+async fn run_doctor(
+    config_path: Option<&std::path::Path>,
+    json_output: bool,
+) -> anyhow::Result<()> {
+    let mut checks: Vec<DoctorCheck> = Vec::new();
+
     let config = match AppConfig::load(config_path) {
         Ok(cfg) => {
             let storage_backend = cfg
@@ -460,19 +668,42 @@ async fn run_doctor(config_path: Option<&std::path::Path>) -> anyhow::Result<()>
             let cache_backend = cfg
                 .resolved_cache_backend()
                 .map_or("unknown", ResolvedCacheBackend::as_str);
-            println!(
-                "[OK] Configuration & KEK valid (issuer={}, kek_version={}, storage_backend={}, cache_backend={}, serve_ui={}, trusted_proxies={})",
-                cfg.oidc.issuer,
-                cfg.crypto.kek_version,
-                storage_backend,
-                cache_backend,
-                cfg.server.serve_ui,
-                cfg.proxy.trusted_proxies.len(),
-            );
+            checks.push(DoctorCheck {
+                name: "config".to_owned(),
+                status: DoctorStatus::Pass,
+                summary: format!(
+                    "Configuration & KEK valid (issuer={}, kek_version={}, storage_backend={}, cache_backend={}, serve_ui={}, trusted_proxies={})",
+                    cfg.oidc.issuer,
+                    cfg.crypto.kek_version,
+                    storage_backend,
+                    cache_backend,
+                    cfg.server.serve_ui,
+                    cfg.proxy.trusted_proxies.len(),
+                ),
+                remediation: None,
+            });
             cfg
         }
         Err(err) => {
-            eprintln!("[FAIL] Configuration validation failed: {err:#}");
+            checks.push(DoctorCheck {
+                name: "config".to_owned(),
+                status: DoctorStatus::Fail,
+                summary: format!("Configuration validation failed: {err:#}"),
+                remediation: Some(
+                    "Check config.yml and environment variables (DATABASE_URL, MASTER_ENCRYPTION_KEY, OIDC_ISSUER), or run `idwick init`."
+                        .to_owned(),
+                ),
+            });
+            let report = DoctorReport::from_checks(checks);
+            if json_output {
+                println!(
+                    "{}",
+                    serde_json::to_string_pretty(&report)
+                        .context("failed to serialize doctor report")?
+                );
+            } else {
+                eprintln!("{}", format_doctor_report(&report));
+            }
             return Err(err);
         }
     };
@@ -480,44 +711,16 @@ async fn run_doctor(config_path: Option<&std::path::Path>) -> anyhow::Result<()>
     let db_backend = config.database_backend()?;
     let cache_backend = config.resolved_cache_backend()?;
 
-    if db_backend == Some(DatabaseBackend::Sqlite) || cache_backend == ResolvedCacheBackend::Memory
+    checks.extend(check_production_posture(&config, db_backend, cache_backend));
+
+    if db_backend == Some(DatabaseBackend::Sqlite)
+        && let Some(dir_check) =
+            check_sqlite_directory_permissions(config.database.url.expose_secret())
     {
-        println!(
-            "[WARN] Single-instance mode active (storage_backend={}, cache_backend={}): do not run multiple replicas against SQLite or in-memory cache",
-            db_backend.map_or("none", DatabaseBackend::as_str),
-            cache_backend.as_str(),
-        );
+        checks.push(dir_check);
     }
 
-    let mut failures: u8 = 0;
-
-    let geoip_path = config
-        .geoip
-        .mmdb_path
-        .as_deref()
-        .filter(|p| !p.as_os_str().is_empty());
-    match geoip_path {
-        None => {
-            println!("[OK] GeoIP disabled (GEOIP_MMDB_PATH not set)");
-        }
-        Some(path) => match build_geoip_lookup(Some(path)) {
-            Ok(lookup) => {
-                if let Some(meta) = lookup.metadata() {
-                    println!(
-                        "[OK] GeoIP database valid ({})",
-                        format_geoip_doctor_metadata(&meta)
-                    );
-                } else {
-                    println!("[OK] GeoIP lookup initialized from '{}'", path.display());
-                }
-            }
-            Err(err) => {
-                eprintln!("[FAIL] GeoIP database validation failed: {err:#}");
-                failures = failures.saturating_add(1);
-            }
-        },
-    }
-
+    let mut db_smtp_cfg = None;
     match StorageHandle::connect(&config, 1, false, false).await {
         Ok(handle) => {
             let label = match handle.backend_name() {
@@ -526,28 +729,45 @@ async fn run_doctor(config_path: Option<&std::path::Path>) -> anyhow::Result<()>
             };
             match handle.as_storage().health_check().await {
                 Ok(()) => {
-                    println!("[OK] {label} storage reachable and healthy");
-                    match inspect_kek_state(handle.as_storage().as_ref(), config.crypto.kek_version)
-                        .await
-                    {
-                        Ok(report) => println!("{}", format_kek_doctor_status(&report)),
-                        Err(err) => {
-                            println!(
-                                "[WARN] Could not inspect KEK encryption posture (have migrations been applied?): {err}"
-                            );
-                        }
-                    }
+                    checks.push(DoctorCheck {
+                        name: "storage".to_owned(),
+                        status: DoctorStatus::Pass,
+                        summary: format!("{label} storage reachable and healthy"),
+                        remediation: None,
+                    });
+                    checks.extend(
+                        check_kek_and_jwks_health(
+                            handle.as_storage().as_ref(),
+                            config.crypto.kek_version,
+                        )
+                        .await,
+                    );
+                    db_smtp_cfg =
+                        load_db_smtp_config_for_doctor(handle.as_storage().as_ref()).await;
                 }
                 Err(err) => {
-                    eprintln!("[FAIL] {label} storage health check failed: {err}");
-                    failures = failures.saturating_add(1);
+                    checks.push(DoctorCheck {
+                        name: "storage".to_owned(),
+                        status: DoctorStatus::Fail,
+                        summary: format!("{label} storage health check failed: {err}"),
+                        remediation: Some(
+                            "Verify database connectivity, credentials, and disk space.".to_owned(),
+                        ),
+                    });
                 }
             }
             handle.close().await;
         }
         Err(err) => {
-            eprintln!("[FAIL] Storage connection failed: {err:#}");
-            failures = failures.saturating_add(1);
+            checks.push(DoctorCheck {
+                name: "storage".to_owned(),
+                status: DoctorStatus::Fail,
+                summary: format!("Storage connection failed: {err:#}"),
+                remediation: Some(
+                    "Verify DATABASE_URL is reachable and credentials/permissions are valid."
+                        .to_owned(),
+                ),
+            });
         }
     }
 
@@ -557,26 +777,144 @@ async fn run_doctor(config_path: Option<&std::path::Path>) -> anyhow::Result<()>
                 CacheHandle::Valkey(_) => "Valkey/RESP",
                 CacheHandle::Memory(_) => "In-memory",
             };
-            match handle.as_cache().health_check().await {
-                Ok(()) => println!("[OK] {label} cache reachable and healthy"),
-                Err(err) => {
-                    eprintln!("[FAIL] {label} cache health check failed: {err}");
-                    failures = failures.saturating_add(1);
-                }
-            }
+            checks.push(check_cache_health(handle.as_cache().as_ref(), label).await);
             let _ = tokio::time::timeout(Duration::from_secs(3), handle.close()).await;
         }
         Err(err) => {
-            eprintln!("[FAIL] Cache client initialization failed: {err:#}");
-            failures = failures.saturating_add(1);
+            checks.push(DoctorCheck {
+                name: "cache".to_owned(),
+                status: DoctorStatus::Fail,
+                summary: format!("Cache client initialization failed: {err:#}"),
+                remediation: Some(
+                    "Verify VALKEY_URL is valid or set CACHE_BACKEND=memory for single-instance mode."
+                        .to_owned(),
+                ),
+            });
         }
     }
 
-    if failures > 0 {
-        anyhow::bail!("doctor found {failures} failing check(s)");
+    checks.push(check_smtp_readiness(&config, db_smtp_cfg.as_ref()));
+    checks.push(check_geoip_status(&config));
+
+    let report = DoctorReport::from_checks(checks);
+    if json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report).context("failed to serialize doctor report")?
+        );
+    } else {
+        for check in &report.checks {
+            if check.status == DoctorStatus::Fail {
+                eprintln!("[{}] {}", check.status.tag(), check.summary);
+                if let Some(ref hint) = check.remediation {
+                    eprintln!("       Hint: {hint}");
+                }
+            } else {
+                println!("[{}] {}", check.status.tag(), check.summary);
+                if let Some(ref hint) = check.remediation {
+                    println!("       Hint: {hint}");
+                }
+            }
+        }
+        println!(
+            "\nDoctor summary: {} passed, {} warning(s), {} failed.",
+            report.passed, report.warnings, report.failures
+        );
     }
 
-    println!("All idwick pre-flight checks passed.");
+    if report.failures > 0 {
+        anyhow::bail!("doctor found {} failing check(s)", report.failures);
+    }
+
+    Ok(())
+}
+
+async fn run_client_list(
+    config_path: Option<&std::path::Path>,
+    json_output: bool,
+) -> anyhow::Result<()> {
+    let config = AppConfig::load(config_path)?;
+    let storage_handle = StorageHandle::connect(&config, 2, false, false).await?;
+    if config.database.run_migrations {
+        storage_handle.migrate().await?;
+    }
+
+    let result = list_oauth_clients_cli(storage_handle.as_storage().as_ref()).await;
+    storage_handle.close().await;
+    let clients = result?;
+
+    if json_output {
+        let json = serde_json::to_string_pretty(&clients)
+            .context("failed to serialize OAuth client list")?;
+        println!("{json}");
+    } else {
+        println!("{}", format_client_list_table(&clients));
+    }
+    Ok(())
+}
+
+async fn run_client_create(
+    config_path: Option<&std::path::Path>,
+    input: CliCreateClientInput,
+    json_output: bool,
+) -> anyhow::Result<()> {
+    let config = AppConfig::load(config_path)?;
+    let storage_handle = StorageHandle::connect(&config, 2, false, false).await?;
+    if config.database.run_migrations {
+        storage_handle.migrate().await?;
+    }
+
+    let clock = SystemClock;
+    let result = create_oauth_client_cli(storage_handle.as_storage().as_ref(), &clock, input).await;
+    storage_handle.close().await;
+    let created = result?;
+
+    if json_output {
+        let payload = serde_json::json!({
+            "client": created.client,
+            "client_secret": created.plaintext_secret,
+            "issuer": config.oidc.issuer,
+            "preset": created.preset_used,
+        });
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&payload)
+                .context("failed to serialize created OAuth client")?
+        );
+    } else {
+        println!(
+            "{}",
+            format_client_create_env_snippet(&config.oidc.issuer, &created)
+        );
+    }
+    Ok(())
+}
+
+async fn run_token_inspect(
+    jwt: &str,
+    issuer: Option<&str>,
+    json_output: bool,
+) -> anyhow::Result<()> {
+    let now = SystemClock.now();
+    let report = match issuer {
+        Some(iss) => inspect_jwt_with_issuer(jwt, iss, now).await?,
+        None => inspect_jwt_local(jwt, now)?,
+    };
+
+    if json_output {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&report)
+                .context("failed to serialize token inspection report")?
+        );
+    } else {
+        println!("{}", format_token_inspect_report(&report));
+    }
+
+    if report.signature_status == SignatureStatus::Invalid {
+        anyhow::bail!("JWT signature verification failed");
+    }
+
     Ok(())
 }
 

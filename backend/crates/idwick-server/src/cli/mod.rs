@@ -1,5 +1,9 @@
+pub mod client;
 pub mod config_io;
+pub mod doctor;
+pub mod init;
 pub mod keys;
+pub mod token;
 
 use idwick_core::clock::Clock;
 use idwick_core::domain::{AuditLogEntry, OAuthClient, User, UserIdentity, UserRole};
@@ -10,18 +14,36 @@ use serde_json::json;
 use url::Url;
 use uuid::Uuid;
 
+pub use client::{
+    CliCreateClientInput, CliCreateClientResult, CliOAuthClientSummary, create_oauth_client_cli,
+    format_client_create_env_snippet, format_client_list_table, list_oauth_clients_cli,
+};
 pub use config_io::{
     CONFIG_SCHEMA_VERSION, ConfigExportFormat, ConfigImportOptions, ConfigImportReport,
     DeclarativeInstanceConfig, ExportedEmailSmtpConfig, ExportedGovernanceSettings,
     ExportedOAuthClient, ExportedWebhookEndpoint, GeneratedSecretsOutput, ResourceDiffAction,
     ResourceDiffItem, export_config_cli, format_import_report, import_config_cli,
     import_config_cli_with_env, parse_declarative_config, serialize_config,
-    write_secrets_file_atomic,
+    write_secrets_file_atomic, write_text_file_atomic_0600,
+};
+pub use doctor::{
+    DoctorCheck, DoctorReport, DoctorStatus, check_cache_health, check_geoip_status,
+    check_kek_and_jwks_health, check_production_posture, check_smtp_readiness,
+    check_sqlite_directory_permissions, format_doctor_report, load_db_smtp_config_for_doctor,
+};
+pub use init::{
+    DEFAULT_INIT_ISSUER, DEFAULT_POSTGRES_URL, DEFAULT_SQLITE_URL, DEFAULT_VALKEY_URL, InitOptions,
+    InitResult, InitStorageBackend, format_init_summary, normalize_issuer_url, prompt_init_options,
+    run_init_wizard,
 };
 pub use keys::{
     DEFAULT_KEK_ROTATE_BATCH_SIZE, KekInspectionReport, KekRotateOptions, KekRotateReport,
     KekStoreCounts, format_kek_doctor_status, format_kek_rotate_report, inspect_kek_state,
     rotate_kek_cli,
+};
+pub use token::{
+    ExpirationStatus, SignatureStatus, TokenInspectReport, format_token_inspect_report,
+    inspect_jwt_local, inspect_jwt_with_issuer,
 };
 
 /// Pre-seeded public PKCE OIDC client ID available in `idwick serve --dev`.
@@ -141,7 +163,7 @@ pub async fn change_user_role_cli(
     })
 }
 
-fn is_loopback_host(host: &str) -> bool {
+pub(crate) fn is_loopback_host(host: &str) -> bool {
     let trimmed = host.trim();
     if trimmed.eq_ignore_ascii_case("localhost") {
         return true;
