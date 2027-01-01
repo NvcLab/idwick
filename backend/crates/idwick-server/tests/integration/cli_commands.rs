@@ -238,6 +238,55 @@ fn cli_serve_dev_refuses_non_loopback_or_production_issuer() {
 }
 
 #[tokio::test]
+async fn dev_auto_port_falls_back_when_requested_port_is_occupied() {
+    use idwick_server::cli::bind_listener_with_auto_port;
+
+    let blocker = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let occupied_port = blocker.local_addr().unwrap().port();
+
+    // Without auto_fallback, binding an occupied port must fail.
+    assert!(
+        bind_listener_with_auto_port("127.0.0.1", occupied_port, false)
+            .await
+            .is_err()
+    );
+
+    // With auto_fallback (used by `serve --dev`), a free loopback port is selected automatically.
+    let (listener, actual_port) = bind_listener_with_auto_port("127.0.0.1", occupied_port, true)
+        .await
+        .unwrap();
+    assert_ne!(actual_port, occupied_port);
+    assert!(listener.local_addr().unwrap().ip().is_loopback());
+
+    // Explicit port 0 also selects a free loopback port.
+    let (ephemeral_listener, ephemeral_port) = bind_listener_with_auto_port("127.0.0.1", 0, false)
+        .await
+        .unwrap();
+    assert_ne!(ephemeral_port, 0);
+    assert!(ephemeral_listener.local_addr().unwrap().ip().is_loopback());
+
+    drop(blocker);
+}
+
+#[test]
+fn rewrite_dev_issuer_port_updates_only_loopback_http_issuers() {
+    use idwick_server::cli::rewrite_dev_issuer_port;
+
+    assert_eq!(
+        rewrite_dev_issuer_port("http://127.0.0.1:8080", 8081),
+        "http://127.0.0.1:8081"
+    );
+    assert_eq!(
+        rewrite_dev_issuer_port("http://localhost:8080/", 9091),
+        "http://localhost:9091"
+    );
+    assert_eq!(
+        rewrite_dev_issuer_port("https://auth.example.com", 8081),
+        "https://auth.example.com"
+    );
+}
+
+#[tokio::test]
 async fn dev_sandbox_seed_and_mock_provider_create_admin_session() {
     use idwick_core::clock::FakeClock;
     use idwick_core::domain::UserRole;

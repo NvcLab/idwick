@@ -28,7 +28,7 @@ Use it as a headless API behind your own frontend (`SERVE_UI=false`), serve the 
 
 ## How it works
 
-1. **API first, optional UI.** Every authentication, OIDC, and profile flow has an OpenAPI 3.1 endpoint (`v0.2+`). Run backend-only (`SERVE_UI=false`) behind your own frontend, or serve the built-in React + Vite SPA from the same container (`SERVE_UI=true`).
+1. **API first, optional UI.** Every authentication, OIDC, and profile flow has an OpenAPI 3.1 endpoint. Run backend-only (`SERVE_UI=false`) behind your own frontend, or serve the built-in React + Vite SPA from the same container (`SERVE_UI=true`).
 2. **No custom cryptography.** OIDC/PKCE (`S256`), JWT/JWKS (`EdDSA` default), versioned KEK encryption at rest (`AES-256-GCM`), `Argon2id`, WebAuthn/Passkeys, and constant-time HMAC use vetted Rust crates (`aws-lc-rs`, `jsonwebtoken`, `aes-gcm`).
 3. **Automated security tests.** The test suite covers exact `redirect_uri` matching, required PKCE `S256`, single-use `GETDEL` authorization codes, rotating refresh tokens with family-wide reuse detection, `TRUSTED_PROXIES` rate limiting, and log scrubbing.
 4. **Homelab-ready deployment.** Run the single-container zero-dependency `docker-compose.sqlite.yml` (~15 MB RAM, embedded SQLite WAL + in-memory cache, single-instance), start the default `docker-compose.yml` isolated `postgres:18-alpine` + `valkey/valkey:9-alpine` stack on an `internal: true` network with no exposed database ports, or point `DATABASE_URL` and `VALKEY_URL` at existing infrastructure with `docker-compose.external.yml`.
@@ -80,6 +80,18 @@ docker compose exec idwick idwick doctor
 docker compose exec idwick idwick keys rotate
 ```
 
+### Native binaries (Linux, macOS, Windows)
+
+Pre-built, provenance-attested native binaries (`x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `aarch64-apple-darwin`, `x86_64-pc-windows-msvc`) and `SHA256SUMS.txt` are published on [GitHub Releases](https://github.com/NvcLab/idwick/releases).
+
+For zero-config local OIDC testing on `127.0.0.1` (with automatic free port selection if `8080` is busy):
+
+```bash
+idwick serve --dev
+```
+
+See the [Windows Quickstart & Local Testing Guide](docs/windows-quickstart.md) for PowerShell download, checksum verification, and SDK connection examples.
+
 ### Observability and integrations
 
 - Prometheus `/metrics` listens on a separate internal interface (`127.0.0.1:9090`), disabled by default (`METRICS_ENABLED=true`). Labels exclude PII and have bounded cardinality.
@@ -90,22 +102,11 @@ docker compose exec idwick idwick keys rotate
 
 ---
 
-## Roadmap
+## Releases & Roadmap
 
-See [`docs/roadmap.md`](docs/roadmap.md) for the full milestone breakdown and [GitHub Milestones](https://github.com/NvcLab/idwick/milestones) for current progress:
-
-| Milestone | Scope | Status |
-| :--- | :--- | :--- |
-| `v0.1` | 6-crate workspace, PG 16+ / Valkey 9, EdDSA JWKS + KEK rotation, OIDC Core, rate limiting, security test suite, CLI | Released (`v0.1.0`) |
-| `v0.2` | Google OAuth2/OIDC, SSO sessions, OpenAPI 3.1, `/profile`, RBAC Admin API & optional React SPA, ForwardAuth, GHCR | Released (`v0.2.0`) |
-| `v0.3` | Multi-bot Telegram Mini App / Widget / OTP, explicit account linking, GitHub/Discord/Apple/custom OIDC, Python & TS SDKs | Released (`v0.3.0`) |
-| `v0.4` | Passkeys / WebAuthn (`webauthn-rs`), Conditional UI passwordless sign-in | Released (`v0.4.0`) |
-| `v0.5` | Optional Email + Password (`Argon2id` + HIBP), Magic Links, Email OTP, anti-abuse, 2FA (TOTP / Email OTP / WebAuthn / Backup Codes) | Released (`v0.5.0`) |
-| `v0.6` | M2M Client Credentials, `/oauth/introspect`, Device Flow, RBAC/Custom Claims, Back-Channel Logout, HMAC Webhooks, OTLP, Rust SDK | Released (`v0.6.0`) |
-| `v0.7` | Invite-only / domain allowlist, user suspend/ban, instant SSE session kickout, OIDC step-up auth, new-device alerts, `/profile/activity`, GDPR export/delete | Released (`v0.7.0`) |
-| `v0.8` | One-click Admin OIDC presets (Grafana, Forgejo, Immich, Nextcloud, OpenCloud, Outline, Portainer, ForwardAuth), single-file SQLite WAL mode, `keys rotate-kek`, `config export`/`import`, offline GeoIP | Released (`v0.8.0`) |
-| `v0.9` | Pushed Authorization Requests (`PAR`, RFC 9126), user Personal Access Tokens (PATs), MCP OAuth 2.1 + guarded DCR, optional Unified MCP Gateway, CLI `init`/`client`, Admin/Profile UX & SDKs v0.9 | Released (`v0.9.0`) |
-| `v1.0` | Production dogfooding, full docs, RAM/RPS benchmarks, stable GA release | Released (`v1.0.0`) |
+- **Current stable release:** [`v1.0.0`](https://github.com/NvcLab/idwick/releases/tag/v1.0.0) (SemVer `v1.x` compatibility guarantees).
+- **Documentation:** [docs.nvclab.com](https://docs.nvclab.com/idwick/1.0.0/overview/), [`docs/architecture.md`](docs/architecture.md), [`docs/headless-api.md`](docs/headless-api.md), [`docs/operations.md`](docs/operations.md), [`docs/production-hardening.md`](docs/production-hardening.md), [`docs/windows-quickstart.md`](docs/windows-quickstart.md), [`docs/upgrading.md`](docs/upgrading.md), and [`docs/benchmarks.md`](docs/benchmarks.md).
+- **Full milestone history & upcoming work:** see [`docs/roadmap.md`](docs/roadmap.md) and [GitHub Milestones](https://github.com/NvcLab/idwick/milestones).
 
 ---
 

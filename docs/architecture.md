@@ -41,14 +41,16 @@ idwick/
 │       ├── idwick-oidc/              # Pure OIDC Provider domain service (depends only on idwick-core + idwick-crypto)
 │       │   └── src/                  # Discovery, JWKS, Authorize, Token, Refresh Reuse Detection, UserInfo, Revoke
 │       │
+│       ├── idwick-mcp-gateway/       # Optional Unified MCP Gateway (POST /mcp Streamable HTTP proxy, RBAC, bundles)
+│       │
 │       ├── idwick-providers/         # Pluggable authentication providers (Cargo features + runtime registry)
 │       │   └── src/
 │       │       ├── registry.rs       # ProviderRegistry (config-driven enable/disable)
-│       │       ├── google.rs         # v0.2: Google OAuth2/OIDC
-│       │       ├── telegram.rs       # v0.3: Multi-bot Telegram Mini App + Login Widget
-│       │       ├── webauthn.rs       # v0.4: Passkeys (webauthn-rs)
-│       │       ├── email/            # v0.5: Pluggable SMTP EmailSender, Magic Links, Email OTP
-│       │       └── password.rs       # v0.5: Optional Email + Password (Argon2id) & HIBP k-Anonymity
+│       │       ├── google.rs         # Google OAuth2/OIDC
+│       │       ├── telegram.rs       # Multi-bot Telegram Mini App + Login Widget
+│       │       ├── webauthn.rs       # Passkeys (webauthn-rs)
+│       │       ├── email/            # Pluggable SMTP EmailSender, Magic Links, Email OTP
+│       │       └── password.rs       # Optional Email + Password (Argon2id) & HIBP k-Anonymity
 │       │
 │       └── idwick-server/            # Thin HTTP transport (Axum), DI wiring (AppState), OpenAPI, observability, optional SPA
 │           └── src/
@@ -66,7 +68,13 @@ idwick/
 │
 ├── docs/                             # Documentation (read on demand)
 │   ├── architecture.md               # This document
-│   └── roadmap.md                    # Release roadmap (v0.1 -> v1.0 -> v2.0+)
+│   ├── benchmarks.md                 # k6 load, latency, and RAM benchmarks
+│   ├── headless-api.md               # Headless OpenAPI 3.1 integration guide
+│   ├── operations.md                 # CLI, key rotation, and GitOps operations
+│   ├── production-hardening.md       # Production security checklist
+│   ├── roadmap.md                    # Release roadmap
+│   ├── upgrading.md                  # Upgrade and migration guide
+│   └── windows-quickstart.md         # Native Windows local testing & setup guide
 │
 ├── docker-compose.yml                # Default isolated stack (idwick + dedicated postgres:18-alpine + valkey:9-alpine)
 ├── docker-compose.external.yml       # Optional override for external PostgreSQL 16+ / Valkey/Redis
@@ -83,7 +91,7 @@ idwick/
 3. **In-process domain event bus (`DomainEvent`).** Core services publish typed events (`UserCreated`, `LoginSucceeded`, `RefreshTokenReused`, `SessionRevoked`, `ClientUpdated`). Subscribers (`AuditSubscriber`, `MetricsSubscriber`, future `BackChannelLogoutSubscriber`) handle side effects without coupling into OIDC or provider code.
 4. **Layer separation (`DB Row` != `Domain Model` != `HTTP DTO v1`).** Do not return `sqlx::FromRow` structs from HTTP handlers. Map rows to domain types in `idwick-storage` and serialize versioned DTOs (`routes::v1::dto`) in `idwick-server`.
 5. **Shared contract tests for ports.** Each core port (`CacheStore`, `Storage`, `KeyCipher`, `IdentityProvider`) has a contract test suite that runs against both `memory` adapters and real PostgreSQL/Valkey containers in CI.
-6. **Cargo feature flags and extension hooks (`ClaimsEnricher`, `AuthPolicy`).** Providers (`provider-google`, `provider-telegram`, `provider-webauthn`, `provider-password`) and integrations (`obs-sentry`, `obs-otlp`, `bundled-ui`) sit behind Cargo features (enabled by default in standard builds) to keep module boundaries clear. `idwick-core` defines `ClaimsEnricher` and `AuthPolicy` traits (wired to `Noop` defaults in `v0.1`) so per-client RBAC claims, Adaptive MFA, Organizations, or CEL/Lua/Wasm policies can plug in without changing `idwick-oidc`.
+6. **Cargo feature flags and extension hooks (`ClaimsEnricher`, `AuthPolicy`).** Providers (`provider-google`, `provider-telegram`, `provider-webauthn`, `provider-password`) and integrations (`obs-sentry`, `obs-otlp`, `bundled-ui`) sit behind Cargo features (enabled by default in standard builds) to keep module boundaries clear. `idwick-core` defines `ClaimsEnricher` and `AuthPolicy` traits so per-client RBAC claims, Adaptive MFA, Organizations, or CEL/Lua/Wasm policies can plug in without changing `idwick-oidc`.
 7. **Injectable `Clock` trait.** Do not call `Utc::now()` in domain logic. Inject `Clock` (`SystemClock` in production, `FakeClock` in tests) so token expiration, JWKS rotation, and rate-limit tests are deterministic.
 8. **OpenAPI contract and error format.** `utoipa` generates OpenAPI 3.1 (`/openapi.json`, `/docs`), and the frontend and TypeScript SDK generate TypeScript types/clients via `orval`. `/oauth/*` returns standard OAuth2 errors (`{"error", "error_description"}`). `/api/v1/*` returns RFC 9457 Problem Details (`application/problem+json`) with stable error `code` values for UI localization.
 9. **Versioned key encryption (`kek_version`) and graceful shutdown.** Encrypted private keys in `signing_keys` store `kek_version` (`SMALLINT`) for zero-downtime `MASTER_ENCRYPTION_KEY` rotation. `idwick-server` handles `SIGTERM` and `SIGINT` by draining HTTP connections and closing pools cleanly.
@@ -109,5 +117,5 @@ idwick/
 - **Storage retention:** Index `expires_at` and `created_at` on `sessions`, `refresh_tokens`, and `audit_logs`. A background task deletes expired sessions/tokens and old audit entries per `AUDIT_RETENTION_DAYS`. `users.preferences` has `CHECK (octet_length(preferences::text) <= 4096)`.
 - **Caching and fallback:** Public JWKS is cached in-process (`Arc<RwLock<...>>`, invalidated on rotation) to avoid database load on `/.well-known/jwks.json`. If Valkey is unreachable, `HybridRateLimiter` falls back to local in-memory `governor` limits.
 - **External HTTP timeouts:** A shared `reqwest::Client` enforces `connect: 3s` and `request: 10s` timeouts and caches upstream OIDC Discovery/JWKS (e.g. Google) across logins.
-- **Event durability & instant session kickout:** `audit_logs` are written synchronously inside the same `UnitOfWork` transaction as the auth action. `DomainEvent` stays in-process for metrics and tracing; outbound Webhooks and Back-Channel Logout use a PostgreSQL Outbox table (`v0.6`) woken immediately via `tokio::sync::Notify` on enqueue (with retry and exponential backoff). Real-time browser session kickout fans out `SessionInvalidationEvent` over Valkey Pub/Sub (`idwick:session_events`, with automatic in-process broadcast fallback) to `GET /api/v1/auth/session/events` SSE streams (`Cache-Control: no-store`, `X-Accel-Buffering: no`, bounded per-session and global connection caps). Interactive `access_token` JWTs carry the OIDC `sid` claim so `POST /oauth/introspect` verifies `oidc_client_sessions.revoked_at IS NULL` in real time per device without affecting other active devices or M2M `client_credentials` tokens.
+- **Event durability & instant session kickout:** `audit_logs` are written synchronously inside the same `UnitOfWork` transaction as the auth action. `DomainEvent` stays in-process for metrics and tracing; outbound Webhooks and Back-Channel Logout use an Outbox table woken immediately via `tokio::sync::Notify` on enqueue (with retry and exponential backoff). Real-time browser session kickout fans out `SessionInvalidationEvent` over Valkey Pub/Sub (`idwick:session_events`, with automatic in-process broadcast fallback) to `GET /api/v1/auth/session/events` SSE streams (`Cache-Control: no-store`, `X-Accel-Buffering: no`, bounded per-session and global connection caps). Interactive `access_token` JWTs carry the OIDC `sid` claim so `POST /oauth/introspect` verifies `oidc_client_sessions.revoked_at IS NULL` in real time per device without affecting other active devices or M2M `client_credentials` tokens.
 - **Backpressure and limits:** Axum enforces `DefaultBodyLimit::max(64 KiB)`, SSE streams enforce bounded per-session (5) and global (10,000) connection caps, and `sqlx` uses bounded pool settings (`max_connections`, configurable `connect_timeout_secs`, default `5s`).
