@@ -208,23 +208,130 @@ pub fn validate_dev_mode_safety(
     Ok(())
 }
 
+/// Curated list of preferred local loopback ports probed by `idwick serve --dev`
+/// when the default port is busy or when `--port 0` (auto) is requested.
+pub const DEV_PREFERRED_PORTS: &[u16] = &[8080, 8081, 8088, 8480, 8888, 9080];
+
+/// Formats a `host:port` bind string, bracketing IPv6 literals when needed.
+fn format_host_port(host: &str, port: u16) -> String {
+    let trimmed = host.trim();
+    if trimmed.contains(':') && !trimmed.starts_with('[') {
+        format!("[{trimmed}]:{port}")
+    } else {
+        format!("{trimmed}:{port}")
+    }
+}
+
+/// Binds a TCP listener on `(host, requested_port)` with optional automatic free-port selection.
+///
+/// - When `requested_port == 0`, probes [`DEV_PREFERRED_PORTS`] first and falls back to an
+///   OS-assigned ephemeral port (`(host, 0)`).
+/// - When `auto_fallback` is `true` and binding `requested_port` fails with `AddrInUse` or
+///   `PermissionDenied` (common on Windows when Hyper-V / WSL reserves port ranges), probes
+///   [`DEV_PREFERRED_PORTS`] and then falls back to an OS-assigned ephemeral port.
+pub async fn bind_listener_with_auto_port(
+    host: &str,
+    requested_port: u16,
+    auto_fallback: bool,
+) -> anyhow::Result<(tokio::net::TcpListener, u16)> {
+    use std::io::ErrorKind;
+
+    if requested_port != 0 {
+        let addr = format_host_port(host, requested_port);
+        match tokio::net::TcpListener::bind(&addr).await {
+            Ok(listener) => {
+                let actual_port = listener.local_addr()?.port();
+                return Ok((listener, actual_port));
+            }
+            Err(err)
+                if auto_fallback
+                    && matches!(
+                        err.kind(),
+                        ErrorKind::AddrInUse | ErrorKind::PermissionDenied
+                    ) =>
+            {
+                // Fall through to preferred local port probing.
+            }
+            Err(err) => {
+                return Err(anyhow::Error::new(err)
+                    .context(format!("failed to bind TCP listener on {addr}")));
+            }
+        }
+    }
+
+    for &candidate in DEV_PREFERRED_PORTS {
+        if candidate == requested_port {
+            continue;
+        }
+        let addr = format_host_port(host, candidate);
+        if let Ok(listener) = tokio::net::TcpListener::bind(&addr).await {
+            let actual_port = listener.local_addr()?.port();
+            return Ok((listener, actual_port));
+        }
+    }
+
+    let ephemeral_addr = format_host_port(host, 0);
+    let listener = tokio::net::TcpListener::bind(&ephemeral_addr)
+        .await
+        .map_err(|err| {
+            anyhow::Error::new(err).context(format!(
+                "failed to bind ephemeral TCP listener on {ephemeral_addr}"
+            ))
+        })?;
+    let actual_port = listener.local_addr()?.port();
+    Ok((listener, actual_port))
+}
+
+/// Rewrites the port of a loopback `http://` OIDC issuer URL (e.g. `http://127.0.0.1:8080`)
+/// to match the actual bound local port in `--dev` mode. Non-loopback or HTTPS issuers are
+/// returned unchanged.
+#[must_use]
+pub fn rewrite_dev_issuer_port(issuer: &str, actual_port: u16) -> String {
+    let Ok(mut parsed) = Url::parse(issuer) else {
+        return issuer.to_owned();
+    };
+    let host = parsed.host_str().unwrap_or("");
+    if parsed.scheme() != "http" || !is_loopback_host(host) {
+        return issuer.to_owned();
+    }
+    if parsed.set_port(Some(actual_port)).is_err() {
+        return issuer.to_owned();
+    }
+    parsed.as_str().trim_end_matches('/').to_owned()
+}
+
 /// Idempotently seeds the pre-configured dev OIDC client and dev admin user for `idwick serve --dev`.
 pub async fn seed_dev_sandbox(storage: &dyn Storage, clock: &dyn Clock) -> anyhow::Result<UserId> {
+    seed_dev_sandbox_for_port(storage, clock, 8080).await
+}
+
+/// Idempotently seeds the pre-configured dev OIDC client and dev admin user for `idwick serve --dev`
+/// with redirect URIs matching `port` (in addition to standard local ports).
+pub async fn seed_dev_sandbox_for_port(
+    storage: &dyn Storage,
+    clock: &dyn Clock,
+    port: u16,
+) -> anyhow::Result<UserId> {
     let now = clock.now();
     let client_id = ClientId::new(DEV_SANDBOX_CLIENT_ID)
         .map_err(|err| anyhow::anyhow!("invalid dev client id: {err}"))?;
+    let mut redirect_uris = vec![
+        "http://localhost:3000/callback".to_owned(),
+        "http://127.0.0.1:3000/callback".to_owned(),
+        format!("http://localhost:{port}/callback"),
+        format!("http://127.0.0.1:{port}/callback"),
+        format!("http://localhost:{port}/admin/tester"),
+        format!("http://127.0.0.1:{port}/admin/tester"),
+    ];
+    if port != 8080 {
+        redirect_uris.push("http://localhost:8080/callback".to_owned());
+        redirect_uris.push("http://127.0.0.1:8080/callback".to_owned());
+    }
     let dev_client = OAuthClient {
         client_id,
         name: "Dev Sandbox Client".to_owned(),
         client_secret_hash: None,
-        redirect_uris: vec![
-            "http://localhost:3000/callback".to_owned(),
-            "http://127.0.0.1:3000/callback".to_owned(),
-            "http://localhost:8080/callback".to_owned(),
-            "http://127.0.0.1:8080/callback".to_owned(),
-            "http://localhost:8080/admin/tester".to_owned(),
-            "http://127.0.0.1:8080/admin/tester".to_owned(),
-        ],
+        redirect_uris,
         post_logout_redirect_uris: vec![
             "http://localhost:3000".to_owned(),
             "http://127.0.0.1:3000".to_owned(),

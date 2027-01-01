@@ -17,15 +17,16 @@ use idwick_providers::DevMockProvider;
 use idwick_server::cli::{
     CliCreateClientInput, ConfigExportFormat, ConfigImportOptions, DEFAULT_INIT_ISSUER,
     DEFAULT_KEK_ROTATE_BATCH_SIZE, DEV_SANDBOX_CLIENT_ID, DoctorCheck, DoctorReport, DoctorStatus,
-    InitOptions, InitStorageBackend, KekRotateOptions, SignatureStatus, change_user_role_cli,
-    check_cache_health, check_geoip_status, check_kek_and_jwks_health, check_production_posture,
-    check_smtp_readiness, check_sqlite_directory_permissions, create_oauth_client_cli,
-    export_config_cli, format_client_create_env_snippet, format_client_list_table,
-    format_doctor_report, format_import_report, format_init_summary, format_kek_rotate_report,
+    InitOptions, InitStorageBackend, KekRotateOptions, SignatureStatus,
+    bind_listener_with_auto_port, change_user_role_cli, check_cache_health, check_geoip_status,
+    check_kek_and_jwks_health, check_production_posture, check_smtp_readiness,
+    check_sqlite_directory_permissions, create_oauth_client_cli, export_config_cli,
+    format_client_create_env_snippet, format_client_list_table, format_doctor_report,
+    format_import_report, format_init_summary, format_kek_rotate_report,
     format_token_inspect_report, import_config_cli, inspect_jwt_local, inspect_jwt_with_issuer,
-    list_oauth_clients_cli, load_db_smtp_config_for_doctor, prompt_init_options, rotate_kek_cli,
-    run_init_wizard, seed_dev_sandbox, serialize_config, validate_dev_mode_safety,
-    write_secrets_file_atomic,
+    list_oauth_clients_cli, load_db_smtp_config_for_doctor, prompt_init_options,
+    rewrite_dev_issuer_port, rotate_kek_cli, run_init_wizard, seed_dev_sandbox_for_port,
+    serialize_config, validate_dev_mode_safety, write_secrets_file_atomic,
 };
 use idwick_server::config::{AppConfig, DatabaseBackend, ResolvedCacheBackend};
 use idwick_server::geoip::build_geoip_lookup;
@@ -62,9 +63,15 @@ struct Cli {
 enum Command {
     /// Run the HTTP/OIDC server (default when no subcommand is given).
     Serve {
-        /// Enable local-only developer sandbox mode (mock login provider, pre-seeded dev client, ephemeral defaults).
+        /// Enable local-only developer sandbox mode (mock login provider, pre-seeded dev client, ephemeral defaults, loopback auto-port).
         #[arg(long)]
         dev: bool,
+        /// Override HTTP bind host (defaults to `127.0.0.1` in `--dev` mode).
+        #[arg(long)]
+        host: Option<String>,
+        /// Override HTTP bind port (`0` selects an available local port automatically).
+        #[arg(long)]
+        port: Option<u16>,
         /// Explicitly bypass the --dev loopback/production-issuer safety guard (NOT for production).
         #[arg(long)]
         allow_unsafe_dev_bind: bool,
@@ -333,12 +340,25 @@ async fn main() -> anyhow::Result<()> {
 
     match cli.command.unwrap_or(Command::Serve {
         dev: false,
+        host: None,
+        port: None,
         allow_unsafe_dev_bind: false,
     }) {
         Command::Serve {
             dev,
+            host,
+            port,
             allow_unsafe_dev_bind,
-        } => run_server(cli.config.as_deref(), dev, allow_unsafe_dev_bind).await,
+        } => {
+            run_server(
+                cli.config.as_deref(),
+                dev,
+                host.as_deref(),
+                port,
+                allow_unsafe_dev_bind,
+            )
+            .await
+        }
         Command::Init {
             non_interactive,
             backend,
@@ -1202,15 +1222,38 @@ async fn run_admin_role_change(
 async fn run_server(
     config_path: Option<&std::path::Path>,
     dev_mode: bool,
+    host_override: Option<&str>,
+    port_override: Option<u16>,
     allow_unsafe_dev_bind: bool,
 ) -> anyhow::Result<()> {
-    let config = if dev_mode {
-        let cfg = AppConfig::load_for_dev(config_path)?;
-        validate_dev_mode_safety(&cfg.server.host, &cfg.oidc.issuer, allow_unsafe_dev_bind)?;
-        cfg
+    let mut config = if dev_mode {
+        AppConfig::load_for_dev(config_path)?
     } else {
         AppConfig::load(config_path)?
     };
+    if let Some(host) = host_override.filter(|h| !h.trim().is_empty()) {
+        config.server.host = host.trim().to_owned();
+    }
+    if let Some(port) = port_override {
+        config.server.port = port;
+    }
+    if dev_mode {
+        validate_dev_mode_safety(
+            &config.server.host,
+            &config.oidc.issuer,
+            allow_unsafe_dev_bind,
+        )?;
+    }
+
+    let auto_port_fallback = dev_mode && port_override.is_none();
+    let requested_port = config.server.port;
+    let (listener, actual_port) =
+        bind_listener_with_auto_port(&config.server.host, requested_port, auto_port_fallback)
+            .await?;
+    config.server.port = actual_port;
+    if dev_mode {
+        config.oidc.issuer = rewrite_dev_issuer_port(&config.oidc.issuer, actual_port);
+    }
     let _sentry_guard = init_sentry(&config.observability);
     let mut otlp_guard = init_otlp(&config.observability)?;
     init_tracing(
@@ -1357,14 +1400,23 @@ async fn run_server(
         .context("failed to initialize identity providers")?;
     if dev_mode {
         provider_registry.register(Arc::new(DevMockProvider::new()));
-        let dev_admin_id = seed_dev_sandbox(storage.as_ref(), clock.as_ref())
+        let dev_admin_id = seed_dev_sandbox_for_port(storage.as_ref(), clock.as_ref(), actual_port)
             .await
             .context("failed to seed --dev sandbox fixtures")?;
+        if requested_port != 0 && actual_port != requested_port {
+            tracing::warn!(
+                requested_port,
+                actual_port,
+                "requested dev port was unavailable; bound automatically to free loopback port"
+            );
+        }
         tracing::warn!(
             dev_client_id = DEV_SANDBOX_CLIENT_ID,
             dev_admin_id = %dev_admin_id,
+            issuer = %config.oidc.issuer,
+            discovery_url = %format!("{}/.well-known/openid-configuration", config.oidc.issuer),
             mock_login_path = "/api/v1/auth/dev/login",
-            "idwick started in --dev sandbox mode (NEVER use --dev in production)"
+            "idwick started in --dev sandbox mode (loopback-only; NEVER use --dev in production)"
         );
     }
     let providers = Arc::new(provider_registry);
@@ -1484,12 +1536,10 @@ async fn run_server(
 
     let app = build_router(state);
     let bind_addr = config.bind_address();
-    let listener = TcpListener::bind(&bind_addr)
-        .await
-        .with_context(|| format!("failed to bind TCP listener on {bind_addr}"))?;
 
     tracing::info!(
         bind_addr = %bind_addr,
+        issuer = %config.oidc.issuer,
         serve_ui = config.server.serve_ui,
         "idwick server listening"
     );
