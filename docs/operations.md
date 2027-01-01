@@ -6,7 +6,7 @@ Operational CLI workflows for self-hosted **idwick** deployments (PostgreSQL 16+
 
 ## 1. Zero-Downtime KEK Rotation (`idwick keys rotate-kek`)
 
-idwick encrypts sensitive data at rest with AES-256-GCM bound to a versioned Key Encryption Key (`KEK_VERSION`) across six stores:
+idwick encrypts sensitive data at rest with AES-256-GCM bound to a versioned Key Encryption Key (`KEK_VERSION`) across eight stores:
 
 1. `signing_keys` (asymmetric OIDC private signing keys)
 2. `telegram_bots` (Telegram bot tokens)
@@ -14,6 +14,8 @@ idwick encrypts sensitive data at rest with AES-256-GCM bound to a versioned Key
 4. `webhook_endpoints` (HMAC-SHA256 webhook signing secrets)
 5. `user_credentials` (`kind = 'totp'` MFA seeds)
 6. `outbox_events` (`email.invite` and `security_alert.new_login` encrypted payloads)
+7. `mcp_gateway_servers` (upstream MCP server encrypted credentials, when set)
+8. `user_mcp_connections` (per-user delegated MCP OAuth credentials)
 
 ### Rotation procedure
 

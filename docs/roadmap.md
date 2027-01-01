@@ -1,7 +1,7 @@
 # idwick roadmap
 
-> **Status:** `v0.9.0` released (`v0.x` WIP). Milestones toward `v1.0.0`.
-> Scope may adjust during dogfooding while keeping the core small (~18 MB RSS) and auditable.
+> **Status:** `v1.0.0` stable released.
+> Scope evolves under SemVer `v1.x` compatibility while keeping the core small (~18 MB RSS) and auditable.
 
 ---
 
@@ -71,10 +71,15 @@
 - [x] **Optional Unified MCP Gateway (`idwick-mcp-gateway`):** Streamable HTTP `POST /mcp` proxy, external MCP server registry & AES-256-GCM credential vault, SSRF protection, tool-level RBAC & Access Bundles, per-user delegated OAuth connectors, rate-limit & AAL2 step-up guardrails, and `/admin/mcp` + `/profile/mcp` UI.
 - [x] **DX, CLI & UX Ergonomics:** `GET /api/v1/meta/capabilities`, actionable RFC 7807 OIDC error hints, `idwick init` / extended `doctor` / `client` / `token inspect` CLI, universal `?` `<FieldHelp />` tooltips, OIDC scope checkboxes & URI list builder, Admin Audit/SMTP/Readiness UX, and full v0.9 + `AuthFlow` + TS middleware parity across `@idwick/sdk`, `idwick[fastapi]`, and `idwick-sdk` (+ `examples/mcp-resource-server/`).
 
-## `v1.0` — Stable release
+## `v1.0` — Stable release (released as `v1.0.0`)
 
-- Production dogfooding complete; green `CodeQL`, `cargo-audit`, `cargo-deny`, and security regression suite.
-- Complete self-hosting, headless API, and upgrade docs, published RAM/RPS benchmarks, and removal of the `v0.x` WIP notice.
+- [x] Production dogfooding complete; green `CodeQL`, `cargo-audit`, `cargo-deny`, and security regression suite.
+- [x] Complete self-hosting, headless API, production hardening, and upgrade docs, published RAM/RPS benchmarks, and removal of the `v0.x` WIP notice.
+
+## `v1.0.1` — Authorized Apps & Live Branding (planned next)
+
+- [ ] Self-service Authorized Apps view in `/profile` (list & revoke granted OAuth clients and refresh-token families).
+- [ ] Live Admin branding overrides (logo, primary color, theme, and localized copy without container restart).
 
 ## `v2.0+` — Post-1.0 exploration
 

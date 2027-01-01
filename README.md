@@ -7,7 +7,7 @@
 <p align="center">
   <a href="https://idwick.nvclab.com"><img src="https://img.shields.io/badge/website-idwick.nvclab.com-EB550C.svg" alt="Website" /></a>
   <a href="https://id.nvclab.com"><img src="https://img.shields.io/badge/live%20demo-id.nvclab.com-10B981.svg" alt="Live Demo" /></a>
-  <a href="docs/roadmap.md"><img src="https://img.shields.io/badge/release-v0.9.0%20WIP-orange.svg" alt="Release: v0.9.0 WIP" /></a>
+  <a href="docs/roadmap.md"><img src="https://img.shields.io/badge/release-v1.0.0-brightgreen.svg" alt="Release: v1.0.0" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MPL_2.0-brightgreen.svg" alt="License: MPL 2.0" /></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/NvcLab/idwick"><img src="https://api.scorecard.dev/projects/github.com/NvcLab/idwick/badge" alt="OpenSSF Scorecard" /></a>
   <a href="https://www.bestpractices.dev/projects/19011"><img src="https://www.bestpractices.dev/projects/19011/badge" alt="OpenSSF Best Practices" /></a>
@@ -20,9 +20,9 @@
 
 Use it as a headless API behind your own frontend (`SERVE_UI=false`), serve the built-in React UI from the same binary (`SERVE_UI=true`), or put it in front of homelab and internal apps with Caddy, Nginx, or Traefik `forward_auth`.
 
-> [!WARNING]
-> ### Status: `v0.9.0` (`v0.x` work in progress)
-> **idwick** is under active development and is not ready for production use. `v0.9.0` adds Modern OAuth 2.1, PATs & MCP Auth: Pushed Authorization Requests (`POST /oauth/par`, RFC 9126) and RFC 8414 discovery, scoped user Personal Access Tokens (`idw_pat_...`) with `/oauth/introspect` and `/profile` UI, MCP OAuth 2.1 (RFC 8707 Resource Indicators, RFC 9728 Protected Resource Metadata, `mcp-server` preset, and guarded RFC 7591 Dynamic Client Registration), an optional Unified MCP Gateway (`idwick-mcp-gateway`, `POST /mcp`, AES-GCM credential vault, tool-level RBAC, Access Bundles, and per-user OAuth connectors), interactive `idwick init` & `idwick client` CLI commands, Admin/Profile UX overhaul with `?` contextual help tooltips and OIDC scope checkboxes, and full v0.9 parity across `@idwick/sdk`, `idwick[fastapi]`, and `idwick-sdk`. Production dogfooding and stability hardening are scheduled for `v1.0`.
+> [!NOTE]
+> ### Stable release: `v1.0.0`
+> **idwick `v1.0.0`** is production-ready under SemVer `v1.x` stability guarantees. See the [Upgrading & Migration Guide](docs/upgrading.md), [Production Hardening Checklist](docs/production-hardening.md), [Headless API Guide](docs/headless-api.md), and [Benchmarks](docs/benchmarks.md) before deploying.
 
 ---
 
@@ -43,10 +43,11 @@ Use it as a headless API behind your own frontend (`SERVE_UI=false`), serve the 
   <img src="assets/architecture-light.svg" alt="idwick architecture: browser, mobile, backend SDKs, and homelab proxies connect to idwick-server (Axum) over OIDC, REST, ForwardAuth, and real-time SSE; core crates handle OIDC 1.0, pluggable auth providers, and Ed25519/AES-256-GCM crypto, backed by PostgreSQL 16+ or single-file SQLite WAL, Valkey 9 or MemoryCache, async Outbox delivery, and optional offline MaxMind GeoIP." width="100%" />
 </picture>
 
-idwick is a 6-crate hexagonal Rust Cargo workspace (see [`docs/architecture.md`](docs/architecture.md)):
+idwick is a 7-crate hexagonal Rust Cargo workspace (see [`docs/architecture.md`](docs/architecture.md)):
 
 - `idwick-core`: domain types, UUIDv7 IDs, repository/cache/cipher ports, `UnitOfWork`, `ClaimsEnricher`, `AuthPolicy` (no I/O).
 - `idwick-crypto`: `EdDSA` (`Ed25519`) JWT/JWKS, versioned `AES-256-GCM` KEK cipher, key rotation (`active` -> `verify_only` -> `retired`).
+- `idwick-mcp-gateway`: optional Unified MCP Gateway (`POST /mcp` Streamable HTTP proxy), upstream credential vault, SSRF defense, tool-level RBAC, Access Bundles, and per-user OAuth connectors.
 - `idwick-storage`: PostgreSQL 16+ (`sqlx`), embedded SQLite WAL (`sqlx` with bundled `libsqlite3-sys`), Valkey 9 (`redis-rs`), and in-memory adapters; transactional client sync and retention cleanup.
 - `idwick-oidc`: OIDC Discovery, `/oauth/authorize`, `/oauth/token`, `/oauth/userinfo`, `/oauth/revoke`, and `/oauth/logout` (RP-Initiated Logout).
 - `idwick-providers`: `IdentityProvider` registry for Google, GitHub, Discord, Apple, custom OIDC, multi-bot Telegram Auth, Passkeys/WebAuthn, SMTP Email (Magic Links, OTP), optional `Argon2id` passwords with HIBP checks, and 2FA.
@@ -104,7 +105,7 @@ See [`docs/roadmap.md`](docs/roadmap.md) for the full milestone breakdown and [G
 | `v0.7` | Invite-only / domain allowlist, user suspend/ban, instant SSE session kickout, OIDC step-up auth, new-device alerts, `/profile/activity`, GDPR export/delete | Released (`v0.7.0`) |
 | `v0.8` | One-click Admin OIDC presets (Grafana, Forgejo, Immich, Nextcloud, OpenCloud, Outline, Portainer, ForwardAuth), single-file SQLite WAL mode, `keys rotate-kek`, `config export`/`import`, offline GeoIP | Released (`v0.8.0`) |
 | `v0.9` | Pushed Authorization Requests (`PAR`, RFC 9126), user Personal Access Tokens (PATs), MCP OAuth 2.1 + guarded DCR, optional Unified MCP Gateway, CLI `init`/`client`, Admin/Profile UX & SDKs v0.9 | Released (`v0.9.0`) |
-| `v1.0` | Production dogfooding, full docs, RAM/RPS benchmarks, stable release | Planned |
+| `v1.0` | Production dogfooding, full docs, RAM/RPS benchmarks, stable GA release | Released (`v1.0.0`) |
 
 ---
 

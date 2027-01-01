@@ -2,12 +2,12 @@
 
 ## Supported versions
 
-**idwick** is in pre-release (`v0.x` WIP). Security fixes apply only to `main` and the latest published `v0.x` release.
+**idwick** follows SemVer (`v1.x`). Security fixes apply to `main` and the latest `v1.x` release line.
 
 | Version | Supported |
 | :--- | :--- |
-| `main` / latest `v0.x` | Yes |
-| Older snapshots | No |
+| `main` / latest `v1.x` | Yes |
+| `v0.x` pre-releases | No |
 
 ## Reporting a vulnerability
 
