@@ -3,7 +3,9 @@
 use axum::Json;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::header::{CACHE_CONTROL, PRAGMA};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
 use idwick_core::domain::{
     AuditLogEntry, DCR_IAT_DISPLAY_PREFIX_LEN, DCR_IAT_TOKEN_PREFIX, DcrInitialAccessToken,
     MAX_DCR_TOKEN_MAX_USES, validate_dcr_token_name,
@@ -96,12 +98,22 @@ pub struct CreateAdminDcrTokenRequest {
 }
 
 /// Response body for `POST /api/v1/admin/dcr/tokens` (plaintext `token` returned ONCE).
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
 pub struct CreateAdminDcrTokenResponse {
     pub id: Uuid,
     /// Plaintext RFC 7591 Bearer Initial Access Token (`idw_dcr_...`), returned ONCE.
     pub token: String,
     pub metadata: AdminDcrTokenDto,
+}
+
+impl std::fmt::Debug for CreateAdminDcrTokenResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CreateAdminDcrTokenResponse")
+            .field("id", &self.id)
+            .field("token", &"[REDACTED]")
+            .field("metadata", &self.metadata)
+            .finish()
+    }
 }
 
 /// Response body for `DELETE /api/v1/admin/dcr/tokens/{token_id}`.
@@ -169,7 +181,7 @@ pub async fn create_dcr_token(
     OptionalPeerIp(peer_ip): OptionalPeerIp,
     headers: HeaderMap,
     payload: Result<Json<CreateAdminDcrTokenRequest>, JsonRejection>,
-) -> Result<(StatusCode, Json<CreateAdminDcrTokenResponse>), ApiProblem> {
+) -> Result<Response, ApiProblem> {
     reject_if_impersonated(&admin.session)?;
     verify_csrf(&state, &headers)?;
 
@@ -260,14 +272,22 @@ pub async fn create_dcr_token(
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
 
-    Ok((
+    let mut response = (
         StatusCode::CREATED,
         Json(CreateAdminDcrTokenResponse {
             id: record.id.as_uuid(),
             token: raw_token,
             metadata: AdminDcrTokenDto::from_domain(&record, now),
         }),
-    ))
+    )
+        .into_response();
+    response
+        .headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+        .headers_mut()
+        .insert(PRAGMA, HeaderValue::from_static("no-cache"));
+    Ok(response)
 }
 
 /// Revokes an RFC 7591 DCR Initial Access Token (admin only).

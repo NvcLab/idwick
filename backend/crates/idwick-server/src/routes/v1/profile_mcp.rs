@@ -75,7 +75,7 @@ pub struct ProfileMcpConnectionsListResponse {
 }
 
 /// Request payload to store or update the current user's delegated OAuth credentials for an MCP server.
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
 pub struct UpsertProfileMcpConnectionRequest {
     /// Upstream OAuth 2.0 access token (encrypted at rest; never returned).
     pub access_token: String,
@@ -97,6 +97,26 @@ pub struct UpsertProfileMcpConnectionRequest {
     /// Optional human-readable label for the linked external account (e.g. `"alice@github"`).
     #[serde(default)]
     pub external_account_label: Option<String>,
+}
+
+impl std::fmt::Debug for UpsertProfileMcpConnectionRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UpsertProfileMcpConnectionRequest")
+            .field("access_token", &"[REDACTED]")
+            .field(
+                "refresh_token",
+                &self.refresh_token.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("token_url", &self.token_url)
+            .field("client_id", &self.client_id)
+            .field(
+                "client_secret",
+                &self.client_secret.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("expires_at", &self.expires_at)
+            .field("external_account_label", &self.external_account_label)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]

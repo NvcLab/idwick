@@ -1678,4 +1678,42 @@ async fn mcp_gateway_per_user_and_per_tool_rate_limits() {
 
     let metrics_text = harness.state.metrics.render_text().unwrap();
     assert!(metrics_text.contains(r#"idwick_mcp_tool_calls_total{status="rate_limited"} 2"#));
+
+    // resources/read and prompts/get must also enforce the per-user rate limit (429 + -32003).
+    let resource_limited = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/mcp")
+                .header(AUTHORIZATION, format!("Bearer {jwt}"))
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    r#"{"jsonrpc":"2.0","id":5,"method":"resources/read","params":{"uri":"rl::file:///README.md"}}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resource_limited.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(resource_limited.headers().contains_key("retry-after"));
+    assert_eq!(read_json(resource_limited).await["error"]["code"], -32003);
+
+    let prompt_limited = app
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/mcp")
+                .header(AUTHORIZATION, format!("Bearer {jwt}"))
+                .header(CONTENT_TYPE, "application/json")
+                .body(Body::from(
+                    r#"{"jsonrpc":"2.0","id":6,"method":"prompts/get","params":{"name":"rl__summarize"}}"#,
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(prompt_limited.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert!(prompt_limited.headers().contains_key("retry-after"));
+    assert_eq!(read_json(prompt_limited).await["error"]["code"], -32003);
 }

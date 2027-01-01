@@ -9,7 +9,9 @@
 use axum::Json;
 use axum::extract::rejection::{JsonRejection, PathRejection};
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::header::{CACHE_CONTROL, PRAGMA};
+use axum::http::{HeaderMap, HeaderValue, StatusCode};
+use axum::response::{IntoResponse, Response};
 use idwick_core::domain::{
     AuditLogEntry, PAT_TOKEN_PREFIX, PersonalAccessToken, available_pat_scopes,
     format_pat_display_prefix, validate_pat_name, validate_requested_pat_scopes,
@@ -120,11 +122,20 @@ pub struct CreatePersonalAccessTokenRequest {
 }
 
 /// Response body for `POST /api/v1/profile/tokens` (returns `plaintext_token` ONCE).
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
 pub struct CreatePersonalAccessTokenResponse {
     pub token: PersonalAccessTokenDto,
     /// Full `idw_pat_<...>` secret returned ONCE upon creation and never stored in plaintext.
     pub plaintext_token: String,
+}
+
+impl std::fmt::Debug for CreatePersonalAccessTokenResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CreatePersonalAccessTokenResponse")
+            .field("token", &self.token)
+            .field("plaintext_token", &"[REDACTED]")
+            .finish()
+    }
 }
 
 /// Response body for `DELETE /api/v1/profile/tokens/{id}` and
@@ -252,7 +263,7 @@ pub async fn create_profile_token(
     OptionalPeerIp(peer_ip): OptionalPeerIp,
     headers: HeaderMap,
     payload: Result<Json<CreatePersonalAccessTokenRequest>, JsonRejection>,
-) -> Result<(StatusCode, Json<CreatePersonalAccessTokenResponse>), ApiProblem> {
+) -> Result<Response, ApiProblem> {
     verify_csrf(&state, &headers)?;
     reject_if_impersonated(&auth.session)?;
 
@@ -373,13 +384,21 @@ pub async fn create_profile_token(
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
 
-    Ok((
+    let mut response = (
         StatusCode::CREATED,
         Json(CreatePersonalAccessTokenResponse {
             token: PersonalAccessTokenDto::from_domain(&pat, now, None),
             plaintext_token,
         }),
-    ))
+    )
+        .into_response();
+    response
+        .headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+        .headers_mut()
+        .insert(PRAGMA, HeaderValue::from_static("no-cache"));
+    Ok(response)
 }
 
 /// Revokes a single Personal Access Token owned by the authenticated user.

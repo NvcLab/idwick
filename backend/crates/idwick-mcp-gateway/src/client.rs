@@ -82,9 +82,10 @@ impl UpstreamMcpClient {
             let name = HeaderName::from_bytes(header_name.as_bytes()).map_err(|_| {
                 McpGatewayError::Credentials("invalid upstream auth header name".into())
             })?;
-            let value = HeaderValue::from_str(header_value.expose_secret()).map_err(|_| {
+            let mut value = HeaderValue::from_str(header_value.expose_secret()).map_err(|_| {
                 McpGatewayError::Credentials("invalid upstream auth header value".into())
             })?;
+            value.set_sensitive(true);
             req = req.header(name, value);
         }
 
@@ -210,6 +211,12 @@ impl UpstreamMcpClient {
                 "OAuth token refresh endpoint returned HTTP {}",
                 status.as_u16()
             )));
+        }
+
+        if let Some(content_len) = response.content_length()
+            && usize::try_from(content_len).map_or(true, |len| len > self.max_response_bytes)
+        {
+            return Err(McpGatewayError::ResponseTooLarge(self.max_response_bytes));
         }
 
         let mut body = Vec::new();

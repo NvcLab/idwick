@@ -81,7 +81,7 @@ pub struct AdminMcpServersListResponse {
     pub items: Vec<AdminMcpServerDto>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
 pub struct CreateAdminMcpServerRequest {
     pub slug: String,
     pub name: String,
@@ -110,7 +110,32 @@ pub struct CreateAdminMcpServerRequest {
     pub denied_tools: Option<Vec<String>>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+impl std::fmt::Debug for CreateAdminMcpServerRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CreateAdminMcpServerRequest")
+            .field("slug", &self.slug)
+            .field("name", &self.name)
+            .field("upstream_url", &self.upstream_url)
+            .field("auth_type", &self.auth_type)
+            .field(
+                "bearer_token",
+                &self.bearer_token.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("header_name", &self.header_name)
+            .field(
+                "header_value",
+                &self.header_value.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("enabled", &self.enabled)
+            .field("timeout_secs", &self.timeout_secs)
+            .field("allowed_roles", &self.allowed_roles)
+            .field("allowed_tools", &self.allowed_tools)
+            .field("denied_tools", &self.denied_tools)
+            .finish()
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize, ToSchema)]
 pub struct UpdateAdminMcpServerRequest {
     #[serde(default)]
     pub slug: Option<String>,
@@ -138,6 +163,32 @@ pub struct UpdateAdminMcpServerRequest {
     pub allowed_tools: Option<Vec<String>>,
     #[serde(default)]
     pub denied_tools: Option<Vec<String>>,
+}
+
+impl std::fmt::Debug for UpdateAdminMcpServerRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UpdateAdminMcpServerRequest")
+            .field("slug", &self.slug)
+            .field("name", &self.name)
+            .field("upstream_url", &self.upstream_url)
+            .field("auth_type", &self.auth_type)
+            .field(
+                "bearer_token",
+                &self.bearer_token.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("header_name", &self.header_name)
+            .field(
+                "header_value",
+                &self.header_value.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("clear_credentials", &self.clear_credentials)
+            .field("enabled", &self.enabled)
+            .field("timeout_secs", &self.timeout_secs)
+            .field("allowed_roles", &self.allowed_roles)
+            .field("allowed_tools", &self.allowed_tools)
+            .field("denied_tools", &self.denied_tools)
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]

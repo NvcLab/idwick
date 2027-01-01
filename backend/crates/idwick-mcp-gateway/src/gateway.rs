@@ -613,38 +613,67 @@ impl McpGatewayService {
         McpHandleOutcome::ok_response(JsonRpcResponse::ok(id, json!({ "tools": aggregated })))
     }
 
+    /// Returns a client-safe error description without exposing internal storage or KEK details.
+    fn client_safe_error_message(err: &McpGatewayError) -> String {
+        match err {
+            McpGatewayError::Storage(_) => {
+                "internal storage error while processing MCP request".to_owned()
+            }
+            McpGatewayError::Credentials(msg)
+                if msg.starts_with("decryption failed")
+                    || msg.starts_with("encryption failed")
+                    || msg.starts_with("corrupted ") =>
+            {
+                "upstream MCP server credentials could not be decrypted".to_owned()
+            }
+            other => other.to_string(),
+        }
+    }
+
+    async fn check_user_rate_limit(&self, caller: &McpCallerContext) -> Option<u64> {
+        if self.config.user_rate_limit_per_minute == 0 {
+            return None;
+        }
+        let now = self.clock.now();
+        let window = Duration::from_secs(60);
+        let user_key = format!("mcp_gw:rl:user:{}", caller.user_id);
+        match self
+            .cache
+            .check_rate_limit(
+                &user_key,
+                u64::from(self.config.user_rate_limit_per_minute),
+                window,
+                now,
+            )
+            .await
+        {
+            Ok(outcome) if !outcome.allowed => Some(outcome.reset_after_secs.max(1)),
+            Ok(_) => None,
+            Err(err) => {
+                tracing::warn!(error = %err, "MCP per-user rate-limit check failed");
+                None
+            }
+        }
+    }
+
     async fn check_tool_rate_limits(
         &self,
         caller: &McpCallerContext,
         server_slug: &str,
         raw_tool_name: &str,
     ) -> Option<u64> {
-        let now = self.clock.now();
-        let window = Duration::from_secs(60);
-
-        if self.config.user_rate_limit_per_minute > 0 {
-            let user_key = format!("mcp_gw:rl:user:{}", caller.user_id);
-            if let Ok(outcome) = self
-                .cache
-                .check_rate_limit(
-                    &user_key,
-                    u64::from(self.config.user_rate_limit_per_minute),
-                    window,
-                    now,
-                )
-                .await
-                && !outcome.allowed
-            {
-                return Some(outcome.reset_after_secs.max(1));
-            }
+        if let Some(retry_after) = self.check_user_rate_limit(caller).await {
+            return Some(retry_after);
         }
 
         if self.config.tool_rate_limit_per_minute > 0 {
+            let now = self.clock.now();
+            let window = Duration::from_secs(60);
             let tool_key = format!(
                 "mcp_gw:rl:tool:{}:{server_slug}:{raw_tool_name}",
                 caller.user_id
             );
-            if let Ok(outcome) = self
+            match self
                 .cache
                 .check_rate_limit(
                     &tool_key,
@@ -653,9 +682,12 @@ impl McpGatewayService {
                     now,
                 )
                 .await
-                && !outcome.allowed
             {
-                return Some(outcome.reset_after_secs.max(1));
+                Ok(outcome) if !outcome.allowed => return Some(outcome.reset_after_secs.max(1)),
+                Ok(_) => {}
+                Err(err) => {
+                    tracing::warn!(error = %err, slug = %server_slug, "MCP per-tool rate-limit check failed");
+                }
             }
         }
 
@@ -806,7 +838,11 @@ impl McpGatewayService {
                     )
                 };
                 return McpHandleOutcome {
-                    response: Some(JsonRpcResponse::err(id, rpc_code, err.to_string())),
+                    response: Some(JsonRpcResponse::err(
+                        id,
+                        rpc_code,
+                        Self::client_safe_error_message(&err),
+                    )),
                     http_status: None,
                     retry_after_secs: None,
                     tool_call_audit: Some(McpToolCallAudit {
@@ -859,7 +895,7 @@ impl McpGatewayService {
                     response: Some(JsonRpcResponse::err(
                         id,
                         JSONRPC_UPSTREAM_ERROR,
-                        err.to_string(),
+                        Self::client_safe_error_message(&err),
                     )),
                     http_status: None,
                     retry_after_secs: None,
@@ -986,6 +1022,23 @@ impl McpGatewayService {
             ));
         }
 
+        if let Some(retry_after) = self.check_user_rate_limit(caller).await {
+            return McpHandleOutcome {
+                response: Some(JsonRpcResponse::err_with_data(
+                    id,
+                    JSONRPC_RATE_LIMITED,
+                    "MCP rate limit exceeded",
+                    json!({
+                        "error": "rate_limited",
+                        "retry_after_secs": retry_after,
+                    }),
+                )),
+                http_status: Some(429),
+                retry_after_secs: Some(retry_after),
+                tool_call_audit: None,
+            };
+        }
+
         if let Some(obj) = params.as_object_mut() {
             obj.insert("uri".to_owned(), Value::String(raw_uri.to_owned()));
         }
@@ -993,10 +1046,11 @@ impl McpGatewayService {
         let auth_header = match self.resolve_auth_header(&server, Some(caller)).await {
             Ok(hdr) => hdr,
             Err(err) => {
+                tracing::warn!(slug = %server.slug, error = %err, "failed to resolve MCP upstream credentials for resources/read");
                 return McpHandleOutcome::ok_response(JsonRpcResponse::err(
                     id,
                     JSONRPC_ACCESS_DENIED,
-                    err.to_string(),
+                    Self::client_safe_error_message(&err),
                 ));
             }
         };
@@ -1010,11 +1064,14 @@ impl McpGatewayService {
             Err(McpGatewayError::UpstreamRpcError { code, message }) => {
                 McpHandleOutcome::ok_response(JsonRpcResponse::err(id, code, message))
             }
-            Err(err) => McpHandleOutcome::ok_response(JsonRpcResponse::err(
-                id,
-                JSONRPC_UPSTREAM_ERROR,
-                err.to_string(),
-            )),
+            Err(err) => {
+                tracing::warn!(slug = %server.slug, error = %err, "upstream resources/read failed");
+                McpHandleOutcome::ok_response(JsonRpcResponse::err(
+                    id,
+                    JSONRPC_UPSTREAM_ERROR,
+                    Self::client_safe_error_message(&err),
+                ))
+            }
         }
     }
 
@@ -1127,6 +1184,23 @@ impl McpGatewayService {
             ));
         }
 
+        if let Some(retry_after) = self.check_user_rate_limit(caller).await {
+            return McpHandleOutcome {
+                response: Some(JsonRpcResponse::err_with_data(
+                    id,
+                    JSONRPC_RATE_LIMITED,
+                    "MCP rate limit exceeded",
+                    json!({
+                        "error": "rate_limited",
+                        "retry_after_secs": retry_after,
+                    }),
+                )),
+                http_status: Some(429),
+                retry_after_secs: Some(retry_after),
+                tool_call_audit: None,
+            };
+        }
+
         if let Some(obj) = params.as_object_mut() {
             obj.insert("name".to_owned(), Value::String(raw_name.to_owned()));
         }
@@ -1134,10 +1208,11 @@ impl McpGatewayService {
         let auth_header = match self.resolve_auth_header(&server, Some(caller)).await {
             Ok(hdr) => hdr,
             Err(err) => {
+                tracing::warn!(slug = %server.slug, error = %err, "failed to resolve MCP upstream credentials for prompts/get");
                 return McpHandleOutcome::ok_response(JsonRpcResponse::err(
                     id,
                     JSONRPC_ACCESS_DENIED,
-                    err.to_string(),
+                    Self::client_safe_error_message(&err),
                 ));
             }
         };
@@ -1151,11 +1226,46 @@ impl McpGatewayService {
             Err(McpGatewayError::UpstreamRpcError { code, message }) => {
                 McpHandleOutcome::ok_response(JsonRpcResponse::err(id, code, message))
             }
-            Err(err) => McpHandleOutcome::ok_response(JsonRpcResponse::err(
-                id,
-                JSONRPC_UPSTREAM_ERROR,
-                err.to_string(),
-            )),
+            Err(err) => {
+                tracing::warn!(slug = %server.slug, error = %err, "upstream prompts/get failed");
+                McpHandleOutcome::ok_response(JsonRpcResponse::err(
+                    id,
+                    JSONRPC_UPSTREAM_ERROR,
+                    Self::client_safe_error_message(&err),
+                ))
+            }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use idwick_core::CoreError;
+
+    use super::*;
+
+    #[test]
+    fn client_safe_error_message_sanitizes_internal_storage_and_vault_errors() {
+        let storage_err = McpGatewayError::Storage(CoreError::Storage(
+            "postgres connection refused at 10.0.0.5:5432".into(),
+        ));
+        let sanitized_storage = McpGatewayService::client_safe_error_message(&storage_err);
+        assert!(!sanitized_storage.contains("postgres"));
+        assert!(!sanitized_storage.contains("10.0.0.5"));
+
+        let decrypt_err = McpGatewayError::Credentials(
+            "decryption failed: AEAD tag mismatch for kek_version=2".into(),
+        );
+        let sanitized_decrypt = McpGatewayService::client_safe_error_message(&decrypt_err);
+        assert!(!sanitized_decrypt.contains("AEAD"));
+        assert!(!sanitized_decrypt.contains("kek_version"));
+
+        let user_oauth_err = McpGatewayError::Credentials(
+            "no delegated OAuth connection configured for this MCP server".into(),
+        );
+        assert_eq!(
+            McpGatewayService::client_safe_error_message(&user_oauth_err),
+            "credential vault error: no delegated OAuth connection configured for this MCP server"
+        );
     }
 }
