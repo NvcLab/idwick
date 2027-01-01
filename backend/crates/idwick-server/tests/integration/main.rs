@@ -18,7 +18,6 @@ mod geoip_security;
 mod health_endpoints;
 mod jwks_endpoint;
 mod mcp_dcr_security;
-mod mcp_gateway_security;
 #[cfg(all(feature = "provider-password", feature = "provider-webauthn"))]
 mod mfa_security;
 mod observability;

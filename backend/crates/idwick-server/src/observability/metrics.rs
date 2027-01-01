@@ -21,13 +21,12 @@ use idwick_core::CoreError;
 use idwick_core::events::{DomainEvent, EventBus};
 use idwick_crypto::JwksCacheStats;
 use prometheus_client::encoding::text::encode;
-use prometheus_client::encoding::{EncodeLabelSet, EncodeLabelValue, LabelValueEncoder};
+use prometheus_client::encoding::{EncodeLabelSet, EncodeLabelValue};
 use prometheus_client::metrics::counter::Counter;
 use prometheus_client::metrics::family::Family;
 use prometheus_client::metrics::gauge::Gauge;
 use prometheus_client::metrics::histogram::{Histogram, exponential_buckets};
 use prometheus_client::registry::Registry;
-use std::fmt::Write as _;
 
 use crate::state::AppState;
 
@@ -205,64 +204,6 @@ struct OutboxDeliveryLabels {
     status: OutboxDeliveryStatusLabel,
 }
 
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
-pub enum McpToolCallStatusLabel {
-    Ok,
-    Denied,
-    RateLimited,
-    StepUpRequired,
-    UpstreamError,
-}
-
-impl EncodeLabelValue for McpToolCallStatusLabel {
-    fn encode(&self, encoder: &mut LabelValueEncoder) -> Result<(), std::fmt::Error> {
-        let s = match self {
-            Self::Ok => "ok",
-            Self::Denied => "denied",
-            Self::RateLimited => "rate_limited",
-            Self::StepUpRequired => "step_up_required",
-            Self::UpstreamError => "upstream_error",
-        };
-        encoder.write_str(s)
-    }
-}
-
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
-struct McpToolCallLabels {
-    status: McpToolCallStatusLabel,
-}
-
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
-pub enum McpUpstreamErrorReasonLabel {
-    Timeout,
-    Transport,
-    SsrfBlocked,
-    ResponseTooLarge,
-    InvalidResponse,
-    RpcError,
-    Credentials,
-}
-
-impl EncodeLabelValue for McpUpstreamErrorReasonLabel {
-    fn encode(&self, encoder: &mut LabelValueEncoder) -> Result<(), std::fmt::Error> {
-        let s = match self {
-            Self::Timeout => "timeout",
-            Self::Transport => "transport",
-            Self::SsrfBlocked => "ssrf_blocked",
-            Self::ResponseTooLarge => "response_too_large",
-            Self::InvalidResponse => "invalid_response",
-            Self::RpcError => "rpc_error",
-            Self::Credentials => "credentials",
-        };
-        encoder.write_str(s)
-    }
-}
-
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq, EncodeLabelSet)]
-struct McpUpstreamErrorLabels {
-    reason: McpUpstreamErrorReasonLabel,
-}
-
 /// Isolated Prometheus metrics registry and typed instruments for an `idwick-server` instance.
 pub struct Metrics {
     registry: Registry,
@@ -277,8 +218,6 @@ pub struct Metrics {
     dependency_healthy: Family<DependencyHealthLabels, Gauge>,
     outbox_deliveries: Family<OutboxDeliveryLabels, Counter>,
     outbox_queue_depth: Gauge,
-    mcp_tool_calls: Family<McpToolCallLabels, Counter>,
-    mcp_upstream_errors: Family<McpUpstreamErrorLabels, Counter>,
     last_jwks_hits: AtomicU64,
     last_jwks_reloads: AtomicU64,
 }
@@ -374,20 +313,6 @@ impl Metrics {
             outbox_queue_depth.clone(),
         );
 
-        let mcp_tool_calls = Family::<McpToolCallLabels, Counter>::default();
-        registry.register(
-            "idwick_mcp_tool_calls",
-            "Total Unified MCP Gateway tools/call invocations by bounded outcome status (zero PII)",
-            mcp_tool_calls.clone(),
-        );
-
-        let mcp_upstream_errors = Family::<McpUpstreamErrorLabels, Counter>::default();
-        registry.register(
-            "idwick_mcp_upstream_errors",
-            "Total Unified MCP Gateway upstream errors by bounded reason category (zero PII)",
-            mcp_upstream_errors.clone(),
-        );
-
         Self {
             registry,
             http_requests,
@@ -401,8 +326,6 @@ impl Metrics {
             dependency_healthy,
             outbox_deliveries,
             outbox_queue_depth,
-            mcp_tool_calls,
-            mcp_upstream_errors,
             last_jwks_hits: AtomicU64::new(0),
             last_jwks_reloads: AtomicU64::new(0),
         }
@@ -478,18 +401,6 @@ impl Metrics {
         self.dependency_healthy
             .get_or_create(&DependencyHealthLabels { dependency })
             .set(i64::from(healthy));
-    }
-
-    pub fn record_mcp_tool_call(&self, status: McpToolCallStatusLabel) {
-        self.mcp_tool_calls
-            .get_or_create(&McpToolCallLabels { status })
-            .inc();
-    }
-
-    pub fn record_mcp_upstream_error(&self, reason: McpUpstreamErrorReasonLabel) {
-        self.mcp_upstream_errors
-            .get_or_create(&McpUpstreamErrorLabels { reason })
-            .inc();
     }
 
     /// Synchronizes cumulative JWKS cache counters from `KeyManager` without double-counting.

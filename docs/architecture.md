@@ -41,8 +41,6 @@ idwick/
 │       ├── idwick-oidc/              # Pure OIDC Provider domain service (depends only on idwick-core + idwick-crypto)
 │       │   └── src/                  # Discovery, JWKS, Authorize, Token, Refresh Reuse Detection, UserInfo, Revoke
 │       │
-│       ├── idwick-mcp-gateway/       # Optional Unified MCP Gateway (POST /mcp Streamable HTTP proxy, RBAC, bundles)
-│       │
 │       ├── idwick-providers/         # Pluggable authentication providers (Cargo features + runtime registry)
 │       │   └── src/
 │       │       ├── registry.rs       # ProviderRegistry (config-driven enable/disable)

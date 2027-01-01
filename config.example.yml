@@ -351,19 +351,6 @@ mcp:
   # Expose GET /.well-known/oauth-protected-resource (RFC 9728) for idwick's own resource surface.
   protected_resource_metadata_enabled: true
 
-# Optional Unified MCP Gateway (Streamable HTTP JSON-RPC 2.0 proxy at POST /mcp).
-# Disabled by default so headless IdP deployments incur zero overhead.
-mcp_gateway:
-  # Enable POST /mcp Streamable HTTP gateway (overridden by MCP_GATEWAY_ENABLED).
-  enabled: false
-  # Enforce https:// and block loopback/RFC1918/link-local/metadata IPs by default.
-  # Set true only for internal/local lab upstreams (overridden by MCP_GATEWAY_ALLOW_PRIVATE_UPSTREAMS).
-  allow_private_upstreams: false
-  # Default per-upstream request timeout in seconds (1..=120, default: 30).
-  default_timeout_secs: 30
-  # Maximum response body size accepted from an upstream MCP server in bytes (65536..=16777216, default: 2 MiB).
-  max_response_bytes: 2097152
-
 # Outbound HTTP SSRF protection & PostgreSQL Outbox dispatcher settings
 # (used for OIDC Back-Channel Logout, signed HMAC-SHA256 Webhooks, and Audit Export).
 outbound:

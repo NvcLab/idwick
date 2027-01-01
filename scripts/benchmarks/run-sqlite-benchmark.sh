@@ -145,9 +145,6 @@ mcp:
   dcr_mode: "disabled"
   protected_resource_metadata_enabled: true
 
-mcp_gateway:
-  enabled: true
-
 observability:
   log_level: "warn"
   log_format: "json"

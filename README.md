@@ -58,11 +58,10 @@ Use it as a lightweight replacement for Keycloak/Authentik, a headless OAuth 2.1
   <img src="assets/architecture-light.svg" alt="idwick architecture: browser, mobile, backend SDKs, and homelab proxies connect to idwick-server (Axum) over OIDC, REST, ForwardAuth, and real-time SSE; core crates handle OIDC 1.0, pluggable auth providers, and Ed25519/AES-256-GCM crypto, backed by PostgreSQL 16+ or single-file SQLite WAL, Valkey 9 or MemoryCache, async Outbox delivery, and optional offline MaxMind GeoIP." width="100%" />
 </picture>
 
-idwick is a 7-crate hexagonal Rust Cargo workspace (see [`docs/architecture.md`](docs/architecture.md)):
+idwick is a 6-crate hexagonal Rust Cargo workspace (see [`docs/architecture.md`](docs/architecture.md)):
 
 - `idwick-core`: domain types, UUIDv7 IDs, repository/cache/cipher ports, `UnitOfWork`, `ClaimsEnricher`, `AuthPolicy` (no I/O).
 - `idwick-crypto`: `EdDSA` (`Ed25519`) JWT/JWKS, versioned `AES-256-GCM` KEK cipher, key rotation (`active` -> `verify_only` -> `retired`).
-- `idwick-mcp-gateway`: optional Unified MCP Gateway (`POST /mcp` Streamable HTTP proxy), upstream credential vault, SSRF defense, tool-level RBAC, Access Bundles, and per-user OAuth connectors.
 - `idwick-storage`: PostgreSQL 16+ (`sqlx`), embedded SQLite WAL (`sqlx` with bundled `libsqlite3-sys`), Valkey 9 (`redis-rs`), and in-memory adapters; transactional client sync and retention cleanup.
 - `idwick-oidc`: OIDC Discovery, `/oauth/authorize`, `/oauth/token`, `/oauth/userinfo`, `/oauth/revoke`, and `/oauth/logout` (RP-Initiated Logout).
 - `idwick-providers`: `IdentityProvider` registry for Google, GitHub, Discord, Apple, custom OIDC, multi-bot Telegram Auth, Passkeys/WebAuthn, SMTP Email (Magic Links, OTP), optional `Argon2id` passwords with HIBP checks, and 2FA.
@@ -122,7 +121,7 @@ See the [Windows Quickstart & Local Testing Guide](docs/windows-quickstart.md) f
 - **Current stable release:** [`v1.0.0`](https://github.com/NvcLab/idwick/releases/tag/v1.0.0) (SemVer `v1.x` compatibility guarantees).
 - **Documentation:** [docs.nvclab.com](https://docs.nvclab.com/idwick/1.0.0/overview/), [`docs/architecture.md`](docs/architecture.md), [`docs/headless-api.md`](docs/headless-api.md), [`docs/operations.md`](docs/operations.md), [`docs/production-hardening.md`](docs/production-hardening.md), [`docs/windows-quickstart.md`](docs/windows-quickstart.md), [`docs/upgrading.md`](docs/upgrading.md), and [`docs/benchmarks.md`](docs/benchmarks.md).
 - **Full milestone history & community ideas:** see [`docs/roadmap.md`](docs/roadmap.md), [GitHub Discussions → Ideas](https://github.com/NvcLab/idwick/discussions/categories/ideas), and [GitHub Milestones](https://github.com/NvcLab/idwick/milestones).
-- **MCP Gateway spin-out:** MCP OAuth 2.1 Identity Provider support (RFC 8707/9728, PAR, Guarded DCR, PATs) stays core to `idwick`; the Unified MCP Gateway proxy (`idwick-mcp-gateway`) is planned to spin out into a standalone OIDC-agnostic project (`NvcLab/mcpwick`).
+- **Standalone MCP Gateway:** MCP OAuth 2.1 Identity Provider support (RFC 8707/9728, PAR, Guarded DCR, PATs) stays core to `idwick` so any external resource server or tool can integrate via standard OAuth 2.1; the standalone personal MCP Gateway lives in [`NvcLab/mcpwick`](https://github.com/NvcLab/mcpwick).
 
 ---
 

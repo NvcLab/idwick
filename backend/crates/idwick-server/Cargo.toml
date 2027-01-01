@@ -72,7 +72,6 @@ futures-util.workspace = true
 governor.workspace = true
 idwick-core.workspace = true
 idwick-crypto.workspace = true
-idwick-mcp-gateway.workspace = true
 idwick-oidc.workspace = true
 idwick-providers = { workspace = true, default-features = false }
 idwick-storage = { workspace = true, default-features = false, features = ["postgres"] }

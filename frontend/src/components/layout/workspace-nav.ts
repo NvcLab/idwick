@@ -1,7 +1,6 @@
 import {
   Activity,
   AppWindow,
-  Blocks,
   Bot,
   Database,
   FlaskConical,
@@ -24,7 +23,6 @@ export type AccountSectionId =
   | 'overview'
   | 'details'
   | 'connections'
-  | 'mcp'
   | 'security'
   | 'sessions'
   | 'activity'
@@ -36,7 +34,6 @@ export type AdminSectionId =
   | 'invites'
   | 'clients'
   | 'tester'
-  | 'mcp'
   | 'webhooks'
   | 'email'
   | 'telegram-bots'
@@ -72,13 +69,6 @@ export const ACCOUNT_NAV_ITEMS: readonly PortalNavItem<AccountSectionId>[] = [
     to: '/profile/connections',
     labelKey: 'profile.sections.accounts',
     icon: Link2,
-    group: 'account',
-  },
-  {
-    id: 'mcp',
-    to: '/profile/mcp',
-    labelKey: 'profile.sections.mcp',
-    icon: Blocks,
     group: 'account',
   },
   {
@@ -149,13 +139,6 @@ export const ADMIN_CONSOLE_NAV_ITEMS: readonly PortalNavItem<AdminSectionId>[] =
     devOnly: true,
   },
   {
-    id: 'mcp',
-    to: '/admin/mcp',
-    labelKey: 'admin.tabs.mcpGateway',
-    icon: Blocks,
-    group: 'integrations',
-  },
-  {
     id: 'webhooks',
     to: '/admin/webhooks',
     labelKey: 'admin.tabs.webhooks',
@@ -195,7 +178,6 @@ export const ADMIN_CONSOLE_NAV_ITEMS: readonly PortalNavItem<AdminSectionId>[] =
 export function getActiveAccountSection(pathname: string): AccountSectionId {
   if (pathname.startsWith('/profile/details')) return 'details'
   if (pathname.startsWith('/profile/connections')) return 'connections'
-  if (pathname.startsWith('/profile/mcp')) return 'mcp'
   if (pathname.startsWith('/profile/security')) return 'security'
   if (pathname.startsWith('/profile/sessions')) return 'sessions'
   if (pathname.startsWith('/profile/activity')) return 'activity'
@@ -208,7 +190,6 @@ export function getActiveAdminSection(pathname: string): AdminSectionId {
   if (pathname.startsWith('/admin/invites')) return 'invites'
   if (pathname.startsWith('/admin/clients')) return 'clients'
   if (pathname.startsWith('/admin/tester')) return 'tester'
-  if (pathname.startsWith('/admin/mcp')) return 'mcp'
   if (pathname.startsWith('/admin/webhooks')) return 'webhooks'
   if (pathname.startsWith('/admin/email')) return 'email'
   if (pathname.startsWith('/admin/telegram-bots')) return 'telegram-bots'

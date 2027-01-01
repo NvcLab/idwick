@@ -69,7 +69,6 @@ pub async fn get_capabilities(
         available_scopes,
         mcp_dcr_mode: mcp_dcr_mode.as_str().to_owned(),
         mcp_protected_resource_metadata_enabled,
-        mcp_gateway_enabled: runtime.mcp_gateway.enabled,
         geoip_enabled: state.geoip.metadata().is_some(),
         passkeys_enabled: runtime.webauthn.enabled,
         totp_enabled: true,
