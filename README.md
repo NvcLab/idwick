@@ -14,15 +14,30 @@
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/backend-Rust%20%28Axum%29-000000.svg?logo=rust" alt="Rust (Axum)" /></a>
 </p>
 
-**idwick** is a self-hosted **OpenID Connect (OIDC) Identity Provider** and user account portal written in **Rust**. It runs in ~18 MB RSS (~3–6 MB container working set), needs no Node.js runtime in production, and sends no telemetry.
+**idwick** is a self-hosted **OpenID Connect (OIDC) 1.0 & OAuth 2.1 Identity Provider** written in **Rust**. It runs in **~18 MB RAM** (59k req/s on local SQLite WAL), needs no Node.js or JVM runtime in production, and sends zero telemetry.
 
 - **Live demo:** [id.nvclab.com](https://id.nvclab.com) (running the latest build in production)
+- **Full documentation:** [docs.nvclab.com/idwick](https://docs.nvclab.com/idwick/1.0.0/overview/)
 
-Use it as a headless API behind your own frontend (`SERVE_UI=false`), serve the built-in React UI from the same binary (`SERVE_UI=true`), or put it in front of homelab and internal apps with Caddy, Nginx, or Traefik `forward_auth`.
+Use it as a lightweight replacement for Keycloak/Authentik, a headless OAuth 2.1 / MCP Identity Provider behind your own frontend (`SERVE_UI=false`), an all-in-one binary with built-in React UI (`SERVE_UI=true`), or a reverse-proxy `forward_auth` portal for Caddy, Nginx, and Traefik.
 
 > [!NOTE]
 > ### Stable release: `v1.0.0`
-> **idwick `v1.0.0`** is production-ready under SemVer `v1.x` stability guarantees. See the [Upgrading & Migration Guide](docs/upgrading.md), [Production Hardening Checklist](docs/production-hardening.md), [Headless API Guide](docs/headless-api.md), and [Benchmarks](docs/benchmarks.md) before deploying.
+> **idwick `v1.0.0`** is production-ready under SemVer `v1.x` stability guarantees, with automated security backports across the latest 3 minor lines. See the [Upgrading & Migration Guide](docs/upgrading.md), [Production Hardening Checklist](docs/production-hardening.md), [Headless API Guide](docs/headless-api.md), and [Benchmarks](docs/benchmarks.md).
+
+---
+
+## Why idwick?
+
+| Capability | **idwick** | Keycloak | Authentik | Pocket ID |
+| :--- | :---: | :---: | :---: | :---: |
+| **Runtime & Idle RAM** | Rust (~18–28 MB) | Java (~600–1200 MB) | Python/Go (~500–900 MB) | Go (~30–50 MB) |
+| **Zero-dependency SQLite WAL mode** | Yes (1 container / 1 binary) | No | No | Yes |
+| **OIDC 1.0 + OAuth 2.1 (PAR, PKCE S256, M2M)** | Yes | Yes | Yes | Basic OIDC |
+| **Passkeys + 2FA + Passwords + OAuth + Telegram** | Yes | Partial (no Telegram) | Partial (no Telegram) | Passkeys only |
+| **Reverse-proxy ForwardAuth + App Presets** | Yes (8 built-in presets) | No | Yes | No |
+| **MCP OAuth 2.1 (RFC 8707/9728, DCR, PATs)** | Yes | Partial | No | No |
+| **Headless OpenAPI 3.1 + TS/Python/Rust SDKs** | Yes | Admin API only | Partial | No |
 
 ---
 
@@ -106,7 +121,8 @@ See the [Windows Quickstart & Local Testing Guide](docs/windows-quickstart.md) f
 
 - **Current stable release:** [`v1.0.0`](https://github.com/NvcLab/idwick/releases/tag/v1.0.0) (SemVer `v1.x` compatibility guarantees).
 - **Documentation:** [docs.nvclab.com](https://docs.nvclab.com/idwick/1.0.0/overview/), [`docs/architecture.md`](docs/architecture.md), [`docs/headless-api.md`](docs/headless-api.md), [`docs/operations.md`](docs/operations.md), [`docs/production-hardening.md`](docs/production-hardening.md), [`docs/windows-quickstart.md`](docs/windows-quickstart.md), [`docs/upgrading.md`](docs/upgrading.md), and [`docs/benchmarks.md`](docs/benchmarks.md).
-- **Full milestone history & upcoming work:** see [`docs/roadmap.md`](docs/roadmap.md) and [GitHub Milestones](https://github.com/NvcLab/idwick/milestones).
+- **Full milestone history & community ideas:** see [`docs/roadmap.md`](docs/roadmap.md), [GitHub Discussions → Ideas](https://github.com/NvcLab/idwick/discussions/categories/ideas), and [GitHub Milestones](https://github.com/NvcLab/idwick/milestones).
+- **MCP Gateway spin-out:** MCP OAuth 2.1 Identity Provider support (RFC 8707/9728, PAR, Guarded DCR, PATs) stays core to `idwick`; the Unified MCP Gateway proxy (`idwick-mcp-gateway`) is planned to spin out into a standalone OIDC-agnostic project (`NvcLab/mcpwick`).
 
 ---
 

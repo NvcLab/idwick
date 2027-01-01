@@ -76,13 +76,12 @@
 - [x] Production dogfooding complete; green `CodeQL`, `cargo-audit`, `cargo-deny`, and security regression suite.
 - [x] Complete self-hosting, headless API, production hardening, and upgrade docs, published RAM/RPS benchmarks, and removal of the `v0.x` WIP notice.
 
-## `v1.0.1` — Authorized Apps & Live Branding (planned next)
+## `v1.1+` & Community Ideas
 
-- [ ] Self-service Authorized Apps view in `/profile` (list & revoke granted OAuth clients and refresh-token families).
-- [ ] Live Admin branding overrides (logo, primary color, theme, and localized copy without container restart).
+Future features and security/architecture proposals are tracked and voted on in **[GitHub Discussions → Ideas](https://github.com/NvcLab/idwick/discussions/categories/ideas)** (filtered by `idea:module`, `idea:provider`, `idea:security`, `idea:reliability`, `idea:architecture`, `idea:ux`).
 
-## `v2.0+` — Post-1.0 exploration
-
-- Organizations (`organizations` + `org_memberships` + context switching over unified `users`).
-- `DPoP` (RFC 9449), Token Exchange (RFC 8693), Adaptive MFA (`AuthPolicy`), and ABAC / Actions (CEL, Lua, or Wasm via `ClaimsEnricher` + `AuthPolicy`).
-- Live config hot reload (`ArcSwap`), legacy password hash migration (`bcrypt`/`pbkdf2`/`scrypt` -> `Argon2id`), and CLI migrator (Keycloak, Auth0, Authentik).
+Key planned directions:
+- **Standalone MCP Gateway (`NvcLab/mcpwick`):** spin out `idwick-mcp-gateway` into a dedicated, OIDC-agnostic MCP Gateway product (supporting idwick, Auth0, Keycloak, Clerk, Entra ID, etc.), while keeping full MCP OAuth 2.1 Identity Provider support (RFC 8707/9728, PAR, Guarded DCR, PATs) in `idwick`.
+- **Modular Registry Architecture:** `ModuleRegistry` (`trait IdwickModule`), `NotificationRegistry`, `FactorRegistry`, and `PolicyRegistry`.
+- **User & Admin Ergonomics:** Authorized Apps & persistent OAuth consent (`#253`), Live Visual Branding Editor (`#254`), and Optional Idle Re-Auth / Quick 2FA Unlock (`#252`).
+- **Enterprise & Security Hardening:** Organizations, CLI migrators (Keycloak/Authentik/Auth0), Adaptive MFA, DPoP (RFC 9449), CEL policies, External KMS/HSM, Tamper-Evident Audit + SIEM, FAPI 2.0, SCIM 2.0, and optional SAML 2.0.
