@@ -345,7 +345,7 @@ impl McpGatewayService {
         &self,
         caller: &McpCallerContext,
     ) -> Result<(Vec<McpServer>, Vec<McpAccessBundle>), McpGatewayError> {
-        let mut tx = self.storage.begin().await?;
+        let mut tx = self.storage.begin_read().await?;
         let servers = tx.list_mcp_servers().await?;
         let bundles = tx.list_mcp_access_bundles().await?;
         tx.commit().await?;
@@ -360,7 +360,7 @@ impl McpGatewayService {
         &self,
         slug: &str,
     ) -> Result<(Option<McpServer>, Vec<McpAccessBundle>), McpGatewayError> {
-        let mut tx = self.storage.begin().await?;
+        let mut tx = self.storage.begin_read().await?;
         let server = tx.find_mcp_server_by_slug(slug).await?;
         let bundles = tx.list_mcp_access_bundles().await?;
         tx.commit().await?;
@@ -372,7 +372,7 @@ impl McpGatewayService {
         server: &McpServer,
         caller: &McpCallerContext,
     ) -> Result<(String, SecretString), McpGatewayError> {
-        let mut tx = self.storage.begin().await?;
+        let mut tx = self.storage.begin_read().await?;
         let conn = tx
             .find_user_mcp_connection(caller.user_id, server.id)
             .await?;

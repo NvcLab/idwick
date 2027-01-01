@@ -876,6 +876,13 @@ pub trait UnitOfWork:
 #[async_trait]
 pub trait Storage: Send + Sync {
     async fn begin(&self) -> Result<Box<dyn UnitOfWork>, CoreError>;
+    /// Starts a read-only unit of work.
+    ///
+    /// On SQLite WAL this acquires a connection from the concurrent `reader_pool` instead of
+    /// serializing behind the single-writer `BEGIN IMMEDIATE` pool. Default delegates to `begin()`.
+    async fn begin_read(&self) -> Result<Box<dyn UnitOfWork>, CoreError> {
+        self.begin().await
+    }
     /// Read-only pool-level lookup of an active (non-revoked, non-expired) session joined with its user.
     ///
     /// Pool-backed implementations (e.g. PostgreSQL) override this with a single `SELECT ... JOIN`

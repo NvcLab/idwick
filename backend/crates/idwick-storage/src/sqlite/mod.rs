@@ -283,6 +283,15 @@ impl Storage for SqliteStorage {
         Ok(Box::new(SqliteUnitOfWork { tx }))
     }
 
+    async fn begin_read(&self) -> Result<Box<dyn UnitOfWork>, CoreError> {
+        let tx = self
+            .reader_pool
+            .begin()
+            .await
+            .map_err(|err| map_sqlite_error(&err, "begin read-only transaction"))?;
+        Ok(Box::new(SqliteUnitOfWork { tx }))
+    }
+
     async fn find_active_session_with_user(
         &self,
         session_hash: &str,

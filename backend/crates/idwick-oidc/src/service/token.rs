@@ -603,7 +603,7 @@ impl OidcService {
         let client_id = ClientId::new(&auth.client_id)
             .map_err(|_| OidcError::InvalidClient("invalid client_id".into()))?;
 
-        let mut tx = self.storage.begin().await?;
+        let mut tx = self.storage.begin_read().await?;
         let client = tx
             .find_oauth_client(&client_id)
             .await?
