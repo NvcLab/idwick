@@ -2,8 +2,8 @@ apiVersion: v2
 name: idwick
 description: Lightweight, headless-first self-hosted OpenID Connect (OIDC) Identity Provider written in Rust (~18 MB RAM)
 type: application
-version: 1.0.0
-appVersion: "1.0.0"
+version: 1.1.0
+appVersion: "1.1.0"
 home: https://idwick.nvclab.com
 icon: https://raw.githubusercontent.com/NvcLab/idwick/main/assets/logo.png
 keywords:
@@ -38,7 +38,9 @@ annotations:
       url: https://github.com/NvcLab/idwick/blob/main/SECURITY.md
   artifacthub.io/images: |
     - name: idwick
-      image: ghcr.io/nvclab/idwick:v1.0.0
+      image: ghcr.io/nvclab/idwick:v1.1.0
   artifacthub.io/changes: |
+    - kind: added
+      description: Native Windows x86_64 binary with loopback auto-port in --dev mode, 5.9x hot-path throughput optimization via WAL reader pool and discovery ETag cache, and automated 3-minor security backport channels.
     - kind: changed
-      description: Release stable idwick v1.0.0 GA with full upgrading, production hardening, and headless API guides, v1.0 k6 benchmarks, 8-store KEK rotation coverage, and SemVer v1.x stability guarantees.
+      description: Spin out embedded MCP gateway into a standalone companion project while retaining all generic OAuth 2.1 / OIDC standards (RFC 8707, RFC 9728, PAR, Guarded DCR, PAT).
