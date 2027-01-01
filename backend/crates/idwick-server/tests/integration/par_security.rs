@@ -1168,3 +1168,48 @@ fn par_config_ttl_bounds_validation() {
     );
     assert!(base.with_par_config(Duration::seconds(300), true).is_ok());
 }
+
+#[tokio::test]
+async fn par_rejects_oversized_and_control_char_state_nonce_prompt() {
+    let h = make_par_harness(false, 60).await;
+    let app = build_router(h.state.clone());
+    let challenge = compute_pkce_s256_challenge(PKCE_VERIFIER);
+
+    let oversized_state = "s".repeat(1025);
+    let oversized_nonce = "n".repeat(1025);
+    let oversized_prompt = "login ".repeat(30);
+
+    let cases: [(&str, &str); 6] = [
+        ("state", oversized_state.as_str()),
+        ("state", "bad\r\nstate"),
+        ("nonce", oversized_nonce.as_str()),
+        ("nonce", "bad\x00nonce"),
+        ("prompt", oversized_prompt.as_str()),
+        ("prompt", "login\nconsent"),
+    ];
+
+    for (field, value) in cases {
+        let resp = app
+            .clone()
+            .oneshot(form_request(
+                "/oauth/par",
+                &[
+                    ("client_id", PUBLIC_CLIENT_ID),
+                    ("response_type", "code"),
+                    ("redirect_uri", REDIRECT_URI),
+                    ("scope", "openid"),
+                    ("code_challenge", &challenge),
+                    ("code_challenge_method", "S256"),
+                    (field, value),
+                ],
+            ))
+            .await
+            .unwrap();
+        assert_eq!(
+            resp.status(),
+            StatusCode::BAD_REQUEST,
+            "expected 400 for malformed PAR field {field}"
+        );
+        assert_eq!(read_json(resp).await["error"], "invalid_request");
+    }
+}

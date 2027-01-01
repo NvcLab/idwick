@@ -48,5 +48,8 @@
     "oxlint": "^1.97.0",
     "typescript": "^7.1.2",
     "vite": "^8.4.3"
+  },
+  "overrides": {
+    "js-yaml": "^4.3.3"
   }
 }

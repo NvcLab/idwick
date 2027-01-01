@@ -15,6 +15,10 @@ use super::{
     ParResponse,
 };
 
+const MAX_PAR_STATE_LEN: usize = 1024;
+const MAX_PAR_NONCE_LEN: usize = 1024;
+const MAX_PAR_PROMPT_LEN: usize = 128;
+
 impl OidcService {
     /// Handles `POST /oauth/par` (RFC 9126 Pushed Authorization Requests).
     ///
@@ -91,6 +95,28 @@ impl OidcService {
             && (raw_acr.len() > 512 || raw_acr.bytes().any(|b| b.is_ascii_control()))
         {
             return Err(OidcError::InvalidRequest("acr_values is malformed".into()));
+        }
+        if let Some(ref raw_state) = req.state
+            && (raw_state.len() > MAX_PAR_STATE_LEN
+                || raw_state.bytes().any(|b| b.is_ascii_control()))
+        {
+            return Err(OidcError::InvalidRequest(
+                "state exceeds maximum length or contains control characters".into(),
+            ));
+        }
+        if let Some(ref raw_nonce) = req.nonce
+            && (raw_nonce.len() > MAX_PAR_NONCE_LEN
+                || raw_nonce.bytes().any(|b| b.is_ascii_control()))
+        {
+            return Err(OidcError::InvalidRequest(
+                "nonce exceeds maximum length or contains control characters".into(),
+            ));
+        }
+        if let Some(ref raw_prompt) = req.prompt
+            && (raw_prompt.len() > MAX_PAR_PROMPT_LEN
+                || raw_prompt.bytes().any(|b| b.is_ascii_control()))
+        {
+            return Err(OidcError::InvalidRequest("prompt is malformed".into()));
         }
 
         let prompt_tokens: Vec<&str> = req

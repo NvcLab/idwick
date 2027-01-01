@@ -3,11 +3,11 @@ use idwick_core::ports::KeyCipher;
 use idwick_core::secrets::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use time::OffsetDateTime;
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
 use crate::error::McpGatewayError;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 struct WireUserOAuthCredentials {
     access_token: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -22,7 +22,7 @@ struct WireUserOAuthCredentials {
     expires_at_unix: Option<i64>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum WireCredentials {
     BearerStatic {
@@ -72,19 +72,19 @@ pub fn decrypt_credentials(
         .decrypt(kek_version, ciphertext)
         .map_err(|err| McpGatewayError::Credentials(format!("decryption failed: {err}")))?;
 
-    let wire: WireCredentials = serde_json::from_slice(plaintext.expose_secret())
+    let mut wire: WireCredentials = serde_json::from_slice(plaintext.expose_secret())
         .map_err(|_| McpGatewayError::Credentials("corrupted credential payload".into()))?;
 
-    match wire {
+    match &mut wire {
         WireCredentials::BearerStatic { token } => Ok(McpUpstreamCredentials::BearerStatic {
-            token: SecretString::from(token),
+            token: SecretString::from(std::mem::take(token)),
         }),
         WireCredentials::HeaderStatic {
             header_name,
             header_value,
         } => Ok(McpUpstreamCredentials::HeaderStatic {
-            header_name,
-            header_value: SecretString::from(header_value),
+            header_name: std::mem::take(header_name),
+            header_value: SecretString::from(std::mem::take(header_value)),
         }),
     }
 }
@@ -128,7 +128,7 @@ pub fn decrypt_user_oauth_credentials(
         .decrypt(kek_version, ciphertext)
         .map_err(|err| McpGatewayError::Credentials(format!("decryption failed: {err}")))?;
 
-    let wire: WireUserOAuthCredentials = serde_json::from_slice(plaintext.expose_secret())
+    let mut wire: WireUserOAuthCredentials = serde_json::from_slice(plaintext.expose_secret())
         .map_err(|_| McpGatewayError::Credentials("corrupted user OAuth payload".into()))?;
 
     let expires_at = wire
@@ -141,11 +141,11 @@ pub fn decrypt_user_oauth_credentials(
         .transpose()?;
 
     Ok(UserMcpOAuthCredentials {
-        access_token: SecretString::from(wire.access_token),
-        refresh_token: wire.refresh_token.map(SecretString::from),
-        token_url: wire.token_url,
-        client_id: wire.client_id,
-        client_secret: wire.client_secret.map(SecretString::from),
+        access_token: SecretString::from(std::mem::take(&mut wire.access_token)),
+        refresh_token: wire.refresh_token.take().map(SecretString::from),
+        token_url: wire.token_url.take(),
+        client_id: wire.client_id.take(),
+        client_secret: wire.client_secret.take().map(SecretString::from),
         expires_at,
     })
 }

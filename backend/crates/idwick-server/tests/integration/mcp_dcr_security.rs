@@ -961,3 +961,93 @@ async fn mcp_server_preset_renders_all_five_snippets() {
         vec!["caddy", "nginx", "fastapi", "express", "axum"]
     );
 }
+
+#[tokio::test]
+async fn dcr_rejects_oversized_scope_and_sets_no_store_on_iat_creation() {
+    let h = make_harness(DcrMode::Open, 100, 10).await;
+    let app = build_router(h.state.clone());
+
+    // 1. Oversized scope must be rejected without echoing the attacker payload.
+    let huge_scope = format!("openid {}", "x".repeat(600));
+    let resp = app
+        .clone()
+        .oneshot(json_req(
+            Method::POST,
+            "/oauth/register",
+            json!({
+                "client_name": "Oversized Scope Client",
+                "redirect_uris": ["http://127.0.0.1:8765/callback"],
+                "scope": huge_scope,
+            }),
+            &[],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    let err_body = read_json(resp).await;
+    assert_eq!(err_body["error"], "invalid_client_metadata");
+    assert!(
+        !err_body["error_description"]
+            .as_str()
+            .unwrap_or("")
+            .contains("xxxx"),
+        "error_description must not reflect huge scope tokens"
+    );
+
+    // 2. Creating a DCR Initial Access Token must return Cache-Control: no-store and Pragma: no-cache.
+    let headers = admin_cookie_headers();
+    let header_refs: Vec<(&str, &str)> = headers.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let iat_resp = app
+        .oneshot(json_req(
+            Method::POST,
+            "/api/v1/admin/dcr/tokens",
+            json!({
+                "name": "No-Store IAT",
+                "max_uses": 1,
+                "ttl_seconds": 3600
+            }),
+            &header_refs,
+        ))
+        .await
+        .unwrap();
+    assert_eq!(iat_resp.status(), StatusCode::CREATED);
+    assert_eq!(
+        iat_resp
+            .headers()
+            .get(axum::http::header::CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok()),
+        Some("no-store")
+    );
+    assert_eq!(
+        iat_resp
+            .headers()
+            .get(axum::http::header::PRAGMA)
+            .and_then(|v| v.to_str().ok()),
+        Some("no-cache")
+    );
+    let iat_body = read_json(iat_resp).await;
+    let raw_token = iat_body["token"].as_str().unwrap().to_owned();
+    let sample_resp = idwick_server::routes::v1::admin_dcr::CreateAdminDcrTokenResponse {
+        id: uuid::Uuid::nil(),
+        token: raw_token.clone(),
+        metadata: idwick_server::routes::v1::admin_dcr::AdminDcrTokenDto {
+            id: uuid::Uuid::nil(),
+            name: "No-Store IAT".to_owned(),
+            token_prefix: "idw_dcr_test".to_owned(),
+            created_by: None,
+            max_uses: Some(1),
+            uses_count: 0,
+            status: "active".to_owned(),
+            expires_at: None,
+            revoked_at: None,
+            created_at: h.clock.now(),
+            last_used_at: None,
+        },
+    };
+    let debug_out = format!("{sample_resp:?}");
+    assert!(
+        !debug_out.contains(&raw_token),
+        "CreateAdminDcrTokenResponse Debug must redact plaintext token"
+    );
+    assert!(debug_out.contains("[REDACTED]"));
+}

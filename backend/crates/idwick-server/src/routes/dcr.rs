@@ -32,6 +32,7 @@ use crate::state::AppState;
 
 const MAX_DCR_REDIRECT_URIS: usize = 10;
 const MAX_DCR_CLIENT_NAME_LEN: usize = 100;
+const MAX_DCR_SCOPE_LEN: usize = 512;
 const SAFE_DCR_SCOPES: &[&str] = &["openid", "profile", "email", "offline_access"];
 const FORBIDDEN_DCR_METADATA_KEYS: &[&str] = &[
     "skip_consent",
@@ -68,7 +69,7 @@ pub struct DcrRegistrationRequest {
     extra: BTreeMap<String, Value>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Serialize)]
 struct DcrRegistrationResponse {
     client_id: String,
     client_id_issued_at: i64,
@@ -82,6 +83,29 @@ struct DcrRegistrationResponse {
     response_types: Vec<String>,
     token_endpoint_auth_method: String,
     scope: String,
+}
+
+impl std::fmt::Debug for DcrRegistrationResponse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DcrRegistrationResponse")
+            .field("client_id", &self.client_id)
+            .field("client_id_issued_at", &self.client_id_issued_at)
+            .field(
+                "client_secret",
+                &self.client_secret.as_ref().map(|_| "[REDACTED]"),
+            )
+            .field("client_secret_expires_at", &self.client_secret_expires_at)
+            .field("client_name", &self.client_name)
+            .field("redirect_uris", &self.redirect_uris)
+            .field("grant_types", &self.grant_types)
+            .field("response_types", &self.response_types)
+            .field(
+                "token_endpoint_auth_method",
+                &self.token_endpoint_auth_method,
+            )
+            .field("scope", &self.scope)
+            .finish()
+    }
 }
 
 #[derive(Serialize)]
@@ -351,15 +375,20 @@ pub async fn register_client(
     let allowed_scopes: Vec<String> = match req.scope.as_deref().map(str::trim) {
         None | Some("") => SAFE_DCR_SCOPES.iter().map(|s| (*s).to_owned()).collect(),
         Some(raw_scope) => {
+            if raw_scope.len() > MAX_DCR_SCOPE_LEN || raw_scope.chars().any(char::is_control) {
+                return dcr_error(
+                    StatusCode::BAD_REQUEST,
+                    "invalid_client_metadata",
+                    "scope exceeds maximum length or contains control characters",
+                );
+            }
             let mut scopes = Vec::new();
             for token in raw_scope.split_whitespace() {
                 if !SAFE_DCR_SCOPES.contains(&token) {
                     return dcr_error(
                         StatusCode::BAD_REQUEST,
                         "invalid_client_metadata",
-                        &format!(
-                            "scope '{token}' is not permitted for dynamically registered clients"
-                        ),
+                        "requested scope is not permitted for dynamically registered clients",
                     );
                 }
                 if !scopes.iter().any(|existing: &String| existing == token) {

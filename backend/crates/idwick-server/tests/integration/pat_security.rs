@@ -807,3 +807,63 @@ async fn pat_step_up_cap_admin_controls_and_expiry() {
         false
     );
 }
+
+#[tokio::test]
+async fn pat_creation_sets_no_store_cache_headers_and_redacts_debug() {
+    let h = make_pat_harness().await;
+    let app = build_router(h.state.clone());
+
+    let create_resp = app
+        .oneshot(authed_json(
+            Method::POST,
+            "/api/v1/profile/tokens",
+            ALICE_SESSION,
+            Some(json!({
+                "name": "Cache Control PAT",
+                "scopes": ["profile"],
+                "expires_in_days": 7
+            })),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(create_resp.status(), StatusCode::CREATED);
+    assert_eq!(
+        create_resp
+            .headers()
+            .get(axum::http::header::CACHE_CONTROL)
+            .and_then(|v| v.to_str().ok()),
+        Some("no-store")
+    );
+    assert_eq!(
+        create_resp
+            .headers()
+            .get(axum::http::header::PRAGMA)
+            .and_then(|v| v.to_str().ok()),
+        Some("no-cache")
+    );
+
+    let body = read_json(create_resp).await;
+    let plaintext = body["plaintext_token"].as_str().unwrap().to_owned();
+    let sample_resp = idwick_server::routes::v1::pat::CreatePersonalAccessTokenResponse {
+        token: idwick_server::routes::v1::pat::PersonalAccessTokenDto {
+            id: uuid::Uuid::nil(),
+            name: "Cache Control PAT".to_owned(),
+            token_prefix: "idw_pat_test".to_owned(),
+            scopes: vec!["profile".to_owned()],
+            status: "active".to_owned(),
+            expires_at: None,
+            last_used_at: None,
+            last_used_ip: None,
+            last_used_location: None,
+            created_at: h.clock.now(),
+            revoked_at: None,
+        },
+        plaintext_token: plaintext.clone(),
+    };
+    let debug_out = format!("{sample_resp:?}");
+    assert!(
+        !debug_out.contains(&plaintext),
+        "CreatePersonalAccessTokenResponse Debug must redact plaintext_token"
+    );
+    assert!(debug_out.contains("[REDACTED]"));
+}
