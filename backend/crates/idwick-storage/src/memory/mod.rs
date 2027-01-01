@@ -9,36 +9,32 @@ use idwick_core::clock::{Clock, SystemClock};
 use idwick_core::domain::{
     AuditLogEntry, AuthAssuranceLevel, ClientRoleAssignment, DcrInitialAccessToken,
     MAX_INVITE_NOTE_LEN, MAX_INVITE_PREFIX_LEN, MAX_OUTBOX_ERROR_LEN, MIN_INVITE_PREFIX_LEN,
-    McpAccessBundle, McpServer, OAuthClient, OidcClientSession, OutboxEvent, OutboxStatus,
-    OutboxStatusCounts, PersonalAccessToken, RefreshToken, RegistrationInvite,
-    RegistrationInviteRedemption, RetentionCleanupReport, Session, SigningKey, SigningKeyStatus,
-    StoredEmailSmtpConfig, StoredGovernanceSettings, TelegramBot, User, UserAccountStatus,
-    UserAlertPreferences, UserCredential, UserIdentity, UserKnownDevice, UserMcpConnection,
-    UserMfaBackupCode, UserMfaSettings, UserRole, WebhookEndpoint,
-    normalize_and_validate_pat_custom_scopes, validate_client_role, validate_custom_claims_config,
-    validate_dcr_idle_ttl_days, validate_dcr_max_active_clients, validate_dcr_rate_limit_per_hour,
-    validate_dcr_token_name, validate_default_acr_values, validate_default_max_age_secs,
-    validate_known_device_fields, validate_mcp_bundle_description,
-    validate_mcp_external_account_label, validate_mcp_server_name, validate_mcp_server_slug,
-    validate_mcp_server_timeout_secs, validate_pat_max_active_per_user, validate_pat_max_ttl_days,
-    validate_pat_name, validate_privacy_deletion_grace_period_days,
+    OAuthClient, OidcClientSession, OutboxEvent, OutboxStatus, OutboxStatusCounts,
+    PersonalAccessToken, RefreshToken, RegistrationInvite, RegistrationInviteRedemption,
+    RetentionCleanupReport, Session, SigningKey, SigningKeyStatus, StoredEmailSmtpConfig,
+    StoredGovernanceSettings, TelegramBot, User, UserAccountStatus, UserAlertPreferences,
+    UserCredential, UserIdentity, UserKnownDevice, UserMfaBackupCode, UserMfaSettings, UserRole,
+    WebhookEndpoint, normalize_and_validate_pat_custom_scopes, validate_client_role,
+    validate_custom_claims_config, validate_dcr_idle_ttl_days, validate_dcr_max_active_clients,
+    validate_dcr_rate_limit_per_hour, validate_dcr_token_name, validate_default_acr_values,
+    validate_default_max_age_secs, validate_known_device_fields, validate_pat_max_active_per_user,
+    validate_pat_max_ttl_days, validate_pat_name, validate_privacy_deletion_grace_period_days,
     validate_security_alerts_cooldown_secs, validate_security_alerts_revoke_link_ttl_secs,
     validate_sensitive_action_max_age_secs, validate_suspended_reason, validate_user_preferences,
 };
 use idwick_core::ids::{
     AuditLogId, ClientId, ClientSessionId, CredentialId, DcrInitialAccessTokenId, IdentityId,
-    InviteId, InviteRedemptionId, KeyId, KnownDeviceId, McpAccessBundleId, McpServerId,
-    MfaBackupCodeId, OutboxEventId, PersonalAccessTokenId, RefreshTokenId, SessionId,
-    TelegramBotId, TokenFamilyId, UserId, WebhookEndpointId,
+    InviteId, InviteRedemptionId, KeyId, KnownDeviceId, MfaBackupCodeId, OutboxEventId,
+    PersonalAccessTokenId, RefreshTokenId, SessionId, TelegramBotId, TokenFamilyId, UserId,
+    WebhookEndpointId,
 };
 use idwick_core::ports::{
     AlertPreferencesRepo, AuditLogFilter, AuditLogRepo, CacheStore, CredentialRepo,
     DcrInitialAccessTokenRepo, EmailSmtpConfigRepo, GovernanceSettingsRepo, IdentityRepo,
-    InviteListFilter, InviteRepo, KnownDeviceRepo, McpAccessBundleRepo, McpServerRepo, MfaRepo,
-    OAuthClientRepo, OidcClientSessionRepo, OutboxListFilter, OutboxRepo, Paginated,
-    PersonalAccessTokenRepo, RateLimitOutcome, RefreshTokenRepo, SessionRepo, SigningKeyRepo,
-    Storage, TelegramBotRepo, UnitOfWork, UserClientRoleRepo, UserListFilter,
-    UserMcpConnectionRepo, UserRepo, WebhookEndpointRepo,
+    InviteListFilter, InviteRepo, KnownDeviceRepo, MfaRepo, OAuthClientRepo, OidcClientSessionRepo,
+    OutboxListFilter, OutboxRepo, Paginated, PersonalAccessTokenRepo, RateLimitOutcome,
+    RefreshTokenRepo, SessionRepo, SigningKeyRepo, Storage, TelegramBotRepo, UnitOfWork,
+    UserClientRoleRepo, UserListFilter, UserRepo, WebhookEndpointRepo,
 };
 use idwick_core::secrets::ExposeSecret;
 use std::str::FromStr;
@@ -64,9 +60,6 @@ struct MemoryDb {
     alert_preferences: HashMap<UserId, UserAlertPreferences>,
     personal_access_tokens: HashMap<PersonalAccessTokenId, PersonalAccessToken>,
     dcr_initial_access_tokens: HashMap<DcrInitialAccessTokenId, DcrInitialAccessToken>,
-    mcp_servers: HashMap<McpServerId, McpServer>,
-    mcp_access_bundles: HashMap<McpAccessBundleId, McpAccessBundle>,
-    user_mcp_connections: HashMap<(UserId, McpServerId), UserMcpConnection>,
     mfa_settings: HashMap<UserId, UserMfaSettings>,
     mfa_backup_codes: HashMap<MfaBackupCodeId, UserMfaBackupCode>,
     user_client_roles: HashMap<(UserId, ClientId, String), ClientRoleAssignment>,
@@ -547,9 +540,6 @@ impl UserRepo for MemoryUnitOfWork {
             self.staging
                 .personal_access_tokens
                 .retain(|_, row| row.user_id != id);
-            self.staging
-                .user_mcp_connections
-                .retain(|(uid, _), _| *uid != id);
             self.staging.mfa_settings.remove(&id);
             self.staging
                 .mfa_backup_codes
@@ -1713,290 +1703,6 @@ impl DcrInitialAccessTokenRepo for MemoryUnitOfWork {
         }
         token.revoked_at = Some(revoked_at);
         Ok(true)
-    }
-}
-
-#[async_trait]
-impl McpServerRepo for MemoryUnitOfWork {
-    async fn create_mcp_server(&mut self, server: &McpServer) -> Result<(), CoreError> {
-        validate_mcp_server_slug(&server.slug)?;
-        validate_mcp_server_name(&server.name)?;
-        validate_mcp_server_timeout_secs(server.timeout_secs)?;
-        if server.encrypted_credentials.is_some() != server.kek_version.is_some()
-            || server.kek_version.is_some_and(|v| v <= 0)
-        {
-            return Err(CoreError::InvalidInput(
-                "encrypted_credentials and positive kek_version must be set together".into(),
-            ));
-        }
-        if self.staging.mcp_servers.contains_key(&server.id) {
-            return Err(CoreError::Conflict(
-                "mcp_gateway_servers_pkey violated".into(),
-            ));
-        }
-        if self
-            .staging
-            .mcp_servers
-            .values()
-            .any(|s| s.slug == server.slug)
-        {
-            return Err(CoreError::Conflict(
-                "mcp_gateway_servers_slug_key violated".into(),
-            ));
-        }
-        self.staging.mcp_servers.insert(server.id, server.clone());
-        Ok(())
-    }
-
-    async fn find_mcp_server_by_id(
-        &mut self,
-        id: McpServerId,
-    ) -> Result<Option<McpServer>, CoreError> {
-        Ok(self.staging.mcp_servers.get(&id).cloned())
-    }
-
-    async fn find_mcp_server_by_slug(
-        &mut self,
-        slug: &str,
-    ) -> Result<Option<McpServer>, CoreError> {
-        Ok(self
-            .staging
-            .mcp_servers
-            .values()
-            .find(|s| s.slug == slug)
-            .cloned())
-    }
-
-    async fn list_mcp_servers(&mut self) -> Result<Vec<McpServer>, CoreError> {
-        let mut items: Vec<McpServer> = self.staging.mcp_servers.values().cloned().collect();
-        items.sort_by(|a, b| a.slug.cmp(&b.slug).then_with(|| a.id.cmp(&b.id)));
-        Ok(items)
-    }
-
-    async fn update_mcp_server(&mut self, server: &McpServer) -> Result<bool, CoreError> {
-        validate_mcp_server_slug(&server.slug)?;
-        validate_mcp_server_name(&server.name)?;
-        validate_mcp_server_timeout_secs(server.timeout_secs)?;
-        if server.encrypted_credentials.is_some() != server.kek_version.is_some()
-            || server.kek_version.is_some_and(|v| v <= 0)
-        {
-            return Err(CoreError::InvalidInput(
-                "encrypted_credentials and positive kek_version must be set together".into(),
-            ));
-        }
-        if !self.staging.mcp_servers.contains_key(&server.id) {
-            return Ok(false);
-        }
-        if self
-            .staging
-            .mcp_servers
-            .values()
-            .any(|s| s.id != server.id && s.slug == server.slug)
-        {
-            return Err(CoreError::Conflict(
-                "mcp_gateway_servers_slug_key violated".into(),
-            ));
-        }
-        self.staging.mcp_servers.insert(server.id, server.clone());
-        Ok(true)
-    }
-
-    async fn delete_mcp_server(&mut self, id: McpServerId) -> Result<bool, CoreError> {
-        let removed = self.staging.mcp_servers.remove(&id).is_some();
-        if removed {
-            self.staging
-                .user_mcp_connections
-                .retain(|(_, sid), _| *sid != id);
-        }
-        Ok(removed)
-    }
-}
-
-#[async_trait]
-impl McpAccessBundleRepo for MemoryUnitOfWork {
-    async fn create_mcp_access_bundle(
-        &mut self,
-        bundle: &McpAccessBundle,
-    ) -> Result<(), CoreError> {
-        validate_mcp_server_slug(&bundle.slug)?;
-        validate_mcp_server_name(&bundle.name)?;
-        validate_mcp_bundle_description(bundle.description.as_deref())?;
-        if self.staging.mcp_access_bundles.contains_key(&bundle.id) {
-            return Err(CoreError::Conflict(
-                "mcp_access_bundles_pkey violated".into(),
-            ));
-        }
-        if self
-            .staging
-            .mcp_access_bundles
-            .values()
-            .any(|b| b.slug == bundle.slug)
-        {
-            return Err(CoreError::Conflict(
-                "mcp_access_bundles_slug_key violated".into(),
-            ));
-        }
-        self.staging
-            .mcp_access_bundles
-            .insert(bundle.id, bundle.clone());
-        Ok(())
-    }
-
-    async fn find_mcp_access_bundle_by_id(
-        &mut self,
-        id: McpAccessBundleId,
-    ) -> Result<Option<McpAccessBundle>, CoreError> {
-        Ok(self.staging.mcp_access_bundles.get(&id).cloned())
-    }
-
-    async fn find_mcp_access_bundle_by_slug(
-        &mut self,
-        slug: &str,
-    ) -> Result<Option<McpAccessBundle>, CoreError> {
-        Ok(self
-            .staging
-            .mcp_access_bundles
-            .values()
-            .find(|b| b.slug == slug)
-            .cloned())
-    }
-
-    async fn list_mcp_access_bundles(&mut self) -> Result<Vec<McpAccessBundle>, CoreError> {
-        let mut items: Vec<McpAccessBundle> =
-            self.staging.mcp_access_bundles.values().cloned().collect();
-        items.sort_by(|a, b| a.slug.cmp(&b.slug).then_with(|| a.id.cmp(&b.id)));
-        Ok(items)
-    }
-
-    async fn update_mcp_access_bundle(
-        &mut self,
-        bundle: &McpAccessBundle,
-    ) -> Result<bool, CoreError> {
-        validate_mcp_server_slug(&bundle.slug)?;
-        validate_mcp_server_name(&bundle.name)?;
-        validate_mcp_bundle_description(bundle.description.as_deref())?;
-        if !self.staging.mcp_access_bundles.contains_key(&bundle.id) {
-            return Ok(false);
-        }
-        if self
-            .staging
-            .mcp_access_bundles
-            .values()
-            .any(|b| b.id != bundle.id && b.slug == bundle.slug)
-        {
-            return Err(CoreError::Conflict(
-                "mcp_access_bundles_slug_key violated".into(),
-            ));
-        }
-        self.staging
-            .mcp_access_bundles
-            .insert(bundle.id, bundle.clone());
-        Ok(true)
-    }
-
-    async fn delete_mcp_access_bundle(&mut self, id: McpAccessBundleId) -> Result<bool, CoreError> {
-        Ok(self.staging.mcp_access_bundles.remove(&id).is_some())
-    }
-}
-
-#[async_trait]
-impl UserMcpConnectionRepo for MemoryUnitOfWork {
-    async fn upsert_user_mcp_connection(
-        &mut self,
-        conn: &UserMcpConnection,
-    ) -> Result<(), CoreError> {
-        if conn.kek_version <= 0 {
-            return Err(CoreError::InvalidInput(
-                "kek_version must be positive".into(),
-            ));
-        }
-        validate_mcp_external_account_label(conn.external_account_label.as_deref())?;
-        if !self.staging.users.contains_key(&conn.user_id) {
-            return Err(CoreError::NotFound("user not found".into()));
-        }
-        if !self.staging.mcp_servers.contains_key(&conn.mcp_server_id) {
-            return Err(CoreError::NotFound("mcp server not found".into()));
-        }
-        let key = (conn.user_id, conn.mcp_server_id);
-        let entry = match self.staging.user_mcp_connections.get(&key) {
-            Some(existing) => UserMcpConnection {
-                id: existing.id,
-                created_at: existing.created_at,
-                ..conn.clone()
-            },
-            None => conn.clone(),
-        };
-        self.staging.user_mcp_connections.insert(key, entry);
-        Ok(())
-    }
-
-    async fn find_user_mcp_connection(
-        &mut self,
-        user_id: UserId,
-        mcp_server_id: McpServerId,
-    ) -> Result<Option<UserMcpConnection>, CoreError> {
-        Ok(self
-            .staging
-            .user_mcp_connections
-            .get(&(user_id, mcp_server_id))
-            .cloned())
-    }
-
-    async fn list_user_mcp_connections(
-        &mut self,
-        user_id: UserId,
-    ) -> Result<Vec<UserMcpConnection>, CoreError> {
-        let mut items: Vec<UserMcpConnection> = self
-            .staging
-            .user_mcp_connections
-            .values()
-            .filter(|c| c.user_id == user_id)
-            .cloned()
-            .collect();
-        items.sort_by(|a, b| {
-            a.created_at
-                .cmp(&b.created_at)
-                .then_with(|| a.id.cmp(&b.id))
-        });
-        Ok(items)
-    }
-
-    async fn list_all_user_mcp_connections(
-        &mut self,
-        limit: u32,
-        offset: u64,
-    ) -> Result<Paginated<UserMcpConnection>, CoreError> {
-        if i64::try_from(offset).is_err() {
-            return Err(CoreError::InvalidInput("offset out of range".into()));
-        }
-        let mut items: Vec<UserMcpConnection> = self
-            .staging
-            .user_mcp_connections
-            .values()
-            .cloned()
-            .collect();
-        items.sort_by(|a, b| {
-            a.created_at
-                .cmp(&b.created_at)
-                .then_with(|| a.id.cmp(&b.id))
-        });
-        let total = u64::try_from(items.len()).unwrap_or(u64::MAX);
-        let offset = usize::try_from(offset).unwrap_or(usize::MAX);
-        let limit = usize::try_from(limit.clamp(1, 1000)).unwrap_or(100);
-        let page = items.into_iter().skip(offset).take(limit).collect();
-        Ok(Paginated { items: page, total })
-    }
-
-    async fn delete_user_mcp_connection(
-        &mut self,
-        user_id: UserId,
-        mcp_server_id: McpServerId,
-    ) -> Result<bool, CoreError> {
-        Ok(self
-            .staging
-            .user_mcp_connections
-            .remove(&(user_id, mcp_server_id))
-            .is_some())
     }
 }
 

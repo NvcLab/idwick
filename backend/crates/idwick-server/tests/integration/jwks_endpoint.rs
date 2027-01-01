@@ -311,7 +311,6 @@ fn config_fails_fast_when_master_encryption_key_missing_or_invalid() {
         privacy: Default::default(),
         pat: Default::default(),
         mcp: Default::default(),
-        mcp_gateway: Default::default(),
         outbound: Default::default(),
         audit_export: Default::default(),
         oauth_clients: Vec::new(),

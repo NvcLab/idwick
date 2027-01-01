@@ -71,8 +71,6 @@ config:
   metricsPort: 9090
   # Optional path to a local offline MaxMind .mmdb file mounted inside the container.
   geoipMmdbPath: ""
-  # Optional Unified MCP Gateway (disabled by default; enable for /mcp + admin MCP console).
-  mcpGatewayEnabled: false
   # Extra non-secret environment variables.
   extraEnv: []
 

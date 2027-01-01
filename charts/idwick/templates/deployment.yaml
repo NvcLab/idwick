@@ -78,10 +78,6 @@ spec:
             - name: GEOIP_MMDB_PATH
               value: {{ .Values.config.geoipMmdbPath | quote }}
             {{- end }}
-            {{- if .Values.config.mcpGatewayEnabled }}
-            - name: MCP_GATEWAY_ENABLED
-              value: "true"
-            {{- end }}
             {{- if or .Values.secret.existingSecret .Values.secret.masterEncryptionKey }}
             - name: MASTER_ENCRYPTION_KEY
               valueFrom:

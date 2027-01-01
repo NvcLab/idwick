@@ -436,55 +436,6 @@ export interface AdminInviteListResponse {
 }
 
 /**
- * Admin representation of a Unified MCP Gateway access bundle.
- */
-export interface AdminMcpBundleDto {
-  allow_tools: string[];
-  allowed_roles: string[];
-  allowed_user_ids: string[];
-  created_at: string;
-  deny_tools: string[];
-  /** @nullable */
-  description?: string | null;
-  enabled: boolean;
-  id: string;
-  name: string;
-  server_ids: string[];
-  slug: string;
-  step_up_tools: string[];
-  updated_at: string;
-}
-
-export interface AdminMcpBundlesListResponse {
-  items: AdminMcpBundleDto[];
-}
-
-/**
- * Sanitized representation of a registered upstream MCP server (never exposes secrets).
- */
-export interface AdminMcpServerDto {
-  allowed_roles: string[];
-  allowed_tools: string[];
-  /** Upstream auth mode: `"none" | "bearer_static" | "header_static" | "oauth_delegated"`. */
-  auth_type: string;
-  created_at: string;
-  denied_tools: string[];
-  enabled: boolean;
-  /** Whether encrypted credentials are stored in the AES-256-GCM vault. */
-  has_credentials: boolean;
-  id: string;
-  name: string;
-  slug: string;
-  timeout_secs: number;
-  updated_at: string;
-  upstream_url: string;
-}
-
-export interface AdminMcpServersListResponse {
-  items: AdminMcpServerDto[];
-}
-
-/**
  * Outbox status counts summary.
  */
 export interface AdminOutboxCountsDto {
@@ -957,8 +908,6 @@ export interface CapabilitiesResponse {
   geoip_enabled: boolean;
   /** Active MCP Dynamic Client Registration mode: `"disabled" | "initial_access_token" | "open"`. */
   mcp_dcr_mode: string;
-  /** Whether the optional Unified MCP Gateway (`POST /mcp`) is enabled. */
-  mcp_gateway_enabled: boolean;
   /** Whether RFC 9728 Protected Resource Metadata (`/.well-known/oauth-protected-resource`) is enabled. */
   mcp_protected_resource_metadata_enabled: boolean;
   /** Whether RFC 9126 Pushed Authorization Requests (`POST /oauth/par`) are enabled. */
@@ -1119,63 +1068,6 @@ export interface CreateAdminInviteResponse {
   invite_url: string;
 }
 
-export interface CreateAdminMcpBundleRequest {
-  /** @nullable */
-  allow_tools?: string[] | null;
-  /** @nullable */
-  allowed_roles?: string[] | null;
-  /** @nullable */
-  allowed_user_ids?: string[] | null;
-  /** @nullable */
-  deny_tools?: string[] | null;
-  /** @nullable */
-  description?: string | null;
-  /** @nullable */
-  enabled?: boolean | null;
-  name: string;
-  /** @nullable */
-  server_ids?: string[] | null;
-  slug: string;
-  /** @nullable */
-  step_up_tools?: string[] | null;
-}
-
-export interface CreateAdminMcpServerRequest {
-  /** @nullable */
-  allowed_roles?: string[] | null;
-  /** @nullable */
-  allowed_tools?: string[] | null;
-  /**
-     * `"none" | "bearer_static" | "header_static" | "oauth_delegated"` (default `"none"`).
-     * @nullable
-     */
-  auth_type?: string | null;
-  /**
-     * Static Bearer token when `auth_type = "bearer_static"` (encrypted at rest; never returned).
-     * @nullable
-     */
-  bearer_token?: string | null;
-  /** @nullable */
-  denied_tools?: string[] | null;
-  /** @nullable */
-  enabled?: boolean | null;
-  /**
-     * Custom HTTP header name when `auth_type = "header_static"`.
-     * @nullable
-     */
-  header_name?: string | null;
-  /**
-     * Custom HTTP header value when `auth_type = "header_static"` (encrypted at rest; never returned).
-     * @nullable
-     */
-  header_value?: string | null;
-  name: string;
-  slug: string;
-  /** @nullable */
-  timeout_secs?: number | null;
-  upstream_url: string;
-}
-
 /**
  * Request body for `POST /api/v1/admin/telegram-bots`.
  */
@@ -1291,14 +1183,6 @@ export interface DeleteAdminEmailSmtpResponse {
   deleted: boolean;
 }
 
-export interface DeleteAdminMcpBundleResponse {
-  deleted: boolean;
-}
-
-export interface DeleteAdminMcpServerResponse {
-  deleted: boolean;
-}
-
 /**
  * Response body for `DELETE /api/v1/admin/telegram-bots/{bot_id}`.
  */
@@ -1321,10 +1205,6 @@ export interface DeleteAdminWebhookResponse {
 export interface DeletePasskeyResponse {
   credential_id: string;
   deleted: boolean;
-}
-
-export interface DeleteProfileMcpConnectionResponse {
-  disconnected: boolean;
 }
 
 /**
@@ -2335,33 +2215,6 @@ export interface ProfileImpersonationStatusResponse {
 }
 
 /**
- * Sanitized status of an available MCP server and the current user's delegated OAuth connection.
- */
-export interface ProfileMcpConnectionDto {
-  /** `"none" | "bearer_static" | "header_static" | "oauth_delegated"`. */
-  auth_type: string;
-  /** `true` when the current user has stored delegated OAuth credentials for this server. */
-  connected: boolean;
-  /** @nullable */
-  connected_at?: string | null;
-  /** @nullable */
-  expires_at?: string | null;
-  /** @nullable */
-  external_account_label?: string | null;
-  name: string;
-  server_id: string;
-  slug: string;
-  /** `true` when this server accepts per-user delegated OAuth credentials. */
-  supports_user_connection: boolean;
-  /** @nullable */
-  updated_at?: string | null;
-}
-
-export interface ProfileMcpConnectionsListResponse {
-  items: ProfileMcpConnectionDto[];
-}
-
-/**
  * Request body for `DELETE /api/v1/profile/password`.
  */
 export interface ProfilePasswordDeleteRequest {
@@ -2882,16 +2735,6 @@ export interface TestAdminEmailSmtpResponse {
   to: string;
 }
 
-export interface TestAdminMcpServerResponse {
-  /** @nullable */
-  error?: string | null;
-  /** @minimum 0 */
-  latency_ms: number;
-  ok: boolean;
-  /** @minimum 0 */
-  tool_count: number;
-}
-
 /**
  * Response for `POST /api/v1/admin/webhooks/{id}/test`.
  */
@@ -2982,58 +2825,6 @@ export interface UpdateAdminClientRequest {
   require_pushed_authorization_requests?: boolean | null;
   /** @nullable */
   signing_algorithm?: string | null;
-}
-
-export interface UpdateAdminMcpBundleRequest {
-  /** @nullable */
-  allow_tools?: string[] | null;
-  /** @nullable */
-  allowed_roles?: string[] | null;
-  /** @nullable */
-  allowed_user_ids?: string[] | null;
-  clear_description?: boolean;
-  /** @nullable */
-  deny_tools?: string[] | null;
-  /** @nullable */
-  description?: string | null;
-  /** @nullable */
-  enabled?: boolean | null;
-  /** @nullable */
-  name?: string | null;
-  /** @nullable */
-  server_ids?: string[] | null;
-  /** @nullable */
-  slug?: string | null;
-  /** @nullable */
-  step_up_tools?: string[] | null;
-}
-
-export interface UpdateAdminMcpServerRequest {
-  /** @nullable */
-  allowed_roles?: string[] | null;
-  /** @nullable */
-  allowed_tools?: string[] | null;
-  /** @nullable */
-  auth_type?: string | null;
-  /** @nullable */
-  bearer_token?: string | null;
-  clear_credentials?: boolean;
-  /** @nullable */
-  denied_tools?: string[] | null;
-  /** @nullable */
-  enabled?: boolean | null;
-  /** @nullable */
-  header_name?: string | null;
-  /** @nullable */
-  header_value?: string | null;
-  /** @nullable */
-  name?: string | null;
-  /** @nullable */
-  slug?: string | null;
-  /** @nullable */
-  timeout_secs?: number | null;
-  /** @nullable */
-  upstream_url?: string | null;
 }
 
 /**
@@ -3268,44 +3059,6 @@ export interface UpsertAdminGovernanceSettingsRequest {
      * @nullable
      */
   sensitive_action_max_age_secs?: number | null;
-}
-
-/**
- * Request payload to store or update the current user's delegated OAuth credentials for an MCP server.
- */
-export interface UpsertProfileMcpConnectionRequest {
-  /** Upstream OAuth 2.0 access token (encrypted at rest; never returned). */
-  access_token: string;
-  /**
-     * Optional OAuth client ID used during transparent refresh.
-     * @nullable
-     */
-  client_id?: string | null;
-  /**
-     * Optional OAuth client secret used during transparent refresh (encrypted at rest; never returned).
-     * @nullable
-     */
-  client_secret?: string | null;
-  /**
-     * Optional RFC 3339 expiry timestamp of `access_token`.
-     * @nullable
-     */
-  expires_at?: string | null;
-  /**
-     * Optional human-readable label for the linked external account (e.g. `"alice@github"`).
-     * @nullable
-     */
-  external_account_label?: string | null;
-  /**
-     * Optional upstream OAuth 2.0 refresh token (encrypted at rest; never returned).
-     * @nullable
-     */
-  refresh_token?: string | null;
-  /**
-     * Optional upstream OAuth 2.0 token endpoint URL for transparent refresh (SSRF-validated).
-     * @nullable
-     */
-  token_url?: string | null;
 }
 
 /**

@@ -197,10 +197,8 @@ async fn sqlite_storage_passes_contract_suite() {
 #[tokio::test]
 async fn sqlite_upgrade_path_v08_to_v09_preserves_data_and_applies_defaults() {
     use idwick_core::ExposeSecret;
-    use idwick_core::domain::{
-        DcrMode, McpAuthType, McpServer, RegistrationMode, UserMcpConnection, UserRole,
-    };
-    use idwick_core::ids::{IdentityId, KeyId, McpServerId, UserId, UserMcpConnectionId};
+    use idwick_core::domain::{DcrMode, RegistrationMode, UserRole};
+    use idwick_core::ids::{IdentityId, KeyId, UserId};
     use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
     use std::str::FromStr;
 
@@ -407,45 +405,6 @@ async fn sqlite_upgrade_path_v08_to_v09_preserves_data_and_applies_defaults() {
     assert_eq!(gov.mcp_dcr_rate_limit_per_hour, 10);
     assert!(gov.mcp_protected_resource_metadata_enabled);
 
-    // 5. Verify new v0.9 MCP tables work seamlessly against upgraded v0.8 users.
-    let srv_id = McpServerId::new_at(now);
-    tx.create_mcp_server(&McpServer {
-        id: srv_id,
-        slug: "post-upgrade-mcp".to_owned(),
-        name: "Post-Upgrade MCP".to_owned(),
-        upstream_url: "https://mcp.example.com/mcp".to_owned(),
-        auth_type: McpAuthType::OauthDelegated,
-        kek_version: None,
-        encrypted_credentials: None,
-        enabled: true,
-        timeout_secs: 30,
-        allowed_roles: Vec::new(),
-        allowed_tools: Vec::new(),
-        denied_tools: Vec::new(),
-        created_at: now,
-        updated_at: now,
-    })
-    .await
-    .unwrap();
-    tx.upsert_user_mcp_connection(&UserMcpConnection {
-        id: UserMcpConnectionId::new_at(now),
-        user_id,
-        mcp_server_id: srv_id,
-        kek_version: 1,
-        encrypted_credentials: vec![9, 8, 7, 6],
-        external_account_label: Some("alice@mcp".to_owned()),
-        expires_at: None,
-        created_at: now,
-        updated_at: now,
-    })
-    .await
-    .unwrap();
-    let conn = tx
-        .find_user_mcp_connection(user_id, srv_id)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(conn.encrypted_credentials, vec![9, 8, 7, 6]);
     tx.commit().await.unwrap();
 
     storage.close().await;

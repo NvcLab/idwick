@@ -1875,27 +1875,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "idwick-mcp-gateway"
-version = "1.0.0"
-dependencies = [
- "futures-util",
- "idwick-core",
- "idwick-crypto",
- "idwick-storage",
- "reqwest",
- "rustls",
- "serde",
- "serde_json",
- "thiserror 2.0.27",
- "time",
- "tokio",
- "tracing",
- "url",
- "webpki-roots",
- "zeroize",
-]
-
-[[package]]
 name = "idwick-oidc"
 version = "1.0.0"
 dependencies = [
@@ -1954,7 +1933,6 @@ dependencies = [
  "http-body-util",
  "idwick-core",
  "idwick-crypto",
- "idwick-mcp-gateway",
  "idwick-oidc",
  "idwick-providers",
  "idwick-storage",

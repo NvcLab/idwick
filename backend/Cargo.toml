@@ -3,7 +3,6 @@ resolver = "3"
 members = [
     "crates/idwick-core",
     "crates/idwick-crypto",
-    "crates/idwick-mcp-gateway",
     "crates/idwick-storage",
     "crates/idwick-oidc",
     "crates/idwick-providers",
@@ -38,7 +37,6 @@ strip = "symbols"
 # Internal crates
 idwick-core = { path = "crates/idwick-core" }
 idwick-crypto = { path = "crates/idwick-crypto" }
-idwick-mcp-gateway = { path = "crates/idwick-mcp-gateway" }
 idwick-storage = { path = "crates/idwick-storage" }
 idwick-oidc = { path = "crates/idwick-oidc" }
 idwick-providers = { path = "crates/idwick-providers" }

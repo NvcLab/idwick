@@ -441,8 +441,6 @@ pub struct CapabilitiesResponse {
     pub mcp_dcr_mode: String,
     /// Whether RFC 9728 Protected Resource Metadata (`/.well-known/oauth-protected-resource`) is enabled.
     pub mcp_protected_resource_metadata_enabled: bool,
-    /// Whether the optional Unified MCP Gateway (`POST /mcp`) is enabled.
-    pub mcp_gateway_enabled: bool,
     /// Whether offline GeoIP enrichment is loaded and active.
     pub geoip_enabled: bool,
     /// Whether WebAuthn / Passkey authentication is enabled.

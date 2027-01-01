@@ -17,15 +17,15 @@ use idwick_core::ExposeSecret;
 use idwick_core::clock::{Clock, FakeClock};
 use idwick_core::domain::{
     AccountDeletionMode, CustomClaimMapping, CustomClaimSource, CustomClaimsConfig,
-    DEFAULT_OUTBOX_MAX_ATTEMPTS, DcrMode, McpAuthType, McpServer, OAuthClient,
-    OUTBOX_TOPIC_EMAIL_INVITE, OUTBOX_TOPIC_SECURITY_ALERT_NEW_LOGIN, OUTBOX_TOPIC_WEBHOOK,
-    OutboxEvent, OutboxStatus, RegistrationInvite, RegistrationMode, Session, SigningAlgorithm,
-    SmtpTlsMode, StoredEmailSmtpConfig, StoredGovernanceSettings, TelegramBot, User,
-    UserAccountStatus, UserCredential, UserMcpConnection, UserRole, WebhookEndpoint,
+    DEFAULT_OUTBOX_MAX_ATTEMPTS, DcrMode, OAuthClient, OUTBOX_TOPIC_EMAIL_INVITE,
+    OUTBOX_TOPIC_SECURITY_ALERT_NEW_LOGIN, OUTBOX_TOPIC_WEBHOOK, OutboxEvent, OutboxStatus,
+    RegistrationInvite, RegistrationMode, Session, SigningAlgorithm, SmtpTlsMode,
+    StoredEmailSmtpConfig, StoredGovernanceSettings, TelegramBot, User, UserAccountStatus,
+    UserCredential, UserRole, WebhookEndpoint,
 };
 use idwick_core::ids::{
-    ClientId, CredentialId, InviteId, McpServerId, OutboxEventId, SessionId, TelegramBotId, UserId,
-    UserMcpConnectionId, WebhookEndpointId,
+    ClientId, CredentialId, InviteId, OutboxEventId, SessionId, TelegramBotId, UserId,
+    WebhookEndpointId,
 };
 use idwick_core::ports::{AuditLogFilter, KeyCipher, Storage};
 use idwick_core::secrets::{SecretBox, SecretString};
@@ -347,103 +347,7 @@ async fn run_kek_rotation_suite(storage: Arc<dyn Storage>) {
         tx.commit().await.unwrap();
     }
 
-    // 7. Seed 2 encrypted MCP gateway servers (KEK v1) + 1 unencrypted (`auth_type = None`).
-    let mcp_srv1_plain = r#"{"type":"bearer_static","token":"mcp-static-bearer-secret-1"}"#;
-    let mcp_srv2_plain = r#"{"type":"header_static","header_name":"X-Api-Key","header_value":"mcp-header-secret-2"}"#;
-    let (mcp1_v, mcp1_ct) = cipher_v1.encrypt(mcp_srv1_plain.as_bytes()).unwrap();
-    let (mcp2_v, mcp2_ct) = cipher_v1.encrypt(mcp_srv2_plain.as_bytes()).unwrap();
-    let mcp_srv1_id = McpServerId::new_at(now + Duration::seconds(20));
-    let mcp_srv2_id = McpServerId::new_at(now + Duration::seconds(21));
-    let mcp_srv_delegated_id = McpServerId::new_at(now + Duration::seconds(22));
-
-    // 8. Seed 3 per-user delegated OAuth MCP connections under KEK v1 (tests batching with batch_size=2).
-    let mcp_conn_plains = [
-        r#"{"access_token":"user-mcp-oauth-tok-0","refresh_token":"user-mcp-rt-0"}"#,
-        r#"{"access_token":"user-mcp-oauth-tok-1","refresh_token":"user-mcp-rt-1"}"#,
-        r#"{"access_token":"user-mcp-oauth-tok-2","refresh_token":"user-mcp-rt-2"}"#,
-    ];
-    {
-        let mut tx = storage.begin().await.unwrap();
-        tx.create_mcp_server(&McpServer {
-            id: mcp_srv1_id,
-            slug: "docs-srv".to_owned(),
-            name: "Docs MCP".to_owned(),
-            upstream_url: "https://mcp-docs.example.com/mcp".to_owned(),
-            auth_type: McpAuthType::BearerStatic,
-            kek_version: Some(mcp1_v),
-            encrypted_credentials: Some(mcp1_ct),
-            enabled: true,
-            timeout_secs: 30,
-            allowed_roles: Vec::new(),
-            allowed_tools: Vec::new(),
-            denied_tools: Vec::new(),
-            created_at: now,
-            updated_at: now,
-        })
-        .await
-        .unwrap();
-        tx.create_mcp_server(&McpServer {
-            id: mcp_srv2_id,
-            slug: "ops-srv".to_owned(),
-            name: "Ops MCP".to_owned(),
-            upstream_url: "https://mcp-ops.example.com/mcp".to_owned(),
-            auth_type: McpAuthType::HeaderStatic,
-            kek_version: Some(mcp2_v),
-            encrypted_credentials: Some(mcp2_ct),
-            enabled: true,
-            timeout_secs: 30,
-            allowed_roles: Vec::new(),
-            allowed_tools: Vec::new(),
-            denied_tools: Vec::new(),
-            created_at: now + Duration::seconds(1),
-            updated_at: now + Duration::seconds(1),
-        })
-        .await
-        .unwrap();
-        tx.create_mcp_server(&McpServer {
-            id: mcp_srv_delegated_id,
-            slug: "github-delegated".to_owned(),
-            name: "GitHub Delegated MCP".to_owned(),
-            upstream_url: "https://mcp-github.example.com/mcp".to_owned(),
-            auth_type: McpAuthType::OauthDelegated,
-            kek_version: None,
-            encrypted_credentials: None,
-            enabled: true,
-            timeout_secs: 30,
-            allowed_roles: Vec::new(),
-            allowed_tools: Vec::new(),
-            denied_tools: Vec::new(),
-            created_at: now + Duration::seconds(2),
-            updated_at: now + Duration::seconds(2),
-        })
-        .await
-        .unwrap();
-
-        for (idx, (uid, plain)) in seeded_user_ids
-            .iter()
-            .zip(mcp_conn_plains.iter())
-            .enumerate()
-        {
-            let ts = now + Duration::seconds(30 + i64::try_from(idx).unwrap());
-            let (cv, cct) = cipher_v1.encrypt(plain.as_bytes()).unwrap();
-            tx.upsert_user_mcp_connection(&UserMcpConnection {
-                id: UserMcpConnectionId::new_at(ts),
-                user_id: *uid,
-                mcp_server_id: mcp_srv_delegated_id,
-                kek_version: cv,
-                encrypted_credentials: cct,
-                external_account_label: Some(format!("user-{idx}@github")),
-                expires_at: Some(ts + Duration::hours(1)),
-                created_at: ts,
-                updated_at: ts,
-            })
-            .await
-            .unwrap();
-        }
-        tx.commit().await.unwrap();
-    }
-
-    // Step A: `doctor` inspection under active KEK v2 reports all 8 legacy stores.
+    // Step A: `doctor` inspection under active KEK v2 reports all 6 legacy stores.
     let pre_doctor = inspect_kek_state(storage.as_ref(), 2).await.unwrap();
     assert_eq!(pre_doctor.active_kek_version, 2);
     assert_eq!(pre_doctor.legacy_counts.signing_keys, 4);
@@ -453,8 +357,6 @@ async fn run_kek_rotation_suite(storage: Arc<dyn Storage>) {
     assert_eq!(pre_doctor.legacy_counts.totp_credentials, 3);
     assert_eq!(pre_doctor.legacy_counts.outbox_events_active, 3);
     assert_eq!(pre_doctor.legacy_counts.outbox_events_dead_letter, 2);
-    assert_eq!(pre_doctor.legacy_counts.mcp_gateway_servers, 2);
-    assert_eq!(pre_doctor.legacy_counts.user_mcp_connections, 3);
     assert_eq!(pre_doctor.legacy_versions_found, vec![1]);
     assert_eq!(pre_doctor.dead_letter_versions_found, vec![1]);
     assert!(!pre_doctor.safe_to_remove_previous_keks);
@@ -509,9 +411,7 @@ async fn run_kek_rotation_suite(storage: Arc<dyn Storage>) {
     .await
     .unwrap();
     assert!(dry_report.dry_run);
-    assert_eq!(dry_report.rotated.total_active(), 19);
-    assert_eq!(dry_report.rotated.mcp_gateway_servers, 2);
-    assert_eq!(dry_report.rotated.user_mcp_connections, 3);
+    assert_eq!(dry_report.rotated.total_active(), 14);
     assert_eq!(dry_report.rotated.outbox_events_dead_letter, 0);
     assert_eq!(dry_report.remaining_legacy.total_active(), 0);
     assert_eq!(dry_report.remaining_legacy.outbox_events_dead_letter, 2);
@@ -542,8 +442,6 @@ async fn run_kek_rotation_suite(storage: Arc<dyn Storage>) {
     assert_eq!(live_report.rotated.totp_credentials, 3);
     assert_eq!(live_report.rotated.outbox_events_active, 3);
     assert_eq!(live_report.rotated.outbox_events_dead_letter, 0);
-    assert_eq!(live_report.rotated.mcp_gateway_servers, 2);
-    assert_eq!(live_report.rotated.user_mcp_connections, 3);
     assert_eq!(live_report.remaining_legacy.total_active(), 0);
     assert_eq!(live_report.remaining_legacy.outbox_events_dead_letter, 2);
     assert!(!live_report.safe_to_remove_previous_keks);
@@ -725,51 +623,6 @@ async fn run_kek_rotation_suite(storage: Arc<dyn Storage>) {
             (OutboxStatus::Processing, "REVOKE-TOK-PROC-V1".to_owned()),
         ]
     );
-
-    // 7. Verify MCP gateway servers under KEK v2 only.
-    let srv1 = tx
-        .find_mcp_server_by_id(mcp_srv1_id)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(srv1.kek_version, Some(2));
-    let dec_srv1 = cipher_v2_arc
-        .decrypt(2, srv1.encrypted_credentials.as_ref().unwrap())
-        .unwrap();
-    assert_eq!(dec_srv1.expose_secret(), mcp_srv1_plain.as_bytes());
-
-    let srv2 = tx
-        .find_mcp_server_by_id(mcp_srv2_id)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(srv2.kek_version, Some(2));
-    let dec_srv2 = cipher_v2_arc
-        .decrypt(2, srv2.encrypted_credentials.as_ref().unwrap())
-        .unwrap();
-    assert_eq!(dec_srv2.expose_secret(), mcp_srv2_plain.as_bytes());
-
-    let srv_delegated = tx
-        .find_mcp_server_by_id(mcp_srv_delegated_id)
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(srv_delegated.kek_version, None);
-    assert_eq!(srv_delegated.encrypted_credentials, None);
-
-    // 8. Verify per-user MCP connections under KEK v2 only.
-    for (uid, orig_plain) in seeded_user_ids.iter().zip(mcp_conn_plains.iter()) {
-        let conn = tx
-            .find_user_mcp_connection(*uid, mcp_srv_delegated_id)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(conn.kek_version, 2);
-        let dec_conn = cipher_v2_arc
-            .decrypt(conn.kek_version, &conn.encrypted_credentials)
-            .unwrap();
-        assert_eq!(dec_conn.expose_secret(), orig_plain.as_bytes());
-    }
 
     // Audit log contains `keys.kek_rotated` entries with zero plaintext secrets.
     let audit_logs = tx

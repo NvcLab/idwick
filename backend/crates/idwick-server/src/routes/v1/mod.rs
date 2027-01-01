@@ -3,8 +3,6 @@ pub mod admin_dcr;
 pub mod admin_email;
 pub mod admin_governance;
 pub mod admin_invites;
-pub mod admin_mcp;
-pub mod admin_mcp_bundles;
 pub mod admin_moderation;
 pub mod admin_presets;
 pub mod admin_roles;
@@ -24,7 +22,6 @@ pub mod password;
 pub mod pat;
 pub mod privacy;
 pub mod profile;
-pub mod profile_mcp;
 pub mod session_events;
 pub mod sessions;
 pub mod step_up;
@@ -402,15 +399,6 @@ pub fn router(state: AppState) -> Router<AppState> {
             "/api/v1/profile/alerts",
             get(alerts::get_profile_alerts).patch(alerts::patch_profile_alerts),
         )
-        .route(
-            "/api/v1/profile/mcp-connections",
-            get(profile_mcp::list_profile_mcp_connections),
-        )
-        .route(
-            "/api/v1/profile/mcp-connections/{server_id}",
-            axum::routing::put(profile_mcp::upsert_profile_mcp_connection)
-                .delete(profile_mcp::delete_profile_mcp_connection),
-        )
         .route("/api/v1/profile/export", get(privacy::export_profile_data))
         .route("/api/v1/profile/delete", post(privacy::delete_account))
         .route(
@@ -460,30 +448,6 @@ pub fn router(state: AppState) -> Router<AppState> {
         .route(
             "/api/v1/admin/dcr/tokens/{token_id}",
             delete(admin_dcr::revoke_dcr_token),
-        )
-        .route(
-            "/api/v1/admin/mcp-servers",
-            get(admin_mcp::list_mcp_servers).post(admin_mcp::create_mcp_server),
-        )
-        .route(
-            "/api/v1/admin/mcp-servers/{id}",
-            get(admin_mcp::get_mcp_server)
-                .patch(admin_mcp::update_mcp_server)
-                .delete(admin_mcp::delete_mcp_server),
-        )
-        .route(
-            "/api/v1/admin/mcp-servers/{id}/test",
-            post(admin_mcp::test_mcp_server),
-        )
-        .route(
-            "/api/v1/admin/mcp-bundles",
-            get(admin_mcp_bundles::list_mcp_bundles).post(admin_mcp_bundles::create_mcp_bundle),
-        )
-        .route(
-            "/api/v1/admin/mcp-bundles/{id}",
-            get(admin_mcp_bundles::get_mcp_bundle)
-                .patch(admin_mcp_bundles::update_mcp_bundle)
-                .delete(admin_mcp_bundles::delete_mcp_bundle),
         )
         .route(
             "/api/v1/admin/telegram-bots",
