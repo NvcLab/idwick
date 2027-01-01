@@ -340,7 +340,7 @@ impl OidcService {
         let now = self.clock.now();
 
         let (stored, user) = {
-            let mut tx = self.storage.begin().await?;
+            let mut tx = self.storage.begin_read().await?;
             let Some(stored) = tx.find_pat_by_hash(&token_hash).await? else {
                 tx.commit().await?;
                 return Ok(None);

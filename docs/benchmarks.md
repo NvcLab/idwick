@@ -60,18 +60,18 @@ Executes five concurrent scenarios targeting `v0.9` / `v1.0` capabilities:
 
 | Metric | Result |
 | :--- | :--- |
-| **Total HTTP Requests** | **53,576** (`1,785 req/s`) |
-| **Checks Passed** | **87,140 / 87,140 (100.00%)** |
+| **Total HTTP Requests** | **314,670** (`10,487 req/s`) |
+| **Checks Passed** | **489,618 / 489,618 (100.00%)** |
 | **HTTP Failures / 5xx Errors** | **0 (0.00%)** |
-| **ETag `304 Not Modified` Hits** | **20,008** (`667 req/s`) |
-| **`GET /.well-known/oauth-authorization-server` (`200` p50 / p95)** | `34.66 ms` / `48.92 ms` |
-| **`GET /.well-known/oauth-authorization-server` (`304` p50 / p95)** | `34.82 ms` / `49.33 ms` |
-| **`POST /oauth/par` (`201 Created`, p50 / p95)** | `39.13 ms` / `52.00 ms` |
-| **`GET /api/v1/meta/capabilities` (`200` p50 / p95)** | `70.19 ms` / `96.05 ms` |
-| **`GET /api/v1/meta/capabilities` (`304` p50 / p95)** | `70.31 ms` / `95.94 ms` |
-| **`POST /mcp` (`tools/list`, p50 / p95)** | `78.50 ms` / `100.95 ms` |
-| **`POST /oauth/introspect` (`idw_pat_...`, p50 / p95)** | `118.14 ms` / `145.96 ms` |
-| **Process RSS (post-seed idle → peak)** | `45.89 MiB`\* → **`86.78 MiB`** |
+| **ETag `304 Not Modified` Hits** | **139,718** (`4,657 req/s`) |
+| **`GET /.well-known/oauth-authorization-server` (`200` p50 / p95)** | `0.64 ms` / `17.60 ms` |
+| **`GET /.well-known/oauth-authorization-server` (`304` p50 / p95)** | `0.63 ms` / `17.63 ms` |
+| **`GET /api/v1/meta/capabilities` (`200` p50 / p95)** | `7.50 ms` / `30.81 ms` |
+| **`GET /api/v1/meta/capabilities` (`304` p50 / p95)** | `7.47 ms` / `30.35 ms` |
+| **`POST /oauth/par` (`201 Created`, p50 / p95)** | `18.82 ms` / `45.18 ms` |
+| **`POST /oauth/introspect` (`idw_pat_...`, p50 / p95)** | `21.97 ms` / `49.71 ms` |
+| **`POST /mcp` (`tools/list`, p50 / p95)** | `29.39 ms` / `60.88 ms` |
+| **Process RSS (post-seed idle → peak)** | `47.70 MiB`\* → **`89.77 MiB`** |
 
 \* Post-seed idle RSS includes a `19 MiB` Argon2id arena allocated during temporary benchmark user registration.
 

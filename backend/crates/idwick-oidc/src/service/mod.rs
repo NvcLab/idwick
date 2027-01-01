@@ -5,7 +5,7 @@ mod par;
 mod token;
 
 use std::collections::BTreeMap;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use idwick_core::clock::Clock;
 use idwick_core::domain::{SUPPORTED_OAUTH_GRANTS, SigningAlgorithm};
@@ -453,6 +453,14 @@ struct ConsentChallengeRecord {
     expires_at: OffsetDateTime,
 }
 
+#[derive(Debug, Clone)]
+struct CachedDiscovery {
+    issuer: String,
+    dcr_enabled: bool,
+    require_par: bool,
+    payload: Arc<(String, String)>,
+}
+
 /// Core OIDC Provider domain service (zero `sqlx` / `axum` / `chrono` dependencies).
 pub struct OidcService {
     pub(crate) storage: Arc<dyn Storage>,
@@ -462,6 +470,7 @@ pub struct OidcService {
     events: Arc<dyn EventBus>,
     claims_enricher: Arc<dyn ClaimsEnricher>,
     pub(crate) auth_policy: Arc<dyn AuthPolicy>,
+    discovery_cache: RwLock<Option<CachedDiscovery>>,
 }
 
 impl OidcService {
@@ -504,7 +513,40 @@ impl OidcService {
             events,
             claims_enricher,
             auth_policy,
+            discovery_cache: RwLock::new(None),
         }
+    }
+
+    /// Returns cached serialized Discovery JSON and strong quoted ETag (`"<sha256>"`)
+    /// keyed by `(issuer, dcr_enabled, require_pushed_authorization_requests)`.
+    pub fn discovery_json_and_etag(
+        &self,
+        cfg: &OidcConfig,
+        dcr_enabled: bool,
+    ) -> Result<Arc<(String, String)>, serde_json::Error> {
+        if let Ok(guard) = self.discovery_cache.read()
+            && let Some(cached) = guard.as_ref()
+            && cached.dcr_enabled == dcr_enabled
+            && cached.require_par == cfg.require_pushed_authorization_requests
+            && cached.issuer == cfg.issuer
+        {
+            return Ok(Arc::clone(&cached.payload));
+        }
+
+        let doc = self.discovery_with_dcr(cfg, dcr_enabled);
+        let serialized = serde_json::to_string(&doc)?;
+        let etag = format!("\"{}\"", idwick_crypto::sha256_hex(&serialized));
+        let payload = Arc::new((serialized, etag));
+
+        if let Ok(mut guard) = self.discovery_cache.write() {
+            *guard = Some(CachedDiscovery {
+                issuer: cfg.issuer.clone(),
+                dcr_enabled,
+                require_par: cfg.require_pushed_authorization_requests,
+                payload: Arc::clone(&payload),
+            });
+        }
+        Ok(payload)
     }
 
     #[must_use]

@@ -192,7 +192,7 @@ pub(crate) fn build_sender_from_db_config(
 /// Lightweight capability check for `GET /api/v1/ui/config` (reads singleton DB override if present,
 /// falling back to env/YAML config).
 pub(crate) async fn resolve_email_capabilities(state: &AppState) -> EmailCapabilities {
-    if let Ok(mut tx) = state.storage.begin().await {
+    if let Ok(mut tx) = state.storage.begin_read().await {
         let db_cfg = tx.get_email_smtp_config().await.ok().flatten();
         let _ = tx.commit().await;
         if let Some(cfg) = db_cfg {
@@ -225,7 +225,7 @@ pub(crate) async fn resolve_effective_email(
 ) -> Result<EffectiveEmailRuntime, ApiProblem> {
     let mut tx = state
         .storage
-        .begin()
+        .begin_read()
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
     let db_cfg = tx

@@ -14,7 +14,6 @@ use axum::response::{IntoResponse, Response};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use idwick_core::secrets::SecretString;
-use idwick_crypto::sha256_hex;
 use idwick_oidc::{
     AuthorizationCodeGrantRequest, AuthorizeOutcome, AuthorizeRequest, ClientAuth,
     ClientCredentialsGrantRequest, DeviceAuthorizationRequest, DeviceCodeGrantRequest,
@@ -313,9 +312,11 @@ async fn discovery_response(state: &AppState, request_headers: &HeaderMap) -> Re
             Ok(policy) => policy.mcp_dcr_mode.is_enabled(),
             Err(_) => runtime.mcp.dcr_mode.is_enabled(),
         };
-    let doc = state.oidc.discovery_with_dcr(&runtime.oidc, dcr_enabled);
-    let serialized = match serde_json::to_string(&doc) {
-        Ok(json) => json,
+    let payload = match state
+        .oidc
+        .discovery_json_and_etag(&runtime.oidc, dcr_enabled)
+    {
+        Ok(cached) => cached,
         Err(err) => {
             tracing::error!(error = %err, "failed to serialize OIDC discovery document");
             return oauth2_error_response(
@@ -325,9 +326,8 @@ async fn discovery_response(state: &AppState, request_headers: &HeaderMap) -> Re
             );
         }
     };
-
-    let etag = format!("\"{}\"", sha256_hex(&serialized));
-    let Ok(etag_header) = HeaderValue::from_str(&etag) else {
+    let (serialized, etag) = payload.as_ref();
+    let Ok(etag_header) = HeaderValue::from_str(etag) else {
         tracing::error!("computed discovery ETag is not a valid HTTP header value");
         return oauth2_error_response(
             StatusCode::INTERNAL_SERVER_ERROR,
@@ -341,7 +341,7 @@ async fn discovery_response(state: &AppState, request_headers: &HeaderMap) -> Re
         .get_all(IF_NONE_MATCH)
         .iter()
         .filter_map(|v| v.to_str().ok())
-        .any(|raw| if_none_match_matches(raw, &etag))
+        .any(|raw| if_none_match_matches(raw, etag))
     {
         let mut response = Response::new(Body::empty());
         *response.status_mut() = StatusCode::NOT_MODIFIED;
@@ -350,7 +350,7 @@ async fn discovery_response(state: &AppState, request_headers: &HeaderMap) -> Re
         return response;
     }
 
-    let mut response = Response::new(Body::from(serialized));
+    let mut response = Response::new(Body::from(serialized.clone()));
     *response.status_mut() = StatusCode::OK;
     response
         .headers_mut()

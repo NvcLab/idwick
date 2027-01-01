@@ -117,7 +117,7 @@ pub async fn resolve_effective_registration_policy(
 ) -> Result<EffectiveRegistrationPolicy, ApiProblem> {
     let mut tx = state
         .storage
-        .begin()
+        .begin_read()
         .await
         .map_err(|err| ApiProblem::from_core_error(&err))?;
     let policy = resolve_effective_registration_policy_in_tx(state, tx.as_mut()).await?;
