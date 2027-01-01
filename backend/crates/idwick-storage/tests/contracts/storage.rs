@@ -3275,6 +3275,22 @@ pub async fn run_storage_contract_suite(storage: Arc<dyn Storage>) {
         assert_eq!(user_conns.len(), 1);
         assert_eq!(user_conns[0].mcp_server_id, srv.id);
 
+        // Paginated global listing (`list_all_user_mcp_connections`) returns deterministic order.
+        let all_page = tx.list_all_user_mcp_connections(10, 0).await.unwrap();
+        assert!(all_page.total >= 1);
+        assert!(
+            all_page
+                .items
+                .iter()
+                .any(|c| c.user_id == user.id && c.mcp_server_id == srv.id)
+        );
+        let past_end = tx
+            .list_all_user_mcp_connections(10, all_page.total)
+            .await
+            .unwrap();
+        assert!(past_end.items.is_empty());
+        assert_eq!(past_end.total, all_page.total);
+
         assert!(
             tx.delete_user_mcp_connection(user.id, srv.id)
                 .await

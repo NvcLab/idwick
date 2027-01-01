@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use idwick_core::CoreError;
 use idwick_core::domain::{McpAccessBundle, McpServer, UserMcpConnection};
 use idwick_core::ids::{McpAccessBundleId, McpServerId, UserId};
-use idwick_core::ports::{McpAccessBundleRepo, McpServerRepo, UserMcpConnectionRepo};
+use idwick_core::ports::{McpAccessBundleRepo, McpServerRepo, Paginated, UserMcpConnectionRepo};
 use uuid::Uuid;
 
 use crate::postgres::PostgresUnitOfWork;
@@ -401,6 +401,46 @@ impl UserMcpConnectionRepo for PostgresUnitOfWork {
         .map_err(|err| map_sqlx_error(&err, "list_user_mcp_connections"))?;
 
         Ok(rows.into_iter().map(UserMcpConnection::from).collect())
+    }
+
+    async fn list_all_user_mcp_connections(
+        &mut self,
+        limit: u32,
+        offset: u64,
+    ) -> Result<Paginated<UserMcpConnection>, CoreError> {
+        let limit_i64 = i64::from(limit.clamp(1, 1000));
+        let offset_i64 = i64::try_from(offset)
+            .map_err(|_| CoreError::InvalidInput("offset out of range".into()))?;
+
+        let total: i64 = sqlx::query_scalar(
+            r#"
+            SELECT COUNT(*)
+            FROM user_mcp_connections
+            "#,
+        )
+        .fetch_one(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "count_all_user_mcp_connections"))?;
+
+        let rows = sqlx::query_as::<_, UserMcpConnectionRow>(
+            r#"
+            SELECT id, user_id, mcp_server_id, kek_version, encrypted_credentials,
+                   external_account_label, expires_at, created_at, updated_at
+            FROM user_mcp_connections
+            ORDER BY created_at ASC, id ASC
+            LIMIT $1 OFFSET $2
+            "#,
+        )
+        .bind(limit_i64)
+        .bind(offset_i64)
+        .fetch_all(self.conn())
+        .await
+        .map_err(|err| map_sqlx_error(&err, "list_all_user_mcp_connections"))?;
+
+        Ok(Paginated {
+            items: rows.into_iter().map(UserMcpConnection::from).collect(),
+            total: u64::try_from(total).unwrap_or(0),
+        })
     }
 
     async fn delete_user_mcp_connection(

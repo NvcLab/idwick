@@ -1,6 +1,7 @@
-//! Security and end-to-end integration tests for Issue #163:
-//! - Zero-downtime `idwick keys rotate-kek` across all 6 KEK-encrypted stores + `idwick doctor`
+//! Security and end-to-end integration tests for Issue #163 & Issue #239:
+//! - Zero-downtime `idwick keys rotate-kek` across all 8 KEK-encrypted stores + `idwick doctor`
 //! - Declarative non-secret `idwick config export` and validated atomic `idwick config import`
+//!   (including v0.9 OAuthClient PAR/PAT/MCP resource indicators & governance settings)
 //!
 //! Runs against BOTH `MemoryStorage` and real temp-file `SqliteStorage` (WAL), plus
 //! subprocess binary E2E tests via `CARGO_BIN_EXE_idwick`.
@@ -16,15 +17,15 @@ use idwick_core::ExposeSecret;
 use idwick_core::clock::{Clock, FakeClock};
 use idwick_core::domain::{
     AccountDeletionMode, CustomClaimMapping, CustomClaimSource, CustomClaimsConfig,
-    DEFAULT_OUTBOX_MAX_ATTEMPTS, OAuthClient, OUTBOX_TOPIC_EMAIL_INVITE,
-    OUTBOX_TOPIC_SECURITY_ALERT_NEW_LOGIN, OUTBOX_TOPIC_WEBHOOK, OutboxEvent, OutboxStatus,
-    RegistrationInvite, RegistrationMode, Session, SigningAlgorithm, SmtpTlsMode,
-    StoredEmailSmtpConfig, StoredGovernanceSettings, TelegramBot, User, UserAccountStatus,
-    UserCredential, UserRole, WebhookEndpoint,
+    DEFAULT_OUTBOX_MAX_ATTEMPTS, DcrMode, McpAuthType, McpServer, OAuthClient,
+    OUTBOX_TOPIC_EMAIL_INVITE, OUTBOX_TOPIC_SECURITY_ALERT_NEW_LOGIN, OUTBOX_TOPIC_WEBHOOK,
+    OutboxEvent, OutboxStatus, RegistrationInvite, RegistrationMode, Session, SigningAlgorithm,
+    SmtpTlsMode, StoredEmailSmtpConfig, StoredGovernanceSettings, TelegramBot, User,
+    UserAccountStatus, UserCredential, UserMcpConnection, UserRole, WebhookEndpoint,
 };
 use idwick_core::ids::{
-    ClientId, CredentialId, InviteId, OutboxEventId, SessionId, TelegramBotId, UserId,
-    WebhookEndpointId,
+    ClientId, CredentialId, InviteId, McpServerId, OutboxEventId, SessionId, TelegramBotId, UserId,
+    UserMcpConnectionId, WebhookEndpointId,
 };
 use idwick_core::ports::{AuditLogFilter, KeyCipher, Storage};
 use idwick_core::secrets::{SecretBox, SecretString};
@@ -178,6 +179,7 @@ async fn run_kek_rotation_suite(storage: Arc<dyn Storage>) {
     // 5. Seed 3 users + 3 TOTP credentials under KEK v1 (tests pagination & batching with batch_size=2).
     let mut totp_seeds = Vec::new();
     let mut totp_cred_ids = Vec::new();
+    let mut seeded_user_ids = Vec::new();
     let totp_last_used = now - Duration::minutes(5);
     {
         let mut tx = storage.begin().await.unwrap();
@@ -189,6 +191,7 @@ async fn run_kek_rotation_suite(storage: Arc<dyn Storage>) {
         for idx in 0..3 {
             let ts = now + Duration::seconds(i64::from(idx));
             let uid = UserId::new_at(ts);
+            seeded_user_ids.push(uid);
             tx.create_user(&User {
                 id: uid,
                 username: Some(format!("totp_user_{idx}")),
@@ -344,7 +347,103 @@ async fn run_kek_rotation_suite(storage: Arc<dyn Storage>) {
         tx.commit().await.unwrap();
     }
 
-    // Step A: `doctor` inspection under active KEK v2 reports all 6 legacy stores.
+    // 7. Seed 2 encrypted MCP gateway servers (KEK v1) + 1 unencrypted (`auth_type = None`).
+    let mcp_srv1_plain = r#"{"type":"bearer_static","token":"mcp-static-bearer-secret-1"}"#;
+    let mcp_srv2_plain = r#"{"type":"header_static","header_name":"X-Api-Key","header_value":"mcp-header-secret-2"}"#;
+    let (mcp1_v, mcp1_ct) = cipher_v1.encrypt(mcp_srv1_plain.as_bytes()).unwrap();
+    let (mcp2_v, mcp2_ct) = cipher_v1.encrypt(mcp_srv2_plain.as_bytes()).unwrap();
+    let mcp_srv1_id = McpServerId::new_at(now + Duration::seconds(20));
+    let mcp_srv2_id = McpServerId::new_at(now + Duration::seconds(21));
+    let mcp_srv_delegated_id = McpServerId::new_at(now + Duration::seconds(22));
+
+    // 8. Seed 3 per-user delegated OAuth MCP connections under KEK v1 (tests batching with batch_size=2).
+    let mcp_conn_plains = [
+        r#"{"access_token":"user-mcp-oauth-tok-0","refresh_token":"user-mcp-rt-0"}"#,
+        r#"{"access_token":"user-mcp-oauth-tok-1","refresh_token":"user-mcp-rt-1"}"#,
+        r#"{"access_token":"user-mcp-oauth-tok-2","refresh_token":"user-mcp-rt-2"}"#,
+    ];
+    {
+        let mut tx = storage.begin().await.unwrap();
+        tx.create_mcp_server(&McpServer {
+            id: mcp_srv1_id,
+            slug: "docs-srv".to_owned(),
+            name: "Docs MCP".to_owned(),
+            upstream_url: "https://mcp-docs.example.com/mcp".to_owned(),
+            auth_type: McpAuthType::BearerStatic,
+            kek_version: Some(mcp1_v),
+            encrypted_credentials: Some(mcp1_ct),
+            enabled: true,
+            timeout_secs: 30,
+            allowed_roles: Vec::new(),
+            allowed_tools: Vec::new(),
+            denied_tools: Vec::new(),
+            created_at: now,
+            updated_at: now,
+        })
+        .await
+        .unwrap();
+        tx.create_mcp_server(&McpServer {
+            id: mcp_srv2_id,
+            slug: "ops-srv".to_owned(),
+            name: "Ops MCP".to_owned(),
+            upstream_url: "https://mcp-ops.example.com/mcp".to_owned(),
+            auth_type: McpAuthType::HeaderStatic,
+            kek_version: Some(mcp2_v),
+            encrypted_credentials: Some(mcp2_ct),
+            enabled: true,
+            timeout_secs: 30,
+            allowed_roles: Vec::new(),
+            allowed_tools: Vec::new(),
+            denied_tools: Vec::new(),
+            created_at: now + Duration::seconds(1),
+            updated_at: now + Duration::seconds(1),
+        })
+        .await
+        .unwrap();
+        tx.create_mcp_server(&McpServer {
+            id: mcp_srv_delegated_id,
+            slug: "github-delegated".to_owned(),
+            name: "GitHub Delegated MCP".to_owned(),
+            upstream_url: "https://mcp-github.example.com/mcp".to_owned(),
+            auth_type: McpAuthType::OauthDelegated,
+            kek_version: None,
+            encrypted_credentials: None,
+            enabled: true,
+            timeout_secs: 30,
+            allowed_roles: Vec::new(),
+            allowed_tools: Vec::new(),
+            denied_tools: Vec::new(),
+            created_at: now + Duration::seconds(2),
+            updated_at: now + Duration::seconds(2),
+        })
+        .await
+        .unwrap();
+
+        for (idx, (uid, plain)) in seeded_user_ids
+            .iter()
+            .zip(mcp_conn_plains.iter())
+            .enumerate()
+        {
+            let ts = now + Duration::seconds(30 + i64::try_from(idx).unwrap());
+            let (cv, cct) = cipher_v1.encrypt(plain.as_bytes()).unwrap();
+            tx.upsert_user_mcp_connection(&UserMcpConnection {
+                id: UserMcpConnectionId::new_at(ts),
+                user_id: *uid,
+                mcp_server_id: mcp_srv_delegated_id,
+                kek_version: cv,
+                encrypted_credentials: cct,
+                external_account_label: Some(format!("user-{idx}@github")),
+                expires_at: Some(ts + Duration::hours(1)),
+                created_at: ts,
+                updated_at: ts,
+            })
+            .await
+            .unwrap();
+        }
+        tx.commit().await.unwrap();
+    }
+
+    // Step A: `doctor` inspection under active KEK v2 reports all 8 legacy stores.
     let pre_doctor = inspect_kek_state(storage.as_ref(), 2).await.unwrap();
     assert_eq!(pre_doctor.active_kek_version, 2);
     assert_eq!(pre_doctor.legacy_counts.signing_keys, 4);
@@ -354,6 +453,8 @@ async fn run_kek_rotation_suite(storage: Arc<dyn Storage>) {
     assert_eq!(pre_doctor.legacy_counts.totp_credentials, 3);
     assert_eq!(pre_doctor.legacy_counts.outbox_events_active, 3);
     assert_eq!(pre_doctor.legacy_counts.outbox_events_dead_letter, 2);
+    assert_eq!(pre_doctor.legacy_counts.mcp_gateway_servers, 2);
+    assert_eq!(pre_doctor.legacy_counts.user_mcp_connections, 3);
     assert_eq!(pre_doctor.legacy_versions_found, vec![1]);
     assert_eq!(pre_doctor.dead_letter_versions_found, vec![1]);
     assert!(!pre_doctor.safe_to_remove_previous_keks);
@@ -408,7 +509,9 @@ async fn run_kek_rotation_suite(storage: Arc<dyn Storage>) {
     .await
     .unwrap();
     assert!(dry_report.dry_run);
-    assert_eq!(dry_report.rotated.total_active(), 14);
+    assert_eq!(dry_report.rotated.total_active(), 19);
+    assert_eq!(dry_report.rotated.mcp_gateway_servers, 2);
+    assert_eq!(dry_report.rotated.user_mcp_connections, 3);
     assert_eq!(dry_report.rotated.outbox_events_dead_letter, 0);
     assert_eq!(dry_report.remaining_legacy.total_active(), 0);
     assert_eq!(dry_report.remaining_legacy.outbox_events_dead_letter, 2);
@@ -439,6 +542,8 @@ async fn run_kek_rotation_suite(storage: Arc<dyn Storage>) {
     assert_eq!(live_report.rotated.totp_credentials, 3);
     assert_eq!(live_report.rotated.outbox_events_active, 3);
     assert_eq!(live_report.rotated.outbox_events_dead_letter, 0);
+    assert_eq!(live_report.rotated.mcp_gateway_servers, 2);
+    assert_eq!(live_report.rotated.user_mcp_connections, 3);
     assert_eq!(live_report.remaining_legacy.total_active(), 0);
     assert_eq!(live_report.remaining_legacy.outbox_events_dead_letter, 2);
     assert!(!live_report.safe_to_remove_previous_keks);
@@ -453,6 +558,10 @@ async fn run_kek_rotation_suite(storage: Arc<dyn Storage>) {
         wh_secret_2,
         "INVITE-CODE-PENDING-V1",
         "REVOKE-TOK-PENDING-V1",
+        "mcp-static-bearer-secret-1",
+        "mcp-header-secret-2",
+        "user-mcp-oauth-tok-0",
+        "user-mcp-rt-1",
     ] {
         assert!(!rendered_text.contains(forbidden));
         assert!(!rendered_json.contains(forbidden));
@@ -617,6 +726,51 @@ async fn run_kek_rotation_suite(storage: Arc<dyn Storage>) {
         ]
     );
 
+    // 7. Verify MCP gateway servers under KEK v2 only.
+    let srv1 = tx
+        .find_mcp_server_by_id(mcp_srv1_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(srv1.kek_version, Some(2));
+    let dec_srv1 = cipher_v2_arc
+        .decrypt(2, srv1.encrypted_credentials.as_ref().unwrap())
+        .unwrap();
+    assert_eq!(dec_srv1.expose_secret(), mcp_srv1_plain.as_bytes());
+
+    let srv2 = tx
+        .find_mcp_server_by_id(mcp_srv2_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(srv2.kek_version, Some(2));
+    let dec_srv2 = cipher_v2_arc
+        .decrypt(2, srv2.encrypted_credentials.as_ref().unwrap())
+        .unwrap();
+    assert_eq!(dec_srv2.expose_secret(), mcp_srv2_plain.as_bytes());
+
+    let srv_delegated = tx
+        .find_mcp_server_by_id(mcp_srv_delegated_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(srv_delegated.kek_version, None);
+    assert_eq!(srv_delegated.encrypted_credentials, None);
+
+    // 8. Verify per-user MCP connections under KEK v2 only.
+    for (uid, orig_plain) in seeded_user_ids.iter().zip(mcp_conn_plains.iter()) {
+        let conn = tx
+            .find_user_mcp_connection(*uid, mcp_srv_delegated_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(conn.kek_version, 2);
+        let dec_conn = cipher_v2_arc
+            .decrypt(conn.kek_version, &conn.encrypted_credentials)
+            .unwrap();
+        assert_eq!(dec_conn.expose_secret(), orig_plain.as_bytes());
+    }
+
     // Audit log contains `keys.kek_rotated` entries with zero plaintext secrets.
     let audit_logs = tx
         .list_audit_logs(&AuditLogFilter {
@@ -632,18 +786,20 @@ async fn run_kek_rotation_suite(storage: Arc<dyn Storage>) {
         assert!(!meta_str.contains(tg_token_plain));
         assert!(!meta_str.contains(smtp_pass_plain));
         assert!(!meta_str.contains(wh_secret_1));
+        assert!(!meta_str.contains("mcp-static-bearer-secret-1"));
+        assert!(!meta_str.contains("user-mcp-oauth-tok-0"));
     }
     tx.commit().await.unwrap();
 }
 
 #[tokio::test]
-async fn kek_rotation_all_six_stores_memory() {
+async fn kek_rotation_all_eight_stores_memory() {
     run_kek_rotation_suite(Arc::new(MemoryStorage::new())).await;
 }
 
 #[cfg(feature = "sqlite")]
 #[tokio::test]
-async fn kek_rotation_all_six_stores_sqlite_wal() {
+async fn kek_rotation_all_eight_stores_sqlite_wal() {
     let tmp = TempSqliteDb::new("kek-rot");
     let sqlite = SqliteStorage::connect(&tmp.url(), 4, std::time::Duration::from_secs(5))
         .await
@@ -1281,6 +1437,188 @@ async fn config_export_import_security_sqlite_wal() {
     sqlite.migrate().await.unwrap();
     let storage: Arc<dyn Storage> = Arc::new(sqlite);
     run_config_export_import_suite(storage).await;
+}
+
+async fn run_v09_config_roundtrip_suite(source: Arc<dyn Storage>, target: Arc<dyn Storage>) {
+    let now = OffsetDateTime::from_unix_timestamp(1_760_000_000).unwrap();
+    let clock: Arc<dyn Clock> = Arc::new(FakeClock::new(now));
+    let cipher = build_cipher_v1();
+
+    let client_id = ClientId::new("mcp-par-pat-client").unwrap();
+    let orig_secret = SecretString::from("orig-secret-v09".to_owned());
+    let seeded_client = OAuthClient {
+        client_id: client_id.clone(),
+        name: "MCP PAR + PAT Client".to_owned(),
+        client_secret_hash: Some(hash_client_secret(&orig_secret)),
+        redirect_uris: vec!["https://app.example.com/callback".to_owned()],
+        post_logout_redirect_uris: vec!["https://app.example.com/logout".to_owned()],
+        allowed_scopes: vec![
+            "openid".to_owned(),
+            "profile".to_owned(),
+            "mcp:tools".to_owned(),
+        ],
+        allowed_grants: vec!["authorization_code".to_owned(), "refresh_token".to_owned()],
+        signing_algorithm: SigningAlgorithm::EdDsa,
+        is_public: false,
+        backchannel_logout_uri: None,
+        backchannel_logout_session_required: false,
+        custom_claims_config: None,
+        default_max_age_secs: Some(600),
+        default_acr_values: vec!["urn:idwick:aal:2".to_owned()],
+        require_pushed_authorization_requests: true,
+        allow_pat_introspection: true,
+        allowed_resources: vec![
+            "https://mcp.example.com/api".to_owned(),
+            "https://api.example.com".to_owned(),
+        ],
+        dynamically_registered: false,
+        dcr_expires_at: None,
+        created_at: now,
+        updated_at: now,
+    };
+
+    let seeded_gov = StoredGovernanceSettings {
+        registration_mode: RegistrationMode::InviteOnly,
+        allowed_email_domains: vec!["example.com".to_owned()],
+        allow_existing_users_outside_domains: false,
+        sensitive_action_max_age_secs: 180,
+        security_alerts_enabled: true,
+        security_alerts_revoke_link_ttl_secs: 7200,
+        security_alerts_cooldown_secs: 120,
+        privacy_data_export_enabled: true,
+        privacy_account_deletion_mode: AccountDeletionMode::GracePeriod,
+        privacy_deletion_grace_period_days: 7,
+        pat_enabled: false,
+        pat_max_active_per_user: 15,
+        pat_max_ttl_days: 90,
+        pat_allow_non_expiring: true,
+        pat_custom_scopes: vec!["mcp:tools".to_owned(), "read:docs".to_owned()],
+        mcp_dcr_mode: DcrMode::InitialAccessToken,
+        mcp_dcr_max_active_clients: 42,
+        mcp_dcr_idle_ttl_days: 14,
+        mcp_dcr_rate_limit_per_hour: 25,
+        mcp_protected_resource_metadata_enabled: false,
+        updated_at: now,
+    };
+
+    {
+        let mut tx = source.begin().await.unwrap();
+        tx.create_oauth_client(&seeded_client).await.unwrap();
+        tx.upsert_governance_settings(&seeded_gov).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    let exported = export_config_cli(source.as_ref()).await.unwrap();
+    assert_eq!(exported.schema_version, CONFIG_SCHEMA_VERSION);
+    let yaml = serialize_config(&exported, ConfigExportFormat::Yaml).unwrap();
+
+    // Import into clean target storage (with generate_missing_secrets for the confidential client).
+    let report1 = import_config_cli_with_env(
+        target.as_ref(),
+        &cipher,
+        clock.as_ref(),
+        &yaml,
+        Some(ConfigExportFormat::Yaml),
+        &ConfigImportOptions {
+            generate_missing_secrets: true,
+            ..Default::default()
+        },
+        |_| None,
+    )
+    .await
+    .unwrap();
+    assert!(
+        report1
+            .oauth_clients
+            .iter()
+            .any(|i| i.action == ResourceDiffAction::Create)
+    );
+    assert_eq!(
+        report1.governance_settings,
+        Some(ResourceDiffAction::Create)
+    );
+
+    // Verify exact round-trip of all v0.9 OAuthClient & GovernanceSettings fields.
+    {
+        let mut tx = target.begin().await.unwrap();
+        let imported_client = tx.find_oauth_client(&client_id).await.unwrap().unwrap();
+        assert!(imported_client.require_pushed_authorization_requests);
+        assert!(imported_client.allow_pat_introspection);
+        assert_eq!(
+            imported_client.allowed_resources,
+            vec![
+                "https://mcp.example.com/api".to_owned(),
+                "https://api.example.com".to_owned()
+            ]
+        );
+        assert!(!imported_client.dynamically_registered);
+
+        let imported_gov = tx.get_governance_settings().await.unwrap().unwrap();
+        assert!(!imported_gov.pat_enabled);
+        assert_eq!(imported_gov.pat_max_active_per_user, 15);
+        assert_eq!(imported_gov.pat_max_ttl_days, 90);
+        assert!(imported_gov.pat_allow_non_expiring);
+        assert_eq!(
+            imported_gov.pat_custom_scopes,
+            vec!["mcp:tools".to_owned(), "read:docs".to_owned()]
+        );
+        assert_eq!(imported_gov.mcp_dcr_mode, DcrMode::InitialAccessToken);
+        assert_eq!(imported_gov.mcp_dcr_max_active_clients, 42);
+        assert_eq!(imported_gov.mcp_dcr_idle_ttl_days, 14);
+        assert_eq!(imported_gov.mcp_dcr_rate_limit_per_hour, 25);
+        assert!(!imported_gov.mcp_protected_resource_metadata_enabled);
+        tx.commit().await.unwrap();
+    }
+
+    // Re-importing the exact same YAML must be 100% idempotent (all Unchanged).
+    let report2 = import_config_cli_with_env(
+        target.as_ref(),
+        &cipher,
+        clock.as_ref(),
+        &yaml,
+        Some(ConfigExportFormat::Yaml),
+        &ConfigImportOptions::default(),
+        |_| None,
+    )
+    .await
+    .unwrap();
+    assert!(
+        report2
+            .oauth_clients
+            .iter()
+            .all(|i| i.action == ResourceDiffAction::Unchanged),
+        "expected idempotent client re-import, got: {:?}",
+        report2.oauth_clients
+    );
+    assert_eq!(
+        report2.governance_settings,
+        Some(ResourceDiffAction::Unchanged)
+    );
+}
+
+#[tokio::test]
+async fn config_export_import_v09_fields_roundtrip_memory() {
+    run_v09_config_roundtrip_suite(
+        Arc::new(MemoryStorage::new()),
+        Arc::new(MemoryStorage::new()),
+    )
+    .await;
+}
+
+#[cfg(feature = "sqlite")]
+#[tokio::test]
+async fn config_export_import_v09_fields_roundtrip_sqlite_wal() {
+    let tmp_src = TempSqliteDb::new("cfg-v09-src");
+    let tmp_dst = TempSqliteDb::new("cfg-v09-dst");
+    let src = SqliteStorage::connect(&tmp_src.url(), 4, std::time::Duration::from_secs(5))
+        .await
+        .unwrap();
+    src.migrate().await.unwrap();
+    let dst = SqliteStorage::connect(&tmp_dst.url(), 4, std::time::Duration::from_secs(5))
+        .await
+        .unwrap();
+    dst.migrate().await.unwrap();
+    run_v09_config_roundtrip_suite(Arc::new(src), Arc::new(dst)).await;
 }
 
 #[cfg(feature = "sqlite")]
