@@ -13,6 +13,18 @@ Starting with **`v1.0.0`**, idwick follows strict [Semantic Versioning 2.0.0](ht
 - **Major releases (`v2.0.0`+):** Breaking API, config, or schema changes are reserved for major releases with advance deprecation notices and explicit migration tooling.
 - **Zero telemetry:** `v1.0.0` preserves the zero phone-home telemetry invariant across all runtime modes and SDKs.
 
+### Release Channels & 3-Minor Security Support
+
+Choose the container tag matching your upgrade appetite:
+
+| Channel | Docker Image Tag | What You Receive |
+| :--- | :--- | :--- |
+| **Security & bugfix patches only** *(conservative)* | `ghcr.io/nvclab/idwick:v1.0` | Only `v1.0.x` security backports and critical fixes — no new providers, modules, or schema migrations from `v1.1+` |
+| **All compatible `v1.x` releases** *(standard)* | `ghcr.io/nvclab/idwick:v1` or `:latest` | All `v1.x` minor and patch releases (new providers/modules remain disabled by default until configured) |
+| **Immutable GitOps pin** *(strict)* | `ghcr.io/nvclab/idwick:v1.0.0@sha256:...` | Exact pinned digest; upgrade via Renovate/Dependabot PRs |
+
+Security fixes merged into `main` with the `security` label are automatically backported to the **latest 3 `release/X.Y` branches** by `.github/workflows/security-backport.yml`. Backport patch tags update only `:vX.Y.Z` and `:vX.Y`, never downgrading `:latest` or `:v1`.
+
 ---
 
 ## 2. Pre-Migration Checklist & Backups

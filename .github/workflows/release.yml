@@ -187,7 +187,32 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Compute release tags (main, SemVer, latest on release tags)
+      - name: Determine whether tag is highest stable SemVer release
+        id: semver
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          REF_NAME: ${{ github.ref_name }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [[ "${REF}" != refs/tags/v* || "${REF_NAME}" == *-* ]]; then
+            echo "is_highest=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          highest=$(
+            gh api "repos/${REPO}/git/matching-refs/tags/v" --paginate --jq '.[].ref | sub("^refs/tags/"; "")' \
+              | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+              | sort -V \
+              | tail -n 1 || true
+          )
+          if [[ -z "${highest}" || "${highest}" == "${REF_NAME}" ]]; then
+            echo "is_highest=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "is_highest=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Compute release tags (main, SemVer, minor channel, latest on highest stable tag)
         id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
@@ -198,7 +223,8 @@ jobs:
             type=raw,value=main,enable=${{ github.ref == 'refs/heads/main' }}
             type=semver,pattern=v{{version}}
             type=semver,pattern=v{{major}}.{{minor}}
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-') }}
+            type=semver,pattern=v{{major}},enable=${{ steps.semver.outputs.is_highest == 'true' }}
+            type=raw,value=latest,enable=${{ steps.semver.outputs.is_highest == 'true' }}
 
       - name: Create and push multi-arch manifest list
         id: merge

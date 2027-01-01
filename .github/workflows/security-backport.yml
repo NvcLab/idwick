@@ -1,0 +1,156 @@
+name: Automated Security Backport (Last 3 Minor Releases)
+
+on:
+  pull_request:
+    branches:
+      - main
+    types:
+      - closed
+  workflow_dispatch:
+    inputs:
+      commit_sha:
+        description: "Commit SHA on main to backport to the latest 3 release/X.Y branches"
+        required: true
+        type: string
+      pr_number:
+        description: "Optional source PR number for cross-linking"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  backport:
+    name: Backport security fix to latest 3 release branches
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.merged == true &&
+       contains(github.event.pull_request.labels.*.name, 'security'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Cherry-pick into latest 3 release/X.Y branches
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number || '' }}
+          PR_TITLE: ${{ github.event.pull_request.title || '' }}
+          MERGE_SHA: ${{ github.event.pull_request.merge_commit_sha || inputs.commit_sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          if [[ ! "${MERGE_SHA}" =~ ^[0-9a-f]{7,40}$ ]]; then
+            echo "::error::Invalid commit SHA '${MERGE_SHA}'."
+            exit 1
+          fi
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git fetch origin --prune --tags
+
+          # Discover all release/X.Y branches, sort descending by SemVer, keep latest 3 minor lines.
+          mapfile -t release_branches < <(
+            git for-each-ref --format='%(refname:short)' 'refs/remotes/origin/release/*' \
+              | sed 's|^origin/||' \
+              | grep -E '^release/[0-9]+\.[0-9]+$' \
+              | sort -t/ -k2 -V -r \
+              | head -n 3
+          )
+
+          if [[ "${#release_branches[@]}" -eq 0 ]]; then
+            echo "No release/X.Y branches found; nothing to backport."
+            exit 0
+          fi
+
+          echo "Target release branches (latest 3): ${release_branches[*]}"
+          short_sha="${MERGE_SHA:0:8}"
+          source_label="${PR_NUMBER:+#${PR_NUMBER}}"
+          source_label="${source_label:-${short_sha}}"
+          title_summary="${PR_TITLE:-$(git log -1 --format=%s "${MERGE_SHA}")}"
+
+          conflicts=()
+          created_prs=()
+
+          for target in "${release_branches[@]}"; do
+            minor="${target#release/}"
+            echo "=== Processing ${target} (minor ${minor}) ==="
+
+            if git merge-base --is-ancestor "${MERGE_SHA}" "origin/${target}"; then
+              echo "Commit ${short_sha} is already on ${target}; skipping."
+              continue
+            fi
+
+            bp_branch="backport/release-${minor}-${PR_NUMBER:-${short_sha}}"
+            git checkout -B "${bp_branch}" "origin/${target}"
+
+            if git cherry-pick -x "${MERGE_SHA}"; then
+              git push --force-with-lease -u origin "${bp_branch}"
+
+              # Compute suggested next patch version tag for this minor branch
+              latest_patch=$(
+                git tag -l "v${minor}.*" \
+                  | grep -E "^v${minor}\.[0-9]+$" \
+                  | sort -V \
+                  | tail -n 1 || true
+              )
+              if [[ -n "${latest_patch}" ]]; then
+                patch_num="${latest_patch##*.}"
+                next_tag="v${minor}.$((patch_num + 1))"
+              else
+                next_tag="v${minor}.1"
+              fi
+
+              pr_body=$(cat <<EOF
+          Automated security backport of ${source_label} (\`${short_sha}\`) to \`${target}\` (3-minor security support policy).
+
+          ### Release Checklist
+          - [ ] CI checks green on \`${target}\`
+          - [ ] Merge this backport PR into \`${target}\`
+          - [ ] Tag and push signed patch release \`${next_tag}\` on \`${target}\` to publish \`:${next_tag}\` and update \`:v${minor}\` (without modifying \`:latest\`)
+          EOF
+              )
+
+              pr_url=$(gh pr create \
+                --repo "${REPO}" \
+                --base "${target}" \
+                --head "${bp_branch}" \
+                --title "security(backport/${minor}): ${title_summary}" \
+                --label "security" \
+                --label "backport" \
+                --body "${pr_body}" 2>&1 || true)
+
+              echo "Backport PR result for ${target}: ${pr_url}"
+              created_prs+=("- \`${target}\`: ${pr_url} (next tag: \`${next_tag}\`)")
+            else
+              git cherry-pick --abort || true
+              echo "::warning::Merge conflict backporting ${short_sha} to ${target}"
+              conflicts+=("- \`${target}\`: \`git checkout -b ${bp_branch} origin/${target} && git cherry-pick -x ${MERGE_SHA}\`")
+            fi
+          done
+
+          if [[ -n "${PR_NUMBER}" && ( "${#created_prs[@]}" -gt 0 || "${#conflicts[@]}" -gt 0 ) ]]; then
+            comment="### Automated Security Backport Summary (Latest 3 Minor Releases)"$'\n\n'
+            if [[ "${#created_prs[@]}" -gt 0 ]]; then
+              comment+="**Backport PRs opened:**"$'\n'
+              comment+="$(printf '%s\n' "${created_prs[@]}")"$'\n\n'
+            fi
+            if [[ "${#conflicts[@]}" -gt 0 ]]; then
+              comment+="**Manual conflict resolution required:**"$'\n'
+              comment+="$(printf '%s\n' "${conflicts[@]}")"$'\n'
+            fi
+            gh pr comment "${PR_NUMBER}" --repo "${REPO}" --body "${comment}"
+          fi
+
+          if [[ "${#conflicts[@]}" -gt 0 ]]; then
+            echo "::warning::One or more backports had merge conflicts; see PR comment for manual steps."
+          fi

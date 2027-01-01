@@ -2,12 +2,16 @@
 
 ## Supported versions
 
-**idwick** follows SemVer (`v1.x`). Security fixes apply to `main` and the latest `v1.x` release line.
+**idwick** follows [Semantic Versioning 2.0.0](https://semver.org/) (`v1.x`). Security fixes merged into `main` with the `security` label are **automatically backported to the latest 3 supported minor release branches (`release/X.Y`)** via `.github/workflows/security-backport.yml`.
 
-| Version | Supported |
-| :--- | :--- |
-| `main` / latest `v1.x` | Yes |
-| `v0.x` pre-releases | No |
+| Release Line | Security Backports | Container Channel Tag |
+| :--- | :--- | :--- |
+| `main` (development) | Yes | `ghcr.io/nvclab/idwick:main` |
+| Latest 3 stable `v1.x` minor lines (currently `release/1.0`) | **Yes (automated)** | `ghcr.io/nvclab/idwick:v1.0` *(security/bugfix patches only)* |
+| All stable `v1.x` releases | **Yes** | `ghcr.io/nvclab/idwick:v1` / `:latest` |
+| Older `v1.x` (>3 minors behind) & `v0.x` pre-releases | No | — |
+
+> **Security-only channel tip:** Pin `ghcr.io/nvclab/idwick:v1.0` (minor tag) to receive automated `v1.0.x` security and bugfix patches without pulling new providers, modules, or schema migrations from `v1.1.0+`. Backport patch releases never overwrite `:latest` or `:v1`.
 
 ## Reporting a vulnerability
 
