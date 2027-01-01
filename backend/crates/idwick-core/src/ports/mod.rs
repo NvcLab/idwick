@@ -822,6 +822,13 @@ pub trait UserMcpConnectionRepo: Send {
         &mut self,
         user_id: UserId,
     ) -> Result<Vec<UserMcpConnection>, CoreError>;
+    /// Lists paginated per-user MCP connections across all users, ordered deterministically
+    /// by `(created_at ASC, id ASC)`.
+    async fn list_all_user_mcp_connections(
+        &mut self,
+        limit: u32,
+        offset: u64,
+    ) -> Result<Paginated<UserMcpConnection>, CoreError>;
     async fn delete_user_mcp_connection(
         &mut self,
         user_id: UserId,

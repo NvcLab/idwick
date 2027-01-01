@@ -1,7 +1,7 @@
 //! Zero-downtime KEK rotation (`idwick keys rotate-kek`) and KEK encryption posture
 //! inspection (`idwick doctor`).
 //!
-//! Covers all 6 KEK-encrypted stores in bounded, idempotent `UnitOfWork` batches:
+//! Covers all 8 KEK-encrypted stores in bounded, idempotent `UnitOfWork` batches:
 //! 1. `signing_keys` (`private_key_encrypted`, `kek_version`)
 //! 2. `telegram_bots` (`bot_token_encrypted`, `kek_version`)
 //! 3. `email_smtp_config` (`password_encrypted`, `kek_version` when non-null)
@@ -9,6 +9,8 @@
 //! 5. `user_credentials` (`kind = 'totp'` encrypted JSON envelope in `secret_data`)
 //! 6. `outbox_events` (`email.invite` and `security_alert.new_login` encrypted JSON payloads;
 //!    active `pending`/`processing` rows by default, `dead_letter` rows when `--reencrypt-dead-letter`)
+//! 7. `mcp_gateway_servers` (`encrypted_credentials`, `kek_version` when non-null)
+//! 8. `user_mcp_connections` (`encrypted_credentials`, `kek_version`)
 
 use std::collections::BTreeSet;
 
@@ -21,7 +23,8 @@ use idwick_core::domain::{
     OutboxStatus,
 };
 use idwick_core::ids::{
-    AuditLogId, CredentialId, KeyId, OutboxEventId, TelegramBotId, WebhookEndpointId,
+    AuditLogId, CredentialId, KeyId, McpServerId, OutboxEventId, TelegramBotId, UserId,
+    WebhookEndpointId,
 };
 use idwick_core::ports::{KeyCipher, OutboxListFilter, Storage};
 use idwick_crypto::{decrypt_totp_secret, encrypt_totp_secret, totp_secret_kek_version};
@@ -48,10 +51,12 @@ pub struct KekStoreCounts {
     pub totp_credentials: u64,
     pub outbox_events_active: u64,
     pub outbox_events_dead_letter: u64,
+    pub mcp_gateway_servers: u64,
+    pub user_mcp_connections: u64,
 }
 
 impl KekStoreCounts {
-    /// Total rows across the 6 active stores (excluding `dead_letter` outbox rows).
+    /// Total rows across the 8 active stores (excluding `dead_letter` outbox rows).
     #[must_use]
     pub const fn total_active(&self) -> u64 {
         self.signing_keys
@@ -60,9 +65,11 @@ impl KekStoreCounts {
             + self.webhook_endpoints
             + self.totp_credentials
             + self.outbox_events_active
+            + self.mcp_gateway_servers
+            + self.user_mcp_connections
     }
 
-    /// Total rows across all 6 stores including `dead_letter` outbox rows.
+    /// Total rows across all 8 stores including `dead_letter` outbox rows.
     #[must_use]
     pub const fn total_all(&self) -> u64 {
         self.total_active() + self.outbox_events_dead_letter
@@ -146,7 +153,7 @@ fn extract_outbox_kek_version(event: &OutboxEvent) -> anyhow::Result<i16> {
     Ok(version)
 }
 
-/// Inspects all 6 KEK-encrypted stores and counts rows whose `kek_version != active_kek_version`.
+/// Inspects all 8 KEK-encrypted stores and counts rows whose `kek_version != active_kek_version`.
 pub async fn inspect_kek_state(
     storage: &dyn Storage,
     active_kek_version: i16,
@@ -298,6 +305,52 @@ pub async fn inspect_kek_state(
         }
     }
 
+    // 7. mcp_gateway_servers (encrypted_credentials when non-null)
+    let mcp_servers = tx
+        .list_mcp_servers()
+        .await
+        .map_err(|err| anyhow::anyhow!("failed to list mcp_gateway_servers: {err}"))?;
+    for server in mcp_servers {
+        if server.encrypted_credentials.is_some() {
+            match server.kek_version {
+                Some(v) if v == active_kek_version => {}
+                Some(v) => {
+                    counts.mcp_gateway_servers = counts.mcp_gateway_servers.saturating_add(1);
+                    active_versions.insert(v);
+                }
+                None => {
+                    anyhow::bail!(
+                        "mcp_gateway_server '{}' has encrypted credentials but missing kek_version",
+                        server.slug
+                    );
+                }
+            }
+        }
+    }
+
+    // 8. user_mcp_connections (per-user delegated OAuth credentials)
+    let mut mcp_conn_offset = 0u64;
+    loop {
+        let page = tx
+            .list_all_user_mcp_connections(SCAN_PAGE_SIZE, mcp_conn_offset)
+            .await
+            .map_err(|err| anyhow::anyhow!("failed to scan user_mcp_connections: {err}"))?;
+        if page.items.is_empty() {
+            break;
+        }
+        let page_len = u64::try_from(page.items.len()).unwrap_or(0);
+        for conn in &page.items {
+            if conn.kek_version != active_kek_version {
+                counts.user_mcp_connections = counts.user_mcp_connections.saturating_add(1);
+                active_versions.insert(conn.kek_version);
+            }
+        }
+        mcp_conn_offset = mcp_conn_offset.saturating_add(page_len);
+        if mcp_conn_offset >= page.total {
+            break;
+        }
+    }
+
     tx.commit()
         .await
         .map_err(|err| anyhow::anyhow!("failed to finish KEK inspection transaction: {err}"))?;
@@ -312,7 +365,7 @@ pub async fn inspect_kek_state(
     })
 }
 
-/// Re-encrypts all legacy-KEK rows across all 6 KEK-encrypted stores in bounded, idempotent
+/// Re-encrypts all legacy-KEK rows across all 8 KEK-encrypted stores in bounded, idempotent
 /// `UnitOfWork` batches using `cipher`'s active KEK version.
 pub async fn rotate_kek_cli(
     storage: &dyn Storage,
@@ -399,6 +452,13 @@ pub async fn rotate_kek_cli(
         0
     };
 
+    let mcp_gateway_servers =
+        rotate_mcp_gateway_servers(storage, cipher, clock, active_kek_version, opts.batch_size)
+            .await?;
+    let user_mcp_connections =
+        rotate_user_mcp_connections(storage, cipher, clock, active_kek_version, opts.batch_size)
+            .await?;
+
     let rotated = KekStoreCounts {
         signing_keys,
         telegram_bots,
@@ -407,9 +467,11 @@ pub async fn rotate_kek_cli(
         totp_credentials,
         outbox_events_active,
         outbox_events_dead_letter,
+        mcp_gateway_servers,
+        user_mcp_connections,
     };
 
-    // Post-rotation verification across all 6 stores.
+    // Post-rotation verification across all 8 stores.
     let post = inspect_kek_state(storage, active_kek_version).await?;
 
     // Record durable audit log entry with safe per-table counts (zero secret material).
@@ -955,6 +1017,186 @@ async fn rotate_outbox_events_for_statuses(
     Ok(count)
 }
 
+async fn rotate_mcp_gateway_servers(
+    storage: &dyn Storage,
+    cipher: &dyn KeyCipher,
+    clock: &dyn Clock,
+    active_kek_version: i16,
+    batch_size: usize,
+) -> anyhow::Result<u64> {
+    let candidate_ids: Vec<McpServerId> = {
+        let mut tx = storage
+            .begin()
+            .await
+            .map_err(|err| anyhow::anyhow!("failed to read mcp_gateway_servers: {err}"))?;
+        let servers = tx
+            .list_mcp_servers()
+            .await
+            .map_err(|err| anyhow::anyhow!("failed to list mcp_gateway_servers: {err}"))?;
+        tx.commit()
+            .await
+            .map_err(|err| anyhow::anyhow!("failed to close mcp_gateway_servers read tx: {err}"))?;
+        servers
+            .into_iter()
+            .filter(|s| {
+                s.encrypted_credentials.is_some()
+                    && s.kek_version.is_some_and(|v| v != active_kek_version)
+            })
+            .map(|s| s.id)
+            .collect()
+    };
+
+    let mut count = 0u64;
+    for chunk in candidate_ids.chunks(batch_size) {
+        let now = clock.now();
+        let mut tx = storage.begin().await.map_err(|err| {
+            anyhow::anyhow!("failed to begin mcp_gateway_servers batch tx: {err}")
+        })?;
+
+        for server_id in chunk {
+            let Some(mut server) = tx.find_mcp_server_by_id(*server_id).await.map_err(|err| {
+                anyhow::anyhow!("failed to reload mcp server '{server_id}': {err}")
+            })?
+            else {
+                continue;
+            };
+            let Some(ciphertext) = server.encrypted_credentials.as_deref() else {
+                continue;
+            };
+            let old_version = server.kek_version.ok_or_else(|| {
+                anyhow::anyhow!(
+                    "mcp_gateway_server '{}' has encrypted credentials but missing kek_version",
+                    server.slug
+                )
+            })?;
+            if old_version == active_kek_version {
+                continue;
+            }
+            let plaintext = cipher.decrypt(old_version, ciphertext).map_err(|err| {
+                anyhow::anyhow!(
+                    "failed to decrypt mcp_gateway_server '{}' credentials (kek_version={old_version}): {err}",
+                    server.slug
+                )
+            })?;
+            let (new_version, new_ciphertext) =
+                cipher.encrypt(plaintext.expose_secret()).map_err(|err| {
+                    anyhow::anyhow!(
+                        "failed to re-encrypt mcp_gateway_server '{}' credentials: {err}",
+                        server.slug
+                    )
+                })?;
+            server.kek_version = Some(new_version);
+            server.encrypted_credentials = Some(new_ciphertext);
+            server.updated_at = now;
+            tx.update_mcp_server(&server).await.map_err(|err| {
+                anyhow::anyhow!(
+                    "failed to update mcp_gateway_server '{}': {err}",
+                    server.slug
+                )
+            })?;
+            count = count.saturating_add(1);
+        }
+
+        tx.commit().await.map_err(|err| {
+            anyhow::anyhow!("failed to commit mcp_gateway_servers batch tx: {err}")
+        })?;
+    }
+    Ok(count)
+}
+
+async fn rotate_user_mcp_connections(
+    storage: &dyn Storage,
+    cipher: &dyn KeyCipher,
+    clock: &dyn Clock,
+    active_kek_version: i16,
+    batch_size: usize,
+) -> anyhow::Result<u64> {
+    let candidate_keys: Vec<(UserId, McpServerId)> = {
+        let mut tx = storage
+            .begin()
+            .await
+            .map_err(|err| anyhow::anyhow!("failed to read user_mcp_connections: {err}"))?;
+        let mut keys = Vec::new();
+        let mut offset = 0u64;
+        loop {
+            let page = tx
+                .list_all_user_mcp_connections(SCAN_PAGE_SIZE, offset)
+                .await
+                .map_err(|err| anyhow::anyhow!("failed to scan user_mcp_connections: {err}"))?;
+            if page.items.is_empty() {
+                break;
+            }
+            let page_len = u64::try_from(page.items.len()).unwrap_or(0);
+            for conn in page.items {
+                if conn.kek_version != active_kek_version {
+                    keys.push((conn.user_id, conn.mcp_server_id));
+                }
+            }
+            offset = offset.saturating_add(page_len);
+            if offset >= page.total {
+                break;
+            }
+        }
+        tx.commit().await.map_err(|err| {
+            anyhow::anyhow!("failed to close user_mcp_connections read tx: {err}")
+        })?;
+        keys
+    };
+
+    let mut count = 0u64;
+    for chunk in candidate_keys.chunks(batch_size) {
+        let now = clock.now();
+        let mut tx = storage.begin().await.map_err(|err| {
+            anyhow::anyhow!("failed to begin user_mcp_connections batch tx: {err}")
+        })?;
+
+        for &(user_id, mcp_server_id) in chunk {
+            let Some(mut conn) = tx
+                .find_user_mcp_connection(user_id, mcp_server_id)
+                .await
+                .map_err(|err| {
+                    anyhow::anyhow!(
+                        "failed to reload user_mcp_connection (user={user_id}, server={mcp_server_id}): {err}"
+                    )
+                })?
+            else {
+                continue;
+            };
+            if conn.kek_version == active_kek_version {
+                continue;
+            }
+            let plaintext = cipher
+                .decrypt(conn.kek_version, &conn.encrypted_credentials)
+                .map_err(|err| {
+                    anyhow::anyhow!(
+                        "failed to decrypt user_mcp_connection {} (kek_version={}): {err}",
+                        conn.id,
+                        conn.kek_version
+                    )
+                })?;
+            let (new_version, new_ciphertext) =
+                cipher.encrypt(plaintext.expose_secret()).map_err(|err| {
+                    anyhow::anyhow!(
+                        "failed to re-encrypt user_mcp_connection {}: {err}",
+                        conn.id
+                    )
+                })?;
+            conn.kek_version = new_version;
+            conn.encrypted_credentials = new_ciphertext;
+            conn.updated_at = now;
+            tx.upsert_user_mcp_connection(&conn).await.map_err(|err| {
+                anyhow::anyhow!("failed to update user_mcp_connection {}: {err}", conn.id)
+            })?;
+            count = count.saturating_add(1);
+        }
+
+        tx.commit().await.map_err(|err| {
+            anyhow::anyhow!("failed to commit user_mcp_connections batch tx: {err}")
+        })?;
+    }
+    Ok(count)
+}
+
 /// Formats a human-readable line for `idwick doctor` reporting KEK rotation status.
 #[must_use]
 pub fn format_kek_doctor_status(report: &KekInspectionReport) -> String {
@@ -966,7 +1208,7 @@ pub fn format_kek_doctor_status(report: &KekInspectionReport) -> String {
         )
     } else {
         format!(
-            "[WARN] KEK encryption posture: legacy KEK rows remain (active kek_version={}, active_legacy_versions={:?}, dead_letter_legacy_versions={:?}): signing_keys={}, telegram_bots={}, email_smtp_config={}, webhook_endpoints={}, totp_credentials={}, outbox_events_active={}, outbox_events_dead_letter={} — run `idwick keys rotate-kek` before removing old KEKs",
+            "[WARN] KEK encryption posture: legacy KEK rows remain (active kek_version={}, active_legacy_versions={:?}, dead_letter_legacy_versions={:?}): signing_keys={}, telegram_bots={}, email_smtp_config={}, webhook_endpoints={}, totp_credentials={}, outbox_events_active={}, outbox_events_dead_letter={}, mcp_gateway_servers={}, user_mcp_connections={} — run `idwick keys rotate-kek` before removing old KEKs",
             report.active_kek_version,
             report.legacy_versions_found,
             report.dead_letter_versions_found,
@@ -977,6 +1219,8 @@ pub fn format_kek_doctor_status(report: &KekInspectionReport) -> String {
             c.totp_credentials,
             c.outbox_events_active,
             c.outbox_events_dead_letter,
+            c.mcp_gateway_servers,
+            c.user_mcp_connections,
         )
     }
 }
@@ -998,7 +1242,7 @@ pub fn format_kek_rotate_report(report: &KekRotateReport) -> String {
             report.active_kek_version, report.batch_size, report.reencrypt_dead_letter
         ),
         format!(
-            "  {verb}: signing_keys={}, telegram_bots={}, email_smtp_config={}, webhook_endpoints={}, totp_credentials={}, outbox_events_active={}, outbox_events_dead_letter={} (total={})",
+            "  {verb}: signing_keys={}, telegram_bots={}, email_smtp_config={}, webhook_endpoints={}, totp_credentials={}, outbox_events_active={}, outbox_events_dead_letter={}, mcp_gateway_servers={}, user_mcp_connections={} (total={})",
             r.signing_keys,
             r.telegram_bots,
             r.email_smtp_config,
@@ -1006,6 +1250,8 @@ pub fn format_kek_rotate_report(report: &KekRotateReport) -> String {
             r.totp_credentials,
             r.outbox_events_active,
             r.outbox_events_dead_letter,
+            r.mcp_gateway_servers,
+            r.user_mcp_connections,
             r.total_all(),
         ),
         format!(

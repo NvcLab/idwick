@@ -1961,6 +1961,32 @@ impl UserMcpConnectionRepo for MemoryUnitOfWork {
         Ok(items)
     }
 
+    async fn list_all_user_mcp_connections(
+        &mut self,
+        limit: u32,
+        offset: u64,
+    ) -> Result<Paginated<UserMcpConnection>, CoreError> {
+        if i64::try_from(offset).is_err() {
+            return Err(CoreError::InvalidInput("offset out of range".into()));
+        }
+        let mut items: Vec<UserMcpConnection> = self
+            .staging
+            .user_mcp_connections
+            .values()
+            .cloned()
+            .collect();
+        items.sort_by(|a, b| {
+            a.created_at
+                .cmp(&b.created_at)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        let total = u64::try_from(items.len()).unwrap_or(u64::MAX);
+        let offset = usize::try_from(offset).unwrap_or(usize::MAX);
+        let limit = usize::try_from(limit.clamp(1, 1000)).unwrap_or(100);
+        let page = items.into_iter().skip(offset).take(limit).collect();
+        Ok(Paginated { items: page, total })
+    }
+
     async fn delete_user_mcp_connection(
         &mut self,
         user_id: UserId,
