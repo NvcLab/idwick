@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Minimal instructions for AI coding agents working on **idwick** (MPL-2.0, `v0.x WIP`).
+Minimal instructions for AI coding agents working on **idwick** (MPL-2.0, `v1.0`).
 For detailed architecture, specs, and deployment guides, read the relevant files in `docs/` on demand (do not preload unrelated docs).
 
 ## 1. Decision & Communication Rules
@@ -29,5 +29,5 @@ For detailed architecture, specs, and deployment guides, read the relevant files
 - **GitHub Flow:** Never push directly to `main`. Create one short-lived branch per issue from `main` named `<type>/<short-kebab-name>` (`feat/`, `fix/`, `security/`, `ci/`, `docs/`, `chore/`).
 - **Commits & Lockfiles:** Commit `Cargo.lock` and `package-lock.json` for reproducible builds. Use Conventional Commits (`feat(scope): ...`, `fix:`, `security:`, `test:`, `docs:`, `ci:`, `chore:`); all commits must be cryptographically signed.
 - **Pull Requests:** Keep PRs focused (one goal per PR). Use a Conventional Commit PR title, include `Closes #<issue>` in the body, apply appropriate labels (`enhancement`, `bug`, `security`, `oidc`, `ci`, `dependencies`) for `.github/release.yml`, complete the security checklist, wait for green CI, and **Squash and merge**.
-- **Releases & Tags:** Follow SemVer (`v0.x.y` pre-releases until `v1.0.0`). Tag releases on `main` with signed annotated tags (`git tag -a v0.x.0 -m "..."`); never overwrite `v*` tags.
+- **Releases & Tags:** Follow SemVer (`v1.x.y`). Tag releases on `main` with signed annotated tags (`git tag -a v1.0.0 -m "..."`); never overwrite `v*` tags.
 - **Progressive disclosure:** As `backend/` and `frontend/` grow, place subsystem-specific commands and rules in `backend/AGENTS.md` and `frontend/AGENTS.md`.

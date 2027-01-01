@@ -10,7 +10,7 @@ KEK=$(openssl rand -hex 32)
 
 # Option 1: Single-replica SQLite WAL mode (default, zero external database)
 helm install idwick oci://ghcr.io/nvclab/charts/idwick \
-  --version 0.9.0 \
+  --version 1.0.0 \
   --namespace idwick --create-namespace \
   --set config.oidcIssuer="https://auth.example.com" \
   --set secret.masterEncryptionKey="$KEK" \
@@ -19,7 +19,7 @@ helm install idwick oci://ghcr.io/nvclab/charts/idwick \
 
 # Option 2: External PostgreSQL 16+ & Valkey 9 with an existing Kubernetes Secret
 helm install idwick oci://ghcr.io/nvclab/charts/idwick \
-  --version 0.9.0 \
+  --version 1.0.0 \
   --namespace idwick --create-namespace \
   --set replicaCount=2 \
   --set persistence.enabled=false \
