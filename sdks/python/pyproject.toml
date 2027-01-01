@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "idwick"
-version = "1.0.0"
+version = "1.1.0"
 description = "Thin OpenAPI-backed Python SDK for idwick (OIDC, EdDSA JWT/JWKS verification, internal APIs, and FastAPI integration)"
 readme = "README.md"
 license = "MPL-2.0"
